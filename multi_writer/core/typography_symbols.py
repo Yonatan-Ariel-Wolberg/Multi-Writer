@@ -1,5 +1,5 @@
 """
-Multi-Writer — Commercial-Safe Typography, Font Scale & 350+ Symbol Catalog
+Multi-Writer — Commercial-Safe Typography, Font Scale & 530+ Symbol Catalog
 ======================================================================
 Module:       multi_writer.core.typography_symbols
 Layer:        Core / Shared Editor Services
@@ -8,9 +8,10 @@ Dependencies: Python stdlib (dataclasses, re, typing); multi_writer.ui.headless_
               multi_writer.utils.syntax_highlighter
 
 Purpose:
-    Provides the shared SIL OFL 1.1 / Apache-2.0 commercial-safe font catalog,
-    the full 8-72 pt typographic scale with custom size parsing, the unified
-    360+ 12-category scientific/mathematical/editorial symbol catalog, and
+    Provides the shared SIL OFL 1.1 / Apache-2.0 commercial-safe font catalog
+    (including Hebrew & Rashi script SIL OFL typefaces), the full 8-72 pt
+    typographic scale with custom size parsing, the unified 530+ 15-category
+    scientific/mathematical/editorial/Hebrew/Niqqud/Rashi symbol catalog, and
     headless-safe `SymbolPickerDialog` and `CodeBlockDialog` UI widgets for all
     three desktop editors (Markdown, DOCX, LaTeX).
 """
@@ -259,6 +260,38 @@ SIL_OFL_FONT_CATALOG: Tuple[FontCatalogEntry, ...] = (
         latex_package="merriweather",
         css_stack='"Merriweather", "Georgia", serif',
     ),
+    FontCatalogEntry(
+        family="Noto Rashi Hebrew",
+        category="Serif",
+        license="SIL OFL 1.1",
+        metric_equivalent="Rashi / Guttman Rashi",
+        latex_package="fontspec",
+        css_stack="'Noto Rashi Hebrew', 'Rashi', 'Guttman Rashi', 'Frank Ruhl Libre', serif",
+    ),
+    FontCatalogEntry(
+        family="Noto Serif Hebrew",
+        category="Serif",
+        license="SIL OFL 1.1",
+        metric_equivalent="David / FrankRuehl",
+        latex_package="fontspec",
+        css_stack="'Noto Serif Hebrew', 'Frank Ruhl Libre', 'Ezra SIL', serif",
+    ),
+    FontCatalogEntry(
+        family="Frank Ruhl Libre",
+        category="Serif",
+        license="SIL OFL 1.1",
+        metric_equivalent="FrankRuehl / David",
+        latex_package="fontspec",
+        css_stack="'Frank Ruhl Libre', 'Noto Serif Hebrew', 'Ezra SIL', serif",
+    ),
+    FontCatalogEntry(
+        family="Ezra SIL",
+        category="Serif",
+        license="SIL OFL 1.1",
+        metric_equivalent="SBL Hebrew",
+        latex_package="fontspec",
+        css_stack="'Ezra SIL', 'Noto Serif Hebrew', 'Frank Ruhl Libre', serif",
+    ),
     # Office system metric-alias entries (5 entries)
     FontCatalogEntry(
         family="Calibri",
@@ -380,8 +413,11 @@ def parse_custom_font_size(
 
 
 # ==============================================================================
-# 3. Unified 360+ 12-Category Scientific & Editorial Symbol Catalog
+# 3. Unified 530+ 15-Category Scientific, Editorial & Hebrew/Rashi Symbol Catalog
 # ==============================================================================
+
+RASHI_FONT_STACK: str = "'Noto Rashi Hebrew', 'Rashi', 'Guttman Rashi', 'Frank Ruhl Libre', serif"
+DOTTED_CIRCLE: str = "\u25CC"
 
 SYMBOL_CATEGORIES: Tuple[str, ...] = (
     "Greek Lowercase",
@@ -396,6 +432,9 @@ SYMBOL_CATEGORIES: Tuple[str, ...] = (
     "Science, Genomics & SI Units",
     "Typographic & Legal",
     "Currency, Super/Subscripts & Fractions",
+    "Hebrew Letters & Punctuation",
+    "Hebrew Vowelisation (Niqqud & Vocalised)",
+    "Hebrew Rashi Script (27 Letters)",
 )
 
 
@@ -408,6 +447,52 @@ class SymbolEntry:
     latex: str
     unicode_hex: str
     category: str
+    display_symbol: str = ""
+    script: str = ""
+    font_stack: str = ""
+    keywords: str = ""
+
+    @property
+    def preview_symbol(self) -> str:
+        """Return picker preview glyph (`display_symbol` for combining marks, else `symbol`)."""
+        return self.display_symbol or self.symbol
+
+    @property
+    def is_rashi(self) -> bool:
+        """Return True when this symbol is explicitly flagged for Hebrew Rashi Script."""
+        return self.script == "rashi"
+
+
+def format_rashi_html_span(glyph: str) -> str:
+    """Return an RTL HTML span styled with the commercial-safe Noto Rashi Hebrew font stack."""
+    escaped = (
+        str(glyph)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+    return (
+        '<span class="rashi-hebrew" '
+        "style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" "
+        f'dir="rtl">{escaped}</span>'
+    )
+
+
+def format_rashi_docx_run_xml(glyph: str) -> str:
+    """Return a WordprocessingML `<w:r>` run XML fragment for Rashi Script (`w:cs="Noto Rashi Hebrew"` + `<w:rtl/>`)."""
+    escaped = (
+        str(glyph)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+    return (
+        '<w:r><w:rPr>'
+        '<w:rFonts w:ascii="Noto Rashi Hebrew" w:hAnsi="Noto Rashi Hebrew" w:cs="Noto Rashi Hebrew"/>'
+        '<w:rtl/>'
+        '</w:rPr>'
+        f'<w:t xml:space="preserve">{escaped}</w:t></w:r>'
+    )
 
 
 def _compute_unicode_hex(glyph: str) -> str:
@@ -888,6 +973,216 @@ def _build_symbol_catalog() -> Tuple[SymbolEntry, ...]:
                     category=category,
                 )
             )
+
+    # 13. Hebrew Letters & Punctuation (32: 22 letters + 5 Sofit finals + 5 punctuation/currency)
+    hebrew_letters_and_punct: List[Tuple[str, str, str, str]] = [
+        ("\u05D0", "Hebrew Alef", r"\texthebrew{א}", "alef aleph hebrew letter rtl"),
+        ("\u05D1", "Hebrew Bet", r"\texthebrew{ב}", "bet vet beth hebrew letter rtl"),
+        ("\u05D2", "Hebrew Gimel", r"\texthebrew{ג}", "gimel gimmel hebrew letter rtl"),
+        ("\u05D3", "Hebrew Dalet", r"\texthebrew{ד}", "dalet daled daleth hebrew letter rtl"),
+        ("\u05D4", "Hebrew He", r"\texthebrew{ה}", "he hey heh hebrew letter rtl"),
+        ("\u05D5", "Hebrew Vav", r"\texthebrew{ו}", "vav waw hebrew letter rtl"),
+        ("\u05D6", "Hebrew Zayin", r"\texthebrew{ז}", "zayin zain hebrew letter rtl"),
+        ("\u05D7", "Hebrew Chet", r"\texthebrew{ח}", "chet het cheth heth hebrew letter rtl"),
+        ("\u05D8", "Hebrew Tet", r"\texthebrew{ט}", "tet teth hebrew letter rtl"),
+        ("\u05D9", "Hebrew Yod", r"\texthebrew{י}", "yod yud yodh hebrew letter rtl"),
+        ("\u05DB", "Hebrew Kaf", r"\texthebrew{כ}", "kaf kaph khaf chaf hebrew letter rtl"),
+        ("\u05DC", "Hebrew Lamed", r"\texthebrew{ל}", "lamed lamedh hebrew letter rtl"),
+        ("\u05DE", "Hebrew Mem", r"\texthebrew{מ}", "mem hebrew letter rtl"),
+        ("\u05E0", "Hebrew Nun", r"\texthebrew{נ}", "nun hebrew letter rtl"),
+        ("\u05E1", "Hebrew Samekh", r"\texthebrew{ס}", "samekh samech hebrew letter rtl"),
+        ("\u05E2", "Hebrew Ayin", r"\texthebrew{ע}", "ayin ain hebrew letter rtl"),
+        ("\u05E4", "Hebrew Pe", r"\texthebrew{פ}", "pe pey fe fey hebrew letter rtl"),
+        ("\u05E6", "Hebrew Tsadi", r"\texthebrew{צ}", "tsadi tzadi tsade tzade hebrew letter rtl"),
+        ("\u05E7", "Hebrew Qof", r"\texthebrew{ק}", "qof kof qoph kuf hebrew letter rtl"),
+        ("\u05E8", "Hebrew Resh", r"\texthebrew{ר}", "resh hebrew letter rtl"),
+        ("\u05E9", "Hebrew Shin", r"\texthebrew{ש}", "shin sin hebrew letter rtl"),
+        ("\u05EA", "Hebrew Tav", r"\texthebrew{ת}", "tav taf taw thav hebrew letter rtl"),
+        ("\u05DA", "Hebrew Final Kaf (Kaf Sofit)", r"\texthebrew{ך}", "kaf sofit final khaf hebrew letter rtl"),
+        ("\u05DD", "Hebrew Final Mem (Mem Sofit)", r"\texthebrew{ם}", "mem sofit final hebrew letter rtl"),
+        ("\u05DF", "Hebrew Final Nun (Nun Sofit)", r"\texthebrew{ן}", "nun sofit final hebrew letter rtl"),
+        ("\u05E3", "Hebrew Final Pe (Pe Sofit)", r"\texthebrew{ף}", "pe fe sofit final hebrew letter rtl"),
+        ("\u05E5", "Hebrew Final Tsadi (Tsadi Sofit)", r"\texthebrew{ץ}", "tsadi tzadi sofit final hebrew letter rtl"),
+        ("\u05F3", "Hebrew Geresh", r"\texthebrew{׳}", "geresh punctuation apostrophe abbreviation hebrew rtl"),
+        ("\u05F4", "Hebrew Gershayim", r"\texthebrew{״}", "gershayim punctuation acronym gematria hebrew rtl"),
+        ("\u05BE", "Hebrew Maqaf", r"\texthebrew{־}", "maqaf makaf hyphen dash punctuation hebrew rtl"),
+        ("\u05C3", "Hebrew Sof Pasuq", r"\texthebrew{׃}", "sof pasuq punctuation verse end colon hebrew rtl"),
+        ("\u20AA", "Israeli New Shekel", r"\texthebrew{₪}", "shekel sheqel nis ils currency hebrew"),
+    ]
+    for glyph, name, tex, kw in hebrew_letters_and_punct:
+        cat = "Hebrew Letters & Punctuation"
+        pair = (glyph, cat)
+        if pair not in seen_pairs:
+            seen_pairs.add(pair)
+            entries.append(
+                SymbolEntry(
+                    symbol=glyph,
+                    name=name,
+                    latex=tex,
+                    unicode_hex=_compute_unicode_hex(glyph),
+                    category=cat,
+                    script="hebrew",
+                    keywords=kw,
+                )
+            )
+
+    # 14. Hebrew Vowelisation (Niqqud & Vocalised) (64: 16 combining marks + 48 pre-vocalised letters)
+    niqqud_combining_marks: List[Tuple[str, str, str, str]] = [
+        ("\u05B0", "Niqqud Shva (combining)", r'\char"05B0', "niqqud nikud shva sheva vowel combining mark hebrew"),
+        ("\u05B1", "Niqqud Chataf Segol (combining)", r'\char"05B1', "niqqud nikud chataf hataf segol vowel combining mark hebrew"),
+        ("\u05B2", "Niqqud Chataf Patach (combining)", r'\char"05B2', "niqqud nikud chataf hataf patach patah vowel combining mark hebrew"),
+        ("\u05B3", "Niqqud Chataf Kamatz (combining)", r'\char"05B3', "niqqud nikud chataf hataf kamatz qamats vowel combining mark hebrew"),
+        ("\u05B4", "Niqqud Chirik (combining)", r'\char"05B4', "niqqud nikud chirik hiriq vowel combining mark hebrew"),
+        ("\u05B5", "Niqqud Tzere (combining)", r'\char"05B5', "niqqud nikud tzere tsere vowel combining mark hebrew"),
+        ("\u05B6", "Niqqud Segol (combining)", r'\char"05B6', "niqqud nikud segol vowel combining mark hebrew"),
+        ("\u05B7", "Niqqud Patach (combining)", r'\char"05B7', "niqqud nikud patach patah vowel combining mark hebrew"),
+        ("\u05B8", "Niqqud Kamatz (combining)", r'\char"05B8', "niqqud nikud kamatz qamats vowel combining mark hebrew"),
+        ("\u05B9", "Niqqud Cholam (combining)", r'\char"05B9', "niqqud nikud cholam holam vowel combining mark hebrew"),
+        ("\u05BB", "Niqqud Kubutz (combining)", r'\char"05BB', "niqqud nikud kubutz qubuts kibbutz vowel combining mark hebrew"),
+        ("\u05BC", "Niqqud Dagesh / Mapiq (combining)", r'\char"05BC', "niqqud nikud dagesh mapiq mappiq shuruk combining mark hebrew"),
+        ("\u05BD", "Niqqud Meteg (combining)", r'\char"05BD', "niqqud nikud meteg silluq stress combining mark hebrew"),
+        ("\u05BF", "Niqqud Rafe (combining)", r'\char"05BF', "niqqud nikud rafe raphe fricative combining mark hebrew"),
+        ("\u05C1", "Niqqud Shin Dot (combining)", r'\char"05C1', "niqqud nikud shin dot right combining mark hebrew"),
+        ("\u05C2", "Niqqud Sin Dot (combining)", r'\char"05C2', "niqqud nikud sin dot left combining mark hebrew"),
+    ]
+    cat_niqqud = "Hebrew Vowelisation (Niqqud & Vocalised)"
+    for glyph, name, tex, kw in niqqud_combining_marks:
+        pair = (glyph, cat_niqqud)
+        if pair not in seen_pairs:
+            seen_pairs.add(pair)
+            entries.append(
+                SymbolEntry(
+                    symbol=glyph,
+                    name=name,
+                    latex=tex,
+                    unicode_hex=_compute_unicode_hex(glyph),
+                    category=cat_niqqud,
+                    display_symbol=f"{DOTTED_CIRCLE}{glyph}",
+                    script="hebrew",
+                    keywords=kw,
+                )
+            )
+
+    prevocalised_hebrew: List[Tuple[str, str, str, str]] = [
+        # Alef with all 11 vowels
+        ("\u05D0\u05B8", "Alef Kamatz", "\\texthebrew{\u05D0\u05B8}", "alef aleph kamatz qamats vocalised niqqud hebrew"),
+        ("\u05D0\u05B7", "Alef Patach", "\\texthebrew{\u05D0\u05B7}", "alef aleph patach patah vocalised niqqud hebrew"),
+        ("\u05D0\u05B5", "Alef Tzere", "\\texthebrew{\u05D0\u05B5}", "alef aleph tzere tsere vocalised niqqud hebrew"),
+        ("\u05D0\u05B6", "Alef Segol", "\\texthebrew{\u05D0\u05B6}", "alef aleph segol vocalised niqqud hebrew"),
+        ("\u05D0\u05B4", "Alef Chirik", "\\texthebrew{\u05D0\u05B4}", "alef aleph chirik hiriq vocalised niqqud hebrew"),
+        ("\u05D0\u05B9", "Alef Cholam", "\\texthebrew{\u05D0\u05B9}", "alef aleph cholam holam vocalised niqqud hebrew"),
+        ("\u05D0\u05BB", "Alef Kubutz", "\\texthebrew{\u05D0\u05BB}", "alef aleph kubutz qubuts vocalised niqqud hebrew"),
+        ("\u05D0\u05B0", "Alef Shva", "\\texthebrew{\u05D0\u05B0}", "alef aleph shva sheva vocalised niqqud hebrew"),
+        ("\u05D0\u05B2", "Alef Chataf Patach", "\\texthebrew{\u05D0\u05B2}", "alef aleph chataf hataf patach vocalised niqqud hebrew"),
+        ("\u05D0\u05B1", "Alef Chataf Segol", "\\texthebrew{\u05D0\u05B1}", "alef aleph chataf hataf segol vocalised niqqud hebrew"),
+        ("\u05D0\u05B3", "Alef Chataf Kamatz", "\\texthebrew{\u05D0\u05B3}", "alef aleph chataf hataf kamatz vocalised niqqud hebrew"),
+        # Begadkefat with Dagesh / Rafe (12)
+        ("\u05D1\u05BC", "Bet Dagesh", "\\texthebrew{\u05D1\u05BC}", "bet dagesh begadkefat vocalised niqqud hebrew"),
+        ("\u05D1\u05BF", "Vet (Bet Rafe)", "\\texthebrew{\u05D1\u05BF}", "vet bet rafe begadkefat vocalised niqqud hebrew"),
+        ("\u05D2\u05BC", "Gimel Dagesh", "\\texthebrew{\u05D2\u05BC}", "gimel dagesh begadkefat vocalised niqqud hebrew"),
+        ("\u05D3\u05BC", "Dalet Dagesh", "\\texthebrew{\u05D3\u05BC}", "dalet dagesh begadkefat vocalised niqqud hebrew"),
+        ("\u05DB\u05BC", "Kaf Dagesh", "\\texthebrew{\u05DB\u05BC}", "kaf dagesh begadkefat vocalised niqqud hebrew"),
+        ("\u05DA\u05BC", "Final Kaf Dagesh", "\\texthebrew{\u05DA\u05BC}", "kaf sofit final dagesh begadkefat vocalised niqqud hebrew"),
+        ("\u05DB\u05BF", "Khaf (Kaf Rafe)", "\\texthebrew{\u05DB\u05BF}", "khaf kaf rafe begadkefat vocalised niqqud hebrew"),
+        ("\u05E4\u05BC", "Pe Dagesh", "\\texthebrew{\u05E4\u05BC}", "pe dagesh begadkefat vocalised niqqud hebrew"),
+        ("\u05E3\u05BC", "Final Pe Dagesh", "\\texthebrew{\u05E3\u05BC}", "pe sofit final dagesh begadkefat vocalised niqqud hebrew"),
+        ("\u05E4\u05BF", "Fe (Pe Rafe)", "\\texthebrew{\u05E4\u05BF}", "fe pe rafe begadkefat vocalised niqqud hebrew"),
+        ("\u05EA\u05BC", "Tav Dagesh", "\\texthebrew{\u05EA\u05BC}", "tav dagesh begadkefat vocalised niqqud hebrew"),
+        ("\u05EA\u05BF", "Tav Rafe (Thav)", "\\texthebrew{\u05EA\u05BF}", "tav thav rafe begadkefat vocalised niqqud hebrew"),
+        # Vav (2)
+        ("\u05D5\u05BC", "Vav Shuruk", "\\texthebrew{\u05D5\u05BC}", "vav shuruk dagesh vowel vocalised niqqud hebrew"),
+        ("\u05D5\u05B9", "Vav Cholam Male", "\\texthebrew{\u05D5\u05B9}", "vav cholam holam male vowel vocalised niqqud hebrew"),
+        # Shin / Sin (4)
+        ("\u05E9\u05C1", "Shin (Right Dot)", "\\texthebrew{\u05E9\u05C1}", "shin dot right vocalised niqqud hebrew"),
+        ("\u05E9\u05C2", "Sin (Left Dot)", "\\texthebrew{\u05E9\u05C2}", "sin dot left vocalised niqqud hebrew"),
+        ("\u05E9\u05BC\u05C1", "Shin Dagesh", "\\texthebrew{\u05E9\u05BC\u05C1}", "shin dot dagesh vocalised niqqud hebrew"),
+        ("\u05E9\u05BC\u05C2", "Sin Dagesh", "\\texthebrew{\u05E9\u05BC\u05C2}", "sin dot dagesh vocalised niqqud hebrew"),
+        # He Mapiq (1) & Yod (2)
+        ("\u05D4\u05BC", "He Mapiq", "\\texthebrew{\u05D4\u05BC}", "he mapiq mappiq dagesh vocalised niqqud hebrew"),
+        ("\u05D9\u05B4", "Yod Chirik", "\\texthebrew{\u05D9\u05B4}", "yod chirik hiriq vocalised niqqud hebrew"),
+        ("\u05D9\u05BC", "Yod Dagesh", "\\texthebrew{\u05D9\u05BC}", "yod dagesh vocalised niqqud hebrew"),
+        # Common vocalised consonants & prefixes (16)
+        ("\u05DC\u05B8", "Lamed Kamatz", "\\texthebrew{\u05DC\u05B8}", "lamed kamatz qamats vocalised niqqud hebrew"),
+        ("\u05DE\u05B8", "Mem Kamatz", "\\texthebrew{\u05DE\u05B8}", "mem kamatz qamats vocalised niqqud hebrew"),
+        ("\u05E0\u05B8", "Nun Kamatz", "\\texthebrew{\u05E0\u05B8}", "nun kamatz qamats vocalised niqqud hebrew"),
+        ("\u05E8\u05B8", "Resh Kamatz", "\\texthebrew{\u05E8\u05B8}", "resh kamatz qamats vocalised niqqud hebrew"),
+        ("\u05D7\u05B2", "Chet Chataf Patach", "\\texthebrew{\u05D7\u05B2}", "chet het chataf patach vocalised niqqud hebrew"),
+        ("\u05E2\u05B2", "Ayin Chataf Patach", "\\texthebrew{\u05E2\u05B2}", "ayin chataf patach vocalised niqqud hebrew"),
+        ("\u05D1\u05B8", "Bet Kamatz", "\\texthebrew{\u05D1\u05B8}", "bet vet kamatz vocalised niqqud hebrew"),
+        ("\u05D1\u05B0", "Bet Shva (Preposition Be-)", "\\texthebrew{\u05D1\u05B0}", "bet shva prefix preposition vocalised niqqud hebrew"),
+        ("\u05D4\u05B7", "He Patach (Article Ha-)", "\\texthebrew{\u05D4\u05B7}", "he patach definite article prefix vocalised niqqud hebrew"),
+        ("\u05D4\u05B8", "He Kamatz (Article Ha-)", "\\texthebrew{\u05D4\u05B8}", "he kamatz definite article prefix vocalised niqqud hebrew"),
+        ("\u05D5\u05B0", "Vav Shva (Conjunction Ve-)", "\\texthebrew{\u05D5\u05B0}", "vav shva conjunction prefix vocalised niqqud hebrew"),
+        ("\u05DC\u05B0", "Lamed Shva (Preposition Le-)", "\\texthebrew{\u05DC\u05B0}", "lamed shva prefix preposition vocalised niqqud hebrew"),
+        ("\u05DE\u05B4", "Mem Chirik (Preposition Mi-)", "\\texthebrew{\u05DE\u05B4}", "mem chirik prefix preposition vocalised niqqud hebrew"),
+        ("\u05E9\u05B6\u05C1", "Shin Segol (Prefix She-)", "\\texthebrew{\u05E9\u05B6\u05C1}", "shin segol relative prefix vocalised niqqud hebrew"),
+        ("\u05E9\u05B8\u05C1", "Shin Kamatz", "\\texthebrew{\u05E9\u05B8\u05C1}", "shin kamatz vocalised niqqud hebrew"),
+        ("\u05E2\u05B8", "Ayin Kamatz", "\\texthebrew{\u05E2\u05B8}", "ayin kamatz vocalised niqqud hebrew"),
+    ]
+    for glyph, name, tex, kw in prevocalised_hebrew:
+        pair = (glyph, cat_niqqud)
+        if pair not in seen_pairs:
+            seen_pairs.add(pair)
+            entries.append(
+                SymbolEntry(
+                    symbol=glyph,
+                    name=name,
+                    latex=tex,
+                    unicode_hex=_compute_unicode_hex(glyph),
+                    category=cat_niqqud,
+                    script="hebrew",
+                    keywords=kw,
+                )
+            )
+
+    # 15. Hebrew Rashi Script (27 Letters: all 22 Hebrew letters + 5 Sofit finals)
+    rashi_letters: List[Tuple[str, str, str]] = [
+        ("\u05D0", "Rashi Alef", "rashi script commentary talmud alef aleph hebrew rtl"),
+        ("\u05D1", "Rashi Bet", "rashi script commentary talmud bet vet hebrew rtl"),
+        ("\u05D2", "Rashi Gimel", "rashi script commentary talmud gimel gimmel hebrew rtl"),
+        ("\u05D3", "Rashi Dalet", "rashi script commentary talmud dalet daled hebrew rtl"),
+        ("\u05D4", "Rashi He", "rashi script commentary talmud he hey hebrew rtl"),
+        ("\u05D5", "Rashi Vav", "rashi script commentary talmud vav waw hebrew rtl"),
+        ("\u05D6", "Rashi Zayin", "rashi script commentary talmud zayin zain hebrew rtl"),
+        ("\u05D7", "Rashi Chet", "rashi script commentary talmud chet het hebrew rtl"),
+        ("\u05D8", "Rashi Tet", "rashi script commentary talmud tet teth hebrew rtl"),
+        ("\u05D9", "Rashi Yod", "rashi script commentary talmud yod yud hebrew rtl"),
+        ("\u05DB", "Rashi Kaf", "rashi script commentary talmud kaf kaph khaf hebrew rtl"),
+        ("\u05DC", "Rashi Lamed", "rashi script commentary talmud lamed hebrew rtl"),
+        ("\u05DE", "Rashi Mem", "rashi script commentary talmud mem hebrew rtl"),
+        ("\u05E0", "Rashi Nun", "rashi script commentary talmud nun hebrew rtl"),
+        ("\u05E1", "Rashi Samekh", "rashi script commentary talmud samekh samech hebrew rtl"),
+        ("\u05E2", "Rashi Ayin", "rashi script commentary talmud ayin ain hebrew rtl"),
+        ("\u05E4", "Rashi Pe", "rashi script commentary talmud pe pey fe hebrew rtl"),
+        ("\u05E6", "Rashi Tsadi", "rashi script commentary talmud tsadi tzadi hebrew rtl"),
+        ("\u05E7", "Rashi Qof", "rashi script commentary talmud qof kof hebrew rtl"),
+        ("\u05E8", "Rashi Resh", "rashi script commentary talmud resh hebrew rtl"),
+        ("\u05E9", "Rashi Shin", "rashi script commentary talmud shin sin hebrew rtl"),
+        ("\u05EA", "Rashi Tav", "rashi script commentary talmud tav taf hebrew rtl"),
+        ("\u05DA", "Rashi Final Kaf (Kaf Sofit)", "rashi script commentary talmud kaf sofit final hebrew rtl"),
+        ("\u05DD", "Rashi Final Mem (Mem Sofit)", "rashi script commentary talmud mem sofit final hebrew rtl"),
+        ("\u05DF", "Rashi Final Nun (Nun Sofit)", "rashi script commentary talmud nun sofit final hebrew rtl"),
+        ("\u05E3", "Rashi Final Pe (Pe Sofit)", "rashi script commentary talmud pe fe sofit final hebrew rtl"),
+        ("\u05E5", "Rashi Final Tsadi (Tsadi Sofit)", "rashi script commentary talmud tsadi tzadi sofit final hebrew rtl"),
+    ]
+    cat_rashi = "Hebrew Rashi Script (27 Letters)"
+    for glyph, name, kw in rashi_letters:
+        pair = (glyph, cat_rashi)
+        if pair not in seen_pairs:
+            seen_pairs.add(pair)
+            entries.append(
+                SymbolEntry(
+                    symbol=glyph,
+                    name=name,
+                    latex=f"\\rashi{{{glyph}}}",
+                    unicode_hex=_compute_unicode_hex(glyph),
+                    category=cat_rashi,
+                    script="rashi",
+                    font_stack=RASHI_FONT_STACK,
+                    keywords=kw,
+                )
+            )
+
     return tuple(entries)
 
 
@@ -898,7 +1193,7 @@ def search_symbols(
     query: str = "",
     category: Optional[str] = None,
 ) -> List[SymbolEntry]:
-    """Search `SYMBOL_CATALOG` by name, LaTeX command, glyph, Unicode hex, and optional category."""
+    """Search `SYMBOL_CATALOG` by name, LaTeX command, glyph, keywords, script, Unicode hex, and category."""
     q = (query or "").strip().lower()
     cat_filter = (category or "").strip()
     if cat_filter.lower() in ("", "all", "all categories"):
@@ -915,8 +1210,11 @@ def search_symbols(
             q in entry.name.lower()
             or q in entry.latex.lower()
             or q in entry.symbol.lower()
+            or q in entry.display_symbol.lower()
             or q in entry.unicode_hex.lower()
             or q in entry.category.lower()
+            or q in entry.script.lower()
+            or q in entry.keywords.lower()
         ):
             results.append(entry)
     return results
@@ -926,12 +1224,18 @@ def format_symbol_for_editor(
     entry: Union[SymbolEntry, str],
     mode: str = "markdown",
 ) -> str:
-    """Return the insertion string for `entry` tailored to `'markdown'`, `'docx'`, or `'latex'`."""
+    """Return the insertion string for `entry` tailored to `'markdown'`, `'docx'`, `'latex'`, `'html'`, `'docx_ooxml'`, or `'unicode'`."""
     m = (mode or "markdown").strip().lower()
     if isinstance(entry, str):
         return entry
-    if m == "latex":
+    if m in ("latex", "tex", "typeset", "typeset_studio"):
         return entry.latex
+    if m in ("unicode", "plain"):
+        return entry.symbol
+    if entry.script == "rashi":
+        if m in ("docx_ooxml", "ooxml", "word_ooxml"):
+            return format_rashi_docx_run_xml(entry.symbol)
+        return format_rashi_html_span(entry.symbol)
     return entry.symbol
 
 
@@ -940,7 +1244,7 @@ def format_symbol_for_editor(
 # ==============================================================================
 
 class SymbolPickerDialog(QDialog):
-    """Unified searchable 360+ 12-Category Symbol Picker (PySide6 + Headless safe)."""
+    """Unified searchable 530+ 15-Category Symbol Picker (PySide6 + Headless safe)."""
 
     if QT_AVAILABLE:
         symbol_selected = pyqtSignal(str)
@@ -956,7 +1260,9 @@ class SymbolPickerDialog(QDialog):
         self._filtered_entries: List[SymbolEntry] = list(SYMBOL_CATALOG)
 
         if hasattr(self, "setWindowTitle"):
-            self.setWindowTitle(f"Symbol Picker — {len(SYMBOL_CATALOG)} Symbols (12 Categories)")
+            self.setWindowTitle(
+                f"Symbol Picker — {len(SYMBOL_CATALOG)} Symbols ({len(SYMBOL_CATEGORIES)} Categories)"
+            )
         if hasattr(self, "resize"):
             self.resize(620, 460)
 
@@ -965,7 +1271,9 @@ class SymbolPickerDialog(QDialog):
 
         self.search_input = QLineEdit()
         if hasattr(self.search_input, "setPlaceholderText"):
-            self.search_input.setPlaceholderText("Search 360+ symbols by name, LaTeX (\\alpha), or U+hex...")
+            self.search_input.setPlaceholderText(
+                "Search 530+ symbols by name, LaTeX (\\alpha, \\rashi), Hebrew/Niqqud, or U+hex..."
+            )
         self.search_input.textChanged.connect(lambda _t="": self.filter_symbols())
         top_row.addWidget(self.search_input)
 
@@ -999,7 +1307,11 @@ class SymbolPickerDialog(QDialog):
     def _populate_list(self) -> None:
         self.symbol_list.clear()
         for entry in self._filtered_entries:
-            label = f"{entry.symbol}   {entry.name}   [{entry.latex}]   ({entry.unicode_hex}) — {entry.category}"
+            badge = " [Rashi]" if entry.is_rashi else ""
+            label = (
+                f"{entry.preview_symbol}   {entry.name}{badge}   [{entry.latex}]"
+                f"   ({entry.unicode_hex}) — {entry.category}"
+            )
             item = QListWidgetItem(label)
             if hasattr(item, "setData"):
                 item.setData(Qt.ItemDataRole.UserRole, entry)
@@ -1187,6 +1499,10 @@ __all__ = [
     "SYMBOL_CATEGORIES",
     "SymbolEntry",
     "SYMBOL_CATALOG",
+    "RASHI_FONT_STACK",
+    "DOTTED_CIRCLE",
+    "format_rashi_html_span",
+    "format_rashi_docx_run_xml",
     "search_symbols",
     "format_symbol_for_editor",
     "SymbolPickerDialog",

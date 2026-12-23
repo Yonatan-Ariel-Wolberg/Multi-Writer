@@ -64,6 +64,11 @@ EXPECTED_TEMPLATE_IDS_BY_CATEGORY = {
         "journal_neurips_icml",
         "beamer_presentation",
         "phd_dissertation",
+        "literature_review",
+        "peer_review_rebuttal",
+        "conference_poster_a0",
+        "lab_report",
+        "ethics_protocol",
     ],
     "Technical Writing & Manuals": [
         "tech_user_manual",
@@ -71,6 +76,8 @@ EXPECTED_TEMPLATE_IDS_BY_CATEGORY = {
         "tech_api_reference",
         "tech_rfc_adr",
         "tech_whitepaper",
+        "security_audit_report",
+        "release_notes",
     ],
     "Fiction & Screenwriting": [
         "fiction_novel",
@@ -78,6 +85,10 @@ EXPECTED_TEMPLATE_IDS_BY_CATEGORY = {
         "fiction_novella",
         "fiction_screenplay",
         "fiction_stageplay",
+        "story_bible",
+        "character_dossier",
+        "chapter_outline",
+        "poetry_anthology",
     ],
     "Non-Fiction & Books": [
         "nonfiction_book",
@@ -85,6 +96,8 @@ EXPECTED_TEMPLATE_IDS_BY_CATEGORY = {
         "nonfiction_case_study",
         "nonfiction_grant_proposal",
         "nonfiction_policy_brief",
+        "grant_budget_tco",
+        "ebook_frontmatter",
     ],
     "Professional & Correspondence": [
         "prof_academic_cv",
@@ -94,6 +107,8 @@ EXPECTED_TEMPLATE_IDS_BY_CATEGORY = {
         "prof_open_letter",
         "prof_newsletter",
         "prof_meeting_memo",
+        "invoice_billing",
+        "reference_letter",
     ],
 }
 
@@ -164,7 +179,7 @@ class TestWaveDTemplateLibraryCatalog(unittest.TestCase):
         self.assertEqual(TemplateLibrary.get_categories(), EXPECTED_CATEGORIES)
 
         all_templates = TemplateLibrary.get_all_templates()
-        self.assertEqual(len(all_templates), 35)
+        self.assertEqual(len(all_templates), 50)
         all_ids = [t.id for t in all_templates]
         self.assertEqual(len(all_ids), len(set(all_ids)), "Duplicate template IDs found")
 
@@ -255,9 +270,9 @@ class TestWaveDTemplateLibraryCatalog(unittest.TestCase):
         self.assertIn("dialogue", elem_types)
 
     def test_search_and_error_handling(self):
-        self.assertEqual(len(TemplateLibrary.search("")), 35)
-        self.assertEqual(len(TemplateLibrary.search("", category="All")), 35)
-        self.assertEqual(len(TemplateLibrary.search("", category="Journals & Academic")), 13)
+        self.assertEqual(len(TemplateLibrary.search("")), 50)
+        self.assertEqual(len(TemplateLibrary.search("", category="All")), 50)
+        self.assertEqual(len(TemplateLibrary.search("", category="Journals & Academic")), 18)
 
         # Representative keyword lookups across all 5 domains
         self.assertIn("journal_apa7", [t.id for t in TemplateLibrary.search("apa7")])

@@ -1,0 +1,77 @@
+name: Multi-Writer Cross-OS Self-Certification Matrix
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cross-os-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cross-os-certification:
+    name: Cross-OS Self-Certification (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      QT_QPA_PLATFORM: offscreen
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        python-version: [ '3.12' ]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: 'pip'
+
+      - name: Set up Node.js (Web Studio FlowSketch & Wave N2 runtime check)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Install core and security dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[security,dev]"
+
+      - name: Run NIST/RFC Crypto Vectors & Cross-OS / Web Studio Test Suites
+        run: |
+          python -m unittest tests/test_crypto_vectors.py tests/test_waveN2_crossos_web.py tests/test_waveN_ui_wizards_web.py -v
+
+      - name: Run CareKit Optional Runtime Guide Smoke Check
+        run: |
+          python -m multi_writer.core.doctor --guide --json
+
+      - name: Run Windows One-Command Self-Certification (verify_windows.ps1)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/verify_windows.ps1 -ReportPath "${{ runner.temp }}/windows_verification_report.json"
+
+      - name: Run macOS One-Command Self-Certification (verify_macos.sh)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          bash -n scripts/verify_macos.sh
+          bash scripts/verify_macos.sh --python "$(command -v python)" --report "${{ runner.temp }}/macos_verification_report.json"
+
+      - name: Verify Unix Self-Certification Script on Linux (verify_macos.sh)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bash -n scripts/verify_macos.sh
+          bash scripts/verify_macos.sh --python "$(command -v python)" --report "${{ runner.temp }}/linux_verification_report.json"

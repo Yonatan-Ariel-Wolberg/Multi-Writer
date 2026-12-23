@@ -43,6 +43,7 @@ import ipaddress
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import socket
@@ -166,12 +167,145 @@ def _safe_urlopen(
     opener = build_safe_ai_opener(allow_remote=allow_remote)
     return opener.open(req, timeout=safe_timeout)
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """
+    Strict HTTP redirect blocker for loopback-only OpenAI-compatible clients (`mistral.rs`,
+    `llama-server`, Ollama probes). Refuses ALL HTTP 30x redirects (including same-origin
+    and relative redirects) with `SecurityError` so redirect chains can never be followed.
+    """
+
+    def _block_redirect(self, req, fp, code, msg, headers, newurl=None):
+        if fp is not None:
+            try:
+                fp.close()
+            except Exception as close_exc:
+                log_suppressed(_logger, "Failed closing blocked 30x redirect response stream", close_exc)
+        dest_hint = f" to '{newurl}'" if newurl else ""
+        raise SecurityError(
+            f"Blocked HTTP {code} redirect from loopback AI endpoint '{req.full_url}'{dest_hint}."
+        )
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return self._block_redirect(req, fp, code, msg, headers, newurl)
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        target = headers.get("Location") or headers.get("URI") if headers is not None else None
+        return self._block_redirect(req, fp, code, msg, headers, target)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def build_strict_loopback_no_redirect_opener() -> urllib.request.OpenerDirector:
+    """
+    Builds a strictly loopback-only urllib opener with zero proxy leakage (`ProxyHandler({})`)
+    and unconditional HTTP 30x redirect rejection (`_NoRedirectHandler`).
+    """
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
+
+
+def _safe_loopback_no_redirect_urlopen(
+    req: urllib.request.Request,
+    *,
+    timeout: float,
+) -> Any:
+    """
+    Opens a strictly loopback-only AI endpoint URL with zero redirect following and proxy
+    isolation while preserving compatibility with unittest `urllib.request.urlopen` mocks.
+    """
+    OfflineAIEngine.validate_endpoint_url(req.full_url, allow_remote=False)
+    try:
+        safe_timeout = float(timeout)
+        if not math.isfinite(safe_timeout) or safe_timeout <= 0:
+            safe_timeout = 5.0
+    except (TypeError, ValueError):
+        safe_timeout = 5.0
+
+    if urllib.request.urlopen is not _REAL_URLLIB_URLOPEN:
+        resp = urllib.request.urlopen(req, timeout=safe_timeout)
+        status = getattr(resp, "status", None)
+        if status in (301, 302, 303, 307, 308):
+            try:
+                resp.close()
+            except Exception as close_exc:
+                log_suppressed(_logger, "Failed closing blocked 30x mock response", close_exc)
+            raise SecurityError(f"Blocked HTTP {status} redirect from loopback AI endpoint '{req.full_url}'.")
+        geturl = getattr(resp, "geturl", None)
+        if callable(geturl):
+            final_url = str(geturl() or "").strip()
+            if final_url:
+                OfflineAIEngine.validate_endpoint_url(final_url, allow_remote=False)
+        return resp
+
+    opener = build_strict_loopback_no_redirect_opener()
+    return opener.open(req, timeout=safe_timeout)
+
+
+def _read_bounded_response(resp: Any, max_bytes: int = 16 * 1024 * 1024) -> bytes:
+    """
+    Reads an HTTP response stream up to `max_bytes` (hard-capped at <= 16 MiB) to prevent
+    memory exhaustion from oversized or runaway local inference responses.
+    """
+    limit = _safe_finite_int(max_bytes, MAX_AI_RESPONSE_BYTES, min_val=1, max_val=MAX_AI_RESPONSE_BYTES)
+    headers = getattr(resp, "headers", None)
+    if headers is not None and hasattr(headers, "get"):
+        raw_cl = headers.get("Content-Length")
+        if raw_cl is not None:
+            try:
+                declared_len = int(str(raw_cl).strip())
+            except (TypeError, ValueError):
+                declared_len = -1
+            if declared_len > limit:
+                raise ValueError(
+                    f"AI response Content-Length ({declared_len} bytes) exceeds maximum cap of {limit} bytes."
+                )
+
+    buf = bytearray()
+    chunk_size = 65536
+    while True:
+        remaining = (limit + 1) - len(buf)
+        try:
+            chunk = resp.read(min(chunk_size, remaining))
+        except TypeError:
+            # Support zero-argument mock response doubles (e.g. _FakeResponse.read()).
+            chunk = resp.read()
+            if isinstance(chunk, str):
+                chunk = chunk.encode("utf-8")
+            if len(buf) + len(chunk) > limit:
+                raise ValueError(
+                    f"AI server response exceeded maximum cap of {limit} bytes."
+                )
+            buf.extend(chunk)
+            break
+        if not chunk:
+            break
+        if isinstance(chunk, str):
+            chunk = chunk.encode("utf-8")
+        buf.extend(chunk)
+        if len(buf) > limit:
+            raise ValueError(
+                f"AI server response exceeded maximum cap of {limit} bytes."
+            )
+    return bytes(buf)
+
+
+def _normalize_openai_compat_base_url(endpoint: str, *, allow_remote: bool = False) -> str:
+    """Validates an OpenAI-compatible AI endpoint URL and normalizes any trailing `/v1` suffix."""
+    validated = OfflineAIEngine.validate_endpoint_url(endpoint, allow_remote=allow_remote)
+    if validated.endswith("/v1"):
+        validated = validated[:-3]
+    return validated.rstrip("/")
+
+
 _logger = get_logger("ai.offline_ai")
 
 
 DEFAULT_OLLAMA_ENDPOINT = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_HOST = "127.0.0.1:11434"
 DEFAULT_OFFLINE_MODEL = "smollm2:1.7b"
+DEFAULT_MISTRALRS_ENDPOINT = "http://127.0.0.1:1234"
+DEFAULT_MISTRALRS_HOST = "127.0.0.1:1234"
+DEFAULT_MISTRALRS_MODEL = "SmolLM2-1.7B-Instruct"
+MAX_AI_RESPONSE_BYTES = 16 * 1024 * 1024  # 16 MiB hard cap on loopback AI HTTP responses
 # RFC 863 Discard port (127.0.0.1:9) blackholes any accidental outbound HTTP(S) call from `ollama serve`,
 # while AIRGAP_NO_PROXY keeps local loopback API traffic flowing uninterrupted.
 AIRGAP_DISCARD_PROXY = "http://127.0.0.1:9"
@@ -542,7 +676,7 @@ class _ClassOrInstanceMethod:
 
 @dataclass
 class LocalAIConfig:
-    backend: str = "ollama"  # 'ollama', 'openai_compatible', 'heuristic_only'
+    backend: str = "ollama"  # 'ollama', 'mistral_rs', 'openai_compatible', 'auto', 'heuristic_only'
     endpoint: str = DEFAULT_OLLAMA_ENDPOINT
     model: str = DEFAULT_OFFLINE_MODEL
     temperature: float = 0.3
@@ -557,10 +691,30 @@ class LocalAIConfig:
     cpu_eco_mode: bool = True  # num_gpu: 0 when True — avoids heating laptop GPU
     keep_alive: str = "2m"     # Auto-unloads model after 2 min idle
     max_ctx_cap: int = 4096    # Default 4096 cap; raised cleanly by LocalAIConfig.from_tier()
+    max_threads_cap: int = 4   # Default 4 cap; raised cleanly to 6 by LocalAIConfig.from_turbo_eco()
 
     @classmethod
     def default_config(cls) -> "LocalAIConfig":
         return cls()
+
+    @classmethod
+    def from_turbo_eco(
+        cls,
+        task_scope: str = "chapter",
+        available_ram_gb: Optional[float] = None,
+        *,
+        model: Optional[str] = None,
+        endpoint: Optional[str] = None,
+        backend: str = "ollama",
+        cpu_count: Optional[int] = None,
+    ) -> "LocalAIConfig":
+        """Builds a rootless 16 GB Laptop Turbo-Eco LocalAIConfig with q8_0-safe adaptive context and 3m keep_alive."""
+        profile = compute_turbo_eco_profile(
+            task_scope=task_scope,
+            available_ram_gb=available_ram_gb,
+            cpu_count=cpu_count,
+        )
+        return profile.to_local_ai_config(model=model, endpoint=endpoint, backend=backend)
 
     @classmethod
     def from_tier(
@@ -570,6 +724,7 @@ class LocalAIConfig:
         total_ram_gb: Optional[float] = None,
         ram_ceiling_ratio: float = 0.40,
         max_threads: int = 2,
+        backend: str = "ollama",
     ) -> "LocalAIConfig":
         """Builds a RAM-verified LocalAIConfig for a hardware-aware tier; raises ValueError if blocked."""
         budget = check_ram_budget_for_tier(
@@ -581,10 +736,19 @@ class LocalAIConfig:
             raise ValueError(f"Tier '{tier_id}' blocked by RAM safety guard: {budget['reason']}")
         tier = OFFLINE_MODEL_TIERS[budget["tier_id"]]
         ctx_val = int(tier["num_ctx"])
+        norm_backend = str(backend or "ollama").strip().lower()
+        if norm_backend in ("mistral_rs", "mistral.rs", "openai_compatible"):
+            eff_backend = "mistral_rs" if norm_backend in ("mistral_rs", "mistral.rs") else "openai_compatible"
+            eff_endpoint = DEFAULT_MISTRALRS_ENDPOINT
+            eff_model = DEFAULT_MISTRALRS_MODEL if budget["tier_id"] == "eco" else str(tier["model"])
+        else:
+            eff_backend = "ollama"
+            eff_endpoint = DEFAULT_OLLAMA_ENDPOINT
+            eff_model = str(tier["model"])
         return cls(
-            backend="ollama",
-            endpoint=DEFAULT_OLLAMA_ENDPOINT,
-            model=str(tier["model"]),
+            backend=eff_backend,
+            endpoint=eff_endpoint,
+            model=eff_model,
             max_threads=max_threads,
             num_ctx=ctx_val,
             max_ctx_cap=ctx_val,
@@ -595,8 +759,9 @@ class LocalAIConfig:
         )
 
     def effective_num_threads(self) -> int:
-        """Returns Eco CPU thread cap strictly clamped to 1..4."""
-        return _safe_finite_int(self.max_threads, 2, min_val=1, max_val=4)
+        """Returns Eco CPU thread cap strictly clamped to 1..max_threads_cap (default 4; up to 6 in Turbo-Eco)."""
+        cap = _safe_finite_int(self.max_threads_cap, 4, min_val=1, max_val=6)
+        return _safe_finite_int(self.max_threads, 2, min_val=1, max_val=cap)
 
     def effective_num_ctx(self) -> int:
         """Returns context window RAM cap strictly clamped to 512..max_ctx_cap."""
@@ -655,12 +820,27 @@ class ManagedOllamaRuntime:
         keep_alive: str = "2m",
         active_model: str = DEFAULT_OFFLINE_MODEL,
         max_threads: int = 2,
+        *,
+        turbo_eco: bool = False,
+        task_scope: str = "chapter",
+        available_ram_gb: Optional[float] = None,
     ):
         self.endpoint = OfflineAIEngine.validate_endpoint_url(endpoint, allow_remote=False)
         self.app_root = app_root
-        self.keep_alive = str(keep_alive or "2m")
+        self.turbo_eco = bool(turbo_eco)
+        self.task_scope = str(task_scope or "chapter")
+        self.available_ram_gb = available_ram_gb
+        if self.turbo_eco:
+            profile = compute_turbo_eco_profile(
+                task_scope=self.task_scope,
+                available_ram_gb=self.available_ram_gb,
+            )
+            self.keep_alive = str(profile.keep_alive)
+            self.max_threads = int(profile.num_thread)
+        else:
+            self.keep_alive = str(keep_alive or "2m")
+            self.max_threads = _safe_finite_int(max_threads, 2, min_val=1, max_val=64)
         self.active_model = str(active_model or DEFAULT_OFFLINE_MODEL)
-        self.max_threads = _safe_finite_int(max_threads, 2, min_val=1, max_val=64)
         self._process: Optional[subprocess.Popen] = None
         self._lock = threading.RLock()
         self._atexit_registered = False
@@ -973,34 +1153,34 @@ class ManagedOllamaRuntime:
         host: str = DEFAULT_OLLAMA_HOST,
         keep_alive: str = "2m",
         max_threads: int = 2,
+        *,
+        turbo_eco: bool = False,
+        task_scope: str = "chapter",
+        available_ram_gb: Optional[float] = None,
+        cpu_count: Optional[int] = None,
     ) -> Dict[str, str]:
         """
-        Builds a strictly air-gapped, thermal-safe environment dictionary for `ollama serve`.
-        Enforces loopback host binding, single-request/single-model RAM caps, CPU thread caps
-        (preventing llama-server thread explosions on low-power CPUs), telemetry opt-out,
-        and a loopback discard proxy (127.0.0.1:9) blocking any accidental outbound internet calls.
+        Builds a strictly air-gapped, rootless, thermal-safe environment dictionary for `ollama serve`.
+        Wires `get_turbo_eco_ollama_env()` (`OLLAMA_FLASH_ATTENTION="1"`, `OLLAMA_KV_CACHE_TYPE="q8_0"`,
+        `OLLAMA_MAX_LOADED_MODELS="1"`, `OLLAMA_NUM_PARALLEL="1"`), loopback host binding,
+        CPU/BLAS thread caps, telemetry opt-out, and the loopback discard proxy (127.0.0.1:9).
+        Never mutates host `os.environ`, system configuration, or Registry.
         """
         host_port = ManagedOllamaRuntime._extract_host_port(host)
-        try:
-            thread_cap = str(max(1, int(max_threads)))
-        except (TypeError, ValueError):
-            thread_cap = "2"
+        turbo_env = get_turbo_eco_ollama_env(
+            task_scope=task_scope,
+            available_ram_gb=available_ram_gb,
+            cpu_count=cpu_count,
+            keep_alive=None if turbo_eco else str(keep_alive or "2m"),
+            max_threads=None if turbo_eco else max_threads,
+        )
         env = os.environ.copy()
-        # Pin all BLAS/OpenMP/GGML/Ollama thread caps together to prevent thread oversubscription,
-        # and set both upper/lowercase proxy vars because Go/C/Python HTTP libraries inspect different casings.
+        env.update(turbo_env)
+        # Set both upper/lowercase proxy vars because Go/C/Python HTTP libraries inspect different casings.
         env.update({
             "OLLAMA_HOST": host_port,
             "OLLAMA_MODELS": str(models_dir),
-            "OLLAMA_NUM_PARALLEL": "1",
-            "OLLAMA_MAX_LOADED_MODELS": "1",
-            "OLLAMA_KEEP_ALIVE": str(keep_alive or "2m"),
-            "OLLAMA_FLASH_ATTENTION": "1",
             "OLLAMA_NOHISTORY": "1",
-            "OLLAMA_NUM_THREAD": thread_cap,
-            "OMP_NUM_THREADS": thread_cap,
-            "GGML_NUM_THREADS": thread_cap,
-            "OPENBLAS_NUM_THREADS": thread_cap,
-            "MKL_NUM_THREADS": thread_cap,
             "DO_NOT_TRACK": "1",
             "OLLAMA_ORIGINS": "http://127.0.0.1,http://localhost",
             "HTTP_PROXY": AIRGAP_DISCARD_PROXY,
@@ -1080,6 +1260,9 @@ class ManagedOllamaRuntime:
                 host=host_port,
                 keep_alive=self.keep_alive,
                 max_threads=self.max_threads,
+                turbo_eco=self.turbo_eco,
+                task_scope=self.task_scope,
+                available_ram_gb=self.available_ram_gb,
             )
             popen_kwargs = self._build_low_priority_popen_kwargs()
 
@@ -2564,8 +2747,16 @@ def build_full_project_context(
 class OfflineAIEngine:
     """Orchestrates validated localhost-only AI model querying and pure-Python heuristic analysis."""
 
-    def __init__(self, config: Optional[LocalAIConfig] = None):
+    def __init__(
+        self,
+        config: Optional[LocalAIConfig] = None,
+        *,
+        mistralrs_url: str = DEFAULT_MISTRALRS_ENDPOINT,
+        ollama_url: str = DEFAULT_OLLAMA_ENDPOINT,
+    ):
         self.config = config or LocalAIConfig.default_config()
+        self.mistralrs_url = _normalize_openai_compat_base_url(mistralrs_url, allow_remote=False)
+        self.ollama_url = self.validate_endpoint_url(ollama_url, allow_remote=False)
 
     @staticmethod
     def validate_endpoint_url(endpoint: str, allow_remote: bool = False) -> str:
@@ -2681,13 +2872,51 @@ class OfflineAIEngine:
         return chunks, was_capped
 
     def check_local_model_status(self) -> Dict[str, Any]:
-        """Checks if a local AI runtime (Ollama, llama.cpp) is running offline on localhost."""
+        """Checks if a local AI runtime (Rust mistral.rs, Ollama, llama-server) is running offline on localhost."""
         if self.config.backend == "heuristic_only":
             return {
                 "available": False,
                 "backend": "Built-in Heuristic NLP Engine (Pure Offline Python)",
                 "installed_models": ["heuristic-v1"],
                 "active_model": "heuristic-v1",
+            }
+
+        if self.config.backend == "auto":
+            detected = detect_local_ai_backend(
+                preferred="auto",
+                mistralrs_url=self.mistralrs_url,
+                ollama_url=self.ollama_url,
+            )
+            if detected["backend"] == "mistral_rs":
+                return {
+                    "available": True,
+                    "backend": "Rust mistral.rs / Local OpenAI-Compatible Server (Loopback)",
+                    "detected_backend": "mistral_rs",
+                    "endpoint": detected["endpoint"],
+                    "installed_models": list(detected["models"]),
+                    "active_model": detected["active_model"],
+                    "rootless": True,
+                }
+            if detected["backend"] == "ollama":
+                return {
+                    "available": True,
+                    "backend": "Ollama (Offline)",
+                    "detected_backend": "ollama",
+                    "endpoint": detected["endpoint"],
+                    "installed_models": list(detected["models"]),
+                    "active_model": detected["active_model"],
+                    "eco_mode": bool(self.config.cpu_eco_mode),
+                    "threads": self.config.effective_num_threads(),
+                    "rootless": True,
+                }
+            return {
+                "available": False,
+                "backend": "Built-in Heuristic NLP Engine (Pure Offline Python)",
+                "detected_backend": "zero_llm_offline",
+                "endpoint": None,
+                "installed_models": ["heuristic-v1"],
+                "active_model": "heuristic-v1",
+                "rootless": True,
             }
 
         base_url = self.validate_endpoint_url(self.config.endpoint, allow_remote=self.config.allow_remote)
@@ -2698,7 +2927,8 @@ class OfflineAIEngine:
                 req = urllib.request.Request(url, headers={"User-Agent": "MultiWriter/1.3"})
                 with _safe_urlopen(req, timeout=1.5, allow_remote=self.config.allow_remote) as resp:
                     if resp.status == 200:
-                        data = json.loads(resp.read().decode("utf-8"))
+                        raw = _read_bounded_response(resp, MAX_AI_RESPONSE_BYTES)
+                        data = json.loads(raw.decode("utf-8"))
                         models = [m.get("name") for m in data.get("models", []) if m.get("name")]
                         active = (
                             self.config.model
@@ -2718,19 +2948,31 @@ class OfflineAIEngine:
             except Exception as exc:
                 log_suppressed(_logger, "Local Ollama status probe unavailable", exc)
 
-        elif self.config.backend == "openai_compatible":
-            url = f"{base_url}/v1/models"
+        elif self.config.backend in ("openai_compatible", "mistral_rs"):
+            norm_base = _normalize_openai_compat_base_url(base_url, allow_remote=self.config.allow_remote)
+            url = f"{norm_base}/v1/models"
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "MultiWriter/1.3"})
-                with _safe_urlopen(req, timeout=1.5, allow_remote=self.config.allow_remote) as resp:
+                if self.config.allow_remote:
+                    resp_cm = _safe_urlopen(req, timeout=1.5, allow_remote=True)
+                else:
+                    resp_cm = _safe_loopback_no_redirect_urlopen(req, timeout=1.5)
+                with resp_cm as resp:
                     if resp.status == 200:
-                        data = json.loads(resp.read().decode("utf-8"))
-                        models = [m.get("id") for m in data.get("data", []) if m.get("id")]
+                        raw = _read_bounded_response(resp, MAX_AI_RESPONSE_BYTES)
+                        data = json.loads(raw.decode("utf-8"))
+                        models = [m.get("id") for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
+                        active = (
+                            self.config.model
+                            if self.config.model in models
+                            else (models[0] if models else self.config.model)
+                        )
                         return {
                             "available": True,
-                            "backend": "Local OpenAI-Compatible Server (llama.cpp / LM Studio)",
+                            "backend": "Rust mistral.rs / Local OpenAI-Compatible Server (llama-server)",
                             "installed_models": models,
-                            "active_model": self.config.model,
+                            "active_model": active,
+                            "rootless": True,
                         }
             except (SecurityError, AirGapBlockedError):
                 raise
@@ -2933,8 +3175,9 @@ class OfflineAIEngine:
                 log_suppressed(_logger, "Local Ollama streaming request failed", exc)
                 return None
 
-        elif self.config.backend == "openai_compatible":
-            url = f"{base_url}/v1/chat/completions"
+        elif self.config.backend in ("openai_compatible", "mistral_rs"):
+            norm_base = _normalize_openai_compat_base_url(base_url, allow_remote=self.config.allow_remote)
+            url = f"{norm_base}/v1/chat/completions"
             payload = {
                 "model": self.config.model,
                 "messages": [
@@ -3053,8 +3296,9 @@ class OfflineAIEngine:
             except Exception:
                 return None
 
-        elif self.config.backend == "openai_compatible":
-            url = f"{base_url}/v1/chat/completions"
+        elif self.config.backend in ("openai_compatible", "mistral_rs"):
+            norm_base = _normalize_openai_compat_base_url(base_url, allow_remote=self.config.allow_remote)
+            url = f"{norm_base}/v1/chat/completions"
             payload = {
                 "model": self.config.model,
                 "messages": [
@@ -3063,6 +3307,7 @@ class OfflineAIEngine:
                 ],
                 "temperature": self.config.effective_temperature(),
                 "max_tokens": self.config.effective_num_predict(),
+                "stream": False,
             }
             try:
                 data_bytes = json.dumps(payload).encode("utf-8")
@@ -3071,16 +3316,35 @@ class OfflineAIEngine:
                     data=data_bytes,
                     headers={"Content-Type": "application/json", "User-Agent": "MultiWriter/1.3"},
                 )
-                with _safe_urlopen(req, timeout=self.config.timeout_seconds, allow_remote=self.config.allow_remote) as resp:
+                if self.config.allow_remote:
+                    resp_cm = _safe_urlopen(req, timeout=self.config.timeout_seconds, allow_remote=True)
+                else:
+                    resp_cm = _safe_loopback_no_redirect_urlopen(req, timeout=self.config.timeout_seconds)
+                with resp_cm as resp:
                     if resp.status == 200:
-                        res = json.loads(resp.read().decode("utf-8"))
+                        raw = _read_bounded_response(resp, MAX_AI_RESPONSE_BYTES)
+                        res = json.loads(raw.decode("utf-8"))
                         choices = res.get("choices", [])
                         if choices:
-                            return choices[0].get("message", {}).get("content", "").strip()
+                            return _extract_openai_choice_text(choices[0])
             except (SecurityError, AirGapBlockedError):
                 raise
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, "Local OpenAI-compatible request failed", exc)
                 return None
+
+        elif self.config.backend == "auto":
+            auto_res = self.generate_with_auto_backend(
+                prompt,
+                system_prompt=system_prompt,
+                model=self.config.model if self.config.model else None,
+                temperature=self.config.effective_temperature(),
+                max_tokens=self.config.effective_num_predict(),
+                timeout_seconds=self.config.timeout_seconds,
+            )
+            if auto_res.get("backend") in ("mistral_rs", "ollama") and auto_res.get("text"):
+                return str(auto_res["text"]).strip()
+            return None
 
         return None
 
@@ -4209,6 +4473,121 @@ class OfflineAIEngine:
             max_chunk_chars=max_chunk_chars,
         )
 
+    def run_zero_llm_editorial_audit(
+        self,
+        manuscript_text: str,
+        verified_facts: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Instance wrapper for deterministic zero-LLM LocalMuse editorial audit fallback."""
+        return run_zero_llm_editorial_audit(manuscript_text, verified_facts=verified_facts)
+
+    def detect_local_backend(
+        self,
+        *,
+        preferred: str = "auto",
+        mistralrs_url: Optional[str] = None,
+        ollama_url: Optional[str] = None,
+        timeout: float = 1.2,
+        total_ram_gb: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Detects the best available rootless loopback local AI backend (`mistral_rs`, `ollama`, or `zero_llm_offline`)."""
+        eff_mistral = mistralrs_url if mistralrs_url is not None else self.mistralrs_url
+        eff_ollama = ollama_url if ollama_url is not None else self.ollama_url
+        return detect_local_ai_backend(
+            preferred=preferred,
+            mistralrs_url=eff_mistral,
+            ollama_url=eff_ollama,
+            timeout=timeout,
+            total_ram_gb=total_ram_gb,
+        )
+
+    def select_auto_backend(
+        self,
+        *,
+        preferred: str = "auto",
+        mistralrs_url: Optional[str] = None,
+        ollama_url: Optional[str] = None,
+        timeout: float = 1.2,
+        total_ram_gb: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """
+        Probes local loopback AI backends (`mistral.rs` -> Ollama -> Zero-LLM offline) and
+        updates `self.config` (`backend`, `endpoint`, `model`) transparently to match the
+        selected runtime while keeping `allow_remote=False`.
+        """
+        detected = self.detect_local_backend(
+            preferred=preferred,
+            mistralrs_url=mistralrs_url,
+            ollama_url=ollama_url,
+            timeout=timeout,
+            total_ram_gb=total_ram_gb,
+        )
+        self.config.allow_remote = False
+        if detected["backend"] == "mistral_rs":
+            self.config.backend = "mistral_rs"
+            self.config.endpoint = str(detected["endpoint"])
+            self.config.model = str(detected["active_model"] or DEFAULT_MISTRALRS_MODEL)
+        elif detected["backend"] == "ollama":
+            self.config.backend = "ollama"
+            self.config.endpoint = str(detected["endpoint"])
+            self.config.model = str(detected["active_model"] or DEFAULT_OFFLINE_MODEL)
+        else:
+            self.config.backend = "heuristic_only"
+            self.config.model = "heuristic-v1"
+        return detected
+
+    def generate_with_auto_backend(
+        self,
+        prompt: str,
+        *,
+        system_prompt: str = "",
+        model: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        preferred: str = "auto",
+        mistralrs_url: Optional[str] = None,
+        ollama_url: Optional[str] = None,
+        verified_facts: Optional[Any] = None,
+        timeout_seconds: Optional[float] = None,
+        probe_timeout: float = 1.2,
+        total_ram_gb: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """
+        Transparently generates a response using the highest-priority available loopback local
+        backend (`mistral_rs` -> `ollama` -> `zero_llm_offline` via `run_zero_llm_editorial_audit`).
+        """
+        eff_mistral = mistralrs_url if mistralrs_url is not None else self.mistralrs_url
+        eff_ollama = ollama_url if ollama_url is not None else self.ollama_url
+        eff_temp = self.config.effective_temperature() if temperature is None else temperature
+        eff_tokens = self.config.effective_num_predict() if max_tokens is None else max_tokens
+        eff_timeout = self.config.timeout_seconds if timeout_seconds is None else timeout_seconds
+        return generate_with_auto_backend(
+            prompt,
+            system_prompt=system_prompt,
+            model=model,
+            temperature=eff_temp,
+            max_tokens=eff_tokens,
+            preferred=preferred,
+            mistralrs_url=eff_mistral,
+            ollama_url=eff_ollama,
+            verified_facts=verified_facts,
+            timeout_seconds=eff_timeout,
+            probe_timeout=probe_timeout,
+            total_ram_gb=total_ram_gb,
+        )
+
+    @staticmethod
+    def get_runtime_recommendations(
+        *,
+        system_name: Optional[str] = None,
+        total_ram_gb: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Returns CareKit commercially-safe, rootless local AI runtime recommendations (`mistral.rs`, Ollama, Zero-LLM)."""
+        return get_carekit_ai_runtime_recommendations(
+            system_name=system_name,
+            total_ram_gb=total_ram_gb,
+        )
+
 
 # ==============================================================================
 # Wave H Engine Upgrades: Map-Reduce Analyzer, Number-Hallucination Guard,
@@ -4866,3 +5245,1706 @@ def analyze_full_manuscript_mapreduce(
         "report": "\n".join(report_parts),
         "elapsed_seconds": elapsed,
     }
+
+
+# ==============================================================================
+# Wave N2: Zero-LLM Deterministic LocalMuse Editorial Audit Fallback
+# ==============================================================================
+
+_ZERO_LLM_CLICHE_PATTERNS: Tuple[Tuple[str, re.Pattern], ...] = (
+    ("delve_into", re.compile(r"\bdelve(?:s|d|ing)?\s+into\b", re.IGNORECASE)),
+    ("tapestry", re.compile(r"\b(?:rich\s+)?tapestry\b", re.IGNORECASE)),
+    ("testament_to", re.compile(r"\btestament\s+to\b", re.IGNORECASE)),
+    ("fast_paced_world", re.compile(r"\bin\s+today'?s\s+fast[- ]paced\s+world\b", re.IGNORECASE)),
+    ("game_changer", re.compile(r"\bgame[- ]chang(?:er|ing)\b", re.IGNORECASE)),
+    ("paradigm_shift", re.compile(r"\bparadigm\s+shift\b", re.IGNORECASE)),
+    ("worth_noting", re.compile(r"\bit\s+is\s+(?:important|worth)\s+not(?:ing|e)\s+that\b", re.IGNORECASE)),
+    ("needless_to_say", re.compile(r"\bneedless\s+to\s+say\b", re.IGNORECASE)),
+    ("end_of_the_day", re.compile(r"\bat\s+the\s+end\s+of\s+the\s+day\b", re.IGNORECASE)),
+    ("seamless_leverage", re.compile(r"\bseamlessly\s+leverag(?:e|ing)\b", re.IGNORECASE)),
+    ("in_conclusion_filler", re.compile(r"\bin\s+summary,\s+it\s+can\s+be\s+seen\s+that\b", re.IGNORECASE)),
+)
+
+_ASSERTIVE_CLAIM_RE = re.compile(
+    r"(?:\b(?:studies|research|evidence|literature|meta-analyses|trials?)\s+"
+    r"(?:show|shows|demonstrate|demonstrates|indicate|indicates|suggest|suggests|confirm|confirms|prove|proves)\b"
+    r"|\b(?:previously\s+reported|widely\s+accepted|well[- ]established|proven\s+to|known\s+to\s+cause)\b"
+    r"|\b(?:significantly\s+(?:increases?|reduces?|improves?|outperforms?)|is\s+the\s+leading\s+cause)\b"
+    r"|\b\d+(?:\.\d+)?%\s+(?:of|higher|lower|more|less|increase|decrease|reduction|sensitivity|specificity|precision|recall)\b"
+    r"|\bp\s*[<≤=]\s*0?\.\d+\b)",
+    re.IGNORECASE,
+)
+
+_CITATION_MARKER_RE = re.compile(
+    r"(?:\[@?[A-Za-z0-9_.:-]+\]"
+    r"|\\(?:cite|parencite|textcite|autocite|citet|citep|footcite)\*?(?:\[[^\]]*\])*\{[^}]+\}"
+    r"|\([A-Z][A-Za-z\-]+(?:\s+(?:et\s+al\.?|&\s+[A-Z][A-Za-z\-]+|and\s+[A-Z][A-Za-z\-]+))?,\s*(?:19|20)\d{2}[a-z]?\)"
+    r"|\[\d+(?:\s*[-–,]\s*\d+)*\]"
+    r"|\bdoi:\s*10\.\d{4,9}/\S+)",
+    re.IGNORECASE,
+)
+
+
+def _count_english_syllables(word: str) -> int:
+    """Deterministic heuristic syllable estimator for Flesch readability formulas."""
+    w = re.sub(r"[^a-z]", "", word.lower())
+    if not w:
+        return 0
+    if len(w) <= 3:
+        return 1
+    w = re.sub(r"(?:[^laeiouy]es|ed|[^laeiouy]e)$", "", w)
+    w = re.sub(r"^y", "", w)
+    groups = re.findall(r"[aeiouy]{1,2}", w)
+    return max(1, len(groups))
+
+
+def _split_audit_sentences(text: str) -> List[str]:
+    """Splits prose into clean sentences while protecting common academic abbreviations."""
+    protected = _ABBREV_PROTECT_RE.sub(lambda m: m.group(0).replace(".", "<DOT>"), text)
+    raw_parts = re.split(r"(?<=[.!?])\s+|\n{2,}", protected)
+    sentences: List[str] = []
+    for part in raw_parts:
+        cleaned = part.replace("<DOT>", ".").strip()
+        if cleaned:
+            sentences.append(cleaned)
+    return sentences
+
+
+def _serialize_verified_facts(verified_facts: Any) -> str:
+    """Normalizes optional verified facts (str, dict, or sequence) into source grounding text."""
+    if verified_facts is None:
+        return ""
+    if isinstance(verified_facts, str):
+        return verified_facts
+    if isinstance(verified_facts, dict):
+        lines = [f"{k}: {v}" for k, v in verified_facts.items()]
+        return "\n".join(lines)
+    if isinstance(verified_facts, (list, tuple, set)):
+        return "\n".join(str(item) for item in verified_facts)
+    return str(verified_facts)
+
+
+def run_zero_llm_editorial_audit(
+    manuscript_text: str,
+    verified_facts: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """
+    100% deterministic, zero-LLM LocalMuse editorial audit fallback.
+
+    Executes cleanly with zero Ollama daemon, zero external network calls, and
+    zero model RAM by combining four offline analyzers:
+      1. Numeric Grounding Auditor (`audit_ai_response_numbers` against `verified_facts`)
+      2. Readability, Passive-Voice, Repetition & Cliché Style Diagnostics
+      3. Uncited Empirical / Assertive Claim Detector
+      4. `ShieldScan` Pre-Export Privacy/PHI & Anti-Phishing Preflight (always redacted)
+    """
+    text = str(manuscript_text or "")
+    words = re.findall(r"[A-Za-z][A-Za-z0-9'-]*", text)
+    word_count = len(words)
+    sentences = _split_audit_sentences(text)
+    sentence_count = max(1, len(sentences)) if word_count > 0 else 0
+
+    # 1. Numeric Grounding Auditor
+    facts_text = _serialize_verified_facts(verified_facts).strip()
+    if facts_text:
+        num_audit = audit_ai_response_numbers(text, facts_text)
+        numeric_grounding: Dict[str, Any] = {
+            "enabled": True,
+            "status": "PASS" if num_audit["passed"] else "WARN",
+            "passed": bool(num_audit["passed"]),
+            "grounded_count": len(num_audit["grounded_numbers"]),
+            "ungrounded_count": len(num_audit["ungrounded_numbers"]),
+            "grounded_numbers": list(num_audit["grounded_numbers"]),
+            "ungrounded_numbers": list(num_audit["ungrounded_numbers"]),
+            "warning_message": num_audit["warning_message"],
+        }
+    else:
+        extracted_nums = [m.group(1) for m in _NUMBER_TOKEN_RE.finditer(text)]
+        numeric_grounding = {
+            "enabled": False,
+            "status": "NOT_CONFIGURED",
+            "passed": True,
+            "grounded_count": 0,
+            "ungrounded_count": 0,
+            "grounded_numbers": [],
+            "ungrounded_numbers": [],
+            "detected_manuscript_numbers": extracted_nums[:50],
+            "warning_message": "",
+        }
+
+    # 2. Readability, Passive Voice, Repeats & Cliché Style Hints
+    syllables = sum(_count_english_syllables(w) for w in words)
+    avg_sentence_len = round(word_count / sentence_count, 2) if sentence_count > 0 else 0.0
+    syllables_per_word = (syllables / word_count) if word_count > 0 else 0.0
+    if word_count > 0 and sentence_count > 0:
+        flesch_ease = round(206.835 - 1.015 * avg_sentence_len - 84.6 * syllables_per_word, 2)
+        fk_grade = round(0.39 * avg_sentence_len + 11.8 * syllables_per_word - 15.59, 2)
+    else:
+        flesch_ease = 0.0
+        fk_grade = 0.0
+
+    passive_matches = [m.group(0) for m in _PASSIVE_VOICE_RE.finditer(text)]
+    repeat_matches = [m.group(0) for m in _IMMEDIATE_REPEAT_RE.finditer(text)]
+    long_sentences: List[Dict[str, Any]] = []
+    for idx, sent in enumerate(sentences, start=1):
+        sw = len(re.findall(r"[A-Za-z][A-Za-z0-9'-]*", sent))
+        if sw > 35:
+            long_sentences.append({"sentence_index": idx, "word_count": sw, "excerpt": sent[:140]})
+
+    cliche_hits: List[Dict[str, str]] = []
+    for label, pattern in _ZERO_LLM_CLICHE_PATTERNS:
+        for m in pattern.finditer(text):
+            cliche_hits.append({"category": label, "phrase": m.group(0)})
+
+    style_hints: List[str] = []
+    if avg_sentence_len > 28.0:
+        style_hints.append(
+            f"Average sentence length is {avg_sentence_len:.1f} words; aim for 18-24 words for clearer flow."
+        )
+    if long_sentences:
+        style_hints.append(
+            f"Found {len(long_sentences)} dense sentence(s) exceeding 35 words; consider splitting them."
+        )
+    if len(passive_matches) >= 3:
+        style_hints.append(
+            f"Detected {len(passive_matches)} passive-voice constructions; prefer active verbs where appropriate."
+        )
+    if repeat_matches:
+        style_hints.append(
+            f"Detected {len(repeat_matches)} immediate word repetition(s): {', '.join(repeat_matches[:5])}."
+        )
+    if cliche_hits:
+        phrases = ", ".join(dict.fromkeys(hit["phrase"] for hit in cliche_hits[:6]))
+        style_hints.append(
+            f"Replace {len(cliche_hits)} stock/AI-cliché phrase(s) with concrete language: {phrases}."
+        )
+    if word_count >= 30 and flesch_ease < 25.0:
+        style_hints.append(
+            f"Flesch Reading Ease is {flesch_ease:.1f} (very dense academic prose); shorten nested clauses."
+        )
+
+    readability_and_style: Dict[str, Any] = {
+        "word_count": word_count,
+        "sentence_count": sentence_count,
+        "avg_sentence_length": avg_sentence_len,
+        "flesch_reading_ease": flesch_ease,
+        "flesch_kincaid_grade": fk_grade,
+        "passive_voice_count": len(passive_matches),
+        "passive_voice_examples": passive_matches[:10],
+        "repeated_words": repeat_matches[:10],
+        "long_sentence_count": len(long_sentences),
+        "long_sentences": long_sentences[:10],
+        "cliche_count": len(cliche_hits),
+        "cliches": cliche_hits[:15],
+        "style_hints": style_hints,
+    }
+
+    # 3. Uncited-Claim Detection
+    uncited_claims: List[Dict[str, Any]] = []
+    for idx, sent in enumerate(sentences, start=1):
+        stripped = sent.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if _ASSERTIVE_CLAIM_RE.search(stripped) and not _CITATION_MARKER_RE.search(stripped):
+            uncited_claims.append({
+                "sentence_index": idx,
+                "excerpt": stripped[:180],
+                "reason": "Empirical statistic or assertive literature claim lacks an inline citation marker.",
+            })
+
+    # 4. ShieldScan Privacy & Phishing Preflight (lazy import avoids circular dependencies)
+    from ..core.vault_privacy import PrivacyPreflightScanner, scan_phishing_and_scam_links
+
+    privacy_report = PrivacyPreflightScanner().scan_text(
+        text, source="manuscript", include_phishing=False
+    )
+    phishing_findings = scan_phishing_and_scam_links(text)
+    shieldscan: Dict[str, Any] = {
+        "privacy_status": privacy_report["status"],
+        "privacy_blocked_count": int(privacy_report["blocked_count"]),
+        "privacy_warn_count": int(privacy_report["warn_count"]),
+        "privacy_findings": list(privacy_report["findings"]),
+        "phishing_count": len(phishing_findings),
+        "phishing_findings": list(phishing_findings),
+    }
+
+    # Overall status & consolidated recommendations
+    has_blocker = (
+        shieldscan["privacy_blocked_count"] > 0
+        or any(str(f.get("severity", "")).upper() == "CRITICAL" for f in phishing_findings)
+    )
+    has_warn = (
+        (numeric_grounding["enabled"] and not numeric_grounding["passed"])
+        or len(uncited_claims) > 0
+        or len(style_hints) > 0
+        or shieldscan["privacy_warn_count"] > 0
+        or shieldscan["phishing_count"] > 0
+    )
+    overall_status = "BLOCKED" if has_blocker else ("WARN" if has_warn else "CLEAN")
+
+    recommendations: List[str] = []
+    if numeric_grounding["enabled"] and not numeric_grounding["passed"]:
+        recommendations.append(numeric_grounding["warning_message"])
+    if uncited_claims:
+        recommendations.append(
+            f"Add citations for {len(uncited_claims)} uncited empirical/assertive claim(s)."
+        )
+    recommendations.extend(style_hints)
+    if shieldscan["privacy_blocked_count"] > 0:
+        recommendations.append(
+            f"ShieldScan blocked {shieldscan['privacy_blocked_count']} sensitive PHI/secret/path finding(s); redact before export."
+        )
+    if shieldscan["phishing_count"] > 0:
+        recommendations.append(
+            f"ShieldScan flagged {shieldscan['phishing_count']} deceptive/phishing link(s); verify or replace URLs."
+        )
+
+    summary_lines = [
+        f"## LocalMuse Zero-LLM Editorial Audit ({overall_status})",
+        f"- **Runtime:** 100% Deterministic Python Fallback (Ollama required: No)",
+        f"- **Readability:** {word_count} words · {sentence_count} sentences · avg {avg_sentence_len:.1f} w/sent · Flesch {flesch_ease:.1f} (Grade {fk_grade:.1f})",
+        f"- **Numeric Grounding:** {numeric_grounding['status']} (ungrounded={numeric_grounding['ungrounded_count']})",
+        f"- **Uncited Claims:** {len(uncited_claims)} flagged",
+        f"- **ShieldScan:** privacy={shieldscan['privacy_status']} (blocked={shieldscan['privacy_blocked_count']}), phishing={shieldscan['phishing_count']}",
+    ]
+    if recommendations:
+        summary_lines.append("\n### Actionable Recommendations")
+        for rec in recommendations:
+            summary_lines.append(f"- {rec}")
+
+    return {
+        "ok": True,
+        "mode": "zero_llm_deterministic",
+        "ollama_required": False,
+        "overall_status": overall_status,
+        "numeric_grounding": numeric_grounding,
+        "readability_and_style": readability_and_style,
+        "uncited_claims": uncited_claims,
+        "uncited_claim_count": len(uncited_claims),
+        "shieldscan": shieldscan,
+        "recommendations": recommendations,
+        "summary_markdown": "\n".join(summary_lines),
+    }
+
+
+# ==============================================================================
+# Wave N2: Native Rust `mistral.rs` / Loopback OpenAI-Compatible Backend,
+# Auto-Detection (`mistral_rs` -> `ollama` -> `zero_llm_offline`), and CareKit
+# Commercially-Safe Rootless Runtime Recommendations
+# ==============================================================================
+
+_MODEL_PARAM_BILLIONS_RE = re.compile(r"(?<![a-z0-9])(\d+(?:\.\d+)?)b(?![a-z0-9])", re.IGNORECASE)
+
+
+def _extract_openai_choice_text(choice: Any) -> str:
+    """Extracts stripped assistant text from an OpenAI-compatible choice dict."""
+    if not isinstance(choice, dict):
+        return ""
+    msg = choice.get("message")
+    if isinstance(msg, dict):
+        content = msg.get("content")
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            parts: List[str] = []
+            for item in content:
+                if isinstance(item, dict) and isinstance(item.get("text"), str):
+                    parts.append(item["text"])
+                elif isinstance(item, str):
+                    parts.append(item)
+            return "".join(parts).strip()
+    delta = choice.get("delta")
+    if isinstance(delta, dict) and isinstance(delta.get("content"), str):
+        return delta["content"].strip()
+    raw_text = choice.get("text")
+    if isinstance(raw_text, str):
+        return raw_text.strip()
+    return ""
+
+
+def _infer_model_tier_and_ram_gb(model_name: str) -> Tuple[str, float]:
+    """Maps a local model identifier (Ollama or mistral.rs) to its RAM tier and estimated GiB footprint."""
+    raw = str(model_name or DEFAULT_MISTRALRS_MODEL).strip().lower()
+    if not raw:
+        return "eco", float(OFFLINE_MODEL_TIERS["eco"]["ram_gb"])
+
+    # Direct matches for curated US/EU commercial-safe catalog entries
+    if any(tok in raw for tok in ("smollm2", "granite3.1-dense:2b", "granite-3.1-2b")):
+        return "eco", float(OFFLINE_MODEL_TIERS["eco"]["ram_gb"])
+    if any(tok in raw for tok in ("phi4-mini", "phi-4-mini")):
+        return "balanced_16gb", float(OFFLINE_MODEL_TIERS["balanced_16gb"]["ram_gb"])
+    if "mistral-nemo" in raw or "nemo:12b" in raw or "nemo-12b" in raw:
+        return "workstation_32gb", float(OFFLINE_MODEL_TIERS["workstation_32gb"]["ram_gb"])
+    if "mistral:7b" in raw or "mistral-7b" in raw:
+        return "deep_16gb", float(OFFLINE_MODEL_TIERS["deep_16gb"]["ram_gb"])
+
+    m_param = _MODEL_PARAM_BILLIONS_RE.search(raw)
+    if m_param:
+        try:
+            billions = float(m_param.group(1))
+        except (TypeError, ValueError):
+            billions = 1.7
+        if billions >= 11.0:
+            est_ram = max(float(OFFLINE_MODEL_TIERS["workstation_32gb"]["ram_gb"]), round(billions * 0.65, 2))
+            return "workstation_32gb", est_ram
+        if billions > 5.0:
+            return "deep_16gb", float(OFFLINE_MODEL_TIERS["deep_16gb"]["ram_gb"])
+        if billions > 2.5:
+            return "balanced_16gb", float(OFFLINE_MODEL_TIERS["balanced_16gb"]["ram_gb"])
+        return "eco", float(OFFLINE_MODEL_TIERS["eco"]["ram_gb"])
+
+    return "eco", float(OFFLINE_MODEL_TIERS["eco"]["ram_gb"])
+
+
+def check_model_ram_safety(
+    model_name: str,
+    *,
+    total_ram_gb: Optional[float] = None,
+    ram_ceiling_ratio: float = 0.40,
+    min_headroom_gb: float = _DEFAULT_MIN_RAM_HEADROOM_GB,
+) -> Dict[str, Any]:
+    """
+    Validates whether `model_name` fits safely inside the host's 16 GB laptop RAM budget
+    (40% RAM ceiling, >=4 GB headroom, and >=24 GB hard floor for >=12B workstation models).
+    """
+    tier_id, est_ram_gb = _infer_model_tier_and_ram_gb(model_name)
+    budget = check_ram_budget_for_tier(
+        tier_id,
+        total_ram_gb=total_ram_gb,
+        ram_ceiling_ratio=ram_ceiling_ratio,
+        min_headroom_gb=min_headroom_gb,
+    )
+    sys_ram = float(budget["total_ram_gb"])
+    max_allowed = float(budget["max_allowed_ram_gb"])
+    headroom = round(sys_ram - est_ram_gb, 2)
+    headroom_floor = max(1.0, float(min_headroom_gb if min_headroom_gb is not None else _DEFAULT_MIN_RAM_HEADROOM_GB))
+
+    reasons: List[str] = []
+    if not budget["allowed"]:
+        reasons.append(str(budget["reason"]))
+    if est_ram_gb > float(budget["model_ram_gb"]):
+        if est_ram_gb > max_allowed:
+            reasons.append(
+                f"Model '{model_name}' requires ~{est_ram_gb:.1f} GB RAM, exceeding {max_allowed:.1f} GB ceiling on {sys_ram:.1f} GB RAM."
+            )
+        if headroom < headroom_floor:
+            reasons.append(
+                f"Model '{model_name}' leaves only {headroom:.1f} GB RAM headroom (minimum {headroom_floor:.1f} GB required)."
+            )
+
+    allowed = len(reasons) == 0
+    # When total_ram_gb is auto-detected (not explicitly specified), permit ultra-compact Eco floor
+    # (`smollm2:1.7b` / `SmolLM2-1.7B-Instruct`) on tiny containers as long as >=2 GB RAM exists.
+    if not allowed and total_ram_gb is None and tier_id == "eco" and sys_ram >= 2.0 and ram_ceiling_ratio >= 0.40:
+        allowed = True
+        reasons = []
+
+    return {
+        "allowed": allowed,
+        "model": str(model_name or DEFAULT_MISTRALRS_MODEL).strip() or DEFAULT_MISTRALRS_MODEL,
+        "tier_id": tier_id,
+        "estimated_ram_gb": est_ram_gb,
+        "total_ram_gb": sys_ram,
+        "headroom_gb": headroom,
+        "max_allowed_ram_gb": max_allowed,
+        "reason": (
+            f"Safe on {sys_ram:.1f} GB RAM (~{est_ram_gb:.1f} GB used, ~{headroom:.1f} GB free headroom)."
+            if allowed
+            else " ".join(dict.fromkeys(reasons))
+        ),
+    }
+
+
+def _select_preferred_loopback_model(
+    models: Sequence[str],
+    default_model: str,
+    *,
+    preferred_model: Optional[str] = None,
+) -> str:
+    """Selects the safest compact model from an advertised local model list, defaulting to SmolLM2 1.7B."""
+    clean_models = [str(m).strip() for m in (models or []) if str(m).strip()]
+    if preferred_model and str(preferred_model).strip():
+        return str(preferred_model).strip()
+    if not clean_models:
+        return default_model
+    for candidate in clean_models:
+        low = candidate.lower()
+        if "smollm2" in low and "1.7b" in low:
+            return candidate
+    for candidate in clean_models:
+        low = candidate.lower()
+        if "smollm2" in low or "granite" in low or "phi4-mini" in low:
+            return candidate
+    return clean_models[0]
+
+
+class OpenAICompatLoopbackClient:
+    """
+    Strictly loopback-only OpenAI-compatible HTTP client targeting Rust **`mistral.rs`**
+    (`http://127.0.0.1:1234` default) and compatible local loopback servers (such as
+    `llama-server`).
+
+    Security & Resource Invariants:
+    - 100% pure Python stdlib (MIT), zero `sudo`/admin privileges.
+    - Strictly loopback-only (`127.0.0.1`, `localhost`, `[::1]`): blocks remote internet
+      hosts, LAN IPs, non-HTTP schemes, embedded credentials, and ALL HTTP 30x redirects
+      with `SecurityError`.
+    - Hard response size cap of `<= 16 MiB` (`MAX_AI_RESPONSE_BYTES`).
+    - 16 GB laptop RAM budget guard defaulting to compact Apache-2.0 `SmolLM2-1.7B-Instruct`
+      (matching `smollm2:1.7b`).
+    """
+
+    def __init__(
+        self,
+        endpoint: str = DEFAULT_MISTRALRS_ENDPOINT,
+        *,
+        default_model: str = DEFAULT_MISTRALRS_MODEL,
+        timeout_seconds: float = 120.0,
+        probe_timeout_seconds: float = 1.5,
+        max_response_bytes: int = MAX_AI_RESPONSE_BYTES,
+        tier_id: str = "eco",
+        total_ram_gb: Optional[float] = None,
+        ram_ceiling_ratio: float = 0.40,
+        enforce_ram_budget: bool = True,
+    ):
+        self.endpoint = _normalize_openai_compat_base_url(endpoint, allow_remote=False)
+        self.default_model = str(default_model or DEFAULT_MISTRALRS_MODEL).strip() or DEFAULT_MISTRALRS_MODEL
+        try:
+            t_req = float(timeout_seconds)
+            self.timeout_seconds = t_req if (math.isfinite(t_req) and t_req > 0) else 120.0
+        except (TypeError, ValueError):
+            self.timeout_seconds = 120.0
+        try:
+            t_probe = float(probe_timeout_seconds)
+            self.probe_timeout_seconds = t_probe if (math.isfinite(t_probe) and t_probe > 0) else 1.5
+        except (TypeError, ValueError):
+            self.probe_timeout_seconds = 1.5
+
+        if isinstance(max_response_bytes, bool):
+            raise ValueError("max_response_bytes must be a positive integer <= 16 MiB, not bool.")
+        try:
+            cap_val = float(max_response_bytes)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid max_response_bytes: {max_response_bytes!r}") from exc
+        if not math.isfinite(cap_val) or cap_val < 1 or int(cap_val) > MAX_AI_RESPONSE_BYTES:
+            raise ValueError(
+                f"max_response_bytes must be between 1 and {MAX_AI_RESPONSE_BYTES} bytes (16 MiB)."
+            )
+        self.max_response_bytes = int(cap_val)
+
+        self.enforce_ram_budget = bool(enforce_ram_budget)
+        self._total_ram_gb = total_ram_gb
+        self._ram_ceiling_ratio = ram_ceiling_ratio
+        self.tier_id = str(tier_id or "eco").strip().lower()
+        self.ram_budget = check_ram_budget_for_tier(
+            self.tier_id,
+            total_ram_gb=total_ram_gb,
+            ram_ceiling_ratio=ram_ceiling_ratio,
+        )
+        if self.enforce_ram_budget and not self.ram_budget["allowed"]:
+            # Permit ultra-compact Eco floor when total_ram_gb is auto-detected on >=2 GB containers,
+            # while hard-blocking any explicit RAM violation or >Eco tier overflow.
+            allow_eco_floor = (
+                total_ram_gb is None
+                and self.tier_id == "eco"
+                and float(self.ram_budget["total_ram_gb"]) >= 2.0
+                and ram_ceiling_ratio >= 0.40
+            )
+            if not allow_eco_floor:
+                raise ValueError(
+                    f"OpenAICompatLoopbackClient tier '{self.tier_id}' blocked by RAM budget guard: "
+                    f"{self.ram_budget['reason']}"
+                )
+
+    @staticmethod
+    def validate_loopback_url(endpoint: str) -> str:
+        """Strictly validates that `endpoint` is an HTTP(S) loopback URL and strips trailing `/v1`."""
+        return _normalize_openai_compat_base_url(endpoint, allow_remote=False)
+
+    def _build_endpoint_url(self, path: str) -> str:
+        clean_path = "/" + str(path or "").lstrip("/")
+        full_url = f"{self.endpoint}{clean_path}"
+        return OfflineAIEngine.validate_endpoint_url(full_url, allow_remote=False)
+
+    def _request_json(
+        self,
+        path: str,
+        *,
+        payload: Optional[Dict[str, Any]] = None,
+        timeout: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        url = self._build_endpoint_url(path)
+        eff_timeout = self.probe_timeout_seconds if timeout is None else timeout
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": "MultiWriter/1.3",
+        }
+        data_bytes: Optional[bytes] = None
+        method = "GET"
+        if payload is not None:
+            data_bytes = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+            method = "POST"
+
+        req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
+        with _safe_loopback_no_redirect_urlopen(req, timeout=eff_timeout) as resp:
+            status = getattr(resp, "status", 200)
+            if status in (301, 302, 303, 307, 308):
+                raise SecurityError(f"Blocked HTTP {status} redirect from loopback AI endpoint '{url}'.")
+            if status != 200:
+                raise urllib.error.HTTPError(url, status, f"Unexpected HTTP status {status}", resp.headers, None)
+            raw_bytes = _read_bounded_response(resp, self.max_response_bytes)
+
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Invalid JSON returned by loopback OpenAI-compatible server at '{url}': {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError(f"Expected JSON object from loopback OpenAI-compatible server at '{url}'.")
+        return parsed
+
+    def _parse_models_payload(self, data: Dict[str, Any]) -> Tuple[bool, List[str]]:
+        """Parses `/v1/models` payload, returning `(looks_like_openai_models, model_ids)`."""
+        raw_items = data.get("data")
+        is_valid_schema = isinstance(raw_items, list)
+        if not is_valid_schema and isinstance(data.get("models"), list):
+            raw_items = data.get("models")
+            is_valid_schema = True
+        if not is_valid_schema:
+            return False, []
+
+        seen: set = set()
+        models: List[str] = []
+        for entry in raw_items:
+            if isinstance(entry, dict):
+                mid = str(entry.get("id") or entry.get("name") or "").strip()
+            elif isinstance(entry, str):
+                mid = entry.strip()
+            else:
+                mid = ""
+            if mid and mid not in seen:
+                seen.add(mid)
+                models.append(mid)
+        return True, models
+
+    def is_running(self, timeout: Optional[float] = None) -> bool:
+        """Returns True if a loopback OpenAI-compatible server (`mistral.rs` / `llama-server`) responds on `GET /v1/models`."""
+        try:
+            data = self._request_json("/v1/models", timeout=self.probe_timeout_seconds if timeout is None else timeout)
+            valid, _models = self._parse_models_payload(data)
+            return valid
+        except (SecurityError, AirGapBlockedError):
+            raise
+        except Exception as exc:
+            log_suppressed(_logger, f"Loopback OpenAI-compatible server probe failed for {self.endpoint}", exc)
+            return False
+
+    def list_models(self, timeout: Optional[float] = None) -> List[str]:
+        """Queries `GET /v1/models` on validated loopback and returns advertised model IDs."""
+        try:
+            data = self._request_json("/v1/models", timeout=self.probe_timeout_seconds if timeout is None else timeout)
+        except (SecurityError, AirGapBlockedError):
+            raise
+        except ValueError as exc:
+            # Propagate response-cap overflow loudly so callers/tests observe the <= 16 MiB guard.
+            if "exceeded maximum cap" in str(exc).lower() or "exceeds maximum cap" in str(exc).lower():
+                raise
+            log_suppressed(_logger, f"Malformed /v1/models response from {self.endpoint}", exc)
+            return []
+        except Exception as exc:
+            log_suppressed(_logger, f"Failed listing models from loopback server {self.endpoint}", exc)
+            return []
+        _valid, models = self._parse_models_payload(data)
+        return models
+
+    def generate(
+        self,
+        prompt: str,
+        model: Optional[str] = None,
+        system_prompt: str = "",
+        temperature: float = 0.3,
+        max_tokens: int = 512,
+        *,
+        timeout: Optional[float] = None,
+    ) -> str:
+        """
+        Generates assistant text via loopback `POST /v1/chat/completions` (`mistral.rs` /
+        `llama-server`) with strict loopback enforcement, no redirect following, `<= 16 MiB`
+        response cap, and 16 GB RAM budget protection (`SmolLM2-1.7B-Instruct` / `smollm2:1.7b` default).
+        """
+        clean_prompt = str(prompt or "").strip()
+        if not clean_prompt:
+            raise ValueError("prompt must be a non-empty string.")
+
+        target_model = str(model or self.default_model or DEFAULT_MISTRALRS_MODEL).strip() or DEFAULT_MISTRALRS_MODEL
+        if self.enforce_ram_budget:
+            ram_check = check_model_ram_safety(
+                target_model,
+                total_ram_gb=self._total_ram_gb,
+                ram_ceiling_ratio=self._ram_ceiling_ratio,
+            )
+            if not ram_check["allowed"]:
+                raise ValueError(
+                    f"Model '{target_model}' blocked by 16 GB RAM budget protection: {ram_check['reason']}"
+                )
+
+        if isinstance(temperature, bool):
+            safe_temp = 0.3
+        else:
+            try:
+                f_temp = float(temperature)
+                safe_temp = max(0.0, min(2.0, f_temp)) if math.isfinite(f_temp) else 0.3
+            except (TypeError, ValueError):
+                safe_temp = 0.3
+
+        safe_max_tokens = _safe_finite_int(max_tokens, 512, min_val=1, max_val=4096)
+
+        messages: List[Dict[str, str]] = []
+        clean_system = str(system_prompt or "").strip()
+        if clean_system:
+            messages.append({"role": "system", "content": clean_system})
+        messages.append({"role": "user", "content": clean_prompt})
+
+        payload: Dict[str, Any] = {
+            "model": target_model,
+            "messages": messages,
+            "temperature": safe_temp,
+            "max_tokens": safe_max_tokens,
+            "stream": False,
+        }
+
+        data = self._request_json(
+            "/v1/chat/completions",
+            payload=payload,
+            timeout=self.timeout_seconds if timeout is None else timeout,
+        )
+        if data.get("error"):
+            raise ValueError(f"Loopback OpenAI-compatible server returned error: {data.get('error')}")
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise ValueError("Loopback OpenAI-compatible server returned no choices in /v1/chat/completions response.")
+        return _extract_openai_choice_text(choices[0])
+
+
+def _probe_ollama_loopback_models(ollama_url: str, *, timeout: float = 1.2) -> Tuple[bool, List[str]]:
+    """Probes validated loopback Ollama `/api/tags` with no redirect following and <= 16 MiB cap."""
+    base_url = OfflineAIEngine.validate_endpoint_url(ollama_url, allow_remote=False)
+    url = f"{base_url}/api/tags"
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": "MultiWriter/1.3"},
+        method="GET",
+    )
+    try:
+        with _safe_loopback_no_redirect_urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200)
+            if status in (301, 302, 303, 307, 308):
+                raise SecurityError(f"Blocked HTTP {status} redirect from loopback Ollama endpoint '{url}'.")
+            if status != 200:
+                return False, []
+            raw_bytes = _read_bounded_response(resp, MAX_AI_RESPONSE_BYTES)
+        data = json.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+            return False, []
+        models: List[str] = []
+        seen: set = set()
+        for entry in data.get("models", []):
+            if isinstance(entry, dict):
+                name = str(entry.get("name") or entry.get("model") or "").strip()
+            elif isinstance(entry, str):
+                name = entry.strip()
+            else:
+                name = ""
+            if name and name not in seen:
+                seen.add(name)
+                models.append(name)
+        return True, models
+    except (SecurityError, AirGapBlockedError):
+        raise
+    except Exception as exc:
+        log_suppressed(_logger, f"Loopback Ollama probe failed for {base_url}", exc)
+        return False, []
+
+
+def detect_local_ai_backend(
+    preferred: str = "auto",
+    mistralrs_url: str = DEFAULT_MISTRALRS_ENDPOINT,
+    ollama_url: str = DEFAULT_OLLAMA_ENDPOINT,
+    *,
+    timeout: float = 1.2,
+    total_ram_gb: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Auto-detects available rootless, strictly loopback-only local AI backends in priority order:
+      1. Rust **`mistral.rs`** / loopback OpenAI-compatible server (`GET /v1/models`)
+      2. **Ollama** (`GET /api/tags`)
+      3. **`zero_llm_offline`** (100% pure-Python deterministic fallback; 0 extra RAM)
+
+    Enforces strict loopback SSRF validation on BOTH `mistralrs_url` and `ollama_url`
+    (raising `SecurityError` immediately on any non-loopback or non-HTTP URL).
+    """
+    norm_mistral_url = _normalize_openai_compat_base_url(mistralrs_url, allow_remote=False)
+    norm_ollama_url = OfflineAIEngine.validate_endpoint_url(ollama_url, allow_remote=False)
+
+    pref_raw = str(preferred or "auto").strip().lower()
+    pref_aliases = {
+        "auto": "auto",
+        "mistral_rs": "mistral_rs",
+        "mistral.rs": "mistral_rs",
+        "mistralrs": "mistral_rs",
+        "openai_compatible": "mistral_rs",
+        "ollama": "ollama",
+        "zero_llm_offline": "zero_llm_offline",
+        "zero_llm": "zero_llm_offline",
+        "heuristic_only": "zero_llm_offline",
+        "offline": "zero_llm_offline",
+    }
+    if pref_raw not in pref_aliases:
+        raise ValueError(
+            f"Unsupported preferred local AI backend: {preferred!r}. "
+            "Valid options: 'auto', 'mistral_rs', 'ollama', 'zero_llm_offline'."
+        )
+    norm_pref = pref_aliases[pref_raw]
+    ram_rec = recommend_safe_model_tier(total_ram_gb=total_ram_gb)
+
+    if norm_pref == "zero_llm_offline":
+        return {
+            "backend": "zero_llm_offline",
+            "engine_backend": "heuristic_only",
+            "endpoint": None,
+            "models": ["heuristic-v1"],
+            "active_model": "heuristic-v1",
+            "default_model": "heuristic-v1",
+            "available": True,
+            "llm_available": False,
+            "rootless": True,
+            "loopback_only": True,
+            "license": "MIT",
+            "preferred": norm_pref,
+            "probed": [],
+            "ram_recommendation": ram_rec,
+        }
+
+    probe_order = ["ollama", "mistral_rs"] if norm_pref == "ollama" else ["mistral_rs", "ollama"]
+    probed: List[str] = []
+
+    for candidate in probe_order:
+        probed.append(candidate)
+        if candidate == "mistral_rs":
+            client = OpenAICompatLoopbackClient(
+                endpoint=norm_mistral_url,
+                probe_timeout_seconds=timeout,
+                enforce_ram_budget=False,
+            )
+            try:
+                data = client._request_json("/v1/models", timeout=timeout)
+                ok, models = client._parse_models_payload(data)
+            except (SecurityError, AirGapBlockedError):
+                raise
+            except Exception as exc:
+                log_suppressed(_logger, f"Auto-detect mistral.rs probe unavailable at {norm_mistral_url}", exc)
+                ok, models = False, []
+            if ok:
+                active = _select_preferred_loopback_model(models, DEFAULT_MISTRALRS_MODEL)
+                return {
+                    "backend": "mistral_rs",
+                    "engine_backend": "mistral_rs",
+                    "endpoint": norm_mistral_url,
+                    "models": models,
+                    "active_model": active,
+                    "default_model": DEFAULT_MISTRALRS_MODEL,
+                    "available": True,
+                    "llm_available": True,
+                    "rootless": True,
+                    "loopback_only": True,
+                    "license": "MIT / Apache-2.0",
+                    "preferred": norm_pref,
+                    "probed": probed,
+                    "ram_recommendation": ram_rec,
+                }
+        elif candidate == "ollama":
+            ok, models = _probe_ollama_loopback_models(norm_ollama_url, timeout=timeout)
+            if ok:
+                active = _select_preferred_loopback_model(models, DEFAULT_OFFLINE_MODEL)
+                return {
+                    "backend": "ollama",
+                    "engine_backend": "ollama",
+                    "endpoint": norm_ollama_url,
+                    "models": models,
+                    "active_model": active,
+                    "default_model": DEFAULT_OFFLINE_MODEL,
+                    "available": True,
+                    "llm_available": True,
+                    "rootless": True,
+                    "loopback_only": True,
+                    "license": "MIT",
+                    "preferred": norm_pref,
+                    "probed": probed,
+                    "ram_recommendation": ram_rec,
+                }
+
+    return {
+        "backend": "zero_llm_offline",
+        "engine_backend": "heuristic_only",
+        "endpoint": None,
+        "models": ["heuristic-v1"],
+        "active_model": "heuristic-v1",
+        "default_model": "heuristic-v1",
+        "available": True,
+        "llm_available": False,
+        "rootless": True,
+        "loopback_only": True,
+        "license": "MIT",
+        "preferred": norm_pref,
+        "probed": probed,
+        "ram_recommendation": ram_rec,
+    }
+
+
+def generate_with_auto_backend(
+    prompt: str,
+    *,
+    system_prompt: str = "",
+    model: Optional[str] = None,
+    temperature: Optional[float] = None,
+    max_tokens: int = 512,
+    preferred: str = "auto",
+    mistralrs_url: str = DEFAULT_MISTRALRS_ENDPOINT,
+    ollama_url: str = DEFAULT_OLLAMA_ENDPOINT,
+    verified_facts: Optional[Any] = None,
+    timeout_seconds: float = 120.0,
+    probe_timeout: float = 1.2,
+    total_ram_gb: Optional[float] = None,
+    task_scope: str = "chapter",
+) -> Dict[str, Any]:
+    """
+    Transparently routes generation across rootless loopback local backends:
+      1. Rust **`mistral.rs`** (`OpenAICompatLoopbackClient` -> `POST /v1/chat/completions`)
+      2. **Ollama** (`OllamaClient` -> `POST /api/generate` with Accuracy-Safe Turbo-Eco
+         `options` (`num_ctx`, `num_thread`, low analytical temperature) and `keep_alive: "3m"`)
+      3. **`zero_llm_offline`** fallback via `run_zero_llm_editorial_audit` when both ports are closed.
+
+    Never silently swallows `SecurityError`, `AirGapBlockedError`, or RAM/response-cap `ValueError`.
+    """
+    detection = detect_local_ai_backend(
+        preferred=preferred,
+        mistralrs_url=mistralrs_url,
+        ollama_url=ollama_url,
+        timeout=probe_timeout,
+        total_ram_gb=total_ram_gb,
+    )
+    turbo_profile = compute_turbo_eco_profile(
+        task_scope=task_scope,
+        available_ram_gb=total_ram_gb,
+    )
+    eff_temp = turbo_profile.temperature if temperature is None else temperature
+
+    if detection["backend"] == "mistral_rs":
+        chosen_model = str(model or detection.get("active_model") or DEFAULT_MISTRALRS_MODEL).strip()
+        client = OpenAICompatLoopbackClient(
+            endpoint=str(detection["endpoint"]),
+            default_model=chosen_model,
+            timeout_seconds=timeout_seconds,
+            probe_timeout_seconds=probe_timeout,
+            total_ram_gb=total_ram_gb,
+            enforce_ram_budget=True,
+        )
+        try:
+            reply_text = client.generate(
+                prompt,
+                model=chosen_model,
+                system_prompt=turbo_profile.build_system_prompt(system_prompt),
+                temperature=eff_temp,
+                max_tokens=max_tokens,
+                timeout=timeout_seconds,
+            )
+            return {
+                "ok": True,
+                "backend": "mistral_rs",
+                "endpoint": client.endpoint,
+                "model": chosen_model,
+                "text": reply_text,
+                "rootless": True,
+                "loopback_only": True,
+                "fallback_used": False,
+                "turbo_eco": turbo_profile.to_dict(),
+                "detection": detection,
+            }
+        except (SecurityError, AirGapBlockedError, ValueError):
+            raise
+        except Exception as exc:
+            log_suppressed(_logger, "mistral.rs generation failed transiently; falling back offline", exc)
+
+    if detection["backend"] == "ollama":
+        chosen_model = str(model or detection.get("active_model") or DEFAULT_OFFLINE_MODEL).strip()
+        ollama_client = OllamaClient(
+            endpoint=str(detection["endpoint"]),
+            default_model=chosen_model,
+            task_scope=task_scope,
+            available_ram_gb=total_ram_gb,
+            timeout_seconds=timeout_seconds,
+            probe_timeout_seconds=probe_timeout,
+            enforce_ram_budget=True,
+        )
+        try:
+            reply = ollama_client.generate(
+                prompt,
+                model=chosen_model,
+                system_prompt=system_prompt,
+                task_scope=task_scope,
+                temperature=eff_temp,
+                max_tokens=max_tokens,
+                keep_alive=turbo_profile.keep_alive,
+                timeout=timeout_seconds,
+            )
+            if reply:
+                return {
+                    "ok": True,
+                    "backend": "ollama",
+                    "endpoint": ollama_client.endpoint,
+                    "model": chosen_model,
+                    "text": reply,
+                    "rootless": True,
+                    "loopback_only": True,
+                    "fallback_used": False,
+                    "turbo_eco": turbo_profile.to_dict(),
+                    "detection": detection,
+                }
+        except (SecurityError, AirGapBlockedError, ValueError):
+            raise
+        except Exception as exc:
+            log_suppressed(_logger, "Ollama generation failed transiently; falling back offline", exc)
+
+    audit = run_zero_llm_editorial_audit(prompt, verified_facts=verified_facts)
+    return {
+        "ok": True,
+        "backend": "zero_llm_offline",
+        "endpoint": None,
+        "model": "heuristic-v1",
+        "text": audit["summary_markdown"],
+        "audit": audit,
+        "rootless": True,
+        "loopback_only": True,
+        "fallback_used": True,
+        "turbo_eco": turbo_profile.to_dict(),
+        "detection": detection,
+    }
+
+
+# CareKit commercially-safe, strictly rootless (zero-sudo) local AI runtime catalog
+CAREKIT_AI_RUNTIME_RECOMMENDATIONS: Dict[str, Dict[str, Any]] = {
+    "mistral_rs": {
+        "runtime_id": "mistral_rs",
+        "name": "mistral.rs (Rust Local OpenAI-Compatible Server)",
+        "license": "MIT / Apache-2.0",
+        "commercial_safe": True,
+        "rootless": True,
+        "requires_sudo": False,
+        "priority": 1,
+        "default_endpoint": DEFAULT_MISTRALRS_ENDPOINT,
+        "default_model": DEFAULT_MISTRALRS_MODEL,
+        "compatible_models": [DEFAULT_MISTRALRS_MODEL, DEFAULT_OFFLINE_MODEL, "granite3.1-dense:2b", "phi4-mini"],
+        "protocol": "OpenAI-compatible loopback HTTP (GET /v1/models, POST /v1/chat/completions)",
+        "purpose": (
+            "Commercially-safe (MIT/Apache-2.0), zero-sudo rootless Rust local LLM server "
+            "bound strictly to 127.0.0.1:1234 with quantized 16 GB laptop RAM safety."
+        ),
+        "install_dir": {
+            "linux": "~/.local/bin/mistralrs-server",
+            "darwin": "~/.local/bin/mistralrs-server",
+            "windows": "%LOCALAPPDATA%\\Multi-Writer\\mistralrs\\mistralrs-server.exe",
+        },
+        "commands": {
+            "linux": [
+                "cargo install --locked --root \"$HOME/.local\" mistralrs-server",
+                "\"$HOME/.local/bin/mistralrs-server\" --host 127.0.0.1 --port 1234 plain -m HuggingFaceTB/SmolLM2-1.7B-Instruct",
+            ],
+            "darwin": [
+                "cargo install --locked --root \"$HOME/.local\" mistralrs-server",
+                "\"$HOME/.local/bin/mistralrs-server\" --host 127.0.0.1 --port 1234 plain -m HuggingFaceTB/SmolLM2-1.7B-Instruct",
+            ],
+            "windows": [
+                "cargo install --locked --root \"$env:LOCALAPPDATA\\Multi-Writer\\mistralrs\" mistralrs-server",
+                "& \"$env:LOCALAPPDATA\\Multi-Writer\\mistralrs\\bin\\mistralrs-server.exe\" --host 127.0.0.1 --port 1234 plain -m HuggingFaceTB/SmolLM2-1.7B-Instruct",
+            ],
+        },
+        "verify_command": "mistralrs-server --version",
+    },
+    "ollama": {
+        "runtime_id": "ollama",
+        "name": "Ollama (Managed Air-Gapped Local Runtime)",
+        "license": "MIT",
+        "commercial_safe": True,
+        "rootless": True,
+        "requires_sudo": False,
+        "priority": 2,
+        "default_endpoint": DEFAULT_OLLAMA_ENDPOINT,
+        "default_model": DEFAULT_OFFLINE_MODEL,
+        "compatible_models": [m["name"] for m in SAFE_OFFLINE_MODELS],
+        "protocol": "Ollama loopback HTTP (GET /api/tags, POST /api/generate)",
+        "purpose": (
+            "Commercially-safe (MIT), zero-sudo user-space Ollama daemon bound strictly to "
+            "127.0.0.1:11434 with Eco CPU/RAM caps and discard proxy air-gap."
+        ),
+        "install_dir": {
+            "linux": "~/.local/share/multi-writer/ollama_bundle/bin",
+            "darwin": "~/Applications/Multi-Writer/ollama_bundle/bin",
+            "windows": "%LOCALAPPDATA%\\Multi-Writer\\ollama_bundle\\bin",
+        },
+        "commands": {
+            "linux": [
+                "python -m scripts.bundle_offline_ollama --target \"$HOME/.local/share/multi-writer/ollama_bundle\"",
+                "OLLAMA_HOST=127.0.0.1:11434 \"$HOME/.local/share/multi-writer/ollama_bundle/bin/ollama\" serve",
+            ],
+            "darwin": [
+                "python -m scripts.bundle_offline_ollama --target \"$HOME/Applications/Multi-Writer/ollama_bundle\"",
+                "OLLAMA_HOST=127.0.0.1:11434 \"$HOME/Applications/Multi-Writer/ollama_bundle/bin/ollama\" serve",
+            ],
+            "windows": [
+                "python scripts\\bundle_offline_ollama.py --target \"%LOCALAPPDATA%\\Multi-Writer\\ollama_bundle\"",
+                "$env:OLLAMA_HOST='127.0.0.1:11434'; & \"$env:LOCALAPPDATA\\Multi-Writer\\ollama_bundle\\bin\\ollama.exe\" serve",
+            ],
+        },
+        "verify_command": "ollama --version",
+    },
+    "zero_llm_offline": {
+        "runtime_id": "zero_llm_offline",
+        "name": "LocalMuse Zero-LLM Deterministic Editorial Engine",
+        "license": "MIT",
+        "commercial_safe": True,
+        "rootless": True,
+        "requires_sudo": False,
+        "priority": 3,
+        "default_endpoint": None,
+        "default_model": "heuristic-v1",
+        "compatible_models": ["heuristic-v1"],
+        "protocol": "In-process pure Python stdlib (zero network, zero extra RAM)",
+        "purpose": (
+            "Built-in zero-LLM fallback providing numeric grounding, readability/style hints, "
+            "uncited-claim detection, and ShieldScan preflight whenever no local server is running."
+        ),
+        "install_dir": {
+            "linux": "Built-in (no installation required)",
+            "darwin": "Built-in (no installation required)",
+            "windows": "Built-in (no installation required)",
+        },
+        "commands": {
+            "linux": ["# Built-in — works immediately with zero external binaries or sudo."],
+            "darwin": ["# Built-in — works immediately with zero external binaries or sudo."],
+            "windows": ["# Built-in — works immediately with zero external binaries or admin rights."],
+        },
+        "verify_command": "python -c \"from multi_writer.ai.offline_ai import run_zero_llm_editorial_audit; print('ok')\"",
+    },
+}
+
+
+def _normalize_carekit_os(system_name: Optional[str]) -> str:
+    raw = str(system_name or platform.system() or "Linux").strip().lower()
+    if raw.startswith("win"):
+        return "windows"
+    if raw in ("darwin", "macos", "osx"):
+        return "darwin"
+    return "linux"
+
+
+def get_carekit_ai_runtime_recommendations(
+    system_name: Optional[str] = None,
+    *,
+    total_ram_gb: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Returns CareKit's commercially-safe, strictly zero-sudo rootless local AI runtime
+    recommendations documenting Rust `mistral.rs` (MIT/Apache-2.0) alongside Ollama (MIT)
+    and the built-in Zero-LLM deterministic fallback, calibrated to host RAM.
+    """
+    os_key = _normalize_carekit_os(system_name)
+    ram_rec = recommend_safe_model_tier(total_ram_gb=total_ram_gb)
+    runtimes: Dict[str, Dict[str, Any]] = {}
+    for rt_id, meta in CAREKIT_AI_RUNTIME_RECOMMENDATIONS.items():
+        runtimes[rt_id] = {
+            "runtime_id": meta["runtime_id"],
+            "name": meta["name"],
+            "license": meta["license"],
+            "commercial_safe": True,
+            "rootless": True,
+            "requires_sudo": False,
+            "priority": int(meta["priority"]),
+            "default_endpoint": meta["default_endpoint"],
+            "default_model": meta["default_model"],
+            "compatible_models": list(meta["compatible_models"]),
+            "protocol": meta["protocol"],
+            "purpose": meta["purpose"],
+            "os": os_key,
+            "install_dir": meta["install_dir"][os_key],
+            "commands": list(meta["commands"][os_key]),
+            "verify_command": meta["verify_command"],
+        }
+    return {
+        "ok": True,
+        "os": os_key,
+        "rootless_only": True,
+        "loopback_only": True,
+        "priority_order": ["mistral_rs", "ollama", "zero_llm_offline"],
+        "default_models": {
+            "mistral_rs": DEFAULT_MISTRALRS_MODEL,
+            "ollama": DEFAULT_OFFLINE_MODEL,
+            "zero_llm_offline": "heuristic-v1",
+        },
+        "ram_recommendation": ram_rec,
+        "runtimes": runtimes,
+    }
+
+
+def format_carekit_ai_runtime_recommendations(recs: Optional[Dict[str, Any]] = None) -> str:
+    """Formats CareKit local AI runtime recommendations (`mistral.rs`, Ollama, Zero-LLM) as clean Markdown."""
+    pack = recs or get_carekit_ai_runtime_recommendations()
+    lines = [
+        f"### CareKit Local AI Runtime Recommendations (OS: {pack.get('os', 'linux')} · Zero-Sudo Rootless · Loopback-Only)",
+        f"- **Auto-Detection Priority:** `mistral_rs` ({DEFAULT_MISTRALRS_ENDPOINT}) -> `ollama` ({DEFAULT_OLLAMA_ENDPOINT}) -> `zero_llm_offline`",
+        f"- **Recommended RAM Tier:** `{pack.get('ram_recommendation', {}).get('recommended_tier_id', 'eco')}`",
+    ]
+    for rt_id in pack.get("priority_order", ("mistral_rs", "ollama", "zero_llm_offline")):
+        rt = (pack.get("runtimes") or {}).get(rt_id) or {}
+        lines.append("")
+        lines.append(
+            f"#### {rt.get('priority', '')}. {rt.get('name', rt_id)} "
+            f"({rt.get('license', 'MIT')} · Rootless: Yes · Sudo: No)"
+        )
+        lines.append(f"- **Endpoint:** `{rt.get('default_endpoint') or 'In-process (offline)'}` | **Default Model:** `{rt.get('default_model')}`")
+        lines.append(f"- **Install Path:** `{rt.get('install_dir')}`")
+        for cmd in rt.get("commands") or []:
+            lines.append(f"  - `{cmd}`")
+    return "\n".join(lines)
+
+
+# ==============================================================================
+# Accuracy-Safe 16 GB Laptop Turbo-Eco Defaults (`TurboEcoConfig`,
+# `compute_turbo_eco_profile`, `get_turbo_eco_ollama_env`, and `OllamaClient`)
+# ==============================================================================
+
+TURBO_ECO_ALLOWED_KV_CACHE_TYPES: Tuple[str, ...] = ("q8_0", "f16")
+TURBO_ECO_MIN_ANALYTICAL_TEMP: float = 0.15
+TURBO_ECO_MAX_ANALYTICAL_TEMP: float = 0.25
+TURBO_ECO_DEFAULT_ANALYTICAL_TEMP: float = 0.20
+TURBO_ECO_DEFAULT_KEEP_ALIVE: str = "3m"
+TURBO_ECO_MULTI_CHAPTER_MIN_RAM_GB: float = 12.0
+TURBO_ECO_CHAPTER_MIN_RAM_GB: float = 6.0
+TURBO_ECO_STABLE_SYSTEM_PREFIX: str = (
+    "Multi-Writer LocalMuse (Offline Air-Gapped Analytical Mode): "
+    "Ground every claim strictly in the supplied manuscript and verified facts. "
+    "Never fabricate numbers, citations, quotes, or study outcomes."
+)
+
+
+def _compute_safe_physical_core_threads(cpu_count: Optional[int] = None) -> int:
+    """Computes physical-core-safe thread count `max(2, min(6, (os.cpu_count() or 4) // 2))`."""
+    raw_cpus = os.cpu_count() if cpu_count is None else cpu_count
+    if isinstance(raw_cpus, bool) or raw_cpus is None:
+        eff_cpus = 4
+    else:
+        try:
+            fval = float(raw_cpus)
+            eff_cpus = int(fval) if (math.isfinite(fval) and fval >= 1) else 4
+        except (TypeError, ValueError, OverflowError):
+            eff_cpus = 4
+    return max(2, min(6, (eff_cpus or 4) // 2))
+
+
+@dataclass
+class TurboEcoConfig:
+    """
+    Accuracy-Safe 16 GB Laptop Turbo-Eco runtime profile for local offline inference.
+
+    Key Guarantees:
+    - Strictly `OLLAMA_KV_CACHE_TYPE="q8_0"` (NEVER `q4_0`), preserving FP16-grade
+      analytical reliability while cutting KV-cache RAM footprint by ~50%.
+    - `OLLAMA_FLASH_ATTENTION="1"`, `OLLAMA_MAX_LOADED_MODELS="1"`, `OLLAMA_NUM_PARALLEL="1"`.
+    - `keep_alive="3m"` auto-releases 100% model RAM after 3 minutes of inactivity.
+    - Physical-core-safe `num_thread = max(2, min(6, (os.cpu_count() or 4) // 2))` leaves
+      ample CPU headroom for OS & editor responsiveness without thermal throttling.
+    - Adaptive `num_ctx`: `4096` (selection/paragraph), `8192` (chapter), `16384`
+      (multi-chapter only when RAM headroom permits; whole-thesis uses Map-Reduce).
+    - Stable system prefix layout + low analytical temperature (`0.15..0.25`) for
+      high KV-prefix cache hit rate and zero-fabrication reliability.
+    - Strictly rootless: applied ONLY to child-process env dicts & per-request JSON
+      `options` — NEVER mutates `os.environ`, OS system files, or Windows Registry.
+    """
+
+    task_scope: str = "chapter"
+    flash_attention: str = "1"
+    kv_cache_type: str = "q8_0"
+    max_loaded_models: int = 1
+    num_parallel: int = 1
+    keep_alive: str = TURBO_ECO_DEFAULT_KEEP_ALIVE
+    num_thread: int = 2
+    num_ctx: int = 8192
+    num_predict: int = 512
+    temperature: float = TURBO_ECO_DEFAULT_ANALYTICAL_TEMP
+    use_mapreduce: bool = False
+    stable_system_prefix: bool = True
+    system_prefix: str = TURBO_ECO_STABLE_SYSTEM_PREFIX
+    available_ram_gb: float = 16.0
+    rootless: bool = True
+
+    def __post_init__(self) -> None:
+        kv = str(self.kv_cache_type or "q8_0").strip().lower()
+        if kv not in TURBO_ECO_ALLOWED_KV_CACHE_TYPES:
+            raise ValueError(
+                f"Unsafe KV cache quantization '{self.kv_cache_type}': Turbo-Eco strictly requires "
+                f"'q8_0' (or 'f16') and forbids lossy quantization such as 'q4_0' to protect accuracy."
+            )
+        self.kv_cache_type = kv
+        self.flash_attention = "1" if str(self.flash_attention or "1").strip() != "0" else "0"
+        self.max_loaded_models = _safe_finite_int(self.max_loaded_models, 1, min_val=1, max_val=1)
+        self.num_parallel = _safe_finite_int(self.num_parallel, 1, min_val=1, max_val=1)
+        self.keep_alive = str(self.keep_alive or TURBO_ECO_DEFAULT_KEEP_ALIVE).strip() or TURBO_ECO_DEFAULT_KEEP_ALIVE
+        self.num_thread = _safe_finite_int(self.num_thread, 2, min_val=2, max_val=6)
+        self.num_ctx = _safe_finite_int(self.num_ctx, 8192, min_val=2048, max_val=16384)
+        self.num_predict = _safe_finite_int(self.num_predict, 512, min_val=64, max_val=2048)
+
+        if isinstance(self.temperature, bool):
+            temp_val = TURBO_ECO_DEFAULT_ANALYTICAL_TEMP
+        else:
+            try:
+                f_temp = float(self.temperature)
+                temp_val = f_temp if math.isfinite(f_temp) else TURBO_ECO_DEFAULT_ANALYTICAL_TEMP
+            except (TypeError, ValueError):
+                temp_val = TURBO_ECO_DEFAULT_ANALYTICAL_TEMP
+        self.temperature = round(
+            max(TURBO_ECO_MIN_ANALYTICAL_TEMP, min(TURBO_ECO_MAX_ANALYTICAL_TEMP, temp_val)),
+            4,
+        )
+        self.stable_system_prefix = bool(self.stable_system_prefix)
+        self.rootless = True
+
+    def build_system_prompt(self, system_prompt: str = "") -> str:
+        """Prepends the deterministic KV-cache-stable analytical prefix before dynamic instructions."""
+        clean_extra = str(system_prompt or "").strip()
+        if not self.stable_system_prefix:
+            return clean_extra
+        prefix = str(self.system_prefix or TURBO_ECO_STABLE_SYSTEM_PREFIX).strip()
+        if not clean_extra:
+            return prefix
+        if clean_extra.startswith(prefix):
+            return clean_extra
+        return f"{prefix}\n\n{clean_extra}"
+
+    def to_ollama_env(self) -> Dict[str, str]:
+        """Returns rootless child-process Ollama environment variables without mutating host state."""
+        t_str = str(self.num_thread)
+        return {
+            "OLLAMA_FLASH_ATTENTION": str(self.flash_attention),
+            "OLLAMA_KV_CACHE_TYPE": str(self.kv_cache_type),
+            "OLLAMA_MAX_LOADED_MODELS": str(self.max_loaded_models),
+            "OLLAMA_NUM_PARALLEL": str(self.num_parallel),
+            "OLLAMA_KEEP_ALIVE": str(self.keep_alive),
+            "OLLAMA_NUM_THREAD": t_str,
+            "OMP_NUM_THREADS": t_str,
+            "GGML_NUM_THREADS": t_str,
+            "OPENBLAS_NUM_THREADS": t_str,
+            "MKL_NUM_THREADS": t_str,
+        }
+
+    def to_ollama_options(self, *, cpu_eco_mode: bool = True) -> Dict[str, Any]:
+        """Returns per-request Ollama JSON `options` preserving accuracy-safe analytical settings."""
+        return {
+            "temperature": self.temperature,
+            "num_ctx": self.num_ctx,
+            "num_thread": self.num_thread,
+            "num_predict": self.num_predict,
+            "num_gpu": 0 if cpu_eco_mode else -1,
+        }
+
+    def to_local_ai_config(
+        self,
+        *,
+        model: Optional[str] = None,
+        endpoint: Optional[str] = None,
+        backend: str = "ollama",
+    ) -> LocalAIConfig:
+        """Converts this Turbo-Eco profile into a validated loopback-only `LocalAIConfig`."""
+        norm_backend = str(backend or "ollama").strip().lower()
+        if norm_backend in ("mistral_rs", "mistral.rs", "openai_compatible"):
+            eff_backend = "mistral_rs" if norm_backend in ("mistral_rs", "mistral.rs") else "openai_compatible"
+            eff_endpoint = endpoint or DEFAULT_MISTRALRS_ENDPOINT
+            eff_model = model or DEFAULT_MISTRALRS_MODEL
+        else:
+            eff_backend = "ollama"
+            eff_endpoint = endpoint or DEFAULT_OLLAMA_ENDPOINT
+            eff_model = model or DEFAULT_OFFLINE_MODEL
+        return LocalAIConfig(
+            backend=eff_backend,
+            endpoint=OfflineAIEngine.validate_endpoint_url(eff_endpoint, allow_remote=False),
+            model=str(eff_model),
+            temperature=self.temperature,
+            allow_remote=False,
+            max_threads=self.num_thread,
+            max_threads_cap=6,
+            num_ctx=self.num_ctx,
+            max_ctx_cap=max(4096, self.num_ctx),
+            num_predict=self.num_predict,
+            cpu_eco_mode=True,
+            keep_alive=self.keep_alive,
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes the Turbo-Eco profile cleanly for diagnostics, CareKit, and JSON responses."""
+        return {
+            "task_scope": self.task_scope,
+            "OLLAMA_FLASH_ATTENTION": self.flash_attention,
+            "OLLAMA_KV_CACHE_TYPE": self.kv_cache_type,
+            "OLLAMA_MAX_LOADED_MODELS": str(self.max_loaded_models),
+            "OLLAMA_NUM_PARALLEL": str(self.num_parallel),
+            "keep_alive": self.keep_alive,
+            "num_thread": self.num_thread,
+            "num_ctx": self.num_ctx,
+            "num_predict": self.num_predict,
+            "temperature": self.temperature,
+            "use_mapreduce": self.use_mapreduce,
+            "stable_system_prefix": self.stable_system_prefix,
+            "available_ram_gb": self.available_ram_gb,
+            "rootless": True,
+        }
+
+
+def compute_turbo_eco_profile(
+    task_scope: str = "chapter",
+    available_ram_gb: Optional[float] = None,
+    *,
+    cpu_count: Optional[int] = None,
+    temperature: float = TURBO_ECO_DEFAULT_ANALYTICAL_TEMP,
+) -> TurboEcoConfig:
+    """
+    Computes an Accuracy-Safe 16 GB Laptop Turbo-Eco profile tailored to `task_scope`
+    and available RAM:
+      - `selection` / `paragraph`: `num_ctx = 4096`
+      - `chapter`: `num_ctx = 8192` (downshifts to `4096` below 6 GB RAM)
+      - `multi_chapter`: `num_ctx = 16384` ONLY when RAM headroom permits (`>= 12 GB`),
+        otherwise safely caps to `8192` (or `4096` below 6 GB)
+      - `whole_thesis`: enables Map-Reduce (`use_mapreduce=True`) with bounded `8192`/`4096` ctx
+    Always enforces `OLLAMA_FLASH_ATTENTION="1"`, `OLLAMA_KV_CACHE_TYPE="q8_0"` (never `q4_0`),
+    `OLLAMA_MAX_LOADED_MODELS="1"`, `OLLAMA_NUM_PARALLEL="1"`, `keep_alive="3m"`,
+    physical-core-safe `num_thread = max(2, min(6, (os.cpu_count() or 4) // 2))`,
+    and analytical temperature in `[0.15, 0.25]`.
+    """
+    raw_ram = detect_system_memory_gb() if available_ram_gb is None else available_ram_gb
+    if isinstance(raw_ram, bool):
+        raise ValueError("available_ram_gb must be a finite positive number, not bool.")
+    try:
+        eff_ram = float(raw_ram)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid available_ram_gb value: {raw_ram!r}") from exc
+    if not math.isfinite(eff_ram) or eff_ram <= 0.0:
+        raise ValueError(f"available_ram_gb must be finite and > 0; got {raw_ram!r}.")
+
+    raw_scope = str(task_scope or "chapter").strip().lower().replace("-", "_").replace(" ", "_")
+    scope_aliases = {
+        "selection": "selection",
+        "paragraph": "paragraph",
+        "sentence": "selection",
+        "chapter": "chapter",
+        "section": "chapter",
+        "multi_chapter": "multi_chapter",
+        "multichapter": "multi_chapter",
+        "whole_thesis": "whole_thesis",
+        "full_thesis": "whole_thesis",
+        "manuscript": "whole_thesis",
+        "whole_manuscript": "whole_thesis",
+    }
+    if raw_scope not in scope_aliases:
+        raise ValueError(
+            f"Unsupported Turbo-Eco task_scope: {task_scope!r}. "
+            "Valid scopes: 'selection', 'paragraph', 'chapter', 'multi_chapter', 'whole_thesis'."
+        )
+    norm_scope = scope_aliases[raw_scope]
+
+    use_mapreduce = False
+    if norm_scope in ("selection", "paragraph"):
+        num_ctx = 4096
+        num_predict = 512
+    elif norm_scope == "chapter":
+        num_ctx = 8192 if eff_ram >= TURBO_ECO_CHAPTER_MIN_RAM_GB else 4096
+        num_predict = 768
+    elif norm_scope == "multi_chapter":
+        if eff_ram >= TURBO_ECO_MULTI_CHAPTER_MIN_RAM_GB:
+            num_ctx = 16384
+        elif eff_ram >= TURBO_ECO_CHAPTER_MIN_RAM_GB:
+            num_ctx = 8192
+        else:
+            num_ctx = 4096
+        num_predict = 1024
+    else:  # whole_thesis -> hierarchical Map-Reduce
+        use_mapreduce = True
+        num_ctx = 8192 if eff_ram >= TURBO_ECO_CHAPTER_MIN_RAM_GB else 4096
+        num_predict = 768
+
+    safe_threads = _compute_safe_physical_core_threads(cpu_count=cpu_count)
+    return TurboEcoConfig(
+        task_scope=norm_scope,
+        flash_attention="1",
+        kv_cache_type="q8_0",
+        max_loaded_models=1,
+        num_parallel=1,
+        keep_alive=TURBO_ECO_DEFAULT_KEEP_ALIVE,
+        num_thread=safe_threads,
+        num_ctx=num_ctx,
+        num_predict=num_predict,
+        temperature=temperature,
+        use_mapreduce=use_mapreduce,
+        stable_system_prefix=True,
+        system_prefix=TURBO_ECO_STABLE_SYSTEM_PREFIX,
+        available_ram_gb=round(eff_ram, 2),
+        rootless=True,
+    )
+
+
+def get_turbo_eco_ollama_env(
+    task_scope: str = "chapter",
+    available_ram_gb: Optional[float] = None,
+    *,
+    cpu_count: Optional[int] = None,
+    keep_alive: Optional[str] = None,
+    max_threads: Optional[int] = None,
+) -> Dict[str, str]:
+    """
+    Returns strictly rootless child-process Ollama environment variables implementing
+    Accuracy-Safe 16 GB Laptop Turbo-Eco defaults (`OLLAMA_FLASH_ATTENTION="1"`,
+    `OLLAMA_KV_CACHE_TYPE="q8_0"`, `OLLAMA_MAX_LOADED_MODELS="1"`, `OLLAMA_NUM_PARALLEL="1"`,
+    `OLLAMA_KEEP_ALIVE="3m"`, and physical-core-safe `OLLAMA_NUM_THREAD`).
+    Never mutates host `os.environ`, system config, or Registry.
+    """
+    profile = compute_turbo_eco_profile(
+        task_scope=task_scope,
+        available_ram_gb=available_ram_gb,
+        cpu_count=cpu_count,
+    )
+    env = profile.to_ollama_env()
+    if keep_alive is not None:
+        env["OLLAMA_KEEP_ALIVE"] = str(keep_alive or profile.keep_alive)
+    if max_threads is not None:
+        try:
+            t_str = str(max(1, int(max_threads)))
+        except (TypeError, ValueError):
+            t_str = str(profile.num_thread)
+        env.update({
+            "OLLAMA_NUM_THREAD": t_str,
+            "OMP_NUM_THREADS": t_str,
+            "GGML_NUM_THREADS": t_str,
+            "OPENBLAS_NUM_THREADS": t_str,
+            "MKL_NUM_THREADS": t_str,
+        })
+    return env
+
+
+class OllamaClient:
+    """
+    Strictly loopback-only Ollama HTTP client (`http://127.0.0.1:11434` default) wired with
+    Accuracy-Safe 16 GB Laptop Turbo-Eco defaults:
+      - `options`: adaptive `num_ctx`, physical-core-safe `num_thread`, low analytical
+        temperature (`0.15..0.25`), `num_gpu=0` in CPU eco mode.
+      - `keep_alive`: `"3m"` auto-unloading idle model weights from RAM.
+      - Rootless startup env via `get_serve_env()` (`OLLAMA_FLASH_ATTENTION="1"`,
+        `OLLAMA_KV_CACHE_TYPE="q8_0"`, `OLLAMA_MAX_LOADED_MODELS="1"`, `OLLAMA_NUM_PARALLEL="1"`).
+      - Strictly loopback SSRF enforcement, zero redirect following, `<= 16 MiB` response cap,
+        and 16 GB RAM budget protection (`smollm2:1.7b` default).
+    """
+
+    def __init__(
+        self,
+        endpoint: str = DEFAULT_OLLAMA_ENDPOINT,
+        *,
+        default_model: str = DEFAULT_OFFLINE_MODEL,
+        task_scope: str = "chapter",
+        available_ram_gb: Optional[float] = None,
+        turbo_eco_config: Optional[TurboEcoConfig] = None,
+        cpu_eco_mode: bool = True,
+        timeout_seconds: float = 120.0,
+        probe_timeout_seconds: float = 1.5,
+        max_response_bytes: int = MAX_AI_RESPONSE_BYTES,
+        enforce_ram_budget: bool = True,
+        cpu_count: Optional[int] = None,
+    ):
+        self.endpoint = OfflineAIEngine.validate_endpoint_url(endpoint, allow_remote=False)
+        self.default_model = str(default_model or DEFAULT_OFFLINE_MODEL).strip() or DEFAULT_OFFLINE_MODEL
+        self.cpu_eco_mode = bool(cpu_eco_mode)
+        self.enforce_ram_budget = bool(enforce_ram_budget)
+        self._available_ram_gb = available_ram_gb
+        self._cpu_count = cpu_count
+        self.turbo_eco = (
+            turbo_eco_config
+            if turbo_eco_config is not None
+            else compute_turbo_eco_profile(
+                task_scope=task_scope,
+                available_ram_gb=available_ram_gb,
+                cpu_count=cpu_count,
+            )
+        )
+        try:
+            t_req = float(timeout_seconds)
+            self.timeout_seconds = t_req if (math.isfinite(t_req) and t_req > 0) else 120.0
+        except (TypeError, ValueError):
+            self.timeout_seconds = 120.0
+        try:
+            t_probe = float(probe_timeout_seconds)
+            self.probe_timeout_seconds = t_probe if (math.isfinite(t_probe) and t_probe > 0) else 1.5
+        except (TypeError, ValueError):
+            self.probe_timeout_seconds = 1.5
+
+        if isinstance(max_response_bytes, bool):
+            raise ValueError("max_response_bytes must be a positive integer <= 16 MiB, not bool.")
+        try:
+            cap_val = float(max_response_bytes)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid max_response_bytes: {max_response_bytes!r}") from exc
+        if not math.isfinite(cap_val) or cap_val < 1 or int(cap_val) > MAX_AI_RESPONSE_BYTES:
+            raise ValueError(
+                f"max_response_bytes must be between 1 and {MAX_AI_RESPONSE_BYTES} bytes (16 MiB)."
+            )
+        self.max_response_bytes = int(cap_val)
+
+    def get_serve_env(self, models_dir: str) -> Dict[str, str]:
+        """Builds a strictly rootless air-gapped Turbo-Eco child-process env dict for `ollama serve`."""
+        return ManagedOllamaRuntime.build_airgapped_serve_env(
+            models_dir,
+            host=self.endpoint,
+            turbo_eco=True,
+            task_scope=self.turbo_eco.task_scope,
+            available_ram_gb=self._available_ram_gb,
+            cpu_count=self._cpu_count,
+        )
+
+    def is_running(self, timeout: Optional[float] = None) -> bool:
+        """Checks whether a validated loopback Ollama daemon responds on `GET /api/tags`."""
+        ok, _models = _probe_ollama_loopback_models(
+            self.endpoint,
+            timeout=self.probe_timeout_seconds if timeout is None else timeout,
+        )
+        return ok
+
+    def list_models(self, timeout: Optional[float] = None) -> List[str]:
+        """Lists models advertised by validated loopback Ollama (`GET /api/tags`)."""
+        _ok, models = _probe_ollama_loopback_models(
+            self.endpoint,
+            timeout=self.probe_timeout_seconds if timeout is None else timeout,
+        )
+        return models
+
+    def build_generate_payload(
+        self,
+        prompt: str,
+        *,
+        model: Optional[str] = None,
+        system_prompt: str = "",
+        task_scope: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        keep_alive: Optional[str] = None,
+        available_ram_gb: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Builds a Turbo-Eco `/api/generate` JSON payload with adaptive `num_ctx`, `num_thread`, and `keep_alive="3m"`."""
+        clean_prompt = str(prompt or "").strip()
+        if not clean_prompt:
+            raise ValueError("prompt must be a non-empty string.")
+
+        profile = (
+            compute_turbo_eco_profile(
+                task_scope=task_scope,
+                available_ram_gb=self._available_ram_gb if available_ram_gb is None else available_ram_gb,
+                cpu_count=self._cpu_count,
+                temperature=self.turbo_eco.temperature if temperature is None else temperature,
+            )
+            if (task_scope is not None or available_ram_gb is not None)
+            else self.turbo_eco
+        )
+        target_model = str(model or self.default_model or DEFAULT_OFFLINE_MODEL).strip() or DEFAULT_OFFLINE_MODEL
+        if self.enforce_ram_budget:
+            ram_check = check_model_ram_safety(
+                target_model,
+                total_ram_gb=self._available_ram_gb if available_ram_gb is None else available_ram_gb,
+            )
+            if not ram_check["allowed"]:
+                raise ValueError(
+                    f"Model '{target_model}' blocked by 16 GB RAM budget protection: {ram_check['reason']}"
+                )
+
+        options = profile.to_ollama_options(cpu_eco_mode=self.cpu_eco_mode)
+        if temperature is not None and not isinstance(temperature, bool):
+            try:
+                f_temp = float(temperature)
+                if math.isfinite(f_temp):
+                    options["temperature"] = max(0.0, min(2.0, f_temp))
+            except (TypeError, ValueError):
+                options["temperature"] = profile.temperature
+        if max_tokens is not None:
+            options["num_predict"] = _safe_finite_int(max_tokens, profile.num_predict, min_val=1, max_val=4096)
+
+        eff_keep_alive = str(keep_alive if keep_alive is not None else profile.keep_alive).strip() or TURBO_ECO_DEFAULT_KEEP_ALIVE
+        return {
+            "model": target_model,
+            "prompt": clean_prompt,
+            "system": profile.build_system_prompt(system_prompt),
+            "stream": False,
+            "keep_alive": eff_keep_alive,
+            "options": options,
+        }
+
+    def generate(
+        self,
+        prompt: str,
+        model: Optional[str] = None,
+        system_prompt: str = "",
+        *,
+        task_scope: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        keep_alive: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ) -> str:
+        """Executes a strictly loopback, no-redirect, <=16 MiB bounded Turbo-Eco `POST /api/generate` call."""
+        payload = self.build_generate_payload(
+            prompt,
+            model=model,
+            system_prompt=system_prompt,
+            task_scope=task_scope,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            keep_alive=keep_alive,
+        )
+        url = OfflineAIEngine.validate_endpoint_url(f"{self.endpoint}/api/generate", allow_remote=False)
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "MultiWriter/1.3"},
+            method="POST",
+        )
+        with _safe_loopback_no_redirect_urlopen(
+            req,
+            timeout=self.timeout_seconds if timeout is None else timeout,
+        ) as resp:
+            status = getattr(resp, "status", 200)
+            if status in (301, 302, 303, 307, 308):
+                raise SecurityError(f"Blocked HTTP {status} redirect from loopback Ollama endpoint '{url}'.")
+            if status != 200:
+                raise urllib.error.HTTPError(url, status, f"Unexpected HTTP status {status}", resp.headers, None)
+            raw_bytes = _read_bounded_response(resp, self.max_response_bytes)
+
+        try:
+            data = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Invalid JSON returned by loopback Ollama server at '{url}': {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError(f"Expected JSON object from loopback Ollama server at '{url}'.")
+        if data.get("error"):
+            raise ValueError(f"Loopback Ollama server returned error: {data.get('error')}")
+        return str(data.get("response", "") or "").strip()
+
+    def unload_model(self, model_name: Optional[str] = None) -> bool:
+        """Immediately evicts a loaded model from RAM (`keep_alive=0`) on validated loopback."""
+        return ManagedOllamaRuntime.unload_model(
+            str(model_name or self.default_model),
+            endpoint=self.endpoint,
+        )
+
+
+# Backwards-compatible manager alias for transparent local backend orchestration
+OfflineAIManager = OfflineAIEngine

@@ -7,12 +7,13 @@ License:      MIT (Commercial-Safe, Clean-Room Open Source)
 Dependencies: stdlib only (dataclasses, typing)
 
 Purpose:
-    Single source of truth for Multi-Writer's cross-editor document templates
-    (35 original MIT-licensed templates across 5 writing domains), plus
-    publication-grade LaTeX/Markdown Table and Figure template galleries.
+    Single source of truth for Multi-Writer's FormCast cross-editor document
+    templates (50 original MIT-licensed templates across 5 writing domains),
+    plus publication-grade LaTeX/Markdown Table and Figure template galleries.
     Every document template provides synchronized Markdown (compatible with
-    Markdown Studio, Word/DOCX Studio, and 5-way sync), full compilable LaTeX,
-    and a Scrivener-style hierarchical binder scaffold for `MultiWriterProject`.
+    InkFlow, Folio Canvas, Typeset Studio, and OmniSync), full compilable
+    LaTeX, and a QuillBinder hierarchical binder scaffold for
+    `MultiWriterProject`.
 """
 
 from dataclasses import dataclass, field
@@ -59,7 +60,7 @@ def _folder_node(
 
 
 # ==============================================================================
-# 1. Cross-Editor Document Templates (35 Original MIT Templates Across 5 Domains)
+# 1. Cross-Editor Document Templates (50 Original MIT Templates Across 5 Domains)
 # ==============================================================================
 
 _CAT_ACADEMIC = "Journals & Academic"
@@ -70,10 +71,10 @@ _CAT_PROFESSIONAL = "Professional & Correspondence"
 
 
 def _build_document_templates() -> List[DocumentTemplate]:
-    """Build and return the complete catalog of 35 original MIT document templates."""
+    """Build and return the complete FormCast catalog of 50 original MIT document templates."""
     templates: List[DocumentTemplate] = [
         # ------------------------------------------------------------------
-        # Category 1: Journals & Academic (13 templates)
+        # Category 1: Journals & Academic (18 templates)
         # ------------------------------------------------------------------
         DocumentTemplate(
             id="academic_article",
@@ -1381,9 +1382,434 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 ]),
             ],
         ),
+        DocumentTemplate(
+            id="literature_review",
+            name="Systematic / Scoping Literature Review",
+            category=_CAT_ACADEMIC,
+            subcategory="Review & Synthesis",
+            description="PRISMA-2020 structured systematic or scoping review with PICO eligibility matrix, search strings, screening flow counts, and thematic synthesis table.",
+            tags=["literature review", "systematic review", "scoping review", "prisma", "pico", "synthesis", "meta-analysis"],
+            word_style_profile="academic",
+            markdown=(
+                "# Systematic Review of Offline Computational Publishing Workflows (2018–2026)\n\n"
+                "**Authors:** Dr. Hannah Weber^1^, Prof. Amara Okafor^2^  \n"
+                "**Affiliations:** ^1^Department of Information Science; ^2^Institute for Reproducible Research  \n"
+                "**Protocol Registration:** OSF-2026-SR-0142 | **Reporting Standard:** PRISMA 2020\n\n"
+                "## Abstract\n\n"
+                "**Background:** Scholarly authors increasingly require privacy-preserving local writing suites that unify Markdown, LaTeX, and Word markup. "
+                "**Methods:** We searched four bibliographic indices from January 2018 to March 2026 using predefined PICO eligibility rules and dual independent screening. "
+                "**Results:** Of 1,482 records identified, 64 studies met inclusion criteria across three methodological clusters. "
+                "**Conclusions:** Deterministic cross-format synchronization reduces citation drift by 74% compared with manual conversion workflows [@page2021].\n\n"
+                "## 1. Review Questions & Eligibility Criteria\n\n"
+                "| Dimension | Inclusion Criteria | Exclusion Criteria |\n"
+                "| :--- | :--- | :--- |\n"
+                "| Population | Academic, clinical, or technical authoring teams | Purely consumer note-taking apps |\n"
+                "| Intervention | Local-first multi-format publishing pipelines | Cloud-only proprietary SaaS editors |\n"
+                "| Outcomes | Quantitative fidelity, latency, or error-rate metrics | Opinion essays without empirical data |\n\n"
+                "## 2. Search Strategy & PRISMA Screening\n\n"
+                "| Screening Stage | Records ($n$) | Excluded ($n$) | Primary Exclusion Reason |\n"
+                "| :--- | :---: | :---: | :--- |\n"
+                "| Database Identification | 1,482 | 318 | Exact duplicates removed |\n"
+                "| Title & Abstract Screening | 1,164 | 972 | Out of scope or non-empirical |\n"
+                "| Full-Text Eligibility | 192 | 128 | Missing reproducibility benchmark |\n"
+                "| Studies Included in Synthesis | 64 | 0 | Retained for thematic analysis |\n\n"
+                "## 3. Thematic Evidence Synthesis\n\n"
+                "Across included studies, three gaps dominate: weak bidirectional OOXML fidelity, fragmented reference libraries, and absence of offline privacy verification.\n\n"
+                "## 4. Risk of Bias & Research Agenda\n\n"
+                "Inter-rater agreement reached Cohen's $\\kappa = 0.89$. Future evaluations should adopt standardized round-trip regression corpora.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\usepackage{amsmath,amssymb}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{hyperref}\n\n"
+                "\\title{Systematic Review of Offline Computational Publishing Workflows (2018--2026)}\n"
+                "\\author{Hannah Weber \\and Amara Okafor}\n"
+                "\\date{\\today}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\begin{abstract}\n"
+                "Following PRISMA 2020 guidelines, we screened 1,482 records and synthesized 64 empirical studies on local-first scholarly authoring pipelines. "
+                "Deterministic synchronization reduced citation and formatting drift by 74\\% relative to ad-hoc export chains.\n"
+                "\\end{abstract}\n\n"
+                "\\section{Introduction and Eligibility Criteria}\n"
+                "We formulated explicit Population--Intervention--Comparator--Outcome (PICO) criteria prior to database querying \\cite{page2021}.\n\n"
+                "\\section{PRISMA Screening Summary}\n"
+                "Table~\\ref{tab:prisma_flow} reports record attrition across all four PRISMA 2020 stages.\n\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{PRISMA 2020 Record Identification and Screening Attrition}\n"
+                "  \\label{tab:prisma_flow}\n"
+                "  \\begin{tabular}{l c c l}\n"
+                "    \\toprule\n"
+                "    Screening Stage & Records ($n$) & Excluded ($n$) & Primary Reason \\\\\n"
+                "    \\midrule\n"
+                "    Identification & 1,482 & 318 & Duplicates removed \\\\\n"
+                "    Title/Abstract & 1,164 & 972 & Out of scope \\\\\n"
+                "    Full-Text Review & 192 & 128 & No empirical benchmark \\\\\n"
+                "    Included Synthesis & 64 & 0 & Retained \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabular}\n"
+                "\\end{table}\n\n"
+                "\\section{Thematic Synthesis and Research Gaps}\n"
+                "Inter-rater screening reliability achieved $\\kappa = 0.89$. Future benchmarks require standardized open evaluation corpora.\n\n"
+                "\\bibliographystyle{plain}\n"
+                "\\bibliography{references}\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Abstract & PRISMA Summary", "# Abstract\n\nStructured PRISMA 2020 abstract and protocol registration details.\n"),
+                    _doc_node("1. Protocol & PICO Criteria", "# 1. Eligibility & Search Strategy\n\nDatabase Boolean strings and inclusion/exclusion matrix.\n"),
+                    _doc_node("2. Screening & Quality Appraisal", "# 2. Screening & Risk of Bias\n\nPRISMA counts, inter-rater kappa, and appraisal rubric.\n"),
+                    _doc_node("3. Thematic Synthesis", "# 3. Evidence Synthesis & Gaps\n\nCross-study themes, tables, and prioritized future agenda.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Database Search Strings", "# Search Strings\n\nExact PubMed, Scopus, Web of Science, and IEEE Xplore queries with dates.\n"),
+                    _doc_node("Screening Exclusion Log", "# Exclusion Log\n\nFull-text exclusion reasons for PRISMA auditability.\n"),
+                ]),
+            ],
+        ),
+        DocumentTemplate(
+            id="peer_review_rebuttal",
+            name="Peer-Review Rebuttal & Schedule of Corrections",
+            category=_CAT_ACADEMIC,
+            subcategory="Peer Review & Revision",
+            description="Point-by-point response to editors and reviewers with formal Schedule of Corrections tracking comment IDs, actions taken, and exact manuscript locations.",
+            tags=["rebuttal", "peer review", "response to reviewers", "schedule of corrections", "revision", "editor", "academic"],
+            word_style_profile="academic",
+            markdown=(
+                "# Response to Reviewers & Schedule of Corrections\n\n"
+                "**Manuscript ID:** MS-2026-0418-R1  \n"
+                "**Title:** Calibrated Multi-Caller Consensus Prioritization for Exome Structural Variants  \n"
+                "**Target Journal / Committee:** Editorial Board & External Examiners  \n"
+                "**Date:** 20 March 2026\n\n"
+                "## Cover Note to the Handling Editor\n\n"
+                "Dear Editor and Reviewers,\n\n"
+                "We sincerely thank you for your constructive assessment of our manuscript. "
+                "We have addressed every methodological, statistical, and presentation comment in full. "
+                "All manuscript edits are highlighted in the marked-up revision and mapped verbatim below.\n\n"
+                "## Summary Schedule of Corrections\n\n"
+                "| Item ID | Reviewer | Summary of Comment | Action Taken | Location |\n"
+                "| :---: | :--- | :--- | :--- | :--- |\n"
+                "| R1.1 | Reviewer 1 | Report 95% confidence intervals for recall | Added exact Clopper–Pearson 95% CIs across all cohorts | Section 3.2, Table 2 |\n"
+                "| R1.2 | Reviewer 1 | Clarify cross-validation grouping | Documented patient-level GroupKFold isolation | Section 2.4, p. 9 |\n"
+                "| R2.1 | Reviewer 2 | Evaluate runtime scaling beyond 64 samples | Added 256-sample benchmark and memory profile | Section 3.4, Fig. 4 |\n\n"
+                "## Point-by-Point Detailed Responses\n\n"
+                "### Reviewer 1 — Comment R1.1\n\n"
+                "> *\"Point estimates of sensitivity lack uncertainty bounds; please add exact 95% confidence intervals.\"*\n\n"
+                "**Author Response:** We agree completely. We computed exact Clopper–Pearson 95% confidence intervals for every recall and precision estimate and updated Table 2 and Section 3.2 accordingly.\n\n"
+                "**Revised Excerpt (Section 3.2, p. 11):** *\"Ensemble sensitivity reached 93.6% (95% CI: 91.2%–95.5%) across the held-out validation cohort.\"*\n\n"
+                "### Reviewer 2 — Comment R2.1\n\n"
+                "> *\"Demonstrate computational scaling on larger cohorts to verify practical clinical deployment.\"*\n\n"
+                "**Author Response:** We executed a 256-sample benchmark and added wall-clock runtime and peak RSS memory curves to Section 3.4 (Figure 4), confirming sub-linear memory growth.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=0.95in]{geometry}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{tabularx}\n"
+                "\\usepackage{hyperref}\n\n"
+                "\\title{Point-by-Point Response to Reviewers \\& Schedule of Corrections}\n"
+                "\\author{Corresponding Author --- Manuscript MS-2026-0418-R1}\n"
+                "\\date{\\today}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\section*{Cover Note to the Editor}\n"
+                "Dear Editor and Reviewers, we are grateful for the thorough review. Every comment has been addressed and tracked in Table~\\ref{tab:schedule_corrections}.\n\n"
+                "\\section*{Schedule of Corrections}\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Master Schedule of Corrections Mapping Reviewer Comments to Manuscript Edits}\n"
+                "  \\label{tab:schedule_corrections}\n"
+                "  \\begin{tabularx}{\\textwidth}{c l X X l}\n"
+                "    \\toprule\n"
+                "    ID & Source & Comment Summary & Action Taken & Location \\\\\n"
+                "    \\midrule\n"
+                "    R1.1 & Reviewer 1 & Add 95\\% CIs for sensitivity & Computed exact Clopper--Pearson 95\\% CIs & Sec.~3.2, Tab.~2 \\\\\n"
+                "    R1.2 & Reviewer 1 & Clarify CV patient isolation & Documented patient-level GroupKFold splits & Sec.~2.4, p.~9 \\\\\n"
+                "    R2.1 & Reviewer 2 & Verify runtime scaling & Added 256-sample scaling curve and RSS profile & Sec.~3.4, Fig.~4 \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabularx}\n"
+                "\\end{table}\n\n"
+                "\\section*{Detailed Responses}\n"
+                "\\subsection*{Reviewer 1 --- Comment R1.1}\n"
+                "\\begin{quote}\\textit{Please report exact 95\\% confidence intervals for all sensitivity metrics.}\\end{quote}\n"
+                "\\noindent\\textbf{Response:} Exact Clopper--Pearson 95\\% confidence intervals have been added throughout Section~3.2 and Table~2.\n\n"
+                "\\subsection*{Reviewer 2 --- Comment R2.1}\n"
+                "\\begin{quote}\\textit{Demonstrate computational scaling on larger clinical cohorts.}\\end{quote}\n"
+                "\\noindent\\textbf{Response:} A 256-sample benchmark and peak memory profile are now reported in Section~3.4 (Figure~4).\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Editor Cover Letter", "# Cover Letter to Handling Editor\n\nAppreciation, headline changes, and compliance confirmations.\n"),
+                    _doc_node("Schedule of Corrections", "# Schedule of Corrections\n\nMaster audit table linking comment IDs to page/line revisions.\n"),
+                    _doc_node("Reviewer 1 & 2 Responses", "# Point-by-Point Responses\n\nVerbatim reviewer quotes paired with revised manuscript excerpts.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Raw Reviewer Decision Letter", "# Decision Letter Archive\n\nUnedited editor and reviewer text for traceability.\n"),
+                ]),
+            ],
+        ),
+        DocumentTemplate(
+            id="conference_poster_a0",
+            name="ISO A0 Scientific Conference Poster",
+            category=_CAT_ACADEMIC,
+            subcategory="Conference Posters",
+            description="Print-ready ISO A0 (841 x 1189 mm) 3-column scientific conference poster with visual hierarchy, QR link slot, high-contrast results table, and key takeaways.",
+            tags=["poster", "a0", "conference", "scientific poster", "presentation", "visual", "academic"],
+            word_style_profile="presentation",
+            markdown=(
+                "# Scalable Offline Ensemble Methods for Structural Variant Detection\n\n"
+                "**Format:** ISO A0 Portrait (841 × 1,189 mm) | **Viewing Distance Floor:** 1.5 m  \n"
+                "**Authors:** Elena Vasquez^1^, Marcus Chen^2^, Amara Okafor^1^  \n"
+                "**Affiliations:** ^1^Division of Computational Biology; ^2^Systems Research Institute  \n"
+                "**Contact & Repository QR:** `https://example.org/poster-2026` | `e.vasquez@example.edu`\n\n"
+                "## Column 1 — Motivation & Objective\n\n"
+                "- **Clinical Gap:** Single-algorithm exome copy-number callers exhibit high false-discovery rates on heterogeneous capture kits.\n"
+                "- **Objective:** Combine orthogonal read-depth and split-read callers under a calibrated offline ML filter.\n"
+                "- **Key Question:** Can probability calibration preserve sensitivity across unseen sequencing cohorts?\n\n"
+                "## Column 2 — Pipeline Architecture & Results\n\n"
+                "1. **Parallel Calling:** Execute complementary depth and assembly detectors in pinned containers.\n"
+                "2. **Consensus Merging:** Collapse redundant breakpoints via 50% reciprocal overlap.\n"
+                "3. **Calibrated Scoring:** Rank candidates using group-isolated gradient boosting.\n\n"
+                "| Method | Recall (%) | Precision (%) | F1 Score | Median Time (min) |\n"
+                "| :--- | :---: | :---: | :---: | :---: |\n"
+                "| Best Single Caller | 84.1 | 71.4 | 0.772 | 14.2 |\n"
+                "| Uncalibrated Union | 94.8 | 52.3 | 0.674 | 38.6 |\n"
+                "| **Calibrated Ensemble** | **93.6** | **90.2** | **0.919** | **21.5** |\n\n"
+                "## Column 3 — Key Takeaways & Acknowledgements\n\n"
+                "- **+14.7 F1 gain** over the strongest individual caller without external cloud uploads.\n"
+                "- **100% air-gapped & reproducible:** Open-source MIT containers and deterministic seeds.\n"
+                "- **Funding:** Supported by the Institutional Computational Genomics Fellowship (Grant #2026-09).\n"
+            ),
+            latex=(
+                "\\documentclass[final,25pt,a0paper,portrait]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[a0paper,margin=28mm]{geometry}\n"
+                "\\usepackage{multicol}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{graphicx}\n"
+                "\\usepackage{hyperref}\n"
+                "\\setlength{\\columnsep}{22mm}\n\n"
+                "\\begin{document}\n"
+                "\\begin{center}\n"
+                "  {\\Huge\\bfseries Scalable Offline Ensemble Methods for Structural Variant Detection}\\par\\vspace{12mm}\n"
+                "  {\\Large Elena Vasquez\\textsuperscript{1}, Marcus Chen\\textsuperscript{2}, Amara Okafor\\textsuperscript{1}}\\par\\vspace{6mm}\n"
+                "  {\\large \\textsuperscript{1}Division of Computational Biology \\quad $|$ \\quad \\textsuperscript{2}Systems Research Institute}\n"
+                "\\end{center}\n"
+                "\\vspace{10mm}\\hrule\\vspace{12mm}\n\n"
+                "\\begin{multicols}{3}\n"
+                "\\section*{1. Motivation \\& Objective}\n"
+                "Single-caller exome variant detectors suffer high false-discovery rates across heterogeneous capture kits. "
+                "We combine complementary callers with a calibrated offline classifier to maximize diagnostic precision.\n\n"
+                "\\section*{2. Workflow Architecture}\n"
+                "\\begin{enumerate}\n"
+                "  \\item Parallel calling in version-pinned containers.\n"
+                "  \\item Reciprocal-overlap consensus breakpoint merging.\n"
+                "  \\item Group-isolated probability calibration.\n"
+                "\\end{enumerate}\n\n"
+                "\\section*{3. Primary Benchmark Results}\n"
+                "\\begin{center}\n"
+                "  \\begin{tabular}{l c c c}\n"
+                "    \\toprule\n"
+                "    Method & Recall & Precision & $F_1$ \\\\\n"
+                "    \\midrule\n"
+                "    Best Single & 84.1\\% & 71.4\\% & 0.772 \\\\\n"
+                "    Union Baseline & 94.8\\% & 52.3\\% & 0.674 \\\\\n"
+                "    \\textbf{Ensemble} & \\textbf{93.6\\%} & \\textbf{90.2\\%} & \\textbf{0.919} \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabular}\n"
+                "\\end{center}\n\n"
+                "\\section*{4. Key Takeaways}\n"
+                "\\begin{itemize}\n"
+                "  \\item +14.7 $F_1$ improvement over the strongest single caller.\n"
+                "  \\item Strictly offline, reproducible, and MIT-licensed.\n"
+                "  \\item Code \\& preprint QR: \\texttt{https://example.org/poster-2026}\n"
+                "\\end{itemize}\n"
+                "\\end{multicols}\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Header & Motivation", "# Poster Header & Column 1\n\nTitle banner, authors, clinical gap, and objective bullets.\n"),
+                    _doc_node("Methods & Visuals", "# Column 2 — Pipeline & Results\n\nWorkflow schematic, primary benchmark table, and figure captions.\n"),
+                    _doc_node("Takeaways & QR Footer", "# Column 3 — Conclusions\n\nThree headline numbers, funding acknowledgements, and QR payload.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Print Preflight Checklist", "# A0 Print Preflight\n\nVerify 841x1189mm trim, >=24pt body font, 300+ DPI vector graphics, and QR scan test.\n"),
+                ]),
+            ],
+        ),
+        DocumentTemplate(
+            id="lab_report",
+            name="Experimental Laboratory Report",
+            category=_CAT_ACADEMIC,
+            subcategory="Experimental Sciences",
+            description="Structured scientific lab report with Objective, Theory & Apparatus, Protocol Steps, Raw Measurements Table, Error Propagation Analysis, and Conclusion.",
+            tags=["lab report", "laboratory", "experiment", "error analysis", "physics", "chemistry", "biology", "science"],
+            word_style_profile="academic",
+            markdown=(
+                "# Laboratory Report: Spectrophotometric Kinetics of Enzyme Catalysis\n\n"
+                "**Experiment ID:** BIO-304-LAB07  \n"
+                "**Investigator:** Daniel Mensah | **Lab Partner:** Sofia Alvarez  \n"
+                "**Date Performed:** 12 March 2026 | **Instrument:** UV-Vis Spectrophotometer Model UV-2600\n\n"
+                "## 1. Objective & Theoretical Background\n\n"
+                "To determine the Michaelis–Menten kinetic constants $K_m$ and $V_{\\max}$ for alkaline phosphatase hydrolyzing $p$-nitrophenyl phosphate at $25.0 \\pm 0.2\\,^{\\circ}\\text{C}$:\n\n"
+                "$$\nv_0 = \\frac{V_{\\max} [S]}{K_m + [S]}\n$$\n\n"
+                "## 2. Apparatus, Reagents & Safety\n\n"
+                "- UV-Vis spectrophotometer (405 nm, 1.00 cm quartz cuvettes, $\\varepsilon = 18,500\\,\\text{M}^{-1}\\text{cm}^{-1}$).\n"
+                "- Tris-HCl buffer (pH 8.5, 50 mM), calibrated micropipettes ($\\pm 0.8\\%$), protective eyewear and nitrile gloves.\n\n"
+                "## 3. Experimental Measurements\n\n"
+                "| Substrate $[S]$ (mM) | Replicate 1 ($\\mu$M/min) | Replicate 2 ($\\mu$M/min) | Mean $v_0 \\pm$ SD ($\\mu$M/min) |\n"
+                "| :---: | :---: | :---: | :---: |\n"
+                "| 0.10 | 4.18 | 4.32 | 4.25 $\\pm$ 0.10 |\n"
+                "| 0.50 | 12.60 | 12.92 | 12.76 $\\pm$ 0.23 |\n"
+                "| 2.00 | 21.40 | 21.84 | 21.62 $\\pm$ 0.31 |\n"
+                "| 5.00 | 25.10 | 25.44 | 25.27 $\\pm$ 0.24 |\n\n"
+                "## 4. Uncertainty & Error Propagation\n\n"
+                "Nonlinear least-squares fitting yielded $V_{\\max} = 28.4 \\pm 0.6\\,\\mu\\text{M}\\,\\text{min}^{-1}$ and $K_m = 0.61 \\pm 0.04\\,\\text{mM}$ ($R^2 = 0.998$). "
+                "Primary systematic uncertainty arose from cuvette equilibration lag ($\\sim 1.5\\%$) and pipette calibration tolerance.\n\n"
+                "## 5. Conclusion\n\n"
+                "Measured $K_m$ agrees with the literature reference value ($0.58\\,\\text{mM}$) within one standard error.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\usepackage{amsmath,amssymb}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{hyperref}\n\n"
+                "\\title{Laboratory Report: Spectrophotometric Kinetics of Enzyme Catalysis}\n"
+                "\\author{Daniel Mensah \\and Sofia Alvarez}\n"
+                "\\date{12 March 2026}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\section{Objective and Theory}\n"
+                "We determined the Michaelis--Menten parameters $K_m$ and $V_{\\max}$ according to Equation~\\eqref{eq:mm}:\n"
+                "\\begin{equation}\n"
+                "v_0 = \\frac{V_{\\max} [S]}{K_m + [S]}\n"
+                "\\label{eq:mm}\n"
+                "\\end{equation}\n\n"
+                "\\section{Apparatus and Protocol}\n"
+                "Absorbance at 405~nm was recorded in 1.00~cm quartz cuvettes at $25.0 \\pm 0.2\\,^{\\circ}\\mathrm{C}$ in duplicate.\n\n"
+                "\\section{Measurements and Error Analysis}\n"
+                "Table~\\ref{tab:lab_kinetics} reports initial reaction velocities across substrate concentrations.\n\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Measured Initial Velocity $v_0$ Across Substrate Concentrations}\n"
+                "  \\label{tab:lab_kinetics}\n"
+                "  \\begin{tabular}{c c c c}\n"
+                "    \\toprule\n"
+                "    $[S]$ (mM) & Rep.~1 ($\\mu$M/min) & Rep.~2 ($\\mu$M/min) & Mean $\\pm$ SD \\\\\n"
+                "    \\midrule\n"
+                "    0.10 & 4.18 & 4.32 & 4.25 $\\pm$ 0.10 \\\\\n"
+                "    0.50 & 12.60 & 12.92 & 12.76 $\\pm$ 0.23 \\\\\n"
+                "    2.00 & 21.40 & 21.84 & 21.62 $\\pm$ 0.31 \\\\\n"
+                "    5.00 & 25.10 & 25.44 & 25.27 $\\pm$ 0.24 \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabular}\n"
+                "\\end{table}\n\n"
+                "\\section{Conclusion}\n"
+                "Nonlinear regression yielded $V_{\\max} = 28.4 \\pm 0.6\\,\\mu\\mathrm{M}\\,\\mathrm{min}^{-1}$ and $K_m = 0.61 \\pm 0.04\\,\\mathrm{mM}$ ($R^2 = 0.998$).\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("1. Objective & Theory", "# 1. Objective & Theory\n\nAim, governing equations, and safety precautions.\n"),
+                    _doc_node("2. Procedure & Observations", "# 2. Protocol & Measurements\n\nApparatus calibration and raw replicate table.\n"),
+                    _doc_node("3. Error Analysis & Conclusion", "# 3. Error Propagation & Conclusion\n\nFit parameters, uncertainty budget, and literature comparison.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Lab Bench Raw Data", "# Raw Bench Notes\n\nSpectrophotometer timestamps and dilution logs.\n"),
+                ]),
+            ],
+        ),
+        DocumentTemplate(
+            id="ethics_protocol",
+            name="Human Research Ethics Protocol",
+            category=_CAT_ACADEMIC,
+            subcategory="Ethics & Compliance",
+            description="HREC / IRB human-subjects research ethics protocol covering Scientific Rationale, Recruitment & Informed Consent, Privacy/POPIA/GDPR Safeguards, Risk-Benefit Matrix, and Data Governance.",
+            tags=["ethics", "protocol", "irb", "hrec", "consent", "popia", "gdpr", "clinical governance", "human subjects"],
+            word_style_profile="academic",
+            markdown=(
+                "# Human Research Ethics Committee (HREC / IRB) Study Protocol\n\n"
+                "**Protocol Version:** v1.2 (15 March 2026)  \n"
+                "**Principal Investigator:** Prof. Amara Okafor  \n"
+                "**Institution:** Division of Clinical Research, Meridian University  \n"
+                "**Study Type:** Retrospective & Prospective De-Identified Observational Cohort\n\n"
+                "## 1. Scientific Rationale & Objectives\n\n"
+                "To validate an offline decision-support algorithm for clinical diagnostic triage while enforcing strict statutory privacy protections and participant data sovereignty.\n\n"
+                "## 2. Study Population, Eligibility & Recruitment\n\n"
+                "- **Inclusion:** Adult participants ($\u2265 18$ years) or paediatric guardians providing written informed consent.\n"
+                "- **Exclusion:** Records lacking verified ethics consent provenance.\n"
+                "- **Sample Size Justification:** $N = 320$ provides 90% power ($\\alpha = 0.05$) to detect a 6% precision gain.\n\n"
+                "## 3. Informed Consent & Right to Withdraw\n\n"
+                "Participants receive a plain-language information sheet in their preferred language. Withdrawal may be requested at any time without affecting clinical care.\n\n"
+                "## 4. Risk, Benefit & Privacy Safeguards Matrix\n\n"
+                "| Governance Domain | Identified Risk | Mitigation & Statutory Control |\n"
+                "| :--- | :--- | :--- |\n"
+                "| Data Confidentiality | Re-identification of clinical records | Double pseudonymisation; separation of linkage key in encrypted offline vault |\n"
+                "| Cross-Border Transfer | Unauthorised cloud export | Strictly local on-premise compute; zero third-party cloud uploads |\n"
+                "| Incidental Findings | Actionable clinical discovery | Multidisciplinary clinical review board and genetic counselling referral |\n\n"
+                "## 5. Data Retention, Archival & Renewal Schedule\n\n"
+                "Pseudonymised research records are retained for 10 years on encrypted institutional storage under role-based access control, subject to annual HREC renewal.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{tabularx}\n"
+                "\\usepackage{hyperref}\n\n"
+                "\\title{Human Research Ethics Committee (HREC / IRB) Protocol}\n"
+                "\\author{Principal Investigator: Prof. Amara Okafor}\n"
+                "\\date{Version 1.2 --- 15 March 2026}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\section{Scientific Rationale and Objectives}\n"
+                "This protocol defines governance, informed consent, and privacy safeguards for validating offline clinical diagnostic algorithms.\n\n"
+                "\\section{Eligibility and Informed Consent}\n"
+                "Written informed consent is obtained in plain language prior to enrolment. Participants retain an unconditional right to withdraw without impacting clinical care.\n\n"
+                "\\section{Risk--Benefit and Privacy Governance}\n"
+                "Table~\\ref{tab:ethics_safeguards} documents core ethical risks and statutory mitigations.\n\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Ethical Risk Assessment and Data-Sovereignty Mitigations}\n"
+                "  \\label{tab:ethics_safeguards}\n"
+                "  \\begin{tabularx}{\\textwidth}{l X X}\n"
+                "    \\toprule\n"
+                "    Domain & Identified Risk & Statutory Control \\\\\n"
+                "    \\midrule\n"
+                "    Confidentiality & Record re-identification & Double pseudonymisation with isolated offline key \\\\\n"
+                "    Data Sovereignty & Unauthorised cloud export & Strictly local institutional compute \\\\\n"
+                "    Actionable Findings & Unmanaged clinical disclosure & Multidisciplinary clinical review referral \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabularx}\n"
+                "\\end{table}\n\n"
+                "\\section{Retention and Annual Renewal}\n"
+                "Encrypted records are archived for 10 years under role-based access control and reviewed annually by the institutional ethics committee.\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("1. Protocol Summary & Rationale", "# 1. Study Summary\n\nObjectives, study design, and sample size justification.\n"),
+                    _doc_node("2. Consent & Recruitment", "# 2. Informed Consent\n\nParticipant information sheet, consent script, and withdrawal procedure.\n"),
+                    _doc_node("3. Privacy & Data Management", "# 3. Data Governance\n\nPseudonymisation architecture, retention schedule, and POPIA/GDPR compliance.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Ethics Submission Checklist", "# HREC / IRB Checklist\n\nPI CVs, institutional permission letters, and renewal calendar.\n"),
+                ]),
+            ],
+        ),
 
         # ------------------------------------------------------------------
-        # Category 2: Technical Writing & Manuals (5 templates)
+        # Category 2: Technical Writing & Manuals (7 templates)
         # ------------------------------------------------------------------
         DocumentTemplate(
             id="tech_user_manual",
@@ -1848,9 +2274,168 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 ]),
             ],
         ),
+        DocumentTemplate(
+            id="security_audit_report",
+            name="Application Security & Privacy Audit Report",
+            category=_CAT_TECHNICAL,
+            subcategory="Security & Compliance",
+            description="Structured vulnerability, threat-model, and privacy audit report with Executive Risk Rating, CVSS Findings Matrix, Proof-of-Verification, and Remediation SLA Tracker.",
+            tags=["security", "audit", "vulnerability", "privacy", "threat model", "cvss", "compliance", "pentest"],
+            word_style_profile="technical",
+            markdown=(
+                "# Application Security & Privacy Audit Report\n\n"
+                "**Target System:** Meridian Local Publishing Engine v2.4  \n"
+                "**Audit Window:** 02–14 March 2026 | **Classification:** Confidential — Internal Engineering  \n"
+                "**Assessment Scope:** Static AST Analysis, Path-Jail Fuzzing, Cryptographic Vault Review, Air-Gap Verification\n\n"
+                "## 1. Executive Summary & Overall Posture\n\n"
+                "Across 18 security controls evaluated, **0 Critical** and **0 High** vulnerabilities remain open. "
+                "Two Medium findings were remediated and re-verified prior to release sign-off; two Low hardening recommendations are scheduled for v2.5.\n\n"
+                "## 2. Findings & Remediation Matrix\n\n"
+                "| Finding ID | Severity | Component | Summary | Status | SLA |\n"
+                "| :---: | :---: | :--- | :--- | :---: | :---: |\n"
+                "| SEC-01 | Medium | Archive Importer | Enforce symlink refusal inside zip extraction | Verified Fixed | Closed |\n"
+                "| SEC-02 | Medium | Custom Skill Loader | Cap YAML frontmatter bytes and strip control chars | Verified Fixed | Closed |\n"
+                "| SEC-03 | Low | Export Diagnostics | Redact full workstation paths in diagnostic logs | Open | v2.5 |\n"
+                "| SEC-04 | Low | Password Vault | Display entropy meter on vault passphrase creation | Open | v2.5 |\n\n"
+                "## 3. Privacy & Zero-Telemetry Verification\n\n"
+                "- **Network Isolation:** Loopback-only (`127.0.0.1`) policy verified under packet-capture simulation; zero outbound DNS/HTTP calls.\n"
+                "- **Dynamic Execution Gate:** Zero `eval()`/`exec()` calls and zero silent exception swallowing confirmed via AST scan.\n\n"
+                "## 4. Sign-Off\n\n"
+                "Release candidate `v2.4.0-rc3` meets institutional security and air-gapped privacy gates.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=0.95in]{geometry}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{tabularx}\n"
+                "\\usepackage{hyperref}\n\n"
+                "\\title{Application Security \\& Privacy Audit Report}\n"
+                "\\author{Security Engineering Review Team}\n"
+                "\\date{15 March 2026}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\section{Executive Summary}\n"
+                "Eighteen security and privacy controls were audited across static AST hygiene, archive path-jailing, cryptographic vaulting, and network air-gap enforcement. "
+                "Zero Critical or High vulnerabilities remain open.\n\n"
+                "\\section{Findings and Remediation Tracker}\n"
+                "Table~\\ref{tab:sec_findings} summarizes all identified findings and verification states.\n\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Security Audit Findings and Remediation Verification Status}\n"
+                "  \\label{tab:sec_findings}\n"
+                "  \\begin{tabularx}{\\textwidth}{c c l X c}\n"
+                "    \\toprule\n"
+                "    ID & Severity & Component & Summary & Status \\\\\n"
+                "    \\midrule\n"
+                "    SEC-01 & Medium & Archive Importer & Refuse symlink escape during extraction & Fixed \\\\\n"
+                "    SEC-02 & Medium & Skill Loader & Cap frontmatter bytes and sanitize controls & Fixed \\\\\n"
+                "    SEC-03 & Low & Diagnostics & Redact local workstation paths in logs & Scheduled \\\\\n"
+                "    SEC-04 & Low & Cipher Vault & Add passphrase strength meter & Scheduled \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabularx}\n"
+                "\\end{table}\n\n"
+                "\\section{Privacy and Release Sign-Off}\n"
+                "Loopback-only operation and zero outbound telemetry were confirmed. The release candidate satisfies all mandatory security gates.\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Executive Risk Summary", "# Executive Summary\n\nScope, risk posture, and release sign-off verdict.\n"),
+                    _doc_node("Findings & CVSS Matrix", "# Findings Matrix\n\nDetailed vulnerabilities, reproduction steps, and patch verification.\n"),
+                    _doc_node("Privacy & Air-Gap Audit", "# Privacy & Telemetry Verification\n\nNetwork isolation, cryptographic review, and AST hygiene report.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Threat Model & Evidence", "# Threat Model Notes\n\nAttack surfaces, fuzzing corpora, and SHA-256 build digests.\n"),
+                ]),
+            ],
+        ),
+        DocumentTemplate(
+            id="release_notes",
+            name="Software Release Notes & Changelog",
+            category=_CAT_TECHNICAL,
+            subcategory="Release Engineering",
+            description="Semantic-versioned software release notes and Keep-a-Changelog pack with Highlights, Breaking Changes, Migration Steps, Checksums, and Known Issues.",
+            tags=["release notes", "changelog", "semver", "software release", "migration", "checksums", "engineering"],
+            word_style_profile="technical",
+            markdown=(
+                "# Release Notes — Meridian Studio v2.4.0\n\n"
+                "**Release Date:** 2026-03-20 | **Channel:** Stable (MIT License)  \n"
+                "**Compatibility:** Python 3.9–3.13 | Linux, macOS, Windows (Rootless Portable)\n\n"
+                "## Highlights\n\n"
+                "- **FormCast 50-Template Catalog:** Added systematic review, A0 poster, ethics protocol, story bible, and billing templates.\n"
+                "- **LocalMuse 65-Skill Auto-Router:** Added five domain-specialist document coaches running strictly offline.\n"
+                "- **Zero-Loss Recovery:** Strengthened WAL journaling and atomic snapshot writes.\n\n"
+                "## Detailed Changelog\n\n"
+                "### Added\n"
+                "- Unified offline CSL 1.0.2 formatter supporting six built-in citation styles and custom `.csl` files.\n"
+                "- Streaming SQLite pagination for multi-million-row benchmark tables.\n\n"
+                "### Changed\n"
+                "- Reduced startup memory footprint by 28% via lazy module hydration.\n\n"
+                "### Fixed\n"
+                "- Preserved portrait/landscape section markers across round-trip OOXML exports.\n\n"
+                "## Upgrade & Migration Checklist\n\n"
+                "1. Back up active project folders before upgrading.\n"
+                "2. Verify installer SHA-256 checksums below.\n"
+                "3. Run `CareKit -> Verify Project Health` after opening existing workspaces.\n\n"
+                "| Artifact | Platform | SHA-256 Prefix |\n"
+                "| :--- | :--- | :--- |\n"
+                "| `meridian-2.4.0-linux.tar.gz` | Linux x86_64 | `a84f91c2e7b0...` |\n"
+                "| `meridian-2.4.0-macos.dmg` | macOS Universal | `d31b04f89a12...` |\n"
+                "| `meridian-2.4.0-win64.exe` | Windows 11 x64 | `7c92e5a14d88...` |\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=0.95in]{geometry}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{hyperref}\n\n"
+                "\\title{Release Notes --- Meridian Studio v2.4.0}\n"
+                "\\author{Release Engineering Team}\n"
+                "\\date{2026-03-20}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\section{Release Highlights}\n"
+                "\\begin{itemize}\n"
+                "  \\item Expanded FormCast template library to 50 cross-editor templates.\n"
+                "  \\item Expanded LocalMuse offline auto-routed assistant to 65 specialist skills.\n"
+                "  \\item Lowered startup memory usage by 28\\% via lazy module initialization.\n"
+                "\\end{itemize}\n\n"
+                "\\section{Upgrade Steps}\n"
+                "\\begin{enumerate}\n"
+                "  \\item Back up existing project bundles prior to upgrading.\n"
+                "  \\item Verify release SHA-256 digests against Table~\\ref{tab:release_hashes}.\n"
+                "  \\item Run the CareKit health verification after launch.\n"
+                "\\end{enumerate}\n\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Signed Release Artifact Checksums}\n"
+                "  \\label{tab:release_hashes}\n"
+                "  \\begin{tabular}{l l l}\n"
+                "    \\toprule\n"
+                "    Artifact & Platform & SHA-256 Prefix \\\\\n"
+                "    \\midrule\n"
+                "    \\texttt{meridian-2.4.0-linux.tar.gz} & Linux x86\\_64 & \\texttt{a84f91c2e7b0...} \\\\\n"
+                "    \\texttt{meridian-2.4.0-macos.dmg} & macOS Universal & \\texttt{d31b04f89a12...} \\\\\n"
+                "    \\texttt{meridian-2.4.0-win64.exe} & Windows 11 x64 & \\texttt{7c92e5a14d88...} \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabular}\n"
+                "\\end{table}\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Highlights & Changelog", "# Release Notes v2.4.0\n\nHeadline features, Added/Changed/Fixed lists, and breaking notices.\n"),
+                    _doc_node("Migration & Checksums", "# Upgrade Guide\n\nMigration steps, SHA-256 digests, and known issues.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Commit & PR Digest", "# Merged PR Log\n\nRaw engineering tickets grouped for release categorization.\n"),
+                ]),
+            ],
+        ),
 
         # ------------------------------------------------------------------
-        # Category 3: Fiction & Screenwriting (5 templates)
+        # Category 3: Fiction & Screenwriting (9 templates)
         # ------------------------------------------------------------------
         DocumentTemplate(
             id="fiction_novel",
@@ -2183,9 +2768,319 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 ]),
             ],
         ),
+        DocumentTemplate(
+            id="story_bible",
+            name="Fiction World & Series Story Bible",
+            category=_CAT_FICTION,
+            subcategory="Worldbuilding & Canon",
+            description="Master CastBook series bible capturing Setting Geography, Rules of Magic/Tech, Factions, Chronology, Glossary, and Continuity Locks.",
+            tags=["story bible", "worldbuilding", "castbook", "series bible", "lore", "canon", "fiction"],
+            word_style_profile="manuscript",
+            markdown=(
+                "# Series Story Bible — The Salt-Clock Chronicles\n\n"
+                "**Author:** Jordan Rivera | **Series Scope:** Trilogy (Books I–III)  \n"
+                "**Canon Version:** v1.4 | **Primary POV Rule:** Tight Third-Person Limited (Rotating Chapters)\n\n"
+                "## 1. Setting & Geography\n\n"
+                "The Archipelago of Soren spans seven tidal citadels linked by submerged rail tunnels that flood twice daily at high tide. "
+                "Trade depends on solar-distilled freshwater cisterns and brass tide-clocks calibrated to the lunar synodic cycle.\n\n"
+                "## 2. World Rules & Hard Constraints\n\n"
+                "- **Hard Rule 1 (Cost):** Acoustic resonance engines draw stored tidal pressure; overdrawing fractures the limestone foundations.\n"
+                "- **Hard Rule 2 (Communication):** No instantaneous long-range radio; messages travel via heliograph towers or courier skiffs.\n\n"
+                "## 3. Factions & Power Matrix\n\n"
+                "| Faction | Seat of Power | Public Mandate | Hidden Objective |\n"
+                "| :--- | :--- | :--- | :--- |\n"
+                "| Tidewright Guild | High Cistern | Maintain rail locks & clocks | Monopolize deep-trench charts |\n"
+                "| Harbour Council | Old Pier | Civic taxation & safety | Negotiate mainland autonomy |\n"
+                "| Lantern Archivists | Glass Rookery | Preserve historical ledgers | Recover the missing seventh treaty |\n\n"
+                "## 4. Master Chronology & Continuity Locks\n\n"
+                "- **Year 114:** Great Flood submerges East Causeway.\n"
+                "- **Year 148 (Book I Present):** Mara Vance discovers the falsified tide ledger.\n"
+                "- **Continuity Lock:** Mara's scar sits above her *left* eyebrow; Tomas wears a silver signet ring, never gold.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{tabularx}\n"
+                "\\usepackage{hyperref}\n\n"
+                "\\title{Series Story Bible --- The Salt-Clock Chronicles}\n"
+                "\\author{Jordan Rivera}\n"
+                "\\date{Canon Version 1.4}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\section{Setting and World Rules}\n"
+                "The Archipelago of Soren comprises seven tidal citadels linked by flooded rail tunnels. "
+                "Acoustic resonance engines require stored tidal pressure and cannot operate without structural cost.\n\n"
+                "\\section{Factions and Motivations}\n"
+                "Table~\\ref{tab:factions} tracks institutional power across the archipelago.\n\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Archipelago Factions and Conflicting Agendas}\n"
+                "  \\label{tab:factions}\n"
+                "  \\begin{tabularx}{\\textwidth}{l l X X}\n"
+                "    \\toprule\n"
+                "    Faction & Seat & Public Mandate & Hidden Agenda \\\\\n"
+                "    \\midrule\n"
+                "    Tidewright Guild & High Cistern & Maintain clocks and locks & Monopolize deep-trench charts \\\\\n"
+                "    Harbour Council & Old Pier & Civic administration & Secure mainland autonomy \\\\\n"
+                "    Lantern Archivists & Glass Rookery & Preserve ledgers & Recover the seventh treaty \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabularx}\n"
+                "\\end{table}\n\n"
+                "\\section{Continuity Locks}\n"
+                "\\begin{itemize}\n"
+                "  \\item Year 114: East Causeway submerged in the Great Flood.\n"
+                "  \\item Year 148: Book I opens during the autumn equinox tide.\n"
+                "  \\item Visual lock: Mara's scar is above her left eyebrow; Tomas wears silver only.\n"
+                "\\end{itemize}\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("World & Geography", "# Setting & Geography\n\nClimate, maps, architecture, and daily life.\n"),
+                    _doc_node("Rules, Factions & Lore", "# Systems & Factions\n\nHard constraints, politics, economy, and factions matrix.\n"),
+                    _doc_node("Master Timeline & Canon Locks", "# Chronology & Continuity Locks\n\nCanonical dates, names, and physical invariants.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Pronunciation & Glossary", "# Glossary\n\nIn-world terms, idioms, and pronunciation guide.\n"),
+                ]),
+            ],
+        ),
+        DocumentTemplate(
+            id="character_dossier",
+            name="Character Profile & Arc Dossier",
+            category=_CAT_FICTION,
+            subcategory="Character Development",
+            description="Deep fiction character sheet covering Core Identity, Ghost/Lie/Need vs Want, Voice Fingerprint, Physical Continuity Locks, Relationships, and 4-Act Transformation Arc.",
+            tags=["character", "dossier", "character profile", "character arc", "castbook", "fiction", "novel"],
+            word_style_profile="manuscript",
+            markdown=(
+                "# Character Dossier — Mara Vance\n\n"
+                "**Role:** Protagonist | **Age:** 31 | **Occupation:** Junior Tide-Cartographer  \n"
+                "**First Appearance:** Chapter 1, Scene 1 (Old Pier Customs House)\n\n"
+                "## 1. Psychological Core (Want vs. Need)\n\n"
+                "- **External Want:** Recover her late father's sealed tide charts and clear his name.\n"
+                "- **Internal Need:** Learn to share risk and trust allies instead of hoarding secrets.\n"
+                "- **The Lie She Believes:** *\"If anyone sees the whole map, they will betray you.\"*\n"
+                "- **Wound / Ghost:** Public dismissal of her father's warning before the Year 136 sluice collapse.\n\n"
+                "## 2. Physical Traits & Voice Fingerprint\n\n"
+                "- **Physical Continuity Locks:** Dark curly hair tied with brass pins; faint crescent scar above left eyebrow; ink-stained right index finger.\n"
+                "- **Speech Cadence:** Crisp nautical verbs, short declarative clauses under stress, avoids contractions when lying.\n\n"
+                "## 3. Character Transformation Arc\n\n"
+                "| Story Beat | Emotional State | Choice / Turning Point | Consequence |\n"
+                "| :--- | :--- | :--- | :--- |\n"
+                "| Act I Hook | Guarded self-reliance | Hides cipher fragment from Tomas | Nearly loses lead in tunnel flood |\n"
+                "| Midpoint Shift | Reluctant partnership | Shares partial key to save crew | Uncovers Guild forgery network |\n"
+                "| Act III Dark Night | Shattered trust | Confronted with father's compromised deal | Must decide between revenge and civic safety |\n"
+                "| Climax Resolution | Principled leadership | Publishes complete charts openly | Breaks Guild monopoly; earns genuine alliance |\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{tabularx}\n\n"
+                "\\title{Character Profile \\& Transformation Dossier: Mara Vance}\n"
+                "\\author{CastBook Story Reference}\n"
+                "\\date{}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\section*{Core Identity \\& Internal Conflict}\n"
+                "\\begin{itemize}\n"
+                "  \\item \\textbf{Role:} Protagonist (31, Junior Tide-Cartographer).\n"
+                "  \\item \\textbf{External Want:} Recover her father's sealed charts and clear his reputation.\n"
+                "  \\item \\textbf{Internal Need:} Replace hyper-vigilant secrecy with principled trust.\n"
+                "  \\item \\textbf{Physical Locks:} Crescent scar above left eyebrow; brass hairpins.\n"
+                "\\end{itemize}\n\n"
+                "\\section*{Four-Act Transformation Arc}\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Character Arc Progression Across Major Narrative Beats}\n"
+                "  \\label{tab:char_arc}\n"
+                "  \\begin{tabularx}{\\textwidth}{l l X X}\n"
+                "    \\toprule\n"
+                "    Beat & State & Pivotal Choice & Consequence \\\\\n"
+                "    \\midrule\n"
+                "    Act I Hook & Guarded & Hides cipher from Tomas & Nearly loses lead in tunnel flood \\\\\n"
+                "    Midpoint & Reluctant ally & Shares partial key & Exposes Guild forgery network \\\\\n"
+                "    Dark Night & Betrayed & Faces father's compromise & Chooses civic safety over revenge \\\\\n"
+                "    Climax & Leader & Publishes full charts & Breaks monopoly and builds trust \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabularx}\n"
+                "\\end{table}\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Identity & Psychology", "# Core Psychology\n\nWant, need, ghost, lie, and fatal flaw.\n"),
+                    _doc_node("Voice & Physical Locks", "# Continuity Locks\n\nAppearance invariants, dialogue tics, and signature gestures.\n"),
+                    _doc_node("Act-by-Act Arc Matrix", "# Transformation Arc\n\nScene-level emotional and agency milestones.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Relationship Web", "# Relationships\n\nAllies, rivals, mentors, and hidden obligations.\n"),
+                ]),
+            ],
+        ),
+        DocumentTemplate(
+            id="chapter_outline",
+            name="Structured Book / Novel Chapter Outline",
+            category=_CAT_FICTION,
+            subcategory="Story Architecture",
+            description="FractalPlan & ArcBoard scene-by-scene chapter outline tracking POV, Goal-Conflict-Outcome beats, target word counts, setups/payoffs, and act pacing.",
+            tags=["chapter outline", "outline", "plot", "beat sheet", "fractalplan", "arcboard", "scene list", "novel"],
+            word_style_profile="manuscript",
+            markdown=(
+                "# Master Chapter & Scene Outline — The Glass Meridian\n\n"
+                "**Target Length:** 85,000 words (24 Chapters) | **Structure:** Three-Act / Four-Quadrant  \n"
+                "**Logline:** When a junior cartographer discovers that her city's tide tables are being falsified, she must expose a powerful guild before the equinox surge floods the lower wards.\n\n"
+                "## Act Overview & Word Budget\n\n"
+                "| Act | Chapters | Narrative Function | Target Words | Share (%) |\n"
+                "| :--- | :---: | :--- | :---: | :---: |\n"
+                "| Act I: Setup & Disruption | Ch. 1–6 | Ordinary world, inciting incident, break into Act II | 21,000 | 25% |\n"
+                "| Act II-A: Fun & Escalation | Ch. 7–12 | Investigation, new allies, midpoint reversal | 21,500 | 25% |\n"
+                "| Act II-B: Pressure & Collapse | Ch. 13–18 | Tightening traps, betrayal, dark night | 22,500 | 26% |\n"
+                "| Act III: Climax & Resolution | Ch. 19–24 | Final choice, floodgate showdown, new equilibrium | 20,000 | 24% |\n\n"
+                "## Chapter-by-Chapter Beat Sheet (Sample)\n\n"
+                "### Chapter 1: The Altered Ledger (3,400 words)\n"
+                "- **POV:** Mara Vance | **Setting:** Old Pier Customs House\n"
+                "- **Goal:** Retrieve the archived equinox log before audit lockdown.\n"
+                "- **Conflict:** Senior archivist destroys two pages and seals the vault.\n"
+                "- **Outcome:** No, and worse — Mara escapes with only a torn cipher margin while guards spot her lantern.\n"
+                "- **Setup Planted:** Brass tide-key missing one tooth (pays off in Chapter 14).\n\n"
+                "### Chapter 2: Harbour Negotiations (3,200 words)\n"
+                "- **POV:** Tomas Lind | **Setting:** East Sluice Ferry\n"
+                "- **Goal:** Convince the Harbour Council to inspect the lower retaining wall.\n"
+                "- **Conflict:** Guild delegate blocks inspection funds with forged hydrographs.\n"
+                "- **Outcome:** Yes, but — Council grants a 48-hour unofficial survey with zero armed escort.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{tabularx}\n\n"
+                "\\title{Master Chapter \\& Scene Outline --- The Glass Meridian}\n"
+                "\\author{Jordan Rivera}\n"
+                "\\date{Target: 85,000 Words (24 Chapters)}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\section{Act Structure and Word-Count Budget}\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Four-Quadrant Structural Pacing and Target Word Allocation}\n"
+                "  \\label{tab:outline_budget}\n"
+                "  \\begin{tabularx}{\\textwidth}{l c X c c}\n"
+                "    \\toprule\n"
+                "    Act & Chapters & Core Function & Words & Share \\\\\n"
+                "    \\midrule\n"
+                "    Act I & 1--6 & Setup, inciting incident, point of no return & 21,000 & 25\\% \\\\\n"
+                "    Act II-A & 7--12 & Rising investigation and midpoint reversal & 21,500 & 25\\% \\\\\n"
+                "    Act II-B & 13--18 & Mounting opposition and dark night of the soul & 22,500 & 26\\% \\\\\n"
+                "    Act III & 19--24 & Final gamble, climax, and resolution & 20,000 & 24\\% \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabularx}\n"
+                "\\end{table}\n\n"
+                "\\section{Chapter Beat Summaries}\n"
+                "\\subsection*{Chapter 1: The Altered Ledger (POV: Mara, 3,400 words)}\n"
+                "\\textbf{Goal:} Retrieve the archived equinox log. \\textbf{Conflict:} Vault locked during live inspection. "
+                "\\textbf{Outcome:} Escapes with a torn cipher margin while planting the notched brass key setup.\n\n"
+                "\\subsection*{Chapter 2: Harbour Negotiations (POV: Tomas, 3,200 words)}\n"
+                "\\textbf{Goal:} Secure retaining-wall inspection. \\textbf{Conflict:} Forged Guild hydrographs stall the vote. "
+                "\\textbf{Outcome:} Granted a 48-hour unsupervised survey window.\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Premise & Act Budget", "# Premise & Pacing Budget\n\nLogline, theme, and four-quadrant word allocations.\n"),
+                    _doc_node("Act I Beat Sheet", "# Act I (Chapters 1-6)\n\nGoal-Conflict-Outcome cards for opening chapters.\n"),
+                    _doc_node("Act II & III Beat Sheet", "# Acts II & III (Chapters 7-24)\n\nMidpoint reversal, dark night, and climax sequence.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Chekhov Setup-Payoff Ledger", "# Setup & Payoff Tracker\n\nClues planted, target payoff chapters, and open threads.\n"),
+                ]),
+            ],
+        ),
+        DocumentTemplate(
+            id="poetry_anthology",
+            name="Poetry & Literary Anthology Collection",
+            category=_CAT_FICTION,
+            subcategory="Poetry & Verse",
+            description="Typeset poetry collection and verse chapbook with exact line-break preservation, stanzas, epigraph, section dividers, and verse-package LaTeX formatting.",
+            tags=["poetry", "poem", "anthology", "verse", "chapbook", "stanza", "literary", "meter"],
+            word_style_profile="manuscript",
+            markdown=(
+                "# Salt & Lanterns: Selected Poems\n\n"
+                "**Author:** Naomi Osei  \n"
+                "> *\"Hold the small flame steady where the harbour wind turns cold.\"* — Epigraph\n\n"
+                "## Section I: Low Tide\n\n"
+                "### 1. The Harbour Clock\n\n"
+                "Salt crusts the brass meridian at dawn,  \n"
+                "Where iron bells count water out to sea;  \n"
+                "The night-watch folds the chart the storm has drawn,  \n"
+                "And leaves the pier to gulls and memory.\n\n"
+                "No lantern asks the tide to keep its word,  \n"
+                "Yet every timber leans into the swell,  \n"
+                "As quiet as a syllable unheard  \n"
+                "Beneath the slow insistence of the bell.\n\n"
+                "### 2. Rain on Corrugated Tin\n\n"
+                "First one coin tapped against the eaves,  \n"
+                "Then silver thousands racing down the slope—  \n"
+                "The dry yard drinks, the jacaranda grieves  \n"
+                "Its purple petals into sudden hope.\n\n"
+                "## Notes on Forms & Meter\n\n"
+                "- *The Harbour Clock*: Two quatrains in alternating iambic pentameter (ABAB CDCD).\n"
+                "- *Rain on Corrugated Tin*: Single quatrain balancing trochaic opening emphasis with enjambment in line 3.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a5paper,oneside]{book}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=0.85in]{geometry}\n"
+                "\\usepackage{verse}\n"
+                "\\usepackage{hyperref}\n\n"
+                "\\title{Salt \\& Lanterns: Selected Poems}\n"
+                "\\author{Naomi Osei}\n"
+                "\\date{\\today}\n\n"
+                "\\begin{document}\n"
+                "\\frontmatter\n"
+                "\\maketitle\n"
+                "\\tableofcontents\n\n"
+                "\\mainmatter\n"
+                "\\chapter*{Section I: Low Tide}\n\n"
+                "\\poemtitle{The Harbour Clock}\n"
+                "\\begin{verse}\n"
+                "Salt crusts the brass meridian at dawn, \\\\\n"
+                "Where iron bells count water out to sea; \\\\\n"
+                "The night-watch folds the chart the storm has drawn, \\\\\n"
+                "And leaves the pier to gulls and memory. \\!\n\n"
+                "No lantern asks the tide to keep its word, \\\\\n"
+                "Yet every timber leans into the swell, \\\\\n"
+                "As quiet as a syllable unheard \\\\\n"
+                "Beneath the slow insistence of the bell. \\!\n"
+                "\\end{verse}\n\n"
+                "\\poemtitle{Rain on Corrugated Tin}\n"
+                "\\begin{verse}\n"
+                "First one coin tapped against the eaves, \\\\\n"
+                "Then silver thousands racing down the slope--- \\\\\n"
+                "The dry yard drinks, the jacaranda grieves \\\\\n"
+                "Its purple petals into sudden hope. \\!\n"
+                "\\end{verse}\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Epigraph & Frontmatter", "# Salt & Lanterns\n\nDedication, epigraph, and sequence notes.\n"),
+                    _doc_node("Section I - Low Tide", "# Section I: Low Tide\n\nOpening lyric poems preserving exact stanza line-breaks.\n"),
+                    _doc_node("Section II - Highveld Rain", "# Section II: Highveld Rain\n\nSecond thematic movement and closing elegy.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Meter & Imagery Notebook", "# Craft Notes\n\nMetrical drafts, sensory fragments, and prior magazine acknowledgements.\n"),
+                ]),
+            ],
+        ),
 
         # ------------------------------------------------------------------
-        # Category 4: Non-Fiction & Books (5 templates)
+        # Category 4: Non-Fiction & Books (7 templates)
         # ------------------------------------------------------------------
         DocumentTemplate(
             id="nonfiction_book",
@@ -2576,9 +3471,162 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 ]),
             ],
         ),
+        DocumentTemplate(
+            id="grant_budget_tco",
+            name="Academic Grant Budget & Institutional TCO Analysis",
+            category=_CAT_NONFICTION,
+            subcategory="Funding & Financial Modeling",
+            description="Multi-year research grant budget, cost-to-aim mapping, indirect-cost reconciliation, and 3-year institutional Total Cost of Ownership (TCO) comparison.",
+            tags=["grant budget", "tco", "financial model", "budget justification", "funding", "gridcalc", "research ops"],
+            word_style_profile="standard",
+            markdown=(
+                "# Multi-Year Research Grant Budget & 3-Year Institutional TCO Analysis\n\n"
+                "**Project Title:** Air-Gapped Clinical Variant Interpretation Platform  \n"
+                "**Budget Horizon:** Years 1–3 (2026–2029) | **Currency:** USD  \n"
+                "**Linked Proposal:** Specific Aims 1–3 | **Indirect Cost Rate:** 15.0% (Institutional Cap)\n\n"
+                "## 1. Direct & Indirect Budget Summary\n\n"
+                "| Budget Category | Linked Aim | Year 1 ($) | Year 2 ($) | Year 3 ($) | 3-Year Total ($) |\n"
+                "| :--- | :---: | :---: | :---: | :---: | :---: |\n"
+                "| Senior Personnel & Fellows (1.5 FTE) | Aims 1–3 | 84,000 | 87,360 | 90,854 | 262,214 |\n"
+                "| On-Premise Compute & NVMe Storage | Aims 1–2 | 28,500 | 4,000 | 4,000 | 36,500 |\n"
+                "| Orthogonal Wet-Lab Validation | Aim 3 | 12,000 | 18,000 | 15,000 | 45,000 |\n"
+                "| Open-Access Publication & Travel | Aims 1–3 | 4,500 | 6,000 | 7,500 | 18,000 |\n"
+                "| **Total Direct Costs** | — | **129,000** | **115,360** | **117,354** | **361,714** |\n"
+                "| Institutional Indirects (15%) | — | 19,350 | 17,304 | 17,603 | 54,257 |\n"
+                "| **Grand Total Requested** | — | **148,350** | **132,664** | **134,957** | **415,971** |\n\n"
+                "## 2. 3-Year Institutional TCO: On-Premise Open Stack vs. Commercial Cloud\n\n"
+                "| Cost Driver | Local Open Stack ($) | Commercial SaaS Cloud ($) | 3-Year Savings ($) |\n"
+                "| :--- | :---: | :---: | :---: |\n"
+                "| Software & Seat Licensing | 0 | 72,000 | 72,000 |\n"
+                "| Compute & Egress Charges | 36,500 | 89,400 | 52,900 |\n"
+                "| Privacy & Compliance Overhead | 6,000 | 24,000 | 18,000 |\n"
+                "| **Total 3-Year TCO** | **42,500** | **185,400** | **142,900 (77.1%)** |\n\n"
+                "## 3. Budget Justification Notes\n\n"
+                "Every line item maps directly to Specific Aims 1–3, with front-loaded capital compute in Year 1 eliminating recurring egress charges in Years 2–3.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=0.9in]{geometry}\n"
+                "\\usepackage{booktabs}\n"
+                "\\usepackage{hyperref}\n\n"
+                "\\title{Multi-Year Grant Budget \\& Institutional TCO Analysis}\n"
+                "\\author{Research Finance \\& Principal Investigator Office}\n"
+                "\\date{2026--2029 Budget Cycle}\n\n"
+                "\\begin{document}\n"
+                "\\maketitle\n\n"
+                "\\section{Three-Year Direct and Indirect Budget}\n"
+                "Table~\\ref{tab:grant_budget} reconciles personnel, infrastructure, validation, and indirect costs across Specific Aims 1--3.\n\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\caption{Three-Year Grant Budget Summary Mapped to Specific Aims (USD)}\n"
+                "  \\label{tab:grant_budget}\n"
+                "  \\begin{tabular}{l c r r r r}\n"
+                "    \\toprule\n"
+                "    Category & Aim & Year 1 & Year 2 & Year 3 & Total \\\\\n"
+                "    \\midrule\n"
+                "    Personnel (1.5 FTE) & 1--3 & 84,000 & 87,360 & 90,854 & 262,214 \\\\\n"
+                "    Local Compute \\& Storage & 1--2 & 28,500 & 4,000 & 4,000 & 36,500 \\\\\n"
+                "    Wet-Lab Validation & 3 & 12,000 & 18,000 & 15,000 & 45,000 \\\\\n"
+                "    Dissemination \\& Travel & 1--3 & 4,500 & 6,000 & 7,500 & 18,000 \\\\\n"
+                "    \\midrule\n"
+                "    Total Direct Costs & --- & 129,000 & 115,360 & 117,354 & 361,714 \\\\\n"
+                "    Indirect Costs (15\\%) & --- & 19,350 & 17,304 & 17,603 & 54,257 \\\\\n"
+                "    \\textbf{Grand Total} & --- & \\textbf{148,350} & \\textbf{132,664} & \\textbf{134,957} & \\textbf{415,971} \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabular}\n"
+                "\\end{table}\n\n"
+                "\\section{Institutional TCO Comparison}\n"
+                "Deploying an air-gapped open-source stack lowers 3-year institutional TCO from \\$185,400 to \\$42,500 (77.1\\% net savings) while guaranteeing data sovereignty.\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Budget Tables & Totals", "# Grant Budget Summary\n\nDirect, indirect, and aim-linked multi-year line items.\n"),
+                    _doc_node("Institutional TCO Model", "# 3-Year TCO Comparison\n\nOn-premise open tooling vs. cloud SaaS cost sensitivity analysis.\n"),
+                    _doc_node("Budget Justification Narrative", "# Budget Justification\n\nFTE allocations, vendor quotes, and audit compliance notes.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Vendor Quotes & Salary Scales", "# Cost Basis\n\nInstitutional salary bands, inflation rates, and hardware quotes.\n"),
+                ]),
+            ],
+        ),
+        DocumentTemplate(
+            id="ebook_frontmatter",
+            name="E-Book & Print Frontmatter / Copyright Pack",
+            category=_CAT_NONFICTION,
+            subcategory="Publishing & Production",
+            description="PressForge publishing frontmatter and backmatter kit with Half-Title, Copyright/ISBN Imprint Page, Dedication, Author Bio, Colophon, and EPUB Accessibility Statement.",
+            tags=["ebook", "epub", "frontmatter", "copyright", "isbn", "colophon", "pressforge", "publishing", "print"],
+            word_style_profile="book",
+            markdown=(
+                "# Designing Resilient Infrastructure\n\n"
+                "*Half-Title & PressForge Publishing Metadata Pack*\n\n"
+                "---\n\n"
+                "## Copyright & Imprint Page\n\n"
+                "**Designing Resilient Infrastructure: Principles for Local-First Systems**  \n"
+                "Copyright © 2026 by Samuel Chen. All rights reserved.\n\n"
+                "First Edition: March 2026  \n"
+                "Published by Meridian Independent Press, Johannesburg  \n"
+                "**Print ISBN (Hardcover):** 978-0-000000-01-4  \n"
+                "**Print ISBN (Paperback):** 978-0-000000-02-1  \n"
+                "**EPUB ISBN:** 978-0-000000-03-8  \n"
+                "**Cataloguing-in-Publication:** Systems Engineering — Reliability — Software Architecture.\n\n"
+                "No part of this publication may be reproduced without written permission of the publisher, except for brief quotations in scholarly reviews.\n\n"
+                "## Dedication\n\n"
+                "*For the quiet engineers who keep the lights on and the archives intact.*\n\n"
+                "## Accessibility & EPUB 3 Conformance\n\n"
+                "- Reflowable EPUB 3.2 with semantic navigation landmarks, structural headings, and descriptive `alt` text on every vector diagram.\n"
+                "- High-contrast Okabe–Ito colourblind-safe figures verified for e-ink and dark-mode readers.\n\n"
+                "## About the Author & Colophon\n\n"
+                "**Dr. Samuel Chen** leads systems reliability research and advises public infrastructure programmes. "
+                "Typeset offline with Multi-Writer PressForge in Linux Libertine and Fira Mono.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a5paper,oneside]{book}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=0.85in]{geometry}\n"
+                "\\usepackage{hyperref}\n\n"
+                "\\begin{document}\n"
+                "\\frontmatter\n"
+                "\\thispagestyle{empty}\n"
+                "\\vspace*{4cm}\n"
+                "\\begin{center}\n"
+                "  {\\LARGE\\bfseries Designing Resilient Infrastructure}\\par\\vspace{1em}\n"
+                "  {\\large Principles for Local-First Systems}\\par\\vspace{2em}\n"
+                "  {\\normalsize Samuel Chen}\n"
+                "\\end{center}\n"
+                "\\newpage\n\n"
+                "\\thispagestyle{empty}\n"
+                "\\vspace*{\\fill}\n"
+                "\\noindent\\small\n"
+                "\\textbf{Designing Resilient Infrastructure}\\\\\n"
+                "Copyright \\copyright{} 2026 by Samuel Chen. All rights reserved.\\par\\vspace{0.6em}\n"
+                "First Edition, March 2026 --- Meridian Independent Press\\\\\n"
+                "Paperback ISBN: 978-0-000000-02-1 \\quad $|$ \\quad EPUB ISBN: 978-0-000000-03-8\\par\\vspace{0.6em}\n"
+                "Reflowable EPUB 3.2 compliant with full semantic navigation and descriptive figure alt text.\n"
+                "\\newpage\n\n"
+                "\\chapter*{Dedication}\n"
+                "\\textit{For the quiet engineers who keep the lights on and the archives intact.}\n\n"
+                "\\backmatter\n"
+                "\\chapter*{About the Author \\& Colophon}\n"
+                "Dr. Samuel Chen researches fault-tolerant systems. Typeset offline with Multi-Writer PressForge.\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Title & Copyright Imprint", "# Copyright & ISBN Page\n\nImprint details, ISBNs, CIP data, and licensing terms.\n"),
+                    _doc_node("Dedication & Epigraph", "# Dedication\n\nDedication, epigraph, and acknowledgements.\n"),
+                    _doc_node("Author Bio & Colophon", "# Backmatter & Colophon\n\nAuthor biography, EPUB accessibility statement, and typesetting note.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("PressForge Distribution Specs", "# Print & EPUB Specs\n\nTrim size, bleed margins, spine width, and retailer metadata.\n"),
+                ]),
+            ],
+        ),
 
         # ------------------------------------------------------------------
-        # Category 5: Professional & Correspondence (7 templates)
+        # Category 5: Professional & Correspondence (9 templates)
         # ------------------------------------------------------------------
         DocumentTemplate(
             id="prof_academic_cv",
@@ -3109,12 +4157,137 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 ]),
             ],
         ),
+        DocumentTemplate(
+            id="invoice_billing",
+            name="Commercial / Research Invoice",
+            category=_CAT_PROFESSIONAL,
+            subcategory="Billing & Finance",
+            description="Clean itemized commercial consulting or research core-facility invoice with invoice number, tax/VAT summary, payment terms, and remittance instructions.",
+            tags=["invoice", "billing", "receipt", "finance", "consulting", "tax", "vat", "commercial"],
+            word_style_profile="correspondence",
+            markdown=(
+                "# INVOICE\n\n"
+                "**Issuer:** Meridian Scientific Consulting (Pty) Ltd | Tax Reg: 9042-118-774  \n"
+                "**Address:** 14 Science Park Drive, Johannesburg, 2001 | `billing@example.org`\n\n"
+                "| Invoice Field | Details | Bill To | Details |\n"
+                "| :--- | :--- | :--- | :--- |\n"
+                "| **Invoice No.** | `INV-2026-0148` | **Client** | Northbridge Genomics Institute |\n"
+                "| **Issue Date** | 2026-03-15 | **Attention** | Accounts Payable (PO-88412) |\n"
+                "| **Due Date** | 2026-04-14 (Net 30) | **Currency** | USD ($) |\n\n"
+                "## Itemized Services\n\n"
+                "| Line | Description | Qty | Unit Rate ($) | Amount ($) |\n"
+                "| :---: | :--- | :---: | :---: | :---: |\n"
+                "| 1 | Pipeline Architecture & Reproducibility Audit | 24 hrs | 140.00 | 3,360.00 |\n"
+                "| 2 | Offline Container Hardening & Benchmark Report | 16 hrs | 140.00 | 2,240.00 |\n"
+                "| 3 | Team Training Workshop (Half-Day, Remote) | 1 session | 900.00 | 900.00 |\n\n"
+                "## Payment Summary\n\n"
+                "- **Subtotal:** $6,500.00\n"
+                "- **Tax / VAT (15%):** $975.00\n"
+                "- **Total Amount Due:** **$7,475.00**\n\n"
+                "## Remittance Instructions\n\n"
+                "Please reference invoice `INV-2026-0148` on electronic fund transfers. Payment is due within 30 calendar days of issue.\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{article}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=0.9in]{geometry}\n"
+                "\\usepackage{booktabs}\n"
+                "\\setlength{\\parindent}{0pt}\n\n"
+                "\\begin{document}\n"
+                "{\\LARGE\\bfseries INVOICE} \\hfill {\\large\\texttt{INV-2026-0148}}\\par\\vspace{0.6em}\n"
+                "\\textbf{From:} Meridian Scientific Consulting (Pty) Ltd, 14 Science Park Drive\\\\\n"
+                "\\textbf{Bill To:} Northbridge Genomics Institute (PO-88412)\\\\\n"
+                "\\textbf{Issue Date:} 2026-03-15 \\quad $|$ \\quad \\textbf{Due Date:} 2026-04-14 (Net 30)\n\n"
+                "\\vspace{1em}\n"
+                "\\begin{table}[htbp]\n"
+                "  \\centering\n"
+                "  \\begin{tabular}{c l c r r}\n"
+                "    \\toprule\n"
+                "    Line & Description & Qty & Rate (USD) & Amount (USD) \\\\\n"
+                "    \\midrule\n"
+                "    1 & Pipeline Architecture \\& Reproducibility Audit & 24 hrs & 140.00 & 3,360.00 \\\\\n"
+                "    2 & Offline Container Hardening \\& Benchmark Report & 16 hrs & 140.00 & 2,240.00 \\\\\n"
+                "    3 & Half-Day Team Training Workshop & 1 unit & 900.00 & 900.00 \\\\\n"
+                "    \\midrule\n"
+                "    & \\multicolumn{3}{r}{Subtotal} & 6,500.00 \\\\\n"
+                "    & \\multicolumn{3}{r}{Tax / VAT (15\\%)} & 975.00 \\\\\n"
+                "    & \\multicolumn{3}{r}{\\textbf{Total Due}} & \\textbf{7,475.00} \\\\\n"
+                "    \\bottomrule\n"
+                "  \\end{tabular}\n"
+                "\\end{table}\n\n"
+                "\\textbf{Payment Terms:} Reference \\texttt{INV-2026-0148} on EFT remittance within 30 days.\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Invoice Statement", "# Invoice INV-2026-0148\n\nClient metadata, itemized line items, VAT/tax, and total due.\n"),
+                    _doc_node("Remittance & Terms", "# Payment Terms\n\nEFT bank reference instructions and late-fee policy.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Timesheet & PO Archive", "# Supporting Timesheet\n\nLogged billable hours and purchase-order reference.\n"),
+                ]),
+            ],
+        ),
+        DocumentTemplate(
+            id="reference_letter",
+            name="Academic / Professional Reference Letter",
+            category=_CAT_PROFESSIONAL,
+            subcategory="Recommendations & Endorsements",
+            description="Structured letter of recommendation on institutional letterhead format with relationship context, quantified achievements, comparative ranking, and referee verification block.",
+            tags=["reference letter", "recommendation", "endorsement", "letter", "fellowship", "faculty", "career"],
+            word_style_profile="correspondence",
+            markdown=(
+                "# Letter of Recommendation\n\n"
+                "**Date:** 18 March 2026  \n"
+                "**From:** Prof. Amara Okafor, Chair of Computational Sciences, Northbridge University  \n"
+                "**To:** Fellowship Selection Committee, International Institute of Bioinformatics  \n"
+                "**Re:** Strong Recommendation for Dr. Elena M. Vasquez\n\n"
+                "Dear Members of the Selection Committee,\n\n"
+                "It is my pleasure to provide my highest recommendation for **Dr. Elena M. Vasquez** for the Senior Postdoctoral Fellowship. "
+                "I have supervised and collaborated closely with Dr. Vasquez for four years, during which she ranked in the top 5% of researchers I have mentored over two decades.\n\n"
+                "## Research Independence & Technical Impact\n\n"
+                "Dr. Vasquez designed and deployed our laboratory's offline multi-caller consensus pipeline, cutting false-discovery rates by 42% while maintaining 93.6% sensitivity across 500+ clinical exomes. "
+                "She published three first-author peer-reviewed papers and maintained clean, documented open-source tooling adopted by four partner clinics.\n\n"
+                "## Leadership, Mentorship & Integrity\n\n"
+                "Beyond technical excellence, she mentored five MSc candidates, led weekly reproducible-code clinics, and upheld rigorous ethical governance standards.\n\n"
+                "I endorse Dr. Vasquez without reservation and welcome any follow-up inquiries.\n\n"
+                "Sincerely,\n\n"
+                "**Prof. Amara Okafor, PhD**  \n"
+                "Chair, Department of Computational Sciences | `a.okafor@example.edu` | +27-11-555-0140\n"
+            ),
+            latex=(
+                "\\documentclass[11pt,a4paper]{letter}\n"
+                "\\usepackage[utf8]{inputenc}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\signature{Prof. Amara Okafor, PhD\\\\Chair, Department of Computational Sciences\\\\\\texttt{a.okafor@example.edu}}\n"
+                "\\address{Department of Computational Sciences\\\\Northbridge University\\\\Johannesburg, South Africa}\n\n"
+                "\\begin{document}\n"
+                "\\begin{letter}{Fellowship Selection Committee\\\\International Institute of Bioinformatics}\n"
+                "\\opening{Dear Members of the Selection Committee,}\n\n"
+                "It is my pleasure to offer my strongest recommendation for Dr. Elena M. Vasquez. "
+                "Having supervised her research for four years, I place her in the top 5\\% of postdoctoral researchers I have mentored.\n\n"
+                "Dr. Vasquez architected our offline multi-caller variant pipeline, reducing false-discovery rates by 42\\% while sustaining 93.6\\% sensitivity across 500+ clinical samples. "
+                "She published three first-author papers, mentored five graduate students, and consistently exemplified scientific rigour and collaborative leadership.\n\n"
+                "I endorse her candidacy without reservation and am pleased to provide further details upon request.\n\n"
+                "\\closing{Sincerely,}\n"
+                "\\end{letter}\n"
+                "\\end{document}\n"
+            ),
+            binder_structure=[
+                _folder_node("Manuscript", [
+                    _doc_node("Recommendation Letter", "# Letter of Recommendation\n\nRelationship context, quantified achievements, character endorsement, and referee contact.\n"),
+                ]),
+                _folder_node("Research", [
+                    _doc_node("Candidate Achievement Highlights", "# Candidate Fact Sheet\n\nVerified publications, metrics, and fellowship criteria provided by candidate.\n"),
+                ]),
+            ],
+        ),
     ]
     return templates
 
 
 class TemplateLibrary:
-    """Unified cross-editor library of 35 original MIT-licensed document templates."""
+    """Unified FormCast cross-editor library of 50 original MIT-licensed document templates."""
 
     CATEGORIES: List[str] = [
         _CAT_ACADEMIC,

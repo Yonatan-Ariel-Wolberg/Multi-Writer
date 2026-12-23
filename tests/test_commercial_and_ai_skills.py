@@ -403,8 +403,11 @@ class TestModularOfflineAISkillEngine(unittest.TestCase):
             "citation_highlight_entailment",
             "reviewer_rebuttal_drafter",
         ]
-        self.assertEqual([s.skill_id for s in BUILTIN_SKILLS], expected_ids)
-        self.assertEqual([s.skill_id for s in list_skills(self.temp_dir)], expected_ids)
+        actual_ids = [s.skill_id for s in BUILTIN_SKILLS]
+        self.assertEqual(len(actual_ids), 65)
+        for legacy_id in expected_ids:
+            self.assertIn(legacy_id, actual_ids)
+        self.assertEqual([s.skill_id for s in list_skills(self.temp_dir)], actual_ids)
 
         for skill in BUILTIN_SKILLS:
             tok_count = estimate_token_count(skill.system_prompt)

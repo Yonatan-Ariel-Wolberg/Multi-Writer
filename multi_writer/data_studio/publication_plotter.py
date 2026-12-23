@@ -50,6 +50,15 @@ from ..core.recovery import atomic_write, atomic_write_bytes
 from ..core.security import PathSecurity
 from .dataset import TabularDataset
 from .table_exporter import TableExporter
+from .vector_scale_presets import (
+    PHYSICAL_MEDIUM_PRESETS,
+    PhysicalMediumPreset,
+    apply_medium_preset_rcparams,
+    audit_svg_optical_legibility,
+    check_effective_raster_dpi,
+    get_medium_preset,
+    scale_svg_for_medium,
+)
 
 _logger = get_logger("data_studio.publication_plotter")
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -308,6 +317,8 @@ class PublicationPlotConfig:
     secondary_y_label: Optional[str] = None
     theme: str = "light"  # "light" | "dark" | "sepia"
     journal_preset: Optional[str] = None
+    medium_preset: Optional[str] = None
+    include_bleed: bool = False
     width_mm: Optional[float] = None
     height_mm: Optional[float] = None
     width_in: Optional[float] = None
@@ -379,6 +390,8 @@ class PublicationPlotConfig:
             secondary_y_label=extra.get("secondary_y_label"),
             theme=str(extra.get("theme", "light") or "light"),
             journal_preset=extra.get("journal_preset"),
+            medium_preset=getattr(cfg, "medium_preset", None) or extra.get("medium_preset"),
+            include_bleed=bool(getattr(cfg, "include_bleed", False) or extra.get("include_bleed", False)),
             width_mm=getattr(cfg, "width_mm", None),
             height_mm=getattr(cfg, "height_mm", None),
             width_in=getattr(cfg, "width_in", None),
@@ -487,6 +500,8 @@ class PublicationPlotterEngine:
         "genome_medicine_double": (170.0, 125.0),
     }
 
+    MEDIUM_PRESETS: Dict[str, PhysicalMediumPreset] = PHYSICAL_MEDIUM_PRESETS
+
     THEMES: Dict[str, Dict[str, str]] = {
         "light": {
             "fig_bg": "#FFFFFF",
@@ -544,9 +559,31 @@ class PublicationPlotterEngine:
         return [base[i % len(base)] for i in range(n)][:count]
 
     @classmethod
-    def _build_rc_params(cls, theme: str = "light", dpi: int = 600) -> Dict[str, Any]:
+    def apply_medium_preset_rcparams(
+        cls,
+        medium_id: str,
+        *,
+        theme: str = "light",
+        dpi: Optional[int] = None,
+        include_bleed: bool = False,
+    ) -> Dict[str, Any]:
+        """Build multi-scale Matplotlib ``rcParams`` for a physical target medium preset."""
+        return apply_medium_preset_rcparams(
+            medium_id,
+            theme_tokens=cls.get_theme_tokens(theme),
+            dpi=dpi,
+            include_bleed=include_bleed,
+        )
+
+    @classmethod
+    def _build_rc_params(
+        cls,
+        theme: str = "light",
+        dpi: int = 600,
+        medium_preset: Optional[str] = None,
+    ) -> Dict[str, Any]:
         t = cls.get_theme_tokens(theme)
-        return {
+        rc: Dict[str, Any] = {
             "pdf.fonttype": 42,
             "ps.fonttype": 42,
             "svg.fonttype": "none",
@@ -578,15 +615,28 @@ class PublicationPlotterEngine:
             "ytick.labelsize": 8.0,
             "legend.fontsize": 7.8,
             "legend.frameon": False,
-            "savefig.dpi": _safe_dpi(dpi, default=300),
+            "savefig.dpi": _safe_dpi(dpi, default=600),
             "savefig.facecolor": t["fig_bg"],
         }
+        if medium_preset:
+            rc.update(
+                apply_medium_preset_rcparams(
+                    medium_preset,
+                    theme_tokens=t,
+                    dpi=_safe_dpi(dpi, default=600),
+                )
+            )
+        return rc
 
     @classmethod
     def _resolve_figsize_in(cls, cfg: PublicationPlotConfig) -> Tuple[float, float, Optional[str], Optional[str]]:
         """Resolve Matplotlib figure size in inches plus optional SVG physical mm/in attributes."""
         w_mm = cfg.width_mm
         h_mm = cfg.height_mm
+        if (w_mm is None or h_mm is None) and cfg.medium_preset:
+            preset = get_medium_preset(cfg.medium_preset)
+            w_mm = preset.width_mm
+            h_mm = preset.height_mm
         if (w_mm is None or h_mm is None) and cfg.journal_preset:
             preset_key = str(cfg.journal_preset).strip()
             dims = cls.JOURNAL_PRESETS_MM.get(preset_key)
@@ -599,8 +649,8 @@ class PublicationPlotterEngine:
             if dims is not None:
                 w_mm, h_mm = dims
         if w_mm is not None and h_mm is not None:
-            wm = _safe_pos_dim(w_mm, 170.0, 20.0, 1000.0)
-            hm = _safe_pos_dim(h_mm, 110.0, 20.0, 1000.0)
+            wm = _safe_pos_dim(w_mm, 170.0, 20.0, 2000.0)
+            hm = _safe_pos_dim(h_mm, 110.0, 20.0, 2000.0)
             return (
                 max(2.0, wm / 25.4),
                 max(1.5, hm / 25.4),
@@ -608,8 +658,8 @@ class PublicationPlotterEngine:
                 f"{hm:.2f}mm",
             )
         if cfg.width_in is not None and cfg.height_in is not None:
-            wi = _safe_pos_dim(cfg.width_in, 6.7, 1.0, 40.0)
-            hi = _safe_pos_dim(cfg.height_in, 4.3, 1.0, 40.0)
+            wi = _safe_pos_dim(cfg.width_in, 6.7, 1.0, 80.0)
+            hi = _safe_pos_dim(cfg.height_in, 4.3, 1.0, 80.0)
             return (
                 max(2.0, wi),
                 max(1.5, hi),
@@ -733,15 +783,19 @@ class PublicationPlotterEngine:
     @classmethod
     def _apply_despine_and_grid(cls, ax: Any, cfg: PublicationPlotConfig, grid_axis: str = "y") -> None:
         t = cls.get_theme_tokens(cfg.theme)
+        preset = get_medium_preset(cfg.medium_preset) if cfg.medium_preset else None
+        spine_lw = preset.min_stroke_pt if preset is not None else 0.85
+        grid_lw = preset.min_stroke_pt if preset is not None else 0.65
+        tick_sz = preset.min_body_font_pt if preset is not None else 8.0
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         for sp in ("left", "bottom"):
             ax.spines[sp].set_color(t["spine"])
-            ax.spines[sp].set_linewidth(0.85)
+            ax.spines[sp].set_linewidth(spine_lw)
         ax.set_facecolor(t["ax_bg"])
-        ax.tick_params(colors=t["muted"], labelsize=8.0)
+        ax.tick_params(colors=t["muted"], labelsize=tick_sz, width=spine_lw)
         if cfg.show_grid and grid_axis:
-            ax.grid(True, axis=grid_axis, color=t["grid"], linewidth=0.65, alpha=0.85)
+            ax.grid(True, axis=grid_axis, color=t["grid"], linewidth=grid_lw, alpha=0.85)
             ax.set_axisbelow(True)
         else:
             ax.grid(False)
@@ -749,23 +803,101 @@ class PublicationPlotterEngine:
     @classmethod
     def _set_titles(cls, ax: Any, cfg: PublicationPlotConfig, panel_label: Optional[str] = None) -> None:
         t = cls.get_theme_tokens(cfg.theme)
+        preset = get_medium_preset(cfg.medium_preset) if cfg.medium_preset else None
+        title_sz = preset.min_title_font_pt if preset is not None else 10.2
+        panel_sz = round(preset.min_title_font_pt * 1.05, 2) if preset is not None else 11.5
         title_txt = str(cfg.title or "").strip()
         sub_txt = str(cfg.subtitle or "").strip()
         full_title = f"{title_txt}\n{sub_txt}" if (title_txt and sub_txt) else (title_txt or sub_txt)
         if full_title:
-            ax.set_title(full_title, fontsize=10.2, fontweight="bold", color=t["text"], pad=7.5, loc="left" if panel_label else "center")
+            ax.set_title(full_title, fontsize=title_sz, fontweight="bold", color=t["text"], pad=7.5, loc="left" if panel_label else "center")
         if panel_label:
             ax.text(
                 -0.12,
                 1.06,
                 panel_label,
                 transform=ax.transAxes,
-                fontsize=11.5,
+                fontsize=panel_sz,
                 fontweight="bold",
                 color=t["text"],
                 va="bottom",
                 ha="left",
             )
+
+    @classmethod
+    def _enforce_medium_preset_floors(cls, fig: Any, medium_preset: Optional[str]) -> None:
+        """Promote any sub-floor text or non-zero vector strokes on ``fig`` to the medium's optical floors."""
+        if not medium_preset or fig is None:
+            return
+        preset = get_medium_preset(medium_preset)
+        min_body = preset.min_body_font_pt
+        min_title = preset.min_title_font_pt
+        min_stroke = preset.min_stroke_pt
+
+        def _bump_text(txt_obj: Any, floor_pt: float) -> None:
+            if txt_obj is None or not hasattr(txt_obj, "get_fontsize"):
+                return
+            try:
+                cur = float(txt_obj.get_fontsize())
+                if math.isfinite(cur) and cur < floor_pt:
+                    txt_obj.set_fontsize(floor_pt)
+            except Exception as exc:
+                log_suppressed(_logger, "Could not enforce text optical floor", exc)
+
+        suptitle_obj = getattr(fig, "_suptitle", None)
+        if suptitle_obj is not None:
+            _bump_text(suptitle_obj, min_title)
+        for ft in getattr(fig, "texts", []) or []:
+            _bump_text(ft, min_body)
+
+        for ax in getattr(fig, "axes", []) or []:
+            _bump_text(ax.title, min_title)
+            _bump_text(ax.xaxis.label, min_body)
+            _bump_text(ax.yaxis.label, min_body)
+            existing_tick_sz = [
+                float(lbl.get_fontsize())
+                for lbl in list(ax.get_xticklabels()) + list(ax.get_yticklabels())
+                if math.isfinite(float(lbl.get_fontsize()))
+            ]
+            eff_tick_sz = (
+                min(existing_tick_sz)
+                if existing_tick_sz and min(existing_tick_sz) >= min_body
+                else min_body
+            )
+            ax.tick_params(axis="both", which="both", labelsize=eff_tick_sz, width=min_stroke)
+            for lbl in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
+                _bump_text(lbl, min_body)
+            for t_artist in getattr(ax, "texts", []) or []:
+                _bump_text(t_artist, min_body)
+            leg = ax.get_legend()
+            if leg is not None:
+                _bump_text(leg.get_title(), min_body)
+                for lt in leg.get_texts():
+                    _bump_text(lt, min_body)
+            for spine in ax.spines.values():
+                if spine.get_visible():
+                    lw = float(spine.get_linewidth() or 0.0)
+                    if 0.0 < lw < min_stroke:
+                        spine.set_linewidth(min_stroke)
+            for ln in (
+                list(ax.lines)
+                + list(ax.get_xticklines())
+                + list(ax.get_yticklines())
+                + list(ax.get_xgridlines())
+                + list(ax.get_ygridlines())
+            ):
+                lw = float(ln.get_linewidth() or 0.0)
+                if 0.0 < lw < min_stroke:
+                    ln.set_linewidth(min_stroke)
+            for patch in ax.patches:
+                lw = float(patch.get_linewidth() or 0.0)
+                if 0.0 < lw < min_stroke:
+                    patch.set_linewidth(min_stroke)
+            for coll in ax.collections:
+                lws = coll.get_linewidths()
+                if lws is not None and len(lws) > 0:
+                    bumped = [max(float(v), min_stroke) if float(v) > 0.0 else 0.0 for v in lws]
+                    coll.set_linewidths(bumped)
 
     @classmethod
     def _apply_overlays(
@@ -2973,17 +3105,26 @@ class PublicationPlotterEngine:
     # ==========================================================================
 
     @classmethod
-    def _build_single_figure(cls, dataset: TabularDataset, config: Any) -> Tuple[Any, PublicationPlotConfig, Optional[str], Optional[str]]:
+    def _build_single_figure(
+        cls,
+        dataset: TabularDataset,
+        config: Any,
+        *,
+        medium_preset: Optional[str] = None,
+    ) -> Tuple[Any, PublicationPlotConfig, Optional[str], Optional[str]]:
         if not cls.is_available():
             raise RuntimeError("Matplotlib is not installed in this Python environment.")
         cfg = PublicationPlotConfig.from_plot_config(config)
+        eff_medium = medium_preset or cfg.medium_preset
+        if eff_medium and cfg.medium_preset != eff_medium:
+            cfg = PublicationPlotConfig(**{**cfg.__dict__, "medium_preset": eff_medium})
         ctype = cls._normalize_chart_key(cfg.chart_type)
 
         w_in, h_in, phys_w, phys_h = cls._resolve_figsize_in(cfg)
-        rc = cls._build_rc_params(theme=cfg.theme, dpi=cfg.dpi)
+        rc = cls._build_rc_params(theme=cfg.theme, dpi=cfg.dpi, medium_preset=eff_medium)
 
         with matplotlib.rc_context(rc):
-            fig = plt.figure(figsize=(w_in, h_in), dpi=min(150, max(96, int(cfg.dpi) // 4)))
+            fig = plt.figure(figsize=(w_in, h_in), dpi=100)
             try:
                 if ctype == "multi_panel":
                     x_col = cfg.x_col or (dataset.columns[0] if dataset.columns else "")
@@ -3005,52 +3146,75 @@ class PublicationPlotterEngine:
                             title=ttl,
                             palette=cfg.palette,
                             theme=cfg.theme,
+                            medium_preset=eff_medium,
                             show_grid=cfg.show_grid,
                         )
                         cls._render_into_slot(fig, gs[r_i, c_i], dataset, sub_cfg, panel_label=lbl, panel_idx=idx)
                     if cfg.title:
-                        fig.suptitle(cfg.title, fontsize=11.0, fontweight="bold", color=cls.get_theme_tokens(cfg.theme)["text"])
+                        sup_sz = get_medium_preset(eff_medium).min_title_font_pt if eff_medium else 11.0
+                        fig.suptitle(cfg.title, fontsize=sup_sz, fontweight="bold", color=cls.get_theme_tokens(cfg.theme)["text"])
                 else:
                     gs = gridspec.GridSpec(1, 1, figure=fig)
                     cls._render_into_slot(fig, gs[0, 0], dataset, cfg)
+                if eff_medium:
+                    cls._enforce_medium_preset_floors(fig, eff_medium)
             except Exception:
                 plt.close(fig)
                 raise
         return fig, cfg, phys_w, phys_h
 
     @classmethod
-    def render_svg(cls, dataset: TabularDataset, config: Any) -> str:
+    def render_svg(
+        cls,
+        dataset: TabularDataset,
+        config: Any,
+        *,
+        medium_preset: Optional[str] = None,
+        include_bleed: Optional[bool] = None,
+    ) -> str:
         """Render a single publication figure to valid XML vector SVG (``svg.fonttype='none'``)."""
         cfg_in = PublicationPlotConfig.from_plot_config(config)
+        eff_medium = medium_preset or cfg_in.medium_preset
+        eff_bleed = cfg_in.include_bleed if include_bleed is None else bool(include_bleed)
         ctype = cls._normalize_chart_key(cfg_in.chart_type)
         fig = None
         try:
-            fig, cfg, phys_w, phys_h = cls._build_single_figure(dataset, cfg_in)
+            fig, cfg, phys_w, phys_h = cls._build_single_figure(dataset, cfg_in, medium_preset=eff_medium)
             buf = io.StringIO()
-            with matplotlib.rc_context(cls._build_rc_params(theme=cfg.theme, dpi=cfg.dpi)):
+            with matplotlib.rc_context(cls._build_rc_params(theme=cfg.theme, dpi=cfg.dpi, medium_preset=eff_medium)):
                 fig.savefig(buf, format="svg", facecolor=fig.get_facecolor())
             svg_raw = buf.getvalue()
             panel_meta = (2, 2, ["A", "B", "C", "D"]) if ctype == "multi_panel" else None
-            return cls._normalize_svg_markup(
+            svg_out = cls._normalize_svg_markup(
                 svg_raw,
                 phys_w=phys_w,
                 phys_h=phys_h,
                 panel_meta=panel_meta,
                 annotated_heatmap=(ctype == "annotated_heatmap"),
             )
+            if eff_medium:
+                svg_out = scale_svg_for_medium(svg_out, eff_medium, include_bleed=eff_bleed)
+            return svg_out
         finally:
             if fig is not None and plt is not None:
                 plt.close(fig)
 
     @classmethod
-    def render_pdf_bytes(cls, dataset: TabularDataset, config: Any) -> bytes:
+    def render_pdf_bytes(
+        cls,
+        dataset: TabularDataset,
+        config: Any,
+        *,
+        medium_preset: Optional[str] = None,
+    ) -> bytes:
         """Render a single publication figure to TrueType Type-42 PDF bytes (zero Type-3 fonts)."""
         cfg_in = PublicationPlotConfig.from_plot_config(config)
+        eff_medium = medium_preset or cfg_in.medium_preset
         fig = None
         try:
-            fig, cfg, _, _ = cls._build_single_figure(dataset, cfg_in)
+            fig, cfg, _, _ = cls._build_single_figure(dataset, cfg_in, medium_preset=eff_medium)
             buf = io.BytesIO()
-            with matplotlib.rc_context(cls._build_rc_params(theme=cfg.theme, dpi=cfg.dpi)):
+            with matplotlib.rc_context(cls._build_rc_params(theme=cfg.theme, dpi=cfg.dpi, medium_preset=eff_medium)):
                 fig.savefig(buf, format="pdf", facecolor=fig.get_facecolor())
             return buf.getvalue()
         finally:
@@ -3058,18 +3222,26 @@ class PublicationPlotterEngine:
                 plt.close(fig)
 
     @classmethod
-    def render_png_bytes(cls, dataset: TabularDataset, config: Any, dpi: int = 600) -> bytes:
+    def render_png_bytes(
+        cls,
+        dataset: TabularDataset,
+        config: Any,
+        dpi: int = 600,
+        *,
+        medium_preset: Optional[str] = None,
+    ) -> bytes:
         """Render a single publication figure to lossless PNG bytes with exact ``pHYs`` DPI chunk."""
         cfg_in = PublicationPlotConfig.from_plot_config(config)
+        eff_medium = medium_preset or cfg_in.medium_preset
         target_dpi = _safe_dpi(dpi if dpi is not None else cfg_in.dpi, default=600)
         fig = None
         try:
-            fig, cfg, _, _ = cls._build_single_figure(dataset, cfg_in)
+            fig, cfg, _, _ = cls._build_single_figure(dataset, cfg_in, medium_preset=eff_medium)
             w_in, h_in = fig.get_size_inches()
             while (w_in * target_dpi) * (h_in * target_dpi) > 64_000_000 and target_dpi > 72:
                 target_dpi = max(72, int(target_dpi * 0.75))
             buf = io.BytesIO()
-            with matplotlib.rc_context(cls._build_rc_params(theme=cfg.theme, dpi=target_dpi)):
+            with matplotlib.rc_context(cls._build_rc_params(theme=cfg.theme, dpi=target_dpi, medium_preset=eff_medium)):
                 fig.savefig(buf, format="png", dpi=target_dpi, facecolor=fig.get_facecolor())
             return _inject_png_phys_chunk(buf.getvalue(), target_dpi)
         finally:
@@ -3077,24 +3249,47 @@ class PublicationPlotterEngine:
                 plt.close(fig)
 
     @classmethod
-    def export_svg(cls, dataset: TabularDataset, config: Any, file_path: str) -> Dict[str, Any]:
-        svg = cls.render_svg(dataset, config)
+    def export_svg(
+        cls,
+        dataset: TabularDataset,
+        config: Any,
+        file_path: str,
+        *,
+        medium_preset: Optional[str] = None,
+        include_bleed: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        svg = cls.render_svg(dataset, config, medium_preset=medium_preset, include_bleed=include_bleed)
         atomic_write(file_path, svg, encoding="utf-8")
-        return {"path": file_path, "format": "svg", "backend": "matplotlib"}
+        return {"path": file_path, "format": "svg", "backend": "matplotlib", "medium_preset": medium_preset or getattr(config, "medium_preset", None)}
 
     @classmethod
-    def export_pdf(cls, dataset: TabularDataset, config: Any, file_path: str) -> Dict[str, Any]:
-        pdf_bytes = cls.render_pdf_bytes(dataset, config)
+    def export_pdf(
+        cls,
+        dataset: TabularDataset,
+        config: Any,
+        file_path: str,
+        *,
+        medium_preset: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        pdf_bytes = cls.render_pdf_bytes(dataset, config, medium_preset=medium_preset)
         atomic_write_bytes(file_path, pdf_bytes)
-        return {"path": file_path, "format": "pdf", "fonttype": 42, "backend": "matplotlib"}
+        return {"path": file_path, "format": "pdf", "fonttype": 42, "backend": "matplotlib", "medium_preset": medium_preset or getattr(config, "medium_preset", None)}
 
     @classmethod
-    def export_png(cls, dataset: TabularDataset, config: Any, file_path: str, dpi: int = 600) -> Dict[str, Any]:
+    def export_png(
+        cls,
+        dataset: TabularDataset,
+        config: Any,
+        file_path: str,
+        dpi: int = 600,
+        *,
+        medium_preset: Optional[str] = None,
+    ) -> Dict[str, Any]:
         target_dpi = _safe_dpi(dpi, default=600)
-        png_bytes = cls.render_png_bytes(dataset, config, dpi=target_dpi)
+        png_bytes = cls.render_png_bytes(dataset, config, dpi=target_dpi, medium_preset=medium_preset)
         atomic_write_bytes(file_path, png_bytes)
         w_px, h_px = struct.unpack(">II", png_bytes[16:24]) if len(png_bytes) >= 24 else (0, 0)
-        return {"path": file_path, "dpi": target_dpi, "width_px": w_px, "height_px": h_px, "backend": "matplotlib"}
+        return {"path": file_path, "dpi": target_dpi, "width_px": w_px, "height_px": h_px, "backend": "matplotlib", "medium_preset": medium_preset or getattr(config, "medium_preset", None)}
 
     # ==========================================================================
     # Heterogeneous GridSpec Multi-Panel Composer
@@ -3189,14 +3384,15 @@ class PublicationPlotterEngine:
         panels: List[PanelSpec],
         *,
         layout: str = "auto",
-        width_mm: float = 170.0,
-        height_mm: float = 125.0,
+        width_mm: Optional[float] = 170.0,
+        height_mm: Optional[float] = 125.0,
         width_ratios: Optional[Sequence[float]] = None,
         height_ratios: Optional[Sequence[float]] = None,
         panel_label_style: str = "upper",
         suptitle: str = "",
         theme: str = "light",
         dpi: int = 600,
+        medium_preset: Optional[str] = None,
     ) -> Tuple[Any, int, int, List[str]]:
         if not cls.is_available():
             raise RuntimeError("Matplotlib is not installed in this Python environment.")
@@ -3204,8 +3400,15 @@ class PublicationPlotterEngine:
             raise ValueError("render_multi_panel requires at least one PanelSpec.")
 
         nrows, ncols, placements = cls._compute_panel_placements(panels, layout=layout)
-        safe_w_mm = _safe_pos_dim(width_mm, 170.0, 20.0, 1000.0)
-        safe_h_mm = _safe_pos_dim(height_mm, 125.0, 20.0, 1000.0)
+        if medium_preset:
+            mp = get_medium_preset(medium_preset)
+            eff_w_mm = mp.width_mm if width_mm is None else width_mm
+            eff_h_mm = mp.height_mm if height_mm is None else height_mm
+        else:
+            eff_w_mm = 170.0 if width_mm is None else width_mm
+            eff_h_mm = 125.0 if height_mm is None else height_mm
+        safe_w_mm = _safe_pos_dim(eff_w_mm, 170.0, 20.0, 2000.0)
+        safe_h_mm = _safe_pos_dim(eff_h_mm, 125.0, 20.0, 2000.0)
         safe_dpi = _safe_dpi(dpi, default=600)
         w_in = max(2.5, safe_w_mm / 25.4)
         h_in = max(2.0, safe_h_mm / 25.4)
@@ -3219,18 +3422,23 @@ class PublicationPlotterEngine:
             vals = [_safe_pos_dim(v, 1.0, 0.1, 100.0) for v in height_ratios]
             h_rat = (vals + [1.0] * nrows)[:nrows]
 
-        rc = cls._build_rc_params(theme=theme, dpi=safe_dpi)
+        rc = cls._build_rc_params(theme=theme, dpi=safe_dpi, medium_preset=medium_preset)
         labels_used: List[str] = []
 
         with matplotlib.rc_context(rc):
-            fig = plt.figure(figsize=(w_in, h_in), dpi=min(150, max(96, safe_dpi // 4)))
+            fig = plt.figure(figsize=(w_in, h_in), dpi=100)
             try:
                 gs = gridspec.GridSpec(nrows, ncols, figure=fig, width_ratios=w_rat, height_ratios=h_rat)
 
                 for idx, (panel, (r0, c0, rs, cs)) in enumerate(zip(panels, placements)):
                     cfg = PublicationPlotConfig.from_plot_config(panel.config)
+                    overrides: Dict[str, Any] = {}
                     if not cfg.theme or cfg.theme == "light":
-                        cfg = PublicationPlotConfig(**{**cfg.__dict__, "theme": theme})
+                        overrides["theme"] = theme
+                    if medium_preset and not cfg.medium_preset:
+                        overrides["medium_preset"] = medium_preset
+                    if overrides:
+                        cfg = PublicationPlotConfig(**{**cfg.__dict__, **overrides})
                     lbl = cls._format_panel_label(panel.label, idx, style=panel_label_style)
                     labels_used.append(lbl)
                     slot = gs[r0 : r0 + rs, c0 : c0 + cs]
@@ -3245,7 +3453,10 @@ class PublicationPlotterEngine:
                     )
 
                 if suptitle:
-                    fig.suptitle(suptitle, fontsize=11.5, fontweight="bold", color=cls.get_theme_tokens(theme)["text"])
+                    sup_sz = get_medium_preset(medium_preset).min_title_font_pt if medium_preset else 11.5
+                    fig.suptitle(suptitle, fontsize=sup_sz, fontweight="bold", color=cls.get_theme_tokens(theme)["text"])
+                if medium_preset:
+                    cls._enforce_medium_preset_floors(fig, medium_preset)
             except Exception:
                 plt.close(fig)
                 raise
@@ -3257,8 +3468,8 @@ class PublicationPlotterEngine:
         cls,
         panels: List[PanelSpec],
         layout: str = "auto",
-        width_mm: float = 170.0,
-        height_mm: float = 125.0,
+        width_mm: Optional[float] = None,
+        height_mm: Optional[float] = None,
         width_ratios: Optional[Sequence[float]] = None,
         height_ratios: Optional[Sequence[float]] = None,
         panel_label_style: str = "upper",
@@ -3267,6 +3478,8 @@ class PublicationPlotterEngine:
         output_format: str = "svg",
         output_path: Optional[str] = None,
         dpi: int = 600,
+        medium_preset: Optional[str] = None,
+        include_bleed: bool = False,
     ) -> Union[str, bytes]:
         """
         Render a heterogeneous asymmetric ``GridSpec`` multi-panel publication figure.
@@ -3280,22 +3493,31 @@ class PublicationPlotterEngine:
             if ext in ("svg", "pdf", "png"):
                 fmt = ext
 
+        if medium_preset:
+            mp = get_medium_preset(medium_preset)
+            eff_w_mm = mp.width_mm if width_mm is None else float(width_mm)
+            eff_h_mm = mp.height_mm if height_mm is None else float(height_mm)
+        else:
+            eff_w_mm = 170.0 if width_mm is None else float(width_mm)
+            eff_h_mm = 125.0 if height_mm is None else float(height_mm)
+
         target_dpi = _safe_dpi(dpi, default=600)
         fig = None
         try:
             fig, nrows, ncols, labels = cls._build_multi_panel_figure(
                 panels,
                 layout=layout,
-                width_mm=width_mm,
-                height_mm=height_mm,
+                width_mm=eff_w_mm,
+                height_mm=eff_h_mm,
                 width_ratios=width_ratios,
                 height_ratios=height_ratios,
                 panel_label_style=panel_label_style,
                 suptitle=suptitle,
                 theme=theme,
                 dpi=target_dpi,
+                medium_preset=medium_preset,
             )
-            rc = cls._build_rc_params(theme=theme, dpi=target_dpi)
+            rc = cls._build_rc_params(theme=theme, dpi=target_dpi, medium_preset=medium_preset)
             if fmt == "pdf":
                 buf = io.BytesIO()
                 with matplotlib.rc_context(rc):
@@ -3305,10 +3527,14 @@ class PublicationPlotterEngine:
                     atomic_write_bytes(output_path, data)
                 return data
             if fmt == "png":
+                w_in, h_in = fig.get_size_inches()
+                png_dpi = target_dpi
+                while (w_in * png_dpi) * (h_in * png_dpi) > 64_000_000 and png_dpi > 72:
+                    png_dpi = max(72, int(png_dpi * 0.75))
                 buf = io.BytesIO()
-                with matplotlib.rc_context(rc):
-                    fig.savefig(buf, format="png", dpi=target_dpi, facecolor=fig.get_facecolor())
-                data = _inject_png_phys_chunk(buf.getvalue(), target_dpi)
+                with matplotlib.rc_context(cls._build_rc_params(theme=theme, dpi=png_dpi, medium_preset=medium_preset)):
+                    fig.savefig(buf, format="png", dpi=png_dpi, facecolor=fig.get_facecolor())
+                data = _inject_png_phys_chunk(buf.getvalue(), png_dpi)
                 if output_path:
                     atomic_write_bytes(output_path, data)
                 return data
@@ -3318,10 +3544,12 @@ class PublicationPlotterEngine:
                 fig.savefig(buf_s, format="svg", facecolor=fig.get_facecolor())
             svg_out = cls._normalize_svg_markup(
                 buf_s.getvalue(),
-                phys_w=f"{float(width_mm):.2f}mm",
-                phys_h=f"{float(height_mm):.2f}mm",
+                phys_w=f"{float(eff_w_mm):.2f}mm",
+                phys_h=f"{float(eff_h_mm):.2f}mm",
                 panel_meta=(nrows, ncols, labels),
             )
+            if medium_preset:
+                svg_out = scale_svg_for_medium(svg_out, medium_preset, include_bleed=include_bleed)
             if output_path:
                 atomic_write(output_path, svg_out, encoding="utf-8")
             return svg_out
@@ -3336,14 +3564,16 @@ class PublicationPlotterEngine:
         output_path: str,
         *,
         layout: str = "auto",
-        width_mm: float = 170.0,
-        height_mm: float = 125.0,
+        width_mm: Optional[float] = None,
+        height_mm: Optional[float] = None,
         width_ratios: Optional[Sequence[float]] = None,
         height_ratios: Optional[Sequence[float]] = None,
         panel_label_style: str = "upper",
         suptitle: str = "",
         theme: str = "light",
         dpi: int = 600,
+        medium_preset: Optional[str] = None,
+        include_bleed: bool = False,
     ) -> Dict[str, Any]:
         ext = os.path.splitext(output_path)[1].lower().lstrip(".") or "svg"
         cls.render_multi_panel(
@@ -3359,8 +3589,10 @@ class PublicationPlotterEngine:
             output_format=ext,
             output_path=output_path,
             dpi=dpi,
+            medium_preset=medium_preset,
+            include_bleed=include_bleed,
         )
-        return {"path": output_path, "format": ext, "dpi": int(dpi), "panel_count": len(panels), "backend": "matplotlib"}
+        return {"path": output_path, "format": ext, "dpi": int(dpi), "panel_count": len(panels), "backend": "matplotlib", "medium_preset": medium_preset}
 
     @classmethod
     def export_multi_panel_latex_subfigures(
@@ -3634,6 +3866,7 @@ class PublicationPlotterEngine:
         body = cls._emit_plot_body_lines("p0", "ax", cfg)
         safe_prefix = re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(output_prefix or "publication_figure")).strip("_") or "publication_figure"
 
+        rc_base = cls._build_rc_params(theme=cfg.theme, dpi=int(cfg.dpi), medium_preset=cfg.medium_preset)
         header = [
             "#!/usr/bin/env python3",
             '"""Self-contained Matplotlib/Seaborn publication figure script generated by Multi-Writer."""',
@@ -3667,6 +3900,12 @@ class PublicationPlotterEngine:
             "    'axes.spines.right': False,",
             "    'font.family': 'sans-serif',",
             "    'font.sans-serif': ['DejaVu Sans', 'Helvetica', 'Arial', 'sans-serif'],",
+            f"    'font.size': {float(rc_base.get('font.size', rc_base['axes.labelsize']))!r},",
+            f"    'axes.titlesize': {float(rc_base['axes.titlesize'])!r},",
+            f"    'axes.labelsize': {float(rc_base['axes.labelsize'])!r},",
+            f"    'xtick.labelsize': {float(rc_base['xtick.labelsize'])!r},",
+            f"    'ytick.labelsize': {float(rc_base['ytick.labelsize'])!r},",
+            f"    'axes.linewidth': {float(rc_base['axes.linewidth'])!r},",
             "})",
             "",
             f"p0_data = json.loads({data_json!r})",
@@ -3885,14 +4124,21 @@ PublicationPlotterEngine.format_figure_caption_markup = staticmethod(format_figu
 
 __all__ = [
     "MATPLOTLIB_AVAILABLE",
+    "PHYSICAL_MEDIUM_PRESETS",
     "SEABORN_AVAILABLE",
     "SCIPY_AVAILABLE",
     "AnnotationSpec",
-    "ReferenceLineSpec",
     "PanelSpec",
+    "PhysicalMediumPreset",
     "PublicationPlotConfig",
     "PublicationPlotterEngine",
+    "ReferenceLineSpec",
+    "apply_medium_preset_rcparams",
+    "audit_svg_optical_legibility",
+    "check_effective_raster_dpi",
     "derive_short_caption",
     "format_figure_caption_markup",
+    "get_medium_preset",
     "resolve_gridspec_dimensions",
+    "scale_svg_for_medium",
 ]

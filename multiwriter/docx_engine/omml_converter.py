@@ -1234,11 +1234,26 @@ def _extract_nary_body(s: str, pos: int) -> Tuple[str, int]:
     return s[start:j].strip(), j
 
 
-def _parse_aligned_line(line: str, bold_ctx: bool = False, use_align: bool = True):
-    """Parse a single line of an align/aligned/split/gather block, inserting `<m:aln/>` at `&` points."""
-    if not use_align or "&" not in line:
+def _parse_aligned_line(
+    line: str,
+    bold_ctx: bool = False,
+    use_align: bool = True,
+    is_eqnarray: bool = False,
+):
+    """Parse a single line of an align/aligned/split/gather/flalign/eqnarray block, inserting `<m:aln/>` at `&` points."""
+    if not use_align:
         return parse_latex_omml_nodes(line, bold_ctx=bold_ctx)
     cols = _split_top_level(line, "&")
+    if len(cols) <= 1:
+        return parse_latex_omml_nodes(line, bold_ctx=bold_ctx)
+    # Strip trailing empty `&` spacer columns (e.g. flalign's flush-left `x &= y + 1 &`)
+    while len(cols) > 1 and not cols[-1].strip():
+        cols.pop()
+    if len(cols) <= 1:
+        return parse_latex_omml_nodes(cols[0].strip(), bold_ctx=bold_ctx)
+    # Collapse 3-column `eqnarray` `LHS &=& RHS` into `[LHS, "= RHS"]` aligned at the operator
+    if is_eqnarray and len(cols) == 3:
+        cols = [cols[0], f"{cols[1].strip()} {cols[2].strip()}".strip()]
     rnodes = []
     for ci, col in enumerate(cols):
         col_s = col.strip()
@@ -1344,9 +1359,11 @@ def _parse_latex_omml_nodes_impl(
                             cols = _split_top_level(br, "&")
                             rnodes = []
                             for ci, col in enumerate(cols):
+                                cnodes = parse_latex_omml_nodes(col.strip(), bold_ctx=bold_ctx)
                                 if ci > 0:
                                     rnodes.append(_om_run("\u2003", upright=True))
-                                rnodes.extend(parse_latex_omml_nodes(col.strip(), bold_ctx=bold_ctx))
+                                    cnodes = _mark_first_run_aligned(cnodes)
+                                rnodes.extend(cnodes)
                             if rnodes:
                                 row_lists.append(rnodes)
                         if row_lists:
@@ -1401,11 +1418,21 @@ def _parse_latex_omml_nodes_impl(
                     if env_name in (
                         "aligned", "gathered", "split", "align", "align*",
                         "gather", "gather*", "multline", "multline*",
+                        "flalign", "flalign*", "alignat", "alignat*",
+                        "eqnarray", "eqnarray*",
                         "equation", "equation*", "subequations",
                     ):
+                        inner_body = raw_body
+                        if env_name.rstrip("*") == "alignat" and inner_body.startswith("{"):
+                            _, after_n = extract_balanced_arg(inner_body, 0)
+                            inner_body = inner_body[after_n:].strip()
                         use_aln = env_name not in ("gathered", "gather", "gather*", "multline", "multline*")
-                        lines = [ln.strip() for ln in _split_top_level(raw_body, r"\\") if ln.strip()]
-                        row_lists = [_parse_aligned_line(ln, bold_ctx=bold_ctx, use_align=use_aln) for ln in lines]
+                        is_eqnarr = env_name.rstrip("*") == "eqnarray"
+                        lines = [ln.strip() for ln in _split_top_level(inner_body, r"\\") if ln.strip()]
+                        row_lists = [
+                            _parse_aligned_line(ln, bold_ctx=bold_ctx, use_align=use_aln, is_eqnarray=is_eqnarr)
+                            for ln in lines
+                        ]
                         row_lists = [rl for rl in row_lists if rl]
                         if len(row_lists) == 1 and env_name in ("equation", "equation*"):
                             nodes.extend(row_lists[0])
@@ -2291,12 +2318,13 @@ def latex_equation_to_omml_paras(
             if end_pos != -1 and not eq_str[end_pos + len(end_tag) :].strip():
                 inner_body = eq_str[m_open.end() : end_pos].strip()
                 if env_nm == "subequations":
-                    sub_blocks = list(re.finditer(r"\\begin\{(equation\*?|align\*?|gather\*?|multline\*?)\}", inner_body))
+                    sub_env_re = r"\\begin\{(equation\*?|align\*?|gather\*?|multline\*?|flalign\*?|alignat\*?|eqnarray\*?)\}"
+                    sub_blocks = list(re.finditer(sub_env_re, inner_body))
                     if len(sub_blocks) > 1:
                         row_lists = []
                         pos_s = 0
                         while pos_s < len(inner_body):
-                            em = re.search(r"\\begin\{(equation\*?|align\*?|gather\*?|multline\*?)\}", inner_body[pos_s:])
+                            em = re.search(sub_env_re, inner_body[pos_s:])
                             if not em:
                                 break
                             in_env = em.group(1)
@@ -2304,10 +2332,16 @@ def latex_equation_to_omml_paras(
                             b_end = _find_matching_env_end(inner_body, in_env, b_start)
                             if b_end == -1:
                                 break
-                            seg = _normalize_eq_str(inner_body[b_start:b_end].strip())
+                            seg_raw = inner_body[b_start:b_end].strip()
+                            if in_env.rstrip("*") == "alignat" and seg_raw.startswith("{"):
+                                _, after_n = extract_balanced_arg(seg_raw, 0)
+                                seg_raw = seg_raw[after_n:].strip()
+                            seg = _normalize_eq_str(seg_raw)
+                            in_eqnarr = in_env.rstrip("*") == "eqnarray"
                             for ln in _split_top_level(seg, r"\\"):
                                 if ln.strip():
-                                    rn = _parse_aligned_line(ln.strip(), use_align=("&" in ln))
+                                    has_amp = len(_split_top_level(ln, "&")) > 1
+                                    rn = _parse_aligned_line(ln.strip(), use_align=has_amp, is_eqnarray=in_eqnarr)
                                     if rn:
                                         row_lists.append(rn)
                             pos_s = b_end + len(f"\\end{{{in_env}}}")
@@ -2325,7 +2359,9 @@ def latex_equation_to_omml_paras(
                 # Multiple consecutive display environments in one string -> convert each independently
                 first_block = eq_str[: end_pos + len(end_tag)]
                 rest_blocks = eq_str[end_pos + len(end_tag) :].strip()
-                return latex_equation_to_omml_paras(first_block) + latex_equation_to_omml_paras(rest_blocks)
+                return latex_equation_to_omml_paras(first_block, operators=operators) + latex_equation_to_omml_paras(
+                    rest_blocks, operators=operators
+                )
         break
 
     eq_str = _normalize_eq_str(eq_str)
@@ -2336,18 +2372,30 @@ def latex_equation_to_omml_paras(
     if not raw_lines:
         raw_lines = [eq_str]
 
-    use_align = any(e.rstrip("*") in ("align", "aligned", "flalign", "eqnarray", "alignat", "split") for e in outer_envs) or any("&" in ln for ln in raw_lines)
+    is_align_env = any(e.rstrip("*") in ("align", "aligned", "flalign", "eqnarray", "alignat", "split") for e in outer_envs)
+    is_eqnarray = any(e.rstrip("*") == "eqnarray" for e in outer_envs)
+    has_top_amp = any(len(_split_top_level(ln, "&")) > 1 for ln in raw_lines)
+    use_align = is_align_env or has_top_amp
 
-    # Multi-line align/aligned/gather/gathered/split/multline -> single unified <m:eqArr> inside <m:oMathPara>
+    # Multi-line align/aligned/gather/gathered/split/multline/flalign -> single unified <m:eqArr> inside <m:oMathPara>
     if len(raw_lines) > 1:
         row_node_lists = []
         for line in raw_lines:
-            rnodes = _parse_aligned_line(line, use_align=use_align)
+            rnodes = _parse_aligned_line(line, use_align=use_align, is_eqnarray=is_eqnarray)
             if rnodes:
                 row_node_lists.append(rnodes)
         if not row_node_lists:
             return []
         om = _om("oMath", _om_eq_arr(row_node_lists))
+        omp = _om("oMathPara", _om("oMathParaPr", _omval("jc", "center")), om)
+        return [omp]
+
+    # Single-line aligned block with top-level `&` (e.g. single-row align/flalign/eqnarray) -> <m:eqArr> + <m:aln/>
+    if use_align and len(_split_top_level(raw_lines[0], "&")) > 1:
+        rnodes = _parse_aligned_line(raw_lines[0], use_align=True, is_eqnarray=is_eqnarray)
+        if not rnodes:
+            return []
+        om = _om("oMath", _om_eq_arr([rnodes]))
         omp = _om("oMathPara", _om("oMathParaPr", _omval("jc", "center")), om)
         return [omp]
 
@@ -2358,6 +2406,238 @@ def latex_equation_to_omml_paras(
     om = _om("oMath", *nodes)
     omp = _om("oMathPara", _om("oMathParaPr", _omval("jc", "center")), om)
     return [omp]
+
+
+_DISPLAY_PLAN_ENV_RE = re.compile(
+    r"^\s*\\begin\{(subequations|equation\*?|align\*?|aligned|gather\*?|gathered|multline\*?|flalign\*?|eqnarray\*?|alignat\*?|split|displaymath)\}"
+)
+_PER_LINE_NUMBERED_ENVS = frozenset({"align", "gather", "flalign", "alignat", "eqnarray"})
+_PER_LINE_UNNUMBERED_ENVS = frozenset({
+    "align*", "gather*", "flalign*", "alignat*", "eqnarray*",
+    "aligned", "gathered", "split",
+})
+_BLOCK_NUMBERED_ENVS = frozenset({"equation", "multline"})
+_NONUMBER_CMD_RE = re.compile(r"\\(?:nonumber|notag)(?![a-zA-Z])")
+
+
+def _clean_line_for_empty_check(raw_line: str) -> str:
+    cleaned = re.sub(r"\\label\{[^}]*\}", "", raw_line or "")
+    cleaned = _strip_tag_commands(cleaned)
+    cleaned = _NONUMBER_CMD_RE.sub("", cleaned)
+    return _normalize_eq_str(cleaned)
+
+
+def _format_eq_tag_label(tag_text: str, is_bare: bool) -> str:
+    return tag_text if is_bare else f"({tag_text})"
+
+
+def build_display_equation_omml_plan(
+    eq_content: str,
+    eq_counter: Optional[List[int]] = None,
+    operators: Optional[Dict[str, Tuple[str, bool]]] = None,
+) -> List[Dict[str, object]]:
+    """Build native OMML `<m:oMathPara>` elements paired with exact right-aligned equation numbers.
+
+    Handles `\\tag{...}`, `\\tag*{...}`, `\\nonumber`, `\\notag`, per-line numbered environments
+    (`align`, `gather`, `flalign`, `alignat`, `eqnarray`, `subequations`), block-numbered environments
+    (`equation`, `multline`, including `equation` wrapping `split`/`aligned`), and unnumbered blocks
+    (`align*`, `gather*`, `$$...$$`, `\\[...\\]`, `cases`, matrices).
+    """
+    if eq_counter is None:
+        eq_counter = [0]
+    src = _strip_xml_illegal_chars(eq_content or "").strip()
+    if not src:
+        return []
+    if operators or r"\DeclareMathOperator" in src:
+        src = expand_math_operators(src, operators=operators)
+
+    # Strip outer $$...$$ or \[...\] delimiters once so inner environments are visible
+    work = src
+    for _ in range(3):
+        work = work.strip()
+        if work.startswith(r"\[") and work.endswith(r"\]") and len(work) >= 4:
+            work = work[2:-2].strip()
+            continue
+        if work.startswith("$$") and work.endswith("$$") and len(work) >= 4:
+            work = work[2:-2].strip()
+            continue
+        break
+    if not work:
+        return []
+
+    work_no_lbl = re.sub(r"\\label\{[^}]*\}", "", work).strip()
+
+    # Check if outer \tag{...} sits OUTSIDE a wrapped inner environment (e.g. `\begin{aligned}...\end{aligned} \tag{4.2}`)
+    m_open = _DISPLAY_PLAN_ENV_RE.match(work_no_lbl)
+    if m_open:
+        env_nm = m_open.group(1)
+        end_pos = _find_matching_env_end(work_no_lbl, env_nm, m_open.end())
+        end_tag = f"\\end{{{env_nm}}}"
+        if end_pos != -1:
+            after_env = work_no_lbl[end_pos + len(end_tag) :].strip()
+            # If another display environment follows, process each independently
+            if after_env and _DISPLAY_PLAN_ENV_RE.match(after_env):
+                first_blk = work_no_lbl[: end_pos + len(end_tag)]
+                return build_display_equation_omml_plan(
+                    first_blk, eq_counter=eq_counter, operators=operators
+                ) + build_display_equation_omml_plan(
+                    after_env, eq_counter=eq_counter, operators=operators
+                )
+            outer_tag_txt, outer_tag_bare = extract_equation_tag(after_env) if after_env else (None, False)
+            outer_nonum = bool(_NONUMBER_CMD_RE.search(after_env)) if after_env else False
+            inner_body = work_no_lbl[m_open.end() : end_pos].strip()
+
+            omml_paras = latex_equation_to_omml_paras(work, operators=operators)
+            if not omml_paras:
+                return []
+
+            # 1. Subequations block: single counter bump, (Xa), (Xb) per numbered line
+            if env_nm == "subequations":
+                sub_env_pat = re.compile(
+                    r"\\begin\{(equation\*?|align\*?|gather\*?|flalign\*?|alignat\*?|multline\*?|eqnarray\*?|displaymath)\}"
+                )
+                sub_entries: List[Tuple[str, bool]] = []
+                pos_s = 0
+                found_sub = False
+                while pos_s < len(inner_body):
+                    sm = sub_env_pat.search(inner_body, pos_s)
+                    if not sm:
+                        break
+                    found_sub = True
+                    s_env = sm.group(1)
+                    s_end = _find_matching_env_end(inner_body, s_env, sm.end())
+                    if s_end == -1:
+                        break
+                    s_body = inner_body[sm.end() : s_end].strip()
+                    s_starred = s_env.endswith("*") or s_env == "displaymath"
+                    pos_s = s_end + len(f"\\end{{{s_env}}}")
+                    if s_env.rstrip("*") == "alignat" and s_body.startswith("{"):
+                        _, after_n = extract_balanced_arg(s_body, 0)
+                        s_body = s_body[after_n:].strip()
+                    if s_env.rstrip("*") in ("align", "gather", "flalign", "alignat", "multline", "eqnarray"):
+                        for ln in _split_top_level(s_body, r"\\"):
+                            if _clean_line_for_empty_check(ln):
+                                sub_entries.append((ln.strip(), s_starred))
+                    elif _clean_line_for_empty_check(s_body):
+                        sub_entries.append((s_body, s_starred))
+                if not found_sub:
+                    for ln in _split_top_level(inner_body, r"\\"):
+                        if _clean_line_for_empty_check(ln):
+                            sub_entries.append((ln.strip(), False))
+
+                needs_base = any(
+                    (not is_st)
+                    and (extract_equation_tag(raw_ln)[0] is None)
+                    and (not _NONUMBER_CMD_RE.search(raw_ln))
+                    for raw_ln, is_st in sub_entries
+                )
+                base_str = ""
+                if needs_base:
+                    eq_counter[0] += 1
+                    base_str = str(eq_counter[0])
+                line_labels: List[str] = []
+                sub_idx = 0
+                for raw_ln, is_st in sub_entries:
+                    t_txt, t_bare = extract_equation_tag(raw_ln)
+                    if t_txt is not None:
+                        line_labels.append(_format_eq_tag_label(t_txt, t_bare))
+                    elif is_st or _NONUMBER_CMD_RE.search(raw_ln):
+                        line_labels.append("")
+                    else:
+                        line_labels.append(f"({base_str}{_alpha_lower_suffix(sub_idx)})")
+                        sub_idx += 1
+                return [
+                    {
+                        "omml_para": omp,
+                        "line_labels": line_labels if idx == 0 else [],
+                        "has_numbers": any(line_labels) if idx == 0 else False,
+                        "per_line": True,
+                    }
+                    for idx, omp in enumerate(omml_paras)
+                ]
+
+            # 2. Per-line environments (align, gather, flalign, alignat, eqnarray, and starred/aligned/split variants)
+            if env_nm in _PER_LINE_NUMBERED_ENVS or env_nm in _PER_LINE_UNNUMBERED_ENVS:
+                body_lines_src = inner_body
+                if env_nm.rstrip("*") == "alignat" and body_lines_src.startswith("{"):
+                    _, after_n = extract_balanced_arg(body_lines_src, 0)
+                    body_lines_src = body_lines_src[after_n:].strip()
+
+                # If an explicit \tag{...} was placed OUTSIDE `\end{aligned}` / `\end{split}`, treat as block tag
+                if outer_tag_txt is not None:
+                    blk_lbl = [_format_eq_tag_label(outer_tag_txt, outer_tag_bare)]
+                    return [
+                        {
+                            "omml_para": omp,
+                            "line_labels": blk_lbl if idx == 0 else [],
+                            "has_numbers": True if idx == 0 else False,
+                            "per_line": False,
+                        }
+                        for idx, omp in enumerate(omml_paras)
+                    ]
+
+                auto_lines = (env_nm in _PER_LINE_NUMBERED_ENVS) and (not outer_nonum)
+                raw_lines = [ln.strip() for ln in _split_top_level(body_lines_src, r"\\") if _clean_line_for_empty_check(ln)]
+                line_labels = []
+                for ln in raw_lines:
+                    t_txt, t_bare = extract_equation_tag(ln)
+                    if t_txt is not None:
+                        line_labels.append(_format_eq_tag_label(t_txt, t_bare))
+                    elif _NONUMBER_CMD_RE.search(ln) or not auto_lines:
+                        line_labels.append("")
+                    else:
+                        eq_counter[0] += 1
+                        line_labels.append(f"({eq_counter[0]})")
+                has_nums = any(line_labels)
+                return [
+                    {
+                        "omml_para": omp,
+                        "line_labels": (line_labels if has_nums else []) if idx == 0 else [],
+                        "has_numbers": has_nums if idx == 0 else False,
+                        "per_line": True,
+                    }
+                    for idx, omp in enumerate(omml_paras)
+                ]
+
+            # 3. Block-level environments (equation, equation*, multline, multline*, displaymath)
+            tag_txt, tag_bare = (
+                (outer_tag_txt, outer_tag_bare)
+                if outer_tag_txt is not None
+                else extract_equation_tag(inner_body)
+            )
+            has_nonum = outer_nonum or bool(_NONUMBER_CMD_RE.search(inner_body))
+            if tag_txt is not None:
+                blk_labels = [_format_eq_tag_label(tag_txt, tag_bare)]
+            elif env_nm in _BLOCK_NUMBERED_ENVS and not has_nonum:
+                eq_counter[0] += 1
+                blk_labels = [f"({eq_counter[0]})"]
+            else:
+                blk_labels = []
+            return [
+                {
+                    "omml_para": omp,
+                    "line_labels": blk_labels if idx == 0 else [],
+                    "has_numbers": bool(blk_labels) if idx == 0 else False,
+                    "per_line": False,
+                }
+                for idx, omp in enumerate(omml_paras)
+            ]
+
+    # 4. Bare display math (`$$...$$`, `\[...\]`, standalone `cases`, `pmatrix`, `bmatrix`, etc.)
+    omml_paras = latex_equation_to_omml_paras(work, operators=operators)
+    if not omml_paras:
+        return []
+    tag_txt, tag_bare = extract_equation_tag(work_no_lbl)
+    blk_labels = [_format_eq_tag_label(tag_txt, tag_bare)] if tag_txt is not None else []
+    return [
+        {
+            "omml_para": omp,
+            "line_labels": blk_labels if idx == 0 else [],
+            "has_numbers": bool(blk_labels) if idx == 0 else False,
+            "per_line": False,
+        }
+        for idx, omp in enumerate(omml_paras)
+    ]
 
 
 # ==============================================================================
@@ -2659,7 +2939,14 @@ def _convert_omml_elem_impl(el, *, in_substack: bool = False) -> str:
                 t_parts.append(ch.text)
         raw_txt = "".join(t_parts)
         converted = _convert_run_text_to_latex(raw_txt, is_upright=is_nor, sty=sty)
-        return ("&" + converted) if has_aln else converted
+        if has_aln:
+            stripped_conv = converted.lstrip()
+            if not stripped_conv:
+                return " & "
+            if stripped_conv[0] in ("=", "<", ">", "+", "-"):
+                return f" &{stripped_conv}"
+            return f" & {stripped_conv}"
+        return converted
 
     if tag == "f":
         fpr = _find_child(el, "fPr")
@@ -2761,10 +3048,15 @@ def _convert_omml_elem_impl(el, *, in_substack: bool = False) -> str:
                 # Matrix inside delimiters -> pmatrix/bmatrix/vmatrix/Bmatrix/Vmatrix
                 if only_tag == "m" and (beg, end) in _REV_DELIM_TO_ENV:
                     return _convert_matrix_elem(only, _REV_DELIM_TO_ENV[(beg, end)])
-                # Equation array inside left { with empty right -> cases
-                if only_tag == "eqArr" and beg == "{" and end == "":
-                    rows = [_convert_omml_elem(r).strip() for r in _findall_children(only, "e")]
-                    return r"\begin{cases} " + r" \\ ".join(rows) + r" \end{cases}"
+                # Equation array inside left { with empty right -> cases (or empty left with right } -> rcases)
+                if only_tag == "eqArr" and ((beg == "{" and end == "") or (beg == "" and end == "}")):
+                    env_c = "cases" if beg == "{" else "rcases"
+                    rows = [
+                        _normalize_eqarr_row_latex(_convert_omml_elem(r), is_cases=True)
+                        for r in _findall_children(only, "e")
+                    ]
+                    rows = [r for r in rows if r]
+                    return rf"\begin{{{env_c}}} " + r" \\ ".join(rows) + rf" \end{{{env_c}}}"
 
             inner_s = _convert_omml_elem(e0).strip()
             if beg == "⟨" and end == "|":
@@ -2854,7 +3146,7 @@ def _convert_omml_elem_impl(el, *, in_substack: bool = False) -> str:
         return f"{fn_tex} {arg_s}".strip()
 
     if tag == "eqArr":
-        rows = [_convert_omml_elem(r).strip() for r in _findall_children(el, "e")]
+        rows = [_normalize_eqarr_row_latex(_convert_omml_elem(r), is_cases=False) for r in _findall_children(el, "e")]
         rows = [r for r in rows if r]
         if not rows:
             return ""
@@ -2865,6 +3157,43 @@ def _convert_omml_elem_impl(el, *, in_substack: bool = False) -> str:
     # Fallback: recurse into any child elements
     fallback_parts = [_convert_omml_elem(ch, in_substack=in_substack) for ch in el]
     return _join_latex_tokens([p for p in fallback_parts if p])
+
+
+def _normalize_eqarr_row_latex(row_tex: str, *, is_cases: bool = False) -> str:
+    """Normalize alignment column spacers inside `<m:eqArr>` rows for idempotent LaTeX round-trip."""
+    s = (row_tex or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"\s*\\qquad\s*&\s*", " & ", s)
+    if is_cases:
+        s = re.sub(r"\s*&\s*", " & ", s)
+        if " & " not in s and r"\qquad" in s:
+            s = re.sub(r"\s*\\qquad\s*", " & ", s, count=1)
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    return s.strip()
+
+
+def omml_eqarr_rows_to_latex(omml_element: Union[etree._Element, ET.Element]) -> Optional[List[str]]:
+    """If `omml_element` (`<m:oMathPara>` or `<m:oMath>`) wraps a top-level `<m:eqArr>`, return its row LaTeX list."""
+    if omml_element is None:
+        return None
+    cur = omml_element
+    if _local_tag(cur) == "oMathPara":
+        om = _find_child(cur, "oMath")
+        if om is None:
+            return None
+        cur = om
+    if _local_tag(cur) != "oMath":
+        return None
+    content_nodes = [ch for ch in cur if not _local_tag(ch).endswith("Pr")]
+    if len(content_nodes) != 1 or _local_tag(content_nodes[0]) != "eqArr":
+        return None
+    rows = [
+        _normalize_eqarr_row_latex(_convert_omml_elem(r), is_cases=False)
+        for r in _findall_children(content_nodes[0], "e")
+    ]
+    rows = [r for r in rows if r]
+    return rows if rows else None
 
 
 def _convert_matrix_elem(mat_el, env_name: str) -> str:

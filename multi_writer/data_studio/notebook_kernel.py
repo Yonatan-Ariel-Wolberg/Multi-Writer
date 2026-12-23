@@ -1006,30 +1006,49 @@ def _flush_matplotlib_figures():
     plt = sys.modules.get("matplotlib.pyplot")
     if plt is None:
         return outputs
+    mpl = sys.modules.get("matplotlib")
     try:
         fig_nums = list(plt.get_fignums())
     except Exception:
         return outputs
+    vec_rc = {
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
+        "svg.fonttype": "none",
+    }
     for num in fig_nums:
         try:
             fig = plt.figure(num)
+            w, h = fig.get_size_inches()
+            target_dpi = 600
+            while (w * target_dpi) * (h * target_dpi) > 64_000_000 and target_dpi > 72:
+                target_dpi = max(72, int(target_dpi * 0.75))
             data = {}
             svg_buf = io.StringIO()
-            fig.savefig(svg_buf, format="svg", bbox_inches="tight")
+            png_buf = io.BytesIO()
+            if mpl is not None and hasattr(mpl, "rc_context"):
+                with mpl.rc_context(vec_rc):
+                    fig.savefig(svg_buf, format="svg", bbox_inches="tight")
+                    fig.savefig(png_buf, format="png", dpi=target_dpi, bbox_inches="tight")
+            else:
+                fig.savefig(svg_buf, format="svg", bbox_inches="tight")
+                fig.savefig(png_buf, format="png", dpi=target_dpi, bbox_inches="tight")
             svg_str = svg_buf.getvalue()
             if "<svg" in svg_str.lower():
                 data["image/svg+xml"] = svg_str
-            png_buf = io.BytesIO()
-            fig.savefig(png_buf, format="png", dpi=150, bbox_inches="tight")
             png_bytes = png_buf.getvalue()
             if png_bytes:
                 data["image/png"] = base64.b64encode(png_bytes).decode("ascii")
-            w, h = fig.get_size_inches()
             data["text/plain"] = f"<Figure {num}: {w:.1f}x{h:.1f} in ({len(fig.axes)} axes)>"
             outputs.append({
                 "output_type": "display_data",
                 "data": data,
-                "metadata": {},
+                "metadata": {
+                    "preferred_format": "image/svg+xml",
+                    "png_dpi": target_dpi,
+                    "pdf_fonttype": 42,
+                    "svg_fonttype": "none",
+                },
             })
             plt.close(fig)
         except Exception as exc:
@@ -2256,14 +2275,7 @@ def render_outputs_to_html(
             if not isinstance(data, dict):
                 continue
             rendered_rich = False
-            if "image/png" in data and str(data["image/png"]).strip():
-                b64 = re.sub(r"\s+", "", str(data["image/png"]))
-                if re.fullmatch(r"[A-Za-z0-9+/=]+", b64):
-                    chunks.append(
-                        f"<div class='mw-img-wrap'><img alt='Plot Output' src='data:image/png;base64,{b64}'/></div>"
-                    )
-                    rendered_rich = True
-            elif "image/svg+xml" in data and str(data["image/svg+xml"]).strip():
+            if "image/svg+xml" in data and str(data["image/svg+xml"]).strip():
                 svg_str = _sanitize_inline_svg(str(data["image/svg+xml"]).strip())
                 svg_b64 = base64.b64encode(svg_str.encode("utf-8")).decode("ascii")
                 chunks.append(
@@ -2272,6 +2284,13 @@ def render_outputs_to_html(
                     f"</div>"
                 )
                 rendered_rich = True
+            elif "image/png" in data and str(data["image/png"]).strip():
+                b64 = re.sub(r"\s+", "", str(data["image/png"]))
+                if re.fullmatch(r"[A-Za-z0-9+/=]+", b64):
+                    chunks.append(
+                        f"<div class='mw-img-wrap'><img alt='Plot Output' src='data:image/png;base64,{b64}'/></div>"
+                    )
+                    rendered_rich = True
             if "text/html" in data and str(data["text/html"]).strip():
                 safe_html = _sanitize_notebook_html(str(data["text/html"]))
                 chunks.append(f"<div class='mw-html-out'>{safe_html}</div>")

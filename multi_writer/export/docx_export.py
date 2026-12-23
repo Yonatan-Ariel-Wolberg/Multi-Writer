@@ -53,18 +53,22 @@ from ..utils.syntax_highlighter import (
 try:
     from multiwriter.docx_engine.omml_converter import (
         OMML_NS as _OMML_URI,
+        build_display_equation_omml_plan,
         is_complex_inline_math,
         latex_equation_to_omml_paras,
         latex_inline_to_omml,
         latex_to_omml_xml,
+        omml_eqarr_rows_to_latex,
         omml_to_latex,
     )
 except Exception:
     _OMML_URI = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+    build_display_equation_omml_plan = None
     is_complex_inline_math = None
     latex_equation_to_omml_paras = None
     latex_inline_to_omml = None
     latex_to_omml_xml = None
+    omml_eqarr_rows_to_latex = None
     omml_to_latex = None
 
 try:
@@ -234,6 +238,29 @@ def _alloc_unique_bookmark(raw_anchor: str, seen: set) -> str:
         idx += 1
 
 
+_INLINE_DOLLAR_MATH_RE_STR = (
+    r"(?<!\\)\$(?!\$)(?:[^\s$\\]|\\.)(?:(?:[^$\n\\]|\\.)*?(?:[^\s$\\]|\\.))?(?<!\\)\$"
+)
+_INLINE_PAREN_MATH_RE_STR = r"(?<!\\)\\\((?:[^\\\n]|\\(?![\)\n]))+?\\\)"
+_DISPLAY_MATH_ENV_NAMES = (
+    "equation", "equation*",
+    "align", "align*", "aligned",
+    "gather", "gather*", "gathered",
+    "split",
+    "multline", "multline*",
+    "flalign", "flalign*",
+    "alignat", "alignat*",
+    "eqnarray", "eqnarray*",
+    "subequations",
+    "displaymath",
+    "cases", "dcases", "rcases", "cases*",
+    "pmatrix", "bmatrix", "vmatrix", "Bmatrix", "Vmatrix", "matrix",
+)
+_DISPLAY_MATH_BEGIN_RE = re.compile(
+    r"^\\begin\{(" + "|".join(re.escape(e) for e in _DISPLAY_MATH_ENV_NAMES) + r")\}"
+)
+
+
 def _is_probable_inline_math(inner: str) -> bool:
     """Return True iff `$inner$` is genuine inline LaTeX math (not a currency span like `$50-$100`)."""
     s = (inner or "").strip()
@@ -244,8 +271,24 @@ def _is_probable_inline_math(inner: str) -> bool:
     return True
 
 
+def _extract_inline_math_inner(tok: str) -> Optional[str]:
+    """Return inner LaTeX math if `tok` is valid `$...$` or `\\(...\\)` inline math, else None."""
+    if not tok:
+        return None
+    if tok.startswith(r"\(") and tok.endswith(r"\)") and len(tok) > 4:
+        inner = tok[2:-2].strip()
+        return inner if inner else None
+    if tok.startswith("$") and tok.endswith("$") and not tok.startswith("$$") and len(tok) > 2:
+        inner = tok[1:-1]
+        if _is_probable_inline_math(inner):
+            return inner
+    return None
+
+
 def _serialize_omml_elem(el) -> str:
-    """Serialize an lxml OMML element to a UTF-8 XML string cleanly."""
+    """Serialize an lxml or ElementTree OMML element to a UTF-8 XML string cleanly."""
+    if isinstance(el, ET.Element):
+        return ET.tostring(el, encoding="unicode")
     from lxml import etree as _lxml_etree
 
     return _lxml_etree.tostring(el, encoding="unicode")
@@ -1005,6 +1048,98 @@ class DocxEngine:
         return f"\n```{lang}\n{code_body}\n```\n"
 
     @classmethod
+    def _extract_equation_from_ooxml_table(cls, tbl_elem) -> Optional[str]:
+        """Detect a 1x2 borderless equation layout table (OMML + right-aligned number) and restore LaTeX."""
+        if omml_to_latex is None:
+            return None
+        w = cls._W_NS
+        m_ns = cls._M_NS
+        rows = tbl_elem.findall(f"./{w}tr")
+        if len(rows) != 1:
+            return None
+        cells = rows[0].findall(f"./{w}tc")
+        if len(cells) != 2:
+            return None
+
+        # Reject bordered data tables: equation containers are borderless (or omit tblBorders)
+        tbl_pr = tbl_elem.find(f"{w}tblPr")
+        tbl_borders = tbl_pr.find(f"{w}tblBorders") if tbl_pr is not None else None
+        if tbl_borders is not None:
+            for b in tbl_borders:
+                val = (b.get(f"{w}val") or "").strip().lower()
+                if val not in ("", "none", "nil"):
+                    return None
+
+        c_eq, c_num = cells[0], cells[1]
+        om_paras = c_eq.findall(f".//{m_ns}oMathPara")
+        om_nodes = om_paras if om_paras else c_eq.findall(f".//{m_ns}oMath")
+        if not om_nodes:
+            return None
+        if c_num.findall(f".//{m_ns}oMath") or c_num.findall(f".//{m_ns}oMathPara"):
+            return None
+
+        # Left cell must contain only OMML math (no non-whitespace plain prose runs outside math)
+        def _has_non_math_text(el) -> bool:
+            for ch in el:
+                if ch.tag in (f"{m_ns}oMath", f"{m_ns}oMathPara", f"{w}pPr", f"{w}rPr", f"{w}tcPr"):
+                    continue
+                if ch.tag == f"{w}t" and ch.text and ch.text.strip():
+                    return True
+                if _has_non_math_text(ch):
+                    return True
+            return False
+
+        if _has_non_math_text(c_eq):
+            return None
+
+        raw_labels = [
+            "".join(t.text or "" for t in p_el.findall(f".//{w}t")).strip()
+            for p_el in c_num.findall(f"./{w}p")
+        ]
+
+        def _fmt_tag_cmd(lbl: str) -> str:
+            s = (lbl or "").strip()
+            if not s:
+                return ""
+            if s.startswith("(") and s.endswith(")") and len(s) > 2:
+                return rf"\tag{{{s[1:-1].strip()}}}"
+            return rf"\tag*{{{s}}}"
+
+        blocks_out: List[str] = []
+        for idx_o, om_el in enumerate(om_nodes):
+            eq_rows = omml_eqarr_rows_to_latex(om_el) if omml_eqarr_rows_to_latex is not None else None
+            if eq_rows is not None:
+                if idx_o == 0 and len(raw_labels) == len(eq_rows) and any(raw_labels):
+                    tagged_rows: List[str] = []
+                    for row_tex, lbl in zip(eq_rows, raw_labels):
+                        if lbl:
+                            tagged_rows.append(f"{row_tex} {_fmt_tag_cmd(lbl)}")
+                        elif len(eq_rows) > 1:
+                            tagged_rows.append(rf"{row_tex} \nonumber")
+                        else:
+                            tagged_rows.append(row_tex)
+                    body = r"\begin{aligned} " + r" \\ ".join(tagged_rows) + r" \end{aligned}"
+                    blocks_out.append(f"\n$${body}$$\n")
+                else:
+                    body = r"\begin{aligned} " + r" \\ ".join(eq_rows) + r" \end{aligned}"
+                    first_lbl = next((lb for lb in raw_labels if lb), "") if idx_o == 0 else ""
+                    if first_lbl:
+                        blocks_out.append(f"\n$${body} {_fmt_tag_cmd(first_lbl)}$$\n")
+                    else:
+                        blocks_out.append(f"\n$${body}$$\n")
+            else:
+                tex = omml_to_latex(om_el).strip()
+                if not tex:
+                    continue
+                first_lbl = next((lb for lb in raw_labels if lb), "") if idx_o == 0 else ""
+                if first_lbl:
+                    blocks_out.append(f"\n$${tex} {_fmt_tag_cmd(first_lbl)}$$\n")
+                else:
+                    blocks_out.append(f"\n$${tex}$$\n")
+
+        return "".join(blocks_out) if blocks_out else None
+
+    @classmethod
     def _sectpr_orientation(cls, sect_pr) -> str:
         """Return 'landscape' if `<w:sectPr><w:pgSz>` specifies landscape geometry, else 'portrait'."""
         if sect_pr is None:
@@ -1243,6 +1378,10 @@ class DocxEngine:
                             if code_fence is not None:
                                 md_lines.append(code_fence)
                                 continue
+                            eq_block = cls._extract_equation_from_ooxml_table(child)
+                            if eq_block is not None:
+                                md_lines.append(eq_block)
+                                continue
                             table_md = []
                             rows = child.findall(f"./{w_ns}tr")
                             for i, tr in enumerate(rows):
@@ -1374,6 +1513,10 @@ class DocxEngine:
                     code_fence = cls._extract_code_block_from_ooxml_table(child)
                     if code_fence is not None:
                         md_lines.append(code_fence)
+                        continue
+                    eq_block = cls._extract_equation_from_ooxml_table(child)
+                    if eq_block is not None:
+                        md_lines.append(eq_block)
                         continue
                     table_md = []
                     rows = child.findall("./w:tr", ns)
@@ -1905,6 +2048,10 @@ class DocxEngine:
         in_math_block = False
         math_lines: List[str] = []
         math_closer = "$$"
+        in_math_env = False
+        math_env_name = ""
+        math_env_depth = 0
+        eq_counter = [0]
         in_table = False
         table_lines: List[str] = []
         svg_tmp_ctx = tempfile.TemporaryDirectory(prefix="multiwriter_md_svg_")
@@ -2145,20 +2292,84 @@ class DocxEngine:
             cls._add_docx_code_block(doc, mermaid_src, "mermaid")
 
         def _add_display_math_block(math_body: str) -> None:
+            from docx.enum.table import WD_TABLE_ALIGNMENT
+
             body_clean = (math_body or "").strip()
             if not body_clean:
                 return
-            if latex_equation_to_omml_paras is not None:
+            plan_items: List[Dict[str, Any]] = []
+            if build_display_equation_omml_plan is not None:
+                try:
+                    plan_items = build_display_equation_omml_plan(body_clean, eq_counter=eq_counter)
+                except Exception as exc:
+                    log_suppressed(_logger, f"OMML display math plan failed for {body_clean[:60]!r}", exc)
+                    plan_items = []
+            elif latex_equation_to_omml_paras is not None:
                 try:
                     omml_paras = latex_equation_to_omml_paras(body_clean)
-                    if omml_paras:
-                        for omp in omml_paras:
-                            p_eq = doc.add_paragraph()
-                            p_eq.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                            p_eq._p.append(parse_xml(_serialize_omml_elem(omp)))
-                        return
+                    plan_items = [
+                        {"omml_para": omp, "line_labels": [], "has_numbers": False, "per_line": False}
+                        for omp in (omml_paras or [])
+                    ]
                 except Exception as exc:
                     log_suppressed(_logger, f"OMML display math conversion failed for {body_clean[:60]!r}", exc)
+                    plan_items = []
+
+            if plan_items:
+                avail_dxa = 12960 if current_orientation == "landscape" else 9360
+                num_dxa = 1296
+                eq_dxa = max(3600, avail_dxa - num_dxa)
+                for item in plan_items:
+                    omp = item["omml_para"]
+                    line_labels = list(item.get("line_labels") or [])
+                    if item.get("has_numbers") and line_labels:
+                        tbl = doc.add_table(rows=1, cols=2)
+                        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+                        tbl._tbl.tblPr.append(
+                            parse_xml(
+                                f'<w:tblBorders {nsdecls("w")}>'
+                                '<w:top w:val="none"/><w:left w:val="none"/>'
+                                '<w:bottom w:val="none"/><w:right w:val="none"/>'
+                                '<w:insideH w:val="none"/><w:insideV w:val="none"/>'
+                                "</w:tblBorders>"
+                            )
+                        )
+                        tbl.rows[0]._tr.get_or_add_trPr().append(
+                            parse_xml(f'<w:cantSplit {nsdecls("w")}/>')
+                        )
+                        c_eq, c_num = tbl.rows[0].cells[0], tbl.rows[0].cells[1]
+                        for cell_obj, cell_w in ((c_eq, eq_dxa), (c_num, num_dxa)):
+                            tc_pr = cell_obj._tc.get_or_add_tcPr()
+                            for old_w in list(tc_pr.findall(qn("w:tcW"))):
+                                tc_pr.remove(old_w)
+                            tc_pr.append(parse_xml(f'<w:tcW {nsdecls("w")} w:w="{cell_w}" w:type="dxa"/>'))
+                            tc_pr.append(parse_xml(f'<w:vAlign {nsdecls("w")} w:val="center"/>'))
+
+                        p_eq = c_eq.paragraphs[0]
+                        p_eq.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        p_eq.paragraph_format.widow_control = True
+                        p_eq.paragraph_format.keep_together = True
+                        p_eq._p.append(parse_xml(_serialize_omml_elem(omp)))
+
+                        for lbl_idx, lbl_txt in enumerate(line_labels):
+                            p_num = c_num.paragraphs[0] if lbl_idx == 0 else c_num.add_paragraph()
+                            p_num.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                            p_num.paragraph_format.widow_control = True
+                            p_num.paragraph_format.keep_together = True
+                            p_num.paragraph_format.space_before = Pt(1)
+                            p_num.paragraph_format.space_after = Pt(1)
+                            if lbl_txt:
+                                r_num = p_num.add_run(lbl_txt)
+                                r_num.font.name = "Georgia"
+                                r_num.font.size = Pt(11)
+                                r_num.font.color.rgb = RGBColor(0x47, 0x55, 0x69)
+                    else:
+                        p_eq = doc.add_paragraph()
+                        p_eq.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                        p_eq.paragraph_format.widow_control = True
+                        p_eq.paragraph_format.keep_together = True
+                        p_eq._p.append(parse_xml(_serialize_omml_elem(omp)))
+                return
             p_fb = doc.add_paragraph()
             p_fb.alignment = WD_ALIGN_PARAGRAPH.CENTER
             p_fb.add_run(body_clean)
@@ -2202,6 +2413,20 @@ class DocxEngine:
                     code_lines.append(line)
                     continue
 
+                if in_math_env:
+                    math_lines.append(line)
+                    open_tok = f"\\begin{{{math_env_name}}}"
+                    close_tok = f"\\end{{{math_env_name}}}"
+                    math_env_depth += line.count(open_tok) - line.count(close_tok)
+                    if math_env_depth <= 0:
+                        in_math_env = False
+                        _add_display_math_block("\n".join(math_lines))
+                        math_lines = []
+                        math_env_name = ""
+                        math_env_depth = 0
+                        has_section_md_content = True
+                    continue
+
                 if in_math_block:
                     if stripped.endswith(math_closer):
                         tail = stripped[: -len(math_closer)].strip()
@@ -2215,7 +2440,7 @@ class DocxEngine:
                         math_lines.append(line)
                     continue
 
-                # Display math blocks: $$...$$ or \[...\]
+                # Display math blocks: $$...$$, \[...\], or bare \begin{align|equation|gather|split|multline|flalign|cases|pmatrix|bmatrix}...
                 if stripped.startswith("$$"):
                     if in_table:
                         _flush_table()
@@ -2241,6 +2466,24 @@ class DocxEngine:
                         math_closer = r"\]"
                         first_bit = stripped[2:].strip()
                         math_lines = [first_bit] if first_bit else []
+                    continue
+                m_disp_env = _DISPLAY_MATH_BEGIN_RE.match(stripped)
+                if m_disp_env:
+                    if in_table:
+                        _flush_table()
+                    pending_caption = None
+                    env_nm = m_disp_env.group(1)
+                    open_tok = f"\\begin{{{env_nm}}}"
+                    close_tok = f"\\end{{{env_nm}}}"
+                    depth = stripped.count(open_tok) - stripped.count(close_tok)
+                    if depth <= 0:
+                        _add_display_math_block(stripped)
+                        has_section_md_content = True
+                    else:
+                        in_math_env = True
+                        math_env_name = env_nm
+                        math_env_depth = depth
+                        math_lines = [line]
                     continue
 
                 # Markdown pipe table accumulation
@@ -2377,7 +2620,7 @@ class DocxEngine:
                 else:
                     cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
 
-            if in_math_block and math_lines:
+            if (in_math_block or in_math_env) and math_lines:
                 _add_display_math_block("\n".join(math_lines))
 
             if in_table:
@@ -2817,12 +3060,13 @@ class DocxEngine:
             else:
                 _emit_plain_run(label_text)
 
-        # Match CriticMarkup, inline comments, inline `code`, inline $math$, Markdown links & autolinks BEFORE emphasis
+        # Match CriticMarkup, inline comments, inline `code`, inline $math$ / \(math\), Markdown links & autolinks BEFORE emphasis
         token_pattern = (
             r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|"
             r"\[\^comment:\s*[^\]]+\]|"
             r"`[^`\n]+?`|"
-            r"(?<!\\)\$(?!\$)(?:[^\s$\\]|\\.)(?:(?:[^$\n\\]|\\.)*?(?:[^\s$\\]|\\.))?(?<!\\)\$|"
+            + _INLINE_DOLLAR_MATH_RE_STR + r"|"
+            + _INLINE_PAREN_MATH_RE_STR + r"|"
             + _MD_LINK_TOKEN_RE_STR + r"|"
             + _ANGLE_AUTOLINK_RE_STR + r"|"
             + _BARE_URL_RE_STR + r"|"
@@ -2832,6 +3076,7 @@ class DocxEngine:
         for token in tokens:
             if not token:
                 continue
+            inline_math_inner = _extract_inline_math_inner(token)
             if token in tc_placeholders:
                 for el in tc_placeholders[token]:
                     paragraph._p.append(el)
@@ -2860,21 +3105,12 @@ class DocxEngine:
                 rPr.append(
                     parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="F1F5F9"/>')
                 )
-            elif (
-                token.startswith("$")
-                and token.endswith("$")
-                and not token.startswith("$$")
-                and len(token) > 2
-                and _is_probable_inline_math(token[1:-1])
-                and latex_inline_to_omml is not None
-            ):
-                inner_math = token[1:-1]
+            elif inline_math_inner is not None and latex_inline_to_omml is not None:
                 om_el = None
                 try:
-                    if is_complex_inline_math is None or is_complex_inline_math(inner_math) or "\\" in inner_math or len(inner_math) >= 1:
-                        om_el = latex_inline_to_omml(inner_math)
+                    om_el = latex_inline_to_omml(inline_math_inner)
                 except Exception as exc:
-                    log_suppressed(_logger, f"Inline OMML conversion failed for {inner_math!r}", exc)
+                    log_suppressed(_logger, f"Inline OMML conversion failed for {inline_math_inner!r}", exc)
                     om_el = None
                 if om_el is not None:
                     paragraph._p.append(parse_xml(_serialize_omml_elem(om_el)))
@@ -3462,7 +3698,8 @@ class DocxEngine:
             r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|"
             r"\[\^comment:\s*[^\]]+\]|\[\^[a-zA-Z0-9_\-]+\]|"
             r"`[^`\n]+?`|"
-            r"(?<!\\)\$(?!\$)(?:[^\s$\\]|\\.)(?:(?:[^$\n\\]|\\.)*?(?:[^\s$\\]|\\.))?(?<!\\)\$|"
+            + _INLINE_DOLLAR_MATH_RE_STR + r"|"
+            + _INLINE_PAREN_MATH_RE_STR + r"|"
             + _MD_LINK_TOKEN_RE_STR + r"|"
             + _ANGLE_AUTOLINK_RE_STR + r"|"
             + _BARE_URL_RE_STR + r"|"
@@ -3555,6 +3792,7 @@ class DocxEngine:
             for tok in inline_token_re.split(work):
                 if not tok:
                     continue
+                inline_math_inner = _extract_inline_math_inner(tok)
                 if tok in tc_placeholders:
                     xml_runs.append(tc_placeholders[tok])
                 elif tok.startswith("{++") and tok.endswith("++}"):
@@ -3610,20 +3848,17 @@ class DocxEngine:
                             shading="F1F5F9",
                         )
                     )
-                elif (
-                    tok.startswith("$")
-                    and tok.endswith("$")
-                    and not tok.startswith("$$")
-                    and len(tok) > 2
-                    and _is_probable_inline_math(tok[1:-1])
-                    and latex_to_omml_xml is not None
-                ):
-                    inner_math = tok[1:-1]
+                elif inline_math_inner is not None and (latex_inline_to_omml is not None or latex_to_omml_xml is not None):
                     om_xml = ""
                     try:
-                        om_xml = latex_to_omml_xml(inner_math, display=False)
+                        if latex_inline_to_omml is not None:
+                            om_el = latex_inline_to_omml(inline_math_inner)
+                            if om_el is not None:
+                                om_xml = _serialize_omml_elem(om_el)
+                        elif latex_to_omml_xml is not None:
+                            om_xml = latex_to_omml_xml(inline_math_inner, display=False)
                     except Exception as exc:
-                        log_suppressed(_logger, f"Pure XML inline OMML conversion failed for {inner_math!r}", exc)
+                        log_suppressed(_logger, f"Pure XML inline OMML conversion failed for {inline_math_inner!r}", exc)
                     if om_xml:
                         xml_runs.append(om_xml)
                     else:
@@ -3940,20 +4175,79 @@ class DocxEngine:
         in_math = False
         math_buf: List[str] = []
         math_closer = "$$"
+        in_math_env = False
+        math_env_name = ""
+        math_env_depth = 0
+        eq_counter = [0]
         pending_caption: Optional[str] = None
 
         def _emit_pure_display_math(math_body: str) -> None:
             cleaned_m = (math_body or "").strip()
             if not cleaned_m:
                 return
-            if latex_to_omml_xml is not None:
+            plan_items: List[Dict[str, Any]] = []
+            if build_display_equation_omml_plan is not None:
                 try:
-                    om_xml = latex_to_omml_xml(cleaned_m, display=True)
-                    if om_xml:
-                        body_elements.append(f'<w:p><w:pPr><w:jc w:val="center"/></w:pPr>{om_xml}</w:p>')
-                        return
+                    plan_items = build_display_equation_omml_plan(cleaned_m, eq_counter=eq_counter)
+                except Exception as exc:
+                    log_suppressed(_logger, f"Pure XML display OMML plan failed for {cleaned_m[:60]!r}", exc)
+                    plan_items = []
+            elif latex_equation_to_omml_paras is not None:
+                try:
+                    omml_paras = latex_equation_to_omml_paras(cleaned_m)
+                    plan_items = [
+                        {"omml_para": omp, "line_labels": [], "has_numbers": False, "per_line": False}
+                        for omp in (omml_paras or [])
+                    ]
                 except Exception as exc:
                     log_suppressed(_logger, f"Pure XML display OMML conversion failed for {cleaned_m[:60]!r}", exc)
+                    plan_items = []
+
+            if plan_items:
+                avail_dxa = 12960 if current_orientation == "landscape" else 9360
+                num_dxa = 1296
+                eq_dxa = max(3600, avail_dxa - num_dxa)
+                for item in plan_items:
+                    om_xml = _serialize_omml_elem(item["omml_para"])
+                    line_labels = list(item.get("line_labels") or [])
+                    if item.get("has_numbers") and line_labels:
+                        num_paras_xml: List[str] = []
+                        for lbl_txt in line_labels:
+                            inner_num = (
+                                _run_xml(lbl_txt, size_pt=11, font="Georgia", color="475569")
+                                if lbl_txt
+                                else ""
+                            )
+                            num_paras_xml.append(
+                                '<w:p><w:pPr><w:widowControl/><w:keepTogether/>'
+                                '<w:spacing w:before="20" w:after="20"/>'
+                                f'<w:jc w:val="right"/></w:pPr>{inner_num}</w:p>'
+                            )
+                        body_elements.append(
+                            "<w:tbl>"
+                            "<w:tblPr>"
+                            f'<w:tblW w:w="{avail_dxa}" w:type="dxa"/>'
+                            '<w:jc w:val="center"/>'
+                            "<w:tblBorders>"
+                            '<w:top w:val="none"/><w:left w:val="none"/>'
+                            '<w:bottom w:val="none"/><w:right w:val="none"/>'
+                            '<w:insideH w:val="none"/><w:insideV w:val="none"/>'
+                            "</w:tblBorders>"
+                            "</w:tblPr>"
+                            f'<w:tblGrid><w:gridCol w:w="{eq_dxa}"/><w:gridCol w:w="{num_dxa}"/></w:tblGrid>'
+                            "<w:tr><w:trPr><w:cantSplit/></w:trPr>"
+                            f'<w:tc><w:tcPr><w:tcW w:w="{eq_dxa}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>'
+                            f'<w:p><w:pPr><w:widowControl/><w:keepTogether/><w:jc w:val="center"/></w:pPr>{om_xml}</w:p>'
+                            "</w:tc>"
+                            f'<w:tc><w:tcPr><w:tcW w:w="{num_dxa}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>'
+                            + "".join(num_paras_xml)
+                            + "</w:tc></w:tr></w:tbl>"
+                        )
+                    else:
+                        body_elements.append(
+                            f'<w:p><w:pPr><w:widowControl/><w:keepTogether/><w:jc w:val="center"/></w:pPr>{om_xml}</w:p>'
+                        )
+                return
             add_p(cleaned_m, align="center", size_pt=11)
 
         def _peek_following_pure_caption(start_idx: int) -> Tuple[Optional[str], int]:
@@ -4018,6 +4312,20 @@ class DocxEngine:
                     code_buf.append(line)
                     continue
 
+                if in_math_env:
+                    math_buf.append(line)
+                    open_tok = f"\\begin{{{math_env_name}}}"
+                    close_tok = f"\\end{{{math_env_name}}}"
+                    math_env_depth += line.count(open_tok) - line.count(close_tok)
+                    if math_env_depth <= 0:
+                        in_math_env = False
+                        _emit_pure_display_math("\n".join(math_buf))
+                        math_buf = []
+                        math_env_name = ""
+                        math_env_depth = 0
+                        has_pure_md_content = True
+                    continue
+
                 if in_math:
                     if stripped.endswith(math_closer):
                         tail = stripped[: -len(math_closer)].strip()
@@ -4060,6 +4368,26 @@ class DocxEngine:
                         math_closer = r"\]"
                         first_bit = stripped[2:].strip()
                         math_buf = [first_bit] if first_bit else []
+                    continue
+                m_disp_env = _DISPLAY_MATH_BEGIN_RE.match(stripped)
+                if m_disp_env:
+                    if in_table:
+                        in_table = False
+                        body_elements.append(_render_pure_table(table_rows))
+                        table_rows = []
+                    pending_caption = None
+                    env_nm = m_disp_env.group(1)
+                    open_tok = f"\\begin{{{env_nm}}}"
+                    close_tok = f"\\end{{{env_nm}}}"
+                    depth = stripped.count(open_tok) - stripped.count(close_tok)
+                    if depth <= 0:
+                        _emit_pure_display_math(stripped)
+                        has_pure_md_content = True
+                    else:
+                        in_math_env = True
+                        math_env_name = env_nm
+                        math_env_depth = depth
+                        math_buf = [line]
                     continue
 
                 if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
@@ -4150,7 +4478,7 @@ class DocxEngine:
                 else:
                     body_elements.append(_build_ooxml_code_block("\n".join(code_buf), code_lang))
 
-            if in_math and math_buf:
+            if (in_math or in_math_env) and math_buf:
                 _emit_pure_display_math("\n".join(math_buf))
 
             if in_table and table_rows:
@@ -4494,7 +4822,10 @@ class DocxEngine:
         ]
 
         cell_token_re = re.compile(
-            r"(`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
+            r"(`[^`\n]+?`|"
+            + _INLINE_DOLLAR_MATH_RE_STR + r"|"
+            + _INLINE_PAREN_MATH_RE_STR + r"|"
+            r"\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
         )
 
         def _cell_runs_xml(text: str, is_header_cell: bool) -> str:
@@ -4505,6 +4836,18 @@ class DocxEngine:
             for tok in cell_token_re.split(clean_txt):
                 if not tok:
                     continue
+                inline_math_inner = _extract_inline_math_inner(tok)
+                if inline_math_inner is not None and latex_inline_to_omml is not None:
+                    om_xml = ""
+                    try:
+                        om_el = latex_inline_to_omml(inline_math_inner)
+                        if om_el is not None:
+                            om_xml = _serialize_omml_elem(om_el)
+                    except Exception as exc:
+                        log_suppressed(_logger, f"Table cell inline OMML conversion failed for {inline_math_inner!r}", exc)
+                    if om_xml:
+                        parts.append(om_xml)
+                        continue
                 if tok.startswith("`") and tok.endswith("`") and len(tok) > 2:
                     b_tag = "<w:b/>" if is_header_cell else ""
                     parts.append(

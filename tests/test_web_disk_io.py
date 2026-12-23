@@ -4780,8 +4780,8 @@ class TestWebDiskIO(unittest.TestCase):
             assert.ok(langs.length >= 34, `Expected >= 34 code languages, got ${langs.length}`);
             assert.ok(fonts.length >= 22, `Expected >= 22 SIL OFL fonts, got ${fonts.length}`);
             assert.ok(fonts.every(f => f.license === 'SIL OFL 1.1' && f.commercialSafe === true));
-            assert.ok(syms.length >= 350, `Expected >= 350 symbols, got ${syms.length}`);
-            assert.strictEqual(cats.length, 12, `Expected 12 symbol categories, got ${cats.length}`);
+            assert.ok(syms.length >= 500, `Expected >= 500 symbols, got ${syms.length}`);
+            assert.strictEqual(cats.length, 15, `Expected 15 symbol categories, got ${cats.length}`);
             assert.strictEqual(sizes[0], 8);
             assert.strictEqual(sizes[sizes.length - 1], 72);
 

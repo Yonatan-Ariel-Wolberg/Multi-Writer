@@ -1370,8 +1370,8 @@ def ocr_pdf_page_if_scanned(
                 "tesseract_available": False,
                 "message": (
                     "Scanned PDF page detected (no embedded text), but local 'tesseract' OCR is not installed. "
-                    "Install Tesseract OCR (Apache-2.0) locally (e.g., `sudo apt install tesseract-ocr`, "
-                    "`brew install tesseract`, or the Windows Tesseract installer) to enable 100% offline OCR."
+                    "Install Tesseract OCR (Apache-2.0) in user-space (e.g., `micromamba install -c conda-forge tesseract`, "
+                    "`brew install tesseract`, or the per-user Windows Tesseract installer — zero root/admin required) to enable 100% offline OCR."
                 ),
             }
 

@@ -51,11 +51,18 @@ import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from .logging_utils import get_logger, log_suppressed
+from .ole2_reader import (
+    Ole2CorruptError,
+    Ole2EncryptedError,
+    Ole2Error,
+    extract_ole2_word_text,
+)
 from .security import HTMLSanitizer, PathSecurity, SecurityError
 
 _logger = get_logger("core.universal_import")
@@ -82,6 +89,7 @@ SUPPORTED_INPUT_EXTENSIONS: Tuple[str, ...] = (
     ".pptx", ".potx",
     ".xlsx", ".csv", ".tsv",
     ".epub",
+    ".pdf",
     ".html", ".htm",
     ".rtf",
     ".ipynb",
@@ -795,65 +803,38 @@ _OLE2_BOILERPLATE_RE = re.compile(
 
 def _import_legacy_ole2_dot(abs_path: str, ext: str) -> ImportedDocument:
     """
-    Graceful legacy binary `.dot` / `.doc` OLE2 importer:
-      - Verifies OLE2 Compound Binary magic (`D0 CF 11 E0 A1 B1 1A E1`).
-      - Detects password-encrypted `EncryptedPackage` fail-closed.
-      - Extracts readable UTF-16LE and ASCII/CP1252 text runs cleanly while filtering
-        OLE2 directory entry boilerplate and binary FIB noise.
+    Pure-Python OLE2 Compound Binary (MS-CFB) `.dot` / `.doc` importer backed by
+    `multi_writer.core.ole2_reader.extract_ole2_word_text`:
+      - Parses 512-byte MS-CFB header, FAT/DIFAT, Directory, MiniFAT/MiniStream.
+      - Rejects `EncryptedPackage` / `EncryptionInfo` / FIB `fEncrypted` cleanly.
+      - Enforces strict 32 MiB size and cycle limits.
+      - Extracts MS-DOC FIB/piece-table or clean UTF-16LE/CP1252 stream text.
     """
-    with open(abs_path, "rb") as fh:
-        raw = fh.read(MAX_MEMBER_BYTES + 1)
-    if len(raw) > MAX_MEMBER_BYTES:
+    try:
+        ole_res = extract_ole2_word_text(abs_path, strict_cfb=False)
+    except Ole2EncryptedError as exc:
         raise UniversalImportError(
-            f"Legacy binary {ext} file exceeds maximum import size ({MAX_MEMBER_BYTES} bytes).",
-            error_code="MW-E008",
-        )
-    if b"E\x00n\x00c\x00r\x00y\x00p\x00t\x00e\x00d\x00P\x00a\x00c\x00k\x00a\x00g\x00e" in raw or b"EncryptedPackage" in raw:
+            f"Password-protected legacy {ext} document cannot be decrypted offline without its key: {exc}",
+            error_code=exc.error_code,
+        ) from exc
+    except (Ole2CorruptError, Ole2Error) as exc:
         raise UniversalImportError(
-            f"Password-protected legacy {ext} document cannot be decrypted offline without its key.",
-            error_code="MW-E009",
-        )
+            f"Corrupt or unsafe legacy OLE2 {ext} document rejected: {exc}",
+            error_code=exc.error_code,
+        ) from exc
 
-    extracted_runs: List[str] = []
-    seen_norm: Set[str] = set()
-
-    # 1. Extract UTF-16LE printable prose runs (standard Word 97-2003 Unicode piece table runs)
-    u16_pat = re.compile(rb"(?:[\x20-\x7e\t\r\n]\x00){4,}")
-    for m in u16_pat.finditer(raw):
-        text = _clean_text(m.group(0).decode("utf-16-le", errors="ignore")).strip()
-        for line in text.splitlines():
-            clean_ln = re.sub(r"\s+", " ", line).strip()
-            if len(clean_ln) < 3 or _OLE2_BOILERPLATE_RE.match(clean_ln):
-                continue
-            if not any(ch.isalpha() for ch in clean_ln):
-                continue
-            key = clean_ln.lower()
-            if key not in seen_norm:
-                seen_norm.add(key)
-                extracted_runs.append(clean_ln)
-
-    # 2. Extract ASCII / CP1252 printable runs (fallback for 8-bit Word 97-2003 compressed streams)
-    ascii_pat = re.compile(rb"[\x20-\x7e\t\r\n]{6,}")
-    for m in ascii_pat.finditer(raw):
-        text = _clean_text(m.group(0).decode("cp1252", errors="ignore")).strip()
-        for line in text.splitlines():
-            clean_ln = re.sub(r"\s+", " ", line).strip()
-            if len(clean_ln) < 4 or _OLE2_BOILERPLATE_RE.match(clean_ln):
-                continue
-            alpha_count = sum(1 for ch in clean_ln if ch.isalpha())
-            if alpha_count < 3 or (alpha_count / max(1, len(clean_ln))) < 0.45:
-                continue
-            key = clean_ln.lower()
-            if key not in seen_norm:
-                seen_norm.add(key)
-                extracted_runs.append(clean_ln)
-
-    md = "\n\n".join(extracted_runs)
+    md = _clean_text(ole_res.text).strip()
     title = os.path.splitext(os.path.basename(abs_path))[0]
-    warnings = [
-        f"Legacy binary OLE2 `{ext}` format extracted via graceful UTF-16LE/ASCII text recovery; "
-        "complex legacy layout formatting is not preserved."
-    ]
+    warnings = list(ole_res.warnings)
+    if not warnings:
+        warnings.append(
+            f"Legacy binary OLE2 `{ext}` document imported via pure-Python MS-CFB reader "
+            f"({ole_res.extraction_method}); complex legacy layout formatting is not preserved."
+        )
+    meta = dict(ole_res.metadata)
+    meta["extraction_method"] = ole_res.extraction_method
+    meta["streams_found"] = list(ole_res.streams_found)
+    meta.setdefault("extracted_segments", len(ole_res.paragraphs))
     return ImportedDocument(
         source_path=abs_path,
         detected_format="dot_legacy" if ext == ".dot" else "doc_legacy",
@@ -861,7 +842,135 @@ def _import_legacy_ole2_dot(abs_path: str, ext: str) -> ImportedDocument:
         markdown=md,
         plain_text=_markdown_to_plain(md),
         sections=[{"title": title, "kind": "ole2_legacy", "content": md}],
-        metadata={"ole2_magic": raw.startswith(_OLE2_MAGIC), "extracted_segments": len(extracted_runs)},
+        metadata=meta,
+        warnings=warnings,
+    )
+
+
+_PDF_ENCRYPT_RE = re.compile(rb"/Encrypt\s+(?:\d+\s+\d+\s+R|<<)")
+_PDF_STREAM_RE = re.compile(rb"(<<[\s\S]{0,4096}?>>)\s*stream\r?\n([\s\S]*?)\r?\n?endstream")
+_PDF_TJ_STR_RE = re.compile(rb"\(((?:\\.|[^\\()])*)\)\s*Tj")
+_PDF_TJ_ARR_RE = re.compile(rb"\[([\s\S]{0,8192}?)\]\s*TJ")
+_PDF_LIT_RE = re.compile(rb"\(((?:\\.|[^\\()])*)\)")
+
+
+def _unescape_pdf_literal(raw_lit: bytes) -> str:
+    out = bytearray()
+    i = 0
+    n = len(raw_lit)
+    while i < n:
+        b = raw_lit[i]
+        if b == ord("\\") and i + 1 < n:
+            nxt = raw_lit[i + 1]
+            if nxt in (ord("("), ord(")"), ord("\\")):
+                out.append(nxt)
+                i += 2
+            elif nxt == ord("n"):
+                out.append(ord("\n"))
+                i += 2
+            elif nxt == ord("r"):
+                out.append(ord("\r"))
+                i += 2
+            elif nxt == ord("t"):
+                out.append(ord("\t"))
+                i += 2
+            elif ord("0") <= nxt <= ord("7"):
+                oct_digits = bytes([nxt])
+                j = i + 2
+                while j < min(i + 4, n) and ord("0") <= raw_lit[j] <= ord("7"):
+                    oct_digits += bytes([raw_lit[j]])
+                    j += 1
+                out.append(int(oct_digits, 8) & 0xFF)
+                i = j
+            else:
+                out.append(nxt)
+                i += 2
+        else:
+            out.append(b)
+            i += 1
+    return out.decode("cp1252", errors="replace")
+
+
+def _extract_pdf_text_stdlib(raw: bytes) -> List[str]:
+    """Pure-stdlib PDF content-stream text extractor (supports uncompressed & FlateDecode)."""
+    lines: List[str] = []
+    for m in _PDF_STREAM_RE.finditer(raw):
+        hdr = m.group(1)
+        body = m.group(2)
+        if b"/FlateDecode" in hdr:
+            try:
+                decomp = zlib.decompressobj()
+                body = decomp.decompress(body, MAX_MEMBER_BYTES + 1)
+                if len(body) > MAX_MEMBER_BYTES or decomp.unconsumed_tail:
+                    continue
+            except zlib.error as exc:
+                log_suppressed(_logger, "Skipped non-text or malformed FlateDecode PDF stream", exc)
+                continue
+        if b"BT" not in body or (b"Tj" not in body and b"TJ" not in body):
+            continue
+        stream_chunks: List[str] = []
+        for tm in _PDF_TJ_STR_RE.finditer(body):
+            txt = _clean_text(_unescape_pdf_literal(tm.group(1))).strip()
+            if txt:
+                stream_chunks.append(txt)
+        for am in _PDF_TJ_ARR_RE.finditer(body):
+            parts = [_unescape_pdf_literal(lm.group(1)) for lm in _PDF_LIT_RE.finditer(am.group(1))]
+            joined = _clean_text("".join(parts)).strip()
+            if joined:
+                stream_chunks.append(joined)
+        if stream_chunks:
+            lines.append("\n".join(stream_chunks))
+    return lines
+
+
+def _import_pdf(abs_path: str) -> ImportedDocument:
+    """
+    Hardened `.pdf` importer:
+      - Enforces size cap and `%PDF-` magic verification.
+      - Detects password-encrypted PDFs (`/Encrypt`) and raises structured
+        `UniversalImportError(..., error_code="MW-E018")`.
+      - Extracts readable text cleanly via pure-stdlib stream decoding.
+    """
+    with open(abs_path, "rb") as fh:
+        raw = fh.read(MAX_MEMBER_BYTES + 1)
+    if len(raw) > MAX_MEMBER_BYTES:
+        raise UniversalImportError(
+            f"PDF file exceeds maximum import size ({MAX_MEMBER_BYTES} bytes).",
+            error_code="MW-E008",
+        )
+    if b"%PDF-" not in raw[:1024]:
+        raise UniversalImportError(
+            f"Invalid PDF file header in {os.path.basename(abs_path)!r}.",
+            error_code="MW-E009",
+        )
+    if _PDF_ENCRYPT_RE.search(raw):
+        raise UniversalImportError(
+            "Password-protected or encrypted PDF detected: a password is required before importing. "
+            "Decrypt the PDF first and retry with an unlocked copy.",
+            error_code="MW-E018",
+        )
+
+    page_chunks = _extract_pdf_text_stdlib(raw)
+    md = "\n\n".join(c for c in page_chunks if c.strip()).strip()
+    title = os.path.splitext(os.path.basename(abs_path))[0]
+    m_title = re.search(rb"/Title\s*\(((?:\\.|[^\\()])+)\)", raw)
+    if m_title:
+        cand_title = _clean_text(_unescape_pdf_literal(m_title.group(1))).strip()
+        if cand_title:
+            title = cand_title
+
+    page_count = len(re.findall(rb"/Type\s*/Page\b(?!s)", raw)) or max(1, len(page_chunks))
+    warnings: List[str] = []
+    if not md:
+        warnings.append("PDF contained no extractable text streams (scanned image-only PDF requires OCR).")
+    return ImportedDocument(
+        source_path=abs_path,
+        detected_format="pdf",
+        title=title,
+        markdown=md,
+        plain_text=_markdown_to_plain(md),
+        sections=[{"title": f"Page {i}", "kind": "pdf_page", "content": ch} for i, ch in enumerate(page_chunks, 1)],
+        metadata={"page_count": page_count, "encrypted": False},
         warnings=warnings,
     )
 
@@ -1515,6 +1624,7 @@ def detect_input_format(path: Union[str, os.PathLike]) -> str:
         ".csv": "csv",
         ".tsv": "tsv",
         ".epub": "epub",
+        ".pdf": "pdf",
         ".html": "html",
         ".htm": "html",
         ".rtf": "rtf",
@@ -1588,6 +1698,8 @@ def import_any_input(path: Union[str, os.PathLike]) -> ImportedDocument:
         return _import_delimited(abs_path, fmt)
     if fmt == "epub":
         return _import_epub(abs_path)
+    if fmt == "pdf":
+        return _import_pdf(abs_path)
     if fmt == "html":
         return _import_html(abs_path)
     if fmt == "rtf":

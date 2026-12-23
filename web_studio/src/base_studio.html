@@ -3547,6 +3547,7 @@
                     <button type="button" class="studio-io-btn" id="btn-phishing-scan" onclick="openPhishingScannerModal()" title="ShieldScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner" aria-label="Scan for phishing links" data-i18n="wn_shieldscan_btn">🎣 ShieldScan</button>
                     <button type="button" class="studio-io-btn" id="btn-project-password-gate" onclick="openProjectPasswordGateModal()" title="CipherGate — PBKDF2-SHA256 Project Password Gate" aria-label="Project Password Gate" data-i18n="wn_ciphergate_btn">🔒 CipherGate</button>
                     <button type="button" class="studio-io-btn" id="btn-web-doctor" onclick="openOfflineDoctorModal()" title="CareKit — Offline System Doctor &amp; Troubleshooter" aria-label="CareKit Offline Doctor" data-i18n="wn_doctor_btn">🩺 CareKit Doctor</button>
+                    <button type="button" class="studio-io-btn" id="btn-flowsketch-smartart" onclick="openFlowSketchSmartArtModal()" title="FlowSketch — SmartArt Visual Gallery (9 Geometric Vector Layouts)" aria-label="FlowSketch SmartArt Gallery">✦ FlowSketch SmartArt</button>
                     <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
                     <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
                     <button type="button" class="studio-io-btn" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" title="Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
@@ -3762,6 +3763,7 @@
                         <button type="button" id="btn-md-pagenum-break" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertPageNumberDirective('roman', 1, 'markdown')" title="Insert per-section page numbering directive (/pagenumber)">🔢 Page Numbering</button>
                         <button type="button" id="btn-md-table-builder" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openComplexTableBuilderModal('markdown')" title="Open Visual Complex Table Builder (merge/split, \diagbox, footnotes)">▦ Table Builder</button>
                         <button type="button" id="btn-md-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('markdown')" title="Insert Image / Picture from file with Short LOF Header &amp; Caption" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
+                        <button type="button" id="btn-md-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('markdown')" title="Open FlowSketch SmartArt Visual Gallery (9 Geometric Vector Layouts)">✦ SmartArt</button>
                         <button type="button" id="btn-md-svg-annotator" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openSvgAnnotatorModal('mermaid')" title="Open Interactive Offline SVG Figure Annotator">🎨 SVG Annotator</button>
 <!-- {{WAVE_K_MD_TOOLBAR}} -->
                         <span class="slash-cmd-hint" title="Type /landscape, /portrait, /pagenumber, or /mermaid then press Enter or Tab">Slash: /landscape · /portrait · /pagenumber · /mermaid</span>
@@ -3818,6 +3820,7 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{equation}\n  T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n\\label{eq:hawking}\n\\end{equation}\n')">∑ Equation</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{diagram.png}\n  \\caption{Simulation Results}\n  \\label{fig:sim}\n\\end{figure}\n')">🖼️ Figure</button>
                         <button type="button" id="btn-latex-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('latex')" title="Insert Image / Picture from file with \caption[LOF]{Full Caption}" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
+                        <button type="button" id="btn-latex-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('latex')" title="Open FlowSketch SmartArt Visual Gallery for Typeset Studio">✦ SmartArt</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSubfiguresSnippet()">⊞ Subfigures</button>
                         <button type="button" id="btn-latex-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'latex')" title="Insert pdflscape \begin{landscape} section (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-latex-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'latex')" title="Insert \end{landscape} return to portrait (/portrait)">↕ Portrait</button>
@@ -3943,6 +3946,7 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n1. ', '')">1. Number</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n| Metric | Baseline | Proposed |\n| :--- | :--- | :--- |\n| Latency | 45ms | 12ms |\n', '')">▦ Table</button>
                         <button type="button" id="btn-docx-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('docx')" title="Insert Image / Picture from file with Short LOF Header &amp; Caption" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
+                        <button type="button" id="btn-docx-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('docx')" title="Open FlowSketch SmartArt Visual Gallery for Folio Canvas">✦ SmartArt</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n\n---pagebreak---\n\n', '')">✂ Page Break</button>
                         <button type="button" id="btn-docx-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'docx')" title="Insert Landscape Page Section Break (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-docx-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'docx')" title="Insert Portrait Page Section Break (/portrait)">↕ Portrait</button>
@@ -4711,6 +4715,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                         </select>
 <!-- {{WAVE_K_SLIDES_CONTROLS}} -->
                         <button type="button" id="btn-export-web-pptx" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary); font-weight:600;" onclick="exportWebSlidesPptx()">⬇ Export .pptx</button>
+                        <button type="button" id="btn-slides-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="openFlowSketchSmartArtModal('slides')" title="Insert FlowSketch SmartArt Vector Diagram into SlideCraft">✦ SmartArt</button>
                         <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="pushWebSlidesToMarkdown()">📝 Push to Markdown</button>
                         <span id="web-slide-counter" style="font-size:0.76rem; color:var(--text-muted); margin-left:auto;">Slide 1 / 1</span>
                     </div>
@@ -5383,6 +5388,65 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
         </div>
     </div>
 
+    <!-- Wave N2 Modal 6: FlowSketch SmartArt Visual Gallery Modal (9 Geometric Layouts) -->
+    <div id="wn-smartart-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-smartart-modal-title">
+        <div class="wn-modal wn-smartart-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-smartart-modal-title" class="wn-modal-title">FlowSketch — SmartArt Visual Gallery (9 Geometric Vector Layouts)</h3>
+                    <div class="wn-modal-subtitle">100% offline pure-SVG diagrams · 4 publication palettes · 1-click insert into InkFlow, Folio Canvas, Typeset Studio &amp; SlideCraft</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeFlowSketchSmartArtModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div id="wn-smartart-gallery" class="wn-smartart-layout-grid" role="listbox" aria-label="SmartArt Geometric Layout Gallery"></div>
+                <div class="wn-smartart-workspace">
+                    <div style="display:flex; flex-direction:column; gap:10px;">
+                        <div class="wn-field">
+                            <label for="wn-smartart-title-input">Diagram Title</label>
+                            <input type="text" id="wn-smartart-title-input" class="wn-input" placeholder="e.g. Multi-Caller Consensus Workflow" oninput="renderFlowSketchSmartArtPreview()">
+                        </div>
+                        <div class="wn-form-grid">
+                            <div class="wn-field">
+                                <label for="wn-smartart-palette-select">Color Palette</label>
+                                <select id="wn-smartart-palette-select" class="wn-input" onchange="renderFlowSketchSmartArtPreview()">
+                                    <option value="okabe_ito">Okabe-Ito (Colorblind-Safe)</option>
+                                    <option value="viridis">Viridis (Perceptual)</option>
+                                    <option value="academic_navy">Academic Navy</option>
+                                    <option value="monochrome">Monochrome (Print)</option>
+                                </select>
+                            </div>
+                            <div class="wn-field">
+                                <label for="wn-smartart-target-select">Insert Target</label>
+                                <select id="wn-smartart-target-select" class="wn-input" onchange="renderFlowSketchSmartArtPreview()">
+                                    <option value="markdown">InkFlow (Markdown)</option>
+                                    <option value="docx">Folio Canvas (Word)</option>
+                                    <option value="latex">Typeset Studio (LaTeX)</option>
+                                    <option value="slides">SlideCraft (Slides)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="wn-field">
+                            <label for="wn-smartart-outline-input">Bullet Outline (use indented bullets for sub-items)</label>
+                            <textarea id="wn-smartart-outline-input" class="wn-input wn-smartart-outline" oninput="renderFlowSketchSmartArtPreview()" placeholder="- Step 1&#10;  - Sub-detail&#10;- Step 2&#10;- Step 3"></textarea>
+                        </div>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:8px;">
+                        <div id="wn-smartart-meta" style="font-size:0.76rem; color:var(--text-muted); font-weight:600;">Chevron Process · Okabe-Ito palette · 100% crisp SVG vector</div>
+                        <div id="wn-smartart-preview-stage" class="wn-smartart-preview-stage" aria-live="polite"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="wn-modal-footer">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" id="wn-smartart-download-btn" class="copy-btn" onclick="downloadFlowSketchSmartArtSvg()">⬇ Download .svg</button>
+                    <button type="button" id="wn-smartart-insert-btn" class="copy-btn" style="background:var(--primary); color:#fff; border-color:var(--primary);" onclick="confirmFlowSketchSmartArtInsert()">✦ Insert SVG</button>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeFlowSketchSmartArtModal()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Interactive Live Diagnostic & Test Suite Runner -->
     <section class="container" id="test-suite" style="margin-bottom: 100px;">
         <div style="text-align: center; margin-bottom: 30px;">
@@ -5394,7 +5458,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 76 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 81 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -5674,6 +5738,26 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 <div class="test-item-row" id="test-row-76">
                     <span>test_waveN_zotero_onclick_xss_ipynb_html_sanitizer_and_6locale_i18n (Zotero attribute quoting fix, LabBench .ipynb text/html XSS sanitization &amp; 6-locale Wave N i18n)</span>
                     <span class="test-status-badge status-pending" id="badge-76">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-77">
+                    <span>test_waveN2_flowsketch_all_9_smartart_svg_layouts (Chevron, Cycle, Pyramid, Funnel, 2/3-Set Venn, 2x2 Matrix, Radial Hub, Concentric Target &amp; Pillar Cards vector SVG)</span>
+                    <span class="test-status-badge status-pending" id="badge-77">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-78">
+                    <span>test_waveN2_flowsketch_outline_parser_and_4_palettes (Nested bullet outline parser &amp; Okabe-Ito, Viridis, Academic Navy &amp; Monochrome palettes)</span>
+                    <span class="test-status-badge status-pending" id="badge-78">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-79">
+                    <span>test_waveN2_flowsketch_svg_xss_escaping_and_data_uri (Strict XML/XSS escaping blocking script/event/URI injection in FlowSketch SmartArt SVG &amp; base64 URI)</span>
+                    <span class="test-status-badge status-pending" id="badge-79">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-80">
+                    <span>test_waveN2_flowsketch_insert_into_4_studio_targets (1-click FlowSketch SVG insertion into InkFlow, Folio Canvas, Typeset Studio &amp; SlideCraft)</span>
+                    <span class="test-status-badge status-pending" id="badge-80">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-81">
+                    <span>test_waveN2_flowsketch_modal_gallery_and_preview_sync (Interactive FlowSketch modal state, layout switcher, 2/3-set Venn adaptation &amp; live SVG stage)</span>
+                    <span class="test-status-badge status-pending" id="badge-81">PENDING</span>
                 </div>
             </div>
         </div>
@@ -15110,6 +15194,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
 /* {{WAVE_M2_TEST_DEFS}} */
 /* {{WAVE_N_TEST_DEFS}} */
             ];
+            if (typeof getWaveN2SmartArtTestDefs === "function") {
+                testDefinitions.push(...getWaveN2SmartArtTestDefs());
+            }
 
             testDefinitions.forEach(t => {
                 const badge = document.getElementById(`badge-${t.id}`);

@@ -1,7 +1,8 @@
         // =====================================================================
-        // Wave K Catalogs: SIL OFL 1.1 Fonts, 8-72 pt Scale, 38 Code Languages
-        // (10 pt monospace), 382 Cross-Editor Symbols (12 Categories), 7 Smart
-        // Diagram Families, PPTX Slide Transitions & UK/US Spelling Pairs
+        // Wave K Catalogs: SIL OFL 1.1 Fonts (incl. Hebrew & Rashi Script),
+        // 8-72 pt Scale, 38 Code Languages (10 pt monospace), 506 Cross-Editor
+        // Symbols (15 Categories incl. Hebrew, Niqqud & Rashi), 7 Smart Diagram
+        // Families, PPTX Slide Transitions & UK/US Spelling Pairs
         // =====================================================================
 
         const CODE_BLOCK_FONT_SIZE_PT = 10;
@@ -37,8 +38,14 @@
             { id: "fira_code", name: "Fira Code", license: "SIL OFL 1.1", commercialSafe: true, category: "Monospace", officeAlias: "Monaco", latexPackage: "fira", cssFamily: "'Fira Code', Monaco, Consolas, monospace" },
             { id: "noto_sans", name: "Noto Sans", license: "SIL OFL 1.1", commercialSafe: true, category: "Sans-Serif", officeAlias: "Arial Unicode MS", latexPackage: "noto-sans", cssFamily: "'Noto Sans', Arial, sans-serif" },
             { id: "noto_serif", name: "Noto Serif", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "Book Antiqua", latexPackage: "noto-serif", cssFamily: "'Noto Serif', Georgia, serif" },
-            { id: "noto_sans_mono", name: "Noto Sans Mono", license: "SIL OFL 1.1", commercialSafe: true, category: "Monospace", officeAlias: "Lucida Console", latexPackage: "noto-mono", cssFamily: "'Noto Sans Mono', 'Lucida Console', monospace" }
+            { id: "noto_sans_mono", name: "Noto Sans Mono", license: "SIL OFL 1.1", commercialSafe: true, category: "Monospace", officeAlias: "Lucida Console", latexPackage: "noto-mono", cssFamily: "'Noto Sans Mono', 'Lucida Console', monospace" },
+            { id: "noto_rashi_hebrew", name: "Noto Rashi Hebrew", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "Rashi", latexPackage: "fontspec", cssFamily: "'Noto Rashi Hebrew', 'Rashi', 'Guttman Rashi', 'Frank Ruhl Libre', serif", script: "rashi" },
+            { id: "noto_serif_hebrew", name: "Noto Serif Hebrew", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "David", latexPackage: "fontspec", cssFamily: "'Noto Serif Hebrew', 'Frank Ruhl Libre', 'Ezra SIL', serif", script: "hebrew" },
+            { id: "frank_ruhl_libre", name: "Frank Ruhl Libre", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "FrankRuehl", latexPackage: "fontspec", cssFamily: "'Frank Ruhl Libre', 'Noto Serif Hebrew', 'Ezra SIL', serif", script: "hebrew" },
+            { id: "ezra_sil", name: "Ezra SIL", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "SBL Hebrew", latexPackage: "fontspec", cssFamily: "'Ezra SIL', 'Noto Serif Hebrew', 'Frank Ruhl Libre', serif", script: "hebrew" }
         ]);
+
+        const RASHI_HEBREW_FONT_STACK = "'Noto Rashi Hebrew', 'Rashi', 'Guttman Rashi', 'Frank Ruhl Libre', serif";
 
         const CODE_LANGUAGE_SPECS = Object.freeze([
             { id: "python", label: "Python", category: "Scientific", lstListingLang: "Python", fenceTag: "python", commentPrefix: "#", fontSizePt: CODE_BLOCK_FONT_SIZE_PT, sample: "def compute_f1(tp: int, fp: int, fn: int) -> float:\n    denom = 2 * tp + fp + fn\n    return (2.0 * tp / denom) if denom > 0 else 0.0" },
@@ -81,7 +88,7 @@
             { id: "awk", label: "AWK", category: "Systems", lstListingLang: "Awk", fenceTag: "awk", commentPrefix: "#", fontSizePt: CODE_BLOCK_FONT_SIZE_PT, sample: "BEGIN { FS = \"\\t\"; sum = 0 }\nNR > 1 { sum += $3 }\nEND { printf \"Total: %.2f\\n\", sum }" }
         ]);
 
-        // Unified 350+ (382) 12-Category Cross-Editor Symbol Catalog
+        // Unified 500+ (506) 15-Category Cross-Editor Symbol Catalog (incl. Hebrew, Niqqud & Rashi Script)
         const CROSS_EDITOR_SYMBOL_GROUPS = Object.freeze([
             {
                 category: "Greek Lowercase",
@@ -276,6 +283,154 @@
                     ["⌘", "\\text{Cmd}", "command key"], ["⌥", "\\text{Opt}", "option key"], ["⇧", "\\text{Shift}", "shift key"],
                     ["⌃", "\\text{Ctrl}", "control key"], ["⏎", "\\text{Enter}", "return key"], ["⌫", "\\text{Del}", "backspace key"]
                 ]
+            },
+            {
+                category: "Hebrew Letters & Punctuation",
+                script: "hebrew",
+                dir: "rtl",
+                items: [
+                    ["\u05D0", "\\texthebrew{\u05D0}", "Hebrew Alef", { keywords: "alef aleph hebrew letter rtl" }],
+                    ["\u05D1", "\\texthebrew{\u05D1}", "Hebrew Bet", { keywords: "bet vet beth hebrew letter rtl" }],
+                    ["\u05D2", "\\texthebrew{\u05D2}", "Hebrew Gimel", { keywords: "gimel gimmel hebrew letter rtl" }],
+                    ["\u05D3", "\\texthebrew{\u05D3}", "Hebrew Dalet", { keywords: "dalet daled daleth hebrew letter rtl" }],
+                    ["\u05D4", "\\texthebrew{\u05D4}", "Hebrew He", { keywords: "he hey heh hebrew letter rtl" }],
+                    ["\u05D5", "\\texthebrew{\u05D5}", "Hebrew Vav", { keywords: "vav waw hebrew letter rtl" }],
+                    ["\u05D6", "\\texthebrew{\u05D6}", "Hebrew Zayin", { keywords: "zayin zain hebrew letter rtl" }],
+                    ["\u05D7", "\\texthebrew{\u05D7}", "Hebrew Chet", { keywords: "chet het cheth heth hebrew letter rtl" }],
+                    ["\u05D8", "\\texthebrew{\u05D8}", "Hebrew Tet", { keywords: "tet teth hebrew letter rtl" }],
+                    ["\u05D9", "\\texthebrew{\u05D9}", "Hebrew Yod", { keywords: "yod yud yodh hebrew letter rtl" }],
+                    ["\u05DB", "\\texthebrew{\u05DB}", "Hebrew Kaf", { keywords: "kaf kaph khaf chaf hebrew letter rtl" }],
+                    ["\u05DC", "\\texthebrew{\u05DC}", "Hebrew Lamed", { keywords: "lamed lamedh hebrew letter rtl" }],
+                    ["\u05DE", "\\texthebrew{\u05DE}", "Hebrew Mem", { keywords: "mem hebrew letter rtl" }],
+                    ["\u05E0", "\\texthebrew{\u05E0}", "Hebrew Nun", { keywords: "nun hebrew letter rtl" }],
+                    ["\u05E1", "\\texthebrew{\u05E1}", "Hebrew Samekh", { keywords: "samekh samech hebrew letter rtl" }],
+                    ["\u05E2", "\\texthebrew{\u05E2}", "Hebrew Ayin", { keywords: "ayin ain hebrew letter rtl" }],
+                    ["\u05E4", "\\texthebrew{\u05E4}", "Hebrew Pe", { keywords: "pe pey fe fey hebrew letter rtl" }],
+                    ["\u05E6", "\\texthebrew{\u05E6}", "Hebrew Tsadi", { keywords: "tsadi tzadi tsade tzade hebrew letter rtl" }],
+                    ["\u05E7", "\\texthebrew{\u05E7}", "Hebrew Qof", { keywords: "qof kof qoph kuf hebrew letter rtl" }],
+                    ["\u05E8", "\\texthebrew{\u05E8}", "Hebrew Resh", { keywords: "resh hebrew letter rtl" }],
+                    ["\u05E9", "\\texthebrew{\u05E9}", "Hebrew Shin", { keywords: "shin sin hebrew letter rtl" }],
+                    ["\u05EA", "\\texthebrew{\u05EA}", "Hebrew Tav", { keywords: "tav taf taw thav hebrew letter rtl" }],
+                    ["\u05DA", "\\texthebrew{\u05DA}", "Hebrew Final Kaf (Kaf Sofit)", { keywords: "kaf sofit final khaf hebrew letter rtl" }],
+                    ["\u05DD", "\\texthebrew{\u05DD}", "Hebrew Final Mem (Mem Sofit)", { keywords: "mem sofit final hebrew letter rtl" }],
+                    ["\u05DF", "\\texthebrew{\u05DF}", "Hebrew Final Nun (Nun Sofit)", { keywords: "nun sofit final hebrew letter rtl" }],
+                    ["\u05E3", "\\texthebrew{\u05E3}", "Hebrew Final Pe (Pe Sofit)", { keywords: "pe fe sofit final hebrew letter rtl" }],
+                    ["\u05E5", "\\texthebrew{\u05E5}", "Hebrew Final Tsadi (Tsadi Sofit)", { keywords: "tsadi tzadi sofit final hebrew letter rtl" }],
+                    ["\u05F3", "\\texthebrew{\u05F3}", "Hebrew Geresh", { keywords: "geresh punctuation apostrophe abbreviation hebrew rtl" }],
+                    ["\u05F4", "\\texthebrew{\u05F4}", "Hebrew Gershayim", { keywords: "gershayim punctuation acronym gematria hebrew rtl" }],
+                    ["\u05BE", "\\texthebrew{\u05BE}", "Hebrew Maqaf", { keywords: "maqaf makaf hyphen dash punctuation hebrew rtl" }],
+                    ["\u05C3", "\\texthebrew{\u05C3}", "Hebrew Sof Pasuq", { keywords: "sof pasuq punctuation verse end colon hebrew rtl" }],
+                    ["\u20AA", "\\texthebrew{\u20AA}", "Israeli New Shekel", { keywords: "shekel sheqel nis ils currency hebrew" }]
+                ]
+            },
+            {
+                category: "Hebrew Vowelisation (Niqqud & Vocalised)",
+                script: "hebrew",
+                dir: "rtl",
+                items: [
+                    // 16 standalone combining Niqqud / Dagesh / Shin-Sin / Rafe / Meteg marks
+                    ["\u05B0", "\\char\"05B0", "Niqqud Shva (combining)", { combining: true, displayChar: "\u25CC\u05B0", keywords: "niqqud nikud shva sheva vowel combining mark hebrew" }],
+                    ["\u05B1", "\\char\"05B1", "Niqqud Chataf Segol (combining)", { combining: true, displayChar: "\u25CC\u05B1", keywords: "niqqud nikud chataf hataf segol vowel combining mark hebrew" }],
+                    ["\u05B2", "\\char\"05B2", "Niqqud Chataf Patach (combining)", { combining: true, displayChar: "\u25CC\u05B2", keywords: "niqqud nikud chataf hataf patach patah vowel combining mark hebrew" }],
+                    ["\u05B3", "\\char\"05B3", "Niqqud Chataf Kamatz (combining)", { combining: true, displayChar: "\u25CC\u05B3", keywords: "niqqud nikud chataf hataf kamatz qamats vowel combining mark hebrew" }],
+                    ["\u05B4", "\\char\"05B4", "Niqqud Chirik (combining)", { combining: true, displayChar: "\u25CC\u05B4", keywords: "niqqud nikud chirik hiriq vowel combining mark hebrew" }],
+                    ["\u05B5", "\\char\"05B5", "Niqqud Tzere (combining)", { combining: true, displayChar: "\u25CC\u05B5", keywords: "niqqud nikud tzere tsere vowel combining mark hebrew" }],
+                    ["\u05B6", "\\char\"05B6", "Niqqud Segol (combining)", { combining: true, displayChar: "\u25CC\u05B6", keywords: "niqqud nikud segol vowel combining mark hebrew" }],
+                    ["\u05B7", "\\char\"05B7", "Niqqud Patach (combining)", { combining: true, displayChar: "\u25CC\u05B7", keywords: "niqqud nikud patach patah vowel combining mark hebrew" }],
+                    ["\u05B8", "\\char\"05B8", "Niqqud Kamatz (combining)", { combining: true, displayChar: "\u25CC\u05B8", keywords: "niqqud nikud kamatz qamats vowel combining mark hebrew" }],
+                    ["\u05B9", "\\char\"05B9", "Niqqud Cholam (combining)", { combining: true, displayChar: "\u25CC\u05B9", keywords: "niqqud nikud cholam holam vowel combining mark hebrew" }],
+                    ["\u05BB", "\\char\"05BB", "Niqqud Kubutz (combining)", { combining: true, displayChar: "\u25CC\u05BB", keywords: "niqqud nikud kubutz qubuts kibbutz vowel combining mark hebrew" }],
+                    ["\u05BC", "\\char\"05BC", "Niqqud Dagesh / Mapiq (combining)", { combining: true, displayChar: "\u25CC\u05BC", keywords: "niqqud nikud dagesh mapiq mappiq shuruk combining mark hebrew" }],
+                    ["\u05BD", "\\char\"05BD", "Niqqud Meteg (combining)", { combining: true, displayChar: "\u25CC\u05BD", keywords: "niqqud nikud meteg silluq stress combining mark hebrew" }],
+                    ["\u05BF", "\\char\"05BF", "Niqqud Rafe (combining)", { combining: true, displayChar: "\u25CC\u05BF", keywords: "niqqud nikud rafe raphe fricative combining mark hebrew" }],
+                    ["\u05C1", "\\char\"05C1", "Niqqud Shin Dot (combining)", { combining: true, displayChar: "\u25CC\u05C1", keywords: "niqqud nikud shin dot right combining mark hebrew" }],
+                    ["\u05C2", "\\char\"05C2", "Niqqud Sin Dot (combining)", { combining: true, displayChar: "\u25CC\u05C2", keywords: "niqqud nikud sin dot left combining mark hebrew" }],
+                    // 48 ready-to-insert pre-vocalised Hebrew letters
+                    ["\u05D0\u05B8", "\\texthebrew{\u05D0\u05B8}", "Alef Kamatz", { keywords: "alef aleph kamatz qamats vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B7", "\\texthebrew{\u05D0\u05B7}", "Alef Patach", { keywords: "alef aleph patach patah vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B5", "\\texthebrew{\u05D0\u05B5}", "Alef Tzere", { keywords: "alef aleph tzere tsere vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B6", "\\texthebrew{\u05D0\u05B6}", "Alef Segol", { keywords: "alef aleph segol vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B4", "\\texthebrew{\u05D0\u05B4}", "Alef Chirik", { keywords: "alef aleph chirik hiriq vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B9", "\\texthebrew{\u05D0\u05B9}", "Alef Cholam", { keywords: "alef aleph cholam holam vocalised niqqud hebrew" }],
+                    ["\u05D0\u05BB", "\\texthebrew{\u05D0\u05BB}", "Alef Kubutz", { keywords: "alef aleph kubutz qubuts vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B0", "\\texthebrew{\u05D0\u05B0}", "Alef Shva", { keywords: "alef aleph shva sheva vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B2", "\\texthebrew{\u05D0\u05B2}", "Alef Chataf Patach", { keywords: "alef aleph chataf hataf patach vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B1", "\\texthebrew{\u05D0\u05B1}", "Alef Chataf Segol", { keywords: "alef aleph chataf hataf segol vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B3", "\\texthebrew{\u05D0\u05B3}", "Alef Chataf Kamatz", { keywords: "alef aleph chataf hataf kamatz vocalised niqqud hebrew" }],
+                    ["\u05D1\u05BC", "\\texthebrew{\u05D1\u05BC}", "Bet Dagesh", { keywords: "bet dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05D1\u05BF", "\\texthebrew{\u05D1\u05BF}", "Vet (Bet Rafe)", { keywords: "vet bet rafe begadkefat vocalised niqqud hebrew" }],
+                    ["\u05D2\u05BC", "\\texthebrew{\u05D2\u05BC}", "Gimel Dagesh", { keywords: "gimel dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05D3\u05BC", "\\texthebrew{\u05D3\u05BC}", "Dalet Dagesh", { keywords: "dalet dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05DB\u05BC", "\\texthebrew{\u05DB\u05BC}", "Kaf Dagesh", { keywords: "kaf dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05DA\u05BC", "\\texthebrew{\u05DA\u05BC}", "Final Kaf Dagesh", { keywords: "kaf sofit final dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05DB\u05BF", "\\texthebrew{\u05DB\u05BF}", "Khaf (Kaf Rafe)", { keywords: "khaf kaf rafe begadkefat vocalised niqqud hebrew" }],
+                    ["\u05E4\u05BC", "\\texthebrew{\u05E4\u05BC}", "Pe Dagesh", { keywords: "pe dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05E3\u05BC", "\\texthebrew{\u05E3\u05BC}", "Final Pe Dagesh", { keywords: "pe sofit final dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05E4\u05BF", "\\texthebrew{\u05E4\u05BF}", "Fe (Pe Rafe)", { keywords: "fe pe rafe begadkefat vocalised niqqud hebrew" }],
+                    ["\u05EA\u05BC", "\\texthebrew{\u05EA\u05BC}", "Tav Dagesh", { keywords: "tav dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05EA\u05BF", "\\texthebrew{\u05EA\u05BF}", "Tav Rafe (Thav)", { keywords: "tav thav rafe begadkefat vocalised niqqud hebrew" }],
+                    ["\u05D5\u05BC", "\\texthebrew{\u05D5\u05BC}", "Vav Shuruk", { keywords: "vav shuruk dagesh vowel vocalised niqqud hebrew" }],
+                    ["\u05D5\u05B9", "\\texthebrew{\u05D5\u05B9}", "Vav Cholam Male", { keywords: "vav cholam holam male vowel vocalised niqqud hebrew" }],
+                    ["\u05E9\u05C1", "\\texthebrew{\u05E9\u05C1}", "Shin (Right Dot)", { keywords: "shin dot right vocalised niqqud hebrew" }],
+                    ["\u05E9\u05C2", "\\texthebrew{\u05E9\u05C2}", "Sin (Left Dot)", { keywords: "sin dot left vocalised niqqud hebrew" }],
+                    ["\u05E9\u05BC\u05C1", "\\texthebrew{\u05E9\u05BC\u05C1}", "Shin Dagesh", { keywords: "shin dot dagesh vocalised niqqud hebrew" }],
+                    ["\u05E9\u05BC\u05C2", "\\texthebrew{\u05E9\u05BC\u05C2}", "Sin Dagesh", { keywords: "sin dot dagesh vocalised niqqud hebrew" }],
+                    ["\u05D4\u05BC", "\\texthebrew{\u05D4\u05BC}", "He Mapiq", { keywords: "he mapiq mappiq dagesh vocalised niqqud hebrew" }],
+                    ["\u05D9\u05B4", "\\texthebrew{\u05D9\u05B4}", "Yod Chirik", { keywords: "yod chirik hiriq vocalised niqqud hebrew" }],
+                    ["\u05D9\u05BC", "\\texthebrew{\u05D9\u05BC}", "Yod Dagesh", { keywords: "yod dagesh vocalised niqqud hebrew" }],
+                    ["\u05DC\u05B8", "\\texthebrew{\u05DC\u05B8}", "Lamed Kamatz", { keywords: "lamed kamatz qamats vocalised niqqud hebrew" }],
+                    ["\u05DE\u05B8", "\\texthebrew{\u05DE\u05B8}", "Mem Kamatz", { keywords: "mem kamatz qamats vocalised niqqud hebrew" }],
+                    ["\u05E0\u05B8", "\\texthebrew{\u05E0\u05B8}", "Nun Kamatz", { keywords: "nun kamatz qamats vocalised niqqud hebrew" }],
+                    ["\u05E8\u05B8", "\\texthebrew{\u05E8\u05B8}", "Resh Kamatz", { keywords: "resh kamatz qamats vocalised niqqud hebrew" }],
+                    ["\u05D7\u05B2", "\\texthebrew{\u05D7\u05B2}", "Chet Chataf Patach", { keywords: "chet het chataf patach vocalised niqqud hebrew" }],
+                    ["\u05E2\u05B2", "\\texthebrew{\u05E2\u05B2}", "Ayin Chataf Patach", { keywords: "ayin chataf patach vocalised niqqud hebrew" }],
+                    ["\u05D1\u05B8", "\\texthebrew{\u05D1\u05B8}", "Bet Kamatz", { keywords: "bet vet kamatz vocalised niqqud hebrew" }],
+                    ["\u05D1\u05B0", "\\texthebrew{\u05D1\u05B0}", "Bet Shva (Preposition Be-)", { keywords: "bet shva prefix preposition vocalised niqqud hebrew" }],
+                    ["\u05D4\u05B7", "\\texthebrew{\u05D4\u05B7}", "He Patach (Article Ha-)", { keywords: "he patach definite article prefix vocalised niqqud hebrew" }],
+                    ["\u05D4\u05B8", "\\texthebrew{\u05D4\u05B8}", "He Kamatz (Article Ha-)", { keywords: "he kamatz definite article prefix vocalised niqqud hebrew" }],
+                    ["\u05D5\u05B0", "\\texthebrew{\u05D5\u05B0}", "Vav Shva (Conjunction Ve-)", { keywords: "vav shva conjunction prefix vocalised niqqud hebrew" }],
+                    ["\u05DC\u05B0", "\\texthebrew{\u05DC\u05B0}", "Lamed Shva (Preposition Le-)", { keywords: "lamed shva prefix preposition vocalised niqqud hebrew" }],
+                    ["\u05DE\u05B4", "\\texthebrew{\u05DE\u05B4}", "Mem Chirik (Preposition Mi-)", { keywords: "mem chirik prefix preposition vocalised niqqud hebrew" }],
+                    ["\u05E9\u05B6\u05C1", "\\texthebrew{\u05E9\u05B6\u05C1}", "Shin Segol (Prefix She-)", { keywords: "shin segol relative prefix vocalised niqqud hebrew" }],
+                    ["\u05E9\u05B8\u05C1", "\\texthebrew{\u05E9\u05B8\u05C1}", "Shin Kamatz", { keywords: "shin kamatz vocalised niqqud hebrew" }],
+                    ["\u05E2\u05B8", "\\texthebrew{\u05E2\u05B8}", "Ayin Kamatz", { keywords: "ayin kamatz vocalised niqqud hebrew" }]
+                ]
+            },
+            {
+                category: "Hebrew Rashi Script (27 Letters)",
+                script: "rashi",
+                rashi: true,
+                dir: "rtl",
+                fontStack: RASHI_HEBREW_FONT_STACK,
+                items: [
+                    ["\u05D0", "\\rashi{\u05D0}", "Rashi Alef", { keywords: "rashi script commentary talmud alef aleph hebrew rtl" }],
+                    ["\u05D1", "\\rashi{\u05D1}", "Rashi Bet", { keywords: "rashi script commentary talmud bet vet hebrew rtl" }],
+                    ["\u05D2", "\\rashi{\u05D2}", "Rashi Gimel", { keywords: "rashi script commentary talmud gimel gimmel hebrew rtl" }],
+                    ["\u05D3", "\\rashi{\u05D3}", "Rashi Dalet", { keywords: "rashi script commentary talmud dalet daled hebrew rtl" }],
+                    ["\u05D4", "\\rashi{\u05D4}", "Rashi He", { keywords: "rashi script commentary talmud he hey hebrew rtl" }],
+                    ["\u05D5", "\\rashi{\u05D5}", "Rashi Vav", { keywords: "rashi script commentary talmud vav waw hebrew rtl" }],
+                    ["\u05D6", "\\rashi{\u05D6}", "Rashi Zayin", { keywords: "rashi script commentary talmud zayin zain hebrew rtl" }],
+                    ["\u05D7", "\\rashi{\u05D7}", "Rashi Chet", { keywords: "rashi script commentary talmud chet het hebrew rtl" }],
+                    ["\u05D8", "\\rashi{\u05D8}", "Rashi Tet", { keywords: "rashi script commentary talmud tet teth hebrew rtl" }],
+                    ["\u05D9", "\\rashi{\u05D9}", "Rashi Yod", { keywords: "rashi script commentary talmud yod yud hebrew rtl" }],
+                    ["\u05DB", "\\rashi{\u05DB}", "Rashi Kaf", { keywords: "rashi script commentary talmud kaf kaph khaf hebrew rtl" }],
+                    ["\u05DC", "\\rashi{\u05DC}", "Rashi Lamed", { keywords: "rashi script commentary talmud lamed hebrew rtl" }],
+                    ["\u05DE", "\\rashi{\u05DE}", "Rashi Mem", { keywords: "rashi script commentary talmud mem hebrew rtl" }],
+                    ["\u05E0", "\\rashi{\u05E0}", "Rashi Nun", { keywords: "rashi script commentary talmud nun hebrew rtl" }],
+                    ["\u05E1", "\\rashi{\u05E1}", "Rashi Samekh", { keywords: "rashi script commentary talmud samekh samech hebrew rtl" }],
+                    ["\u05E2", "\\rashi{\u05E2}", "Rashi Ayin", { keywords: "rashi script commentary talmud ayin ain hebrew rtl" }],
+                    ["\u05E4", "\\rashi{\u05E4}", "Rashi Pe", { keywords: "rashi script commentary talmud pe pey fe hebrew rtl" }],
+                    ["\u05E6", "\\rashi{\u05E6}", "Rashi Tsadi", { keywords: "rashi script commentary talmud tsadi tzadi hebrew rtl" }],
+                    ["\u05E7", "\\rashi{\u05E7}", "Rashi Qof", { keywords: "rashi script commentary talmud qof kof hebrew rtl" }],
+                    ["\u05E8", "\\rashi{\u05E8}", "Rashi Resh", { keywords: "rashi script commentary talmud resh hebrew rtl" }],
+                    ["\u05E9", "\\rashi{\u05E9}", "Rashi Shin", { keywords: "rashi script commentary talmud shin sin hebrew rtl" }],
+                    ["\u05EA", "\\rashi{\u05EA}", "Rashi Tav", { keywords: "rashi script commentary talmud tav taf hebrew rtl" }],
+                    ["\u05DA", "\\rashi{\u05DA}", "Rashi Final Kaf (Kaf Sofit)", { keywords: "rashi script commentary talmud kaf sofit final hebrew rtl" }],
+                    ["\u05DD", "\\rashi{\u05DD}", "Rashi Final Mem (Mem Sofit)", { keywords: "rashi script commentary talmud mem sofit final hebrew rtl" }],
+                    ["\u05DF", "\\rashi{\u05DF}", "Rashi Final Nun (Nun Sofit)", { keywords: "rashi script commentary talmud nun sofit final hebrew rtl" }],
+                    ["\u05E3", "\\rashi{\u05E3}", "Rashi Final Pe (Pe Sofit)", { keywords: "rashi script commentary talmud pe fe sofit final hebrew rtl" }],
+                    ["\u05E5", "\\rashi{\u05E5}", "Rashi Final Tsadi (Tsadi Sofit)", { keywords: "rashi script commentary talmud tsadi tzadi sofit final hebrew rtl" }]
+                ]
             }
         ]);
 
@@ -289,13 +444,27 @@
                 let seq = 1;
                 CROSS_EDITOR_SYMBOL_GROUPS.forEach((group, catIdx) => {
                     group.items.forEach((tuple) => {
-                        flat.push(Object.freeze({
+                        const opts = tuple[3] && typeof tuple[3] === "object" ? tuple[3] : {};
+                        const isRashi = Boolean(opts.rashi || group.rashi || (opts.script || group.script) === "rashi");
+                        const entry = {
                             id: `sym_${catIdx + 1}_${seq++}`,
                             char: tuple[0],
                             latex: tuple[1],
                             name: tuple[2],
                             category: group.category
-                        }));
+                        };
+                        if (opts.displayChar) entry.displayChar = opts.displayChar;
+                        if (opts.keywords) entry.keywords = opts.keywords;
+                        if (opts.combining) entry.combining = true;
+                        if (opts.script || group.script) entry.script = opts.script || group.script;
+                        if (opts.dir || group.dir) entry.dir = opts.dir || group.dir;
+                        if (isRashi) {
+                            entry.rashi = true;
+                            entry.script = "rashi";
+                            entry.dir = "rtl";
+                            entry.fontStack = opts.fontStack || group.fontStack || RASHI_HEBREW_FONT_STACK;
+                        }
+                        flat.push(Object.freeze(entry));
                     });
                 });
                 return flat;

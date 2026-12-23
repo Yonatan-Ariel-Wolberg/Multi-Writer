@@ -64,6 +64,108 @@ class VaultError(ValueError):
 
 
 # ==============================================================================
+# 0. Pure-Stdlib RFC 5869 HKDF-SHA256 Domain-Separated Key Derivation
+# ==============================================================================
+
+HKDF_SHA256_HASH_LEN: int = 32
+HKDF_SHA256_MAX_LEN: int = 255 * HKDF_SHA256_HASH_LEN  # 8,160 octets per RFC 5869 §2.3
+
+
+def _ensure_bytes(value: Any, label: str) -> bytes:
+    if not isinstance(value, (bytes, bytearray, memoryview)):
+        raise VaultError(f"{label} must be bytes-like.")
+    return bytes(value)
+
+
+def hkdf_extract(salt: Optional[bytes], ikm: bytes) -> bytes:
+    """
+    RFC 5869 Section 2.2 HKDF-Extract using HMAC-SHA256.
+
+    If `salt` is `None` or zero-length (`b""`), defaults to `HashLen` (32) zero octets.
+    Returns a 32-byte pseudorandom key (PRK).
+    """
+    ikm_bytes = _ensure_bytes(ikm, "HKDF input keying material (ikm)")
+    if salt is None or len(salt) == 0:
+        salt_bytes = b"\x00" * HKDF_SHA256_HASH_LEN
+    else:
+        salt_bytes = _ensure_bytes(salt, "HKDF salt")
+    return hmac.new(salt_bytes, ikm_bytes, hashlib.sha256).digest()
+
+
+def hkdf_expand(prk: bytes, info: bytes = b"", length: int = 32) -> bytes:
+    """
+    RFC 5869 Section 2.3 HKDF-Expand using HMAC-SHA256.
+
+    Derives `length` octets (`0 <= length <= 255 * 32`) of output keying material
+    (OKM) from pseudorandom key `prk` (>= 32 bytes) bound to application context `info`.
+    """
+    prk_bytes = _ensure_bytes(prk, "HKDF pseudorandom key (prk)")
+    if len(prk_bytes) < HKDF_SHA256_HASH_LEN:
+        raise VaultError(
+            f"HKDF PRK length must be at least {HKDF_SHA256_HASH_LEN} bytes (got {len(prk_bytes)})."
+        )
+    info_bytes = b"" if info is None else _ensure_bytes(info, "HKDF info")
+    if isinstance(length, bool) or not isinstance(length, int):
+        raise VaultError("HKDF output length must be an integer.")
+    if length < 0 or length > HKDF_SHA256_MAX_LEN:
+        raise VaultError(
+            f"HKDF output length {length} out of RFC 5869 range 0..{HKDF_SHA256_MAX_LEN}."
+        )
+    if length == 0:
+        return b""
+
+    n_blocks = (length + HKDF_SHA256_HASH_LEN - 1) // HKDF_SHA256_HASH_LEN
+    okm = bytearray()
+    prev = b""
+    for counter in range(1, n_blocks + 1):
+        prev = hmac.new(
+            prk_bytes,
+            prev + info_bytes + bytes([counter]),
+            hashlib.sha256,
+        ).digest()
+        okm.extend(prev)
+    return bytes(okm[:length])
+
+
+def hkdf_sha256(
+    ikm: bytes,
+    length: int = 32,
+    *,
+    salt: Optional[bytes] = None,
+    info: bytes = b"",
+) -> bytes:
+    """
+    One-shot RFC 5869 HKDF-SHA256 (HKDF-Extract followed by HKDF-Expand).
+
+    Provides cryptographic domain separation via distinct `info` context strings.
+    """
+    prk = hkdf_extract(salt, ikm)
+    return hkdf_expand(prk, info, length)
+
+
+def derive_domain_subkeys(
+    master_key: bytes,
+    salt: Optional[bytes] = None,
+    *,
+    context: bytes = b"MWVAULT1",
+    key_len: int = 32,
+) -> Dict[str, bytes]:
+    """
+    Derive cryptographically independent domain-separated subkeys via RFC 5869 HKDF-SHA256:
+      - `encryption_key`: bound to `context + b":enc"`
+      - `mac_key`:        bound to `context + b":mac"`
+      - `verifier_key`:   bound to `context + b":verifier"`
+    """
+    ctx_bytes = _ensure_bytes(context, "HKDF context")
+    prk = hkdf_extract(salt, master_key)
+    return {
+        "encryption_key": hkdf_expand(prk, ctx_bytes + b":enc", key_len),
+        "mac_key": hkdf_expand(prk, ctx_bytes + b":mac", key_len),
+        "verifier_key": hkdf_expand(prk, ctx_bytes + b":verifier", key_len),
+    }
+
+
+# ==============================================================================
 # 1. Portable AES-256-GCM / Encrypt-then-MAC Encrypted Project Vault (.mwvault)
 # ==============================================================================
 
@@ -141,10 +243,20 @@ class ProjectVault:
 
     @staticmethod
     def _derive_etm_subkeys(master_key: bytes) -> Tuple[bytes, bytes]:
-        """Domain-separate independent 32-byte encryption and HMAC subkeys."""
-        enc_key = hmac.new(master_key, b"MWVAULT1-ENC-KEY\x01", hashlib.sha256).digest()
-        mac_key = hmac.new(master_key, b"MWVAULT1-MAC-KEY\x01", hashlib.sha256).digest()
+        """Domain-separate independent 32-byte encryption and HMAC subkeys via RFC 5869 HKDF-Expand."""
+        enc_key = hkdf_expand(master_key, b"MWVAULT1-ENC-KEY", 32)
+        mac_key = hkdf_expand(master_key, b"MWVAULT1-MAC-KEY", 32)
         return enc_key, mac_key
+
+    @staticmethod
+    def derive_hkdf_subkeys(
+        master_key: bytes,
+        salt: Optional[bytes] = None,
+        *,
+        context: bytes = b"MWVAULT1",
+    ) -> Dict[str, bytes]:
+        """Derive domain-separated encryption, MAC, and verifier subkeys via RFC 5869 HKDF-SHA256."""
+        return derive_domain_subkeys(master_key, salt=salt, context=context, key_len=32)
 
     @staticmethod
     def _sha256_ctr_xor(enc_key: bytes, nonce: bytes, data: bytes) -> bytes:
@@ -759,6 +871,7 @@ class ProjectPasswordGate:
     SALT_LEN: int = 16
     FREE_ATTEMPTS_BEFORE_BACKOFF: int = 3
     MAX_BACKOFF_SECONDS: int = 300
+    _VERIFIER_INFO: bytes = b"MW-ACCESS-GATE-VERIFIER-v1"
     _VERIFIER_DOMAIN: bytes = b"MW-ACCESS-GATE-VERIFIER-v1\x01"
     _PRESERVED_GATE_FILES = frozenset({
         GATE_FILENAME,
@@ -785,7 +898,7 @@ class ProjectPasswordGate:
         if not (cls.MIN_ALLOWED_ITERATIONS <= iterations <= cls.MAX_ALLOWED_ITERATIONS):
             raise VaultError(f"Unsupported PBKDF2 iteration count: {iterations}.")
         dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, int(iterations), dklen=32)
-        return hmac.new(dk, cls._VERIFIER_DOMAIN, hashlib.sha256).digest()
+        return hkdf_expand(dk, cls._VERIFIER_INFO, 32)
 
     @classmethod
     def _read_gate_record(cls, project_dir: str) -> Dict[str, Any]:
@@ -1924,6 +2037,12 @@ class PrivacyPreflightScanner:
 
 __all__ = [
     "VaultError",
+    "HKDF_SHA256_HASH_LEN",
+    "HKDF_SHA256_MAX_LEN",
+    "hkdf_extract",
+    "hkdf_expand",
+    "hkdf_sha256",
+    "derive_domain_subkeys",
     "ProjectVault",
     "ProjectPasswordGate",
     "PrivacyPreflightScanner",

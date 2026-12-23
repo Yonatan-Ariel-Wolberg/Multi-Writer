@@ -7,9 +7,9 @@
                     return extNodes.length === 0 &&
                         CODE_BLOCK_FONT_SIZE_PT === 10 &&
                         Array.isArray(CODE_LANGUAGE_SPECS) && CODE_LANGUAGE_SPECS.length >= 34 &&
-                        Array.isArray(SIL_OFL_FONT_CATALOG) && SIL_OFL_FONT_CATALOG.length >= 22 &&
-                        Array.isArray(CROSS_EDITOR_SYMBOL_CATALOG) && CROSS_EDITOR_SYMBOL_CATALOG.length >= 350 &&
-                        CROSS_EDITOR_SYMBOL_CATEGORIES.length === 12;
+                        Array.isArray(SIL_OFL_FONT_CATALOG) && SIL_OFL_FONT_CATALOG.length >= 30 &&
+                        Array.isArray(CROSS_EDITOR_SYMBOL_CATALOG) && CROSS_EDITOR_SYMBOL_CATALOG.length >= 500 &&
+                        CROSS_EDITOR_SYMBOL_CATEGORIES.length === 15;
                 }},
                 { id: 50, run: () => {
                     const indentedCode = "def score(tp, fp):\n    if tp + fp == 0:\n        return 0.0\n    return tp / (tp + fp)";
@@ -44,8 +44,11 @@
                     const fontRes = applyWebDocumentFont("ibm_plex_serif", false);
                     applyWebDocumentFont("carlito", false);
                     applyWebDocumentFontSize(11, false);
-                    return SIL_OFL_FONT_CATALOG.length >= 22 &&
+                    const hasHebrewFonts = ["Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL"]
+                        .every((nm) => SIL_OFL_FONT_CATALOG.some((f) => f.name === nm && f.license === "SIL OFL 1.1" && f.commercialSafe === true));
+                    return SIL_OFL_FONT_CATALOG.length >= 30 &&
                         allOfl &&
+                        hasHebrewFonts &&
                         !!calibriAlias && calibriAlias.name === "Carlito" &&
                         !!timesAlias && timesAlias.name === "Liberation Serif" &&
                         hasFullRange &&
@@ -60,12 +63,27 @@
                     const latexVal = alphaSym ? formatSymbolForEditor(alphaSym, "latex") : "";
                     const mdVal = alphaSym ? formatSymbolForEditor(alphaSym, "markdown") : "";
                     const wordVal = alphaSym ? formatSymbolForEditor(alphaSym, "docx") : "";
-                    return CROSS_EDITOR_SYMBOL_CATALOG.length >= 350 &&
-                        cats.size === 12 &&
+                    const hebrewLetters = CROSS_EDITOR_SYMBOL_CATALOG.filter((s) => s.category === "Hebrew Letters & Punctuation");
+                    const niqqudSyms = CROSS_EDITOR_SYMBOL_CATALOG.filter((s) => s.category === "Hebrew Vowelisation (Niqqud & Vocalised)");
+                    const rashiSyms = CROSS_EDITOR_SYMBOL_CATALOG.filter((s) => s.category === "Hebrew Rashi Script (27 Letters)");
+                    const kamatzMark = niqqudSyms.find((s) => s.char === "\u05B8");
+                    const rashiAlef = rashiSyms.find((s) => s.char === "\u05D0");
+                    const rashiLatex = rashiAlef ? formatSymbolForEditor(rashiAlef, "latex") : "";
+                    const rashiMd = rashiAlef ? formatSymbolForEditor(rashiAlef, "markdown") : "";
+                    return CROSS_EDITOR_SYMBOL_CATALOG.length >= 500 &&
+                        cats.size === 15 &&
                         intHits.length >= 1 &&
                         latexVal === "\\alpha" &&
                         mdVal === "α" &&
-                        wordVal === "α";
+                        wordVal === "α" &&
+                        hebrewLetters.length === 32 &&
+                        niqqudSyms.length >= 52 &&
+                        !!kamatzMark && kamatzMark.displayChar === "\u25CC\u05B8" &&
+                        formatSymbolForEditor(kamatzMark, "markdown") === "\u05B8" &&
+                        rashiSyms.length === 27 &&
+                        !!rashiAlef && rashiAlef.rashi === true &&
+                        rashiLatex === "\\rashi{\u05D0}" &&
+                        rashiMd === "<span class=\"rashi-hebrew\" style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" dir=\"rtl\">\u05D0</span>";
                 }},
                 { id: 53, run: () => {
                     const art = formatDataStudioCaptionArtifacts({
@@ -176,9 +194,9 @@
 
         // =====================================================================
         // Wave K Features: Inline Code & 38-Language 10 pt Code Blocks, SIL OFL
-        // Fonts & 8-72 pt Scale, 382-Symbol 12-Category Cross-Editor Picker,
-        // Data Studio LOF/LOT Captions, Pure-MIT Smart Diagrams (7 Families),
-        // Pure-MIT Offline Grammar Checker & PPTX Slide Transitions
+        // Fonts (incl. Hebrew & Rashi) & 8-72 pt Scale, 506-Symbol 15-Category
+        // Cross-Editor Picker, Data Studio LOF/LOT Captions, Pure-MIT Smart
+        // Diagrams (7 Families), Pure-MIT Offline Grammar & PPTX Transitions
         // =====================================================================
 
         let webActiveFontId = "carlito";
@@ -487,7 +505,7 @@
         }
 
         // ---------------------------------------------------------------------
-        // 3. Unified 350+ 12-Category Cross-Editor Symbol Picker
+        // 3. Unified 500+ 15-Category Cross-Editor Symbol Picker (incl. Hebrew, Niqqud & Rashi)
         // ---------------------------------------------------------------------
         function searchCrossEditorSymbols(query = "", category = "ALL") {
             const q = String(query || "").trim().toLowerCase();
@@ -498,14 +516,27 @@
                 return sym.name.toLowerCase().includes(q) ||
                     sym.latex.toLowerCase().includes(q) ||
                     sym.char.toLowerCase().includes(q) ||
+                    (sym.displayChar && sym.displayChar.toLowerCase().includes(q)) ||
+                    (sym.keywords && sym.keywords.toLowerCase().includes(q)) ||
+                    (sym.script && sym.script.toLowerCase().includes(q)) ||
                     sym.category.toLowerCase().includes(q);
             });
         }
 
+        function formatRashiSymbolHtml(glyph) {
+            const safeChar = escapeHtml(String(glyph || ""));
+            return `<span class="rashi-hebrew" style="font-family:'Noto Rashi Hebrew','Rashi',serif" dir="rtl">${safeChar}</span>`;
+        }
+
         function formatSymbolForEditor(symbolObj, targetMode = "markdown") {
             if (!symbolObj) return "";
+            const rawMode = String(targetMode || "").toLowerCase().trim();
+            if (rawMode === "unicode" || rawMode === "plain") return symbolObj.char;
             const norm = normalizeEditorMode(targetMode);
             if (norm === "latex") return symbolObj.latex;
+            if (symbolObj.rashi || symbolObj.script === "rashi") {
+                return formatRashiSymbolHtml(symbolObj.char);
+            }
             return symbolObj.char;
         }
 
@@ -559,11 +590,24 @@
             }
             if (!grid) return matches;
             const forceMode = modeSel ? modeSel.value : "auto";
-            const effMode = forceMode === "latex" ? "latex" : (forceMode === "unicode" ? "markdown" : webSymbolPickerTargetMode);
+            const effMode = forceMode === "latex" ? "latex" : (forceMode === "unicode" ? "unicode" : webSymbolPickerTargetMode);
             grid.innerHTML = matches.map((sym) => {
                 const previewOut = formatSymbolForEditor(sym, effMode);
-                return `<button type="button" class="wk-symbol-cell" data-sym-id="${escapeHtml(sym.id)}" title="${escapeHtml(sym.name)} (${escapeHtml(sym.category)}) — Inserts: ${escapeHtml(previewOut)}" onclick="insertCrossEditorSymbol('${escapeHtml(sym.id)}')">` +
-                    `<span class="wk-symbol-glyph">${escapeHtml(sym.char)}</span>` +
+                const displayGlyph = sym.displayChar || sym.char;
+                const isRashi = Boolean(sym.rashi || sym.script === "rashi");
+                const isHebrew = isRashi || sym.script === "hebrew" || sym.dir === "rtl";
+                const cellClass = isRashi ? "wk-symbol-cell wk-symbol-rashi" : "wk-symbol-cell";
+                const scriptAttr = isRashi ? ' data-script="rashi"' : (isHebrew ? ' data-script="hebrew"' : "");
+                const dirAttr = isHebrew ? ' dir="rtl"' : "";
+                const glyphStyle = isRashi
+                    ? " style=\"font-family:'Noto Rashi Hebrew','Rashi','Guttman Rashi','Frank Ruhl Libre',serif; font-style:italic; font-weight:500;\""
+                    : (isHebrew ? " style=\"font-family:'Noto Serif Hebrew','Frank Ruhl Libre','Ezra SIL',serif;\"" : "");
+                const rashiBadge = isRashi
+                    ? `<span class="wk-rashi-badge" style="font-size:0.56rem; padding:1px 4px; border-radius:4px; background:rgba(139,92,246,0.14); color:#6d28d9; font-weight:700; letter-spacing:0.03em;">RASHI</span>`
+                    : "";
+                return `<button type="button" class="${cellClass}" data-sym-id="${escapeHtml(sym.id)}"${scriptAttr} title="${escapeHtml(sym.name)} (${escapeHtml(sym.category)}) — Inserts: ${escapeHtml(previewOut)}" onclick="insertCrossEditorSymbol('${escapeHtml(sym.id)}')">` +
+                    `${rashiBadge}` +
+                    `<span class="wk-symbol-glyph"${dirAttr}${glyphStyle}>${escapeHtml(displayGlyph)}</span>` +
                     `<span class="wk-symbol-latex">${escapeHtml(sym.latex)}</span>` +
                     `<span class="wk-symbol-name">${escapeHtml(sym.name)}</span>` +
                     `</button>`;
@@ -586,7 +630,7 @@
             webSymbolRecentList = [sym, ...webSymbolRecentList.filter((x) => x.id !== sym.id)].slice(0, 8);
             const recentEl = document.getElementById("wk-symbol-recent-strip");
             if (recentEl) {
-                recentEl.textContent = `Inserted ${token} (${sym.name}) into ${targetEditor.toUpperCase()} · Recent: ${webSymbolRecentList.map((r) => r.char).join(" ")}`;
+                recentEl.textContent = `Inserted ${token} (${sym.name}) into ${targetEditor.toUpperCase()} · Recent: ${webSymbolRecentList.map((r) => r.displayChar || r.char).join(" ")}`;
             }
             if (typeof setAutosaveStatus === "function") {
                 setAutosaveStatus(`● Inserted Symbol ${token}`);

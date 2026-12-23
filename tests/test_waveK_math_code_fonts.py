@@ -11,7 +11,11 @@ Dependencies: unittest (stdlib), python-docx, lxml, tests.qt_test_helpers
 from __future__ import annotations
 
 import ast
+import json
 import os
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -38,14 +42,18 @@ from multiwriter.parser.math_extractor import (
     parse_math_to_runs,
 )
 from multi_writer.core.typography_symbols import (
+    DOTTED_CIRCLE,
     FONT_SIZE_LABELS,
     FONT_SIZE_SCALE_PT,
+    RASHI_FONT_STACK,
     SIL_OFL_FONT_CATALOG,
     SYMBOL_CATALOG,
     SYMBOL_CATEGORIES,
     CodeBlockDialog,
     SymbolEntry,
     SymbolPickerDialog,
+    format_rashi_docx_run_xml,
+    format_rashi_html_span,
     format_symbol_for_editor,
     get_font_entry,
     get_font_families,
@@ -486,7 +494,7 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
         self.assertEqual(format_markdown_inline_code("a`b"), "``a`b``")
 
     def test_sil_ofl_fonts_and_8_to_72_scale(self):
-        self.assertGreaterEqual(len(SIL_OFL_FONT_CATALOG), 22)
+        self.assertGreaterEqual(len(SIL_OFL_FONT_CATALOG), 31)
         families = get_font_families(include_aliases=True)
         for req in (
             "Carlito", "Caladea", "Liberation Serif", "Liberation Sans", "Liberation Mono",
@@ -494,6 +502,7 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
             "Source Serif 4", "Source Sans 3", "Source Code Pro", "EB Garamond",
             "Libertinus Serif", "Latin Modern Roman", "STIX Two Text", "STIX Two Math",
             "JetBrains Mono", "Fira Code", "Noto Sans", "Noto Serif", "Merriweather",
+            "Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL",
             "Calibri", "Times New Roman", "Arial", "Georgia", "Consolas",
         ):
             self.assertIn(req, families)
@@ -504,6 +513,14 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
             self.assertTrue(entry.metric_equivalent)
             self.assertTrue(entry.latex_package)
             self.assertTrue(entry.css_stack)
+
+        # Verify all 4 Hebrew & Rashi fonts are SIL OFL 1.1
+        for heb_font in ("Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL"):
+            entry = get_font_entry(heb_font)
+            self.assertIsNotNone(entry)
+            self.assertEqual(entry.license, "SIL OFL 1.1")
+            self.assertEqual(entry.category, "Serif")
+        self.assertIn("Noto Rashi Hebrew", get_font_entry("Noto Rashi Hebrew").css_stack)
 
         self.assertEqual(
             FONT_SIZE_SCALE_PT,
@@ -517,9 +534,10 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_custom_font_size("not-a-size")
 
-    def test_360_plus_12_category_symbol_catalog(self):
-        self.assertEqual(len(SYMBOL_CATEGORIES), 12)
-        self.assertGreaterEqual(len(SYMBOL_CATALOG), 360)
+    def test_536_15_category_symbol_catalog_including_hebrew_niqqud_rashi(self):
+        self.assertEqual(len(SYMBOL_CATEGORIES), 15)
+        self.assertEqual(len(SYMBOL_CATALOG), 536)
+        self.assertGreaterEqual(len(SYMBOL_CATALOG), 534)
 
         # Zero duplicate (symbol, category) pairs AND every category populated
         pairs = [(e.symbol, e.category) for e in SYMBOL_CATALOG]
@@ -532,7 +550,7 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
             self.assertTrue(e.name)
             self.assertTrue(e.latex)
 
-        # Search & mode formatting
+        # Search & mode formatting for existing symbols
         alpha_hits = search_symbols("alpha", category="Greek Lowercase")
         self.assertTrue(any(e.symbol == "α" and e.latex == r"\alpha" for e in alpha_hits))
         alpha_entry = next(e for e in alpha_hits if e.symbol == "α")
@@ -540,18 +558,109 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
         self.assertEqual(format_symbol_for_editor(alpha_entry, "docx"), "α")
         self.assertEqual(format_symbol_for_editor(alpha_entry, "latex"), r"\alpha")
 
+        # 13. Hebrew Letters & Punctuation (exact 32: all 27 Hebrew letters U+05D0..U+05EA + 5 punct/currency)
+        heb_letters = search_symbols("", category="Hebrew Letters & Punctuation")
+        self.assertEqual(len(heb_letters), 32)
+        heb_glyphs = {e.symbol for e in heb_letters}
+        expected_27_hebrew = {chr(cp) for cp in range(0x05D0, 0x05EB)}
+        self.assertTrue(expected_27_hebrew.issubset(heb_glyphs))
+        for punct in ("\u05F3", "\u05F4", "\u05BE", "\u05C3", "\u20AA"):
+            self.assertIn(punct, heb_glyphs)
+        alef_entry = next(e for e in heb_letters if e.symbol == "\u05D0")
+        self.assertEqual(format_symbol_for_editor(alef_entry, "latex"), r"\texthebrew{א}")
+        self.assertEqual(format_symbol_for_editor(alef_entry, "markdown"), "\u05D0")
+        self.assertEqual(format_symbol_for_editor(alef_entry, "docx"), "\u05D0")
+        self.assertTrue(any(e.symbol == "\u05E5" for e in search_symbols("sofit")))
+        self.assertTrue(any(e.symbol == "\u05F3" for e in search_symbols("geresh")))
+        self.assertTrue(any(e.symbol == "\u05BE" for e in search_symbols("maqaf")))
+
+        # 14. Hebrew Vowelisation (Niqqud & Vocalised): 16 combining marks + 48 (>=36) pre-vocalised = 64
+        niqqud_entries = search_symbols("", category="Hebrew Vowelisation (Niqqud & Vocalised)")
+        self.assertEqual(len(niqqud_entries), 64)
+        expected_16_marks = [
+            "\u05B0", "\u05B1", "\u05B2", "\u05B3", "\u05B4", "\u05B5", "\u05B6", "\u05B7",
+            "\u05B8", "\u05B9", "\u05BB", "\u05BC", "\u05BD", "\u05BF", "\u05C1", "\u05C2",
+        ]
+        combining_entries = [e for e in niqqud_entries if len(e.symbol) == 1 and e.symbol in expected_16_marks]
+        self.assertEqual(len(combining_entries), 16)
+        for mark in expected_16_marks:
+            m_entry = next(e for e in combining_entries if e.symbol == mark)
+            self.assertEqual(m_entry.display_symbol, f"{DOTTED_CIRCLE}{mark}")
+            self.assertEqual(m_entry.preview_symbol, f"{DOTTED_CIRCLE}{mark}")
+            # Inserting in Markdown/DOCX inserts the raw combining mark (NOT the dotted circle)
+            self.assertEqual(format_symbol_for_editor(m_entry, "markdown"), mark)
+            self.assertEqual(format_symbol_for_editor(m_entry, "docx"), mark)
+
+        prevocalised_entries = [e for e in niqqud_entries if len(e.symbol) >= 2]
+        self.assertGreaterEqual(len(prevocalised_entries), 36)
+        self.assertEqual(len(prevocalised_entries), 48)
+        prevocalised_glyphs = {e.symbol for e in prevocalised_entries}
+        for req_voc in (
+            "\u05D0\u05B8", "\u05D0\u05B7", "\u05D0\u05B5", "\u05D0\u05B6", "\u05D0\u05B4",
+            "\u05D0\u05B9", "\u05D0\u05BB", "\u05D0\u05B0", "\u05D0\u05B2", "\u05D0\u05B1", "\u05D0\u05B3",
+            "\u05D1\u05BC", "\u05D1\u05BF", "\u05D2\u05BC", "\u05D3\u05BC", "\u05DB\u05BC", "\u05DA\u05BC",
+            "\u05DB\u05BF", "\u05E4\u05BC", "\u05E3\u05BC", "\u05E4\u05BF", "\u05EA\u05BC", "\u05EA\u05BF",
+            "\u05D5\u05BC", "\u05D5\u05B9", "\u05E9\u05C1", "\u05E9\u05C2", "\u05E9\u05BC\u05C1",
+            "\u05E9\u05BC\u05C2", "\u05D4\u05BC", "\u05D9\u05B4", "\u05D9\u05BC",
+            "\u05DC\u05B8", "\u05DE\u05B8", "\u05E0\u05B8", "\u05E8\u05B8", "\u05D7\u05B2", "\u05E2\u05B2",
+        ):
+            self.assertIn(req_voc, prevocalised_glyphs)
+
+        # 15. Hebrew Rashi Script (27 Letters): all 27 letters + cross-editor formatting
+        rashi_entries = search_symbols("", category="Hebrew Rashi Script (27 Letters)")
+        self.assertEqual(len(rashi_entries), 27)
+        self.assertEqual({e.symbol for e in rashi_entries}, expected_27_hebrew)
+        for r_entry in rashi_entries:
+            self.assertTrue(r_entry.is_rashi)
+            self.assertEqual(r_entry.script, "rashi")
+            self.assertEqual(r_entry.font_stack, RASHI_FONT_STACK)
+            self.assertEqual(format_symbol_for_editor(r_entry, "latex"), f"\\rashi{{{r_entry.symbol}}}")
+            expected_html = (
+                '<span class="rashi-hebrew" '
+                "style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" "
+                f'dir="rtl">{r_entry.symbol}</span>'
+            )
+            self.assertEqual(format_rashi_html_span(r_entry.symbol), expected_html)
+            self.assertEqual(format_symbol_for_editor(r_entry, "markdown"), expected_html)
+            self.assertEqual(format_symbol_for_editor(r_entry, "docx"), expected_html)
+            self.assertEqual(format_symbol_for_editor(r_entry, "html"), expected_html)
+            self.assertEqual(format_symbol_for_editor(r_entry, "unicode"), r_entry.symbol)
+            ooxml_run = format_symbol_for_editor(r_entry, "docx_ooxml")
+            self.assertEqual(ooxml_run, format_rashi_docx_run_xml(r_entry.symbol))
+            self.assertIn('w:cs="Noto Rashi Hebrew"', ooxml_run)
+            self.assertIn("<w:rtl/>", ooxml_run)
+            self.assertIn(f">{r_entry.symbol}</w:t>", ooxml_run)
+
         # Headless SymbolPickerDialog & CodeBlockDialog
         ensure_qapplication()
         sym_dlg = SymbolPickerDialog(mode="latex")
         try:
+            self.assertEqual(sym_dlg.cb_category.count(), 16)  # All Categories + 15 categories
+            if hasattr(sym_dlg, "windowTitle"):
+                self.assertIn("15 Categories", sym_dlg.windowTitle())
             filtered = sym_dlg.filter_symbols("infinity", "Calculus & Linear Algebra")
             self.assertTrue(any(e.symbol == "∞" for e in filtered))
             emitted = []
             sym_dlg.symbol_selected.connect(emitted.append)
             sym_dlg.select_entry(filtered[0])
             self.assertEqual(emitted, [r"\infty"])
+
+            rashi_filtered = sym_dlg.filter_symbols("alef", "Hebrew Rashi Script (27 Letters)")
+            self.assertEqual(len(rashi_filtered), 1)
+            self.assertEqual(sym_dlg.select_entry(rashi_filtered[0]), r"\rashi{א}")
         finally:
             cleanup_widget(sym_dlg)
+
+        sym_dlg_md = SymbolPickerDialog(mode="markdown")
+        try:
+            rashi_alef = sym_dlg_md.filter_symbols("alef", "Hebrew Rashi Script (27 Letters)")[0]
+            self.assertIn('class="rashi-hebrew"', sym_dlg_md.select_entry(rashi_alef))
+            kamatz_hits = sym_dlg_md.filter_symbols("Niqqud Kamatz", "Hebrew Vowelisation (Niqqud & Vocalised)")
+            self.assertEqual(len(kamatz_hits), 1)
+            self.assertEqual(kamatz_hits[0].display_symbol, "\u25CC\u05B8")
+            self.assertEqual(sym_dlg_md.select_entry(kamatz_hits[0]), "\u05B8")
+        finally:
+            cleanup_widget(sym_dlg_md)
 
         code_dlg = CodeBlockDialog(mode="latex", default_language="rust", initial_code="fn main() {}")
         try:
@@ -563,6 +672,143 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
             self.assertIn(r"\fontsize{10}{12}\selectfont", formatted)
         finally:
             cleanup_widget(code_dlg)
+
+    def test_web_studio_hebrew_niqqud_rashi_js_parity_and_hygiene(self):
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        catalogs_js_path = os.path.join(repo_root, "web_studio", "src", "wave_k_catalogs.js")
+        features_js_path = os.path.join(repo_root, "web_studio", "src", "wave_k_features.js")
+        with open(catalogs_js_path, "r", encoding="utf-8") as fh:
+            cat_src = fh.read()
+        with open(features_js_path, "r", encoding="utf-8") as fh:
+            feat_src = fh.read()
+
+        # Hard hygiene gates on both JS files (0 premature </script, 0 eval/Function, 0 external CDNs)
+        cdn_rx = re.compile(
+            r"(?:fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|"
+            r"<script\b[^>]*\bsrc\s*=\s*[\"']https?://|<link\b[^>]*\bhref\s*=\s*[\"']https?://)",
+            re.IGNORECASE,
+        )
+        for label, src in (("wave_k_catalogs.js", cat_src), ("wave_k_features.js", feat_src)):
+            self.assertNotIn("</script", src.lower(), f"Premature closing script tag in {label}")
+            self.assertIsNone(re.search(r"\beval\s*\(", src), f"Forbidden eval() in {label}")
+            self.assertIsNone(re.search(r"\bnew\s+Function\s*\(", src), f"Forbidden new Function() in {label}")
+            self.assertIsNone(cdn_rx.search(src), f"External CDN URL in {label}")
+
+        node_bin = shutil.which("node")
+        self.assertIsNotNone(node_bin, "Node.js is required to validate Web Studio JS catalogs")
+
+        # Execute wave_k_catalogs.js + feature body inside isolated Node VM and cross-check Python parity
+        probe_script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const catSrc = fs.readFileSync(process.argv[1], 'utf8');
+const featRaw = fs.readFileSync(process.argv[2], 'utf8');
+const featBody = featRaw.replace(/\/\*\s*@PART:WAVE_K_TEST_DEFS\s*\*\/[\s\S]*?\/\*\s*@END:WAVE_K_TEST_DEFS\s*\*\//, '');
+const mockGrid = { innerHTML: '' };
+const sandbox = {
+    console,
+    escapeHtml: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+    escapeXml: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+    document: {
+        getElementById: (id) => (id === 'wk-symbol-grid' ? mockGrid : null),
+        documentElement: { style: { setProperty: () => {} } }
+    }
+};
+vm.createContext(sandbox);
+vm.runInContext(catSrc + '\n' + featBody, sandbox);
+sandbox.selectSymbolCategory('Hebrew Rashi Script (27 Letters)');
+const rashiGridHtml = mockGrid.innerHTML;
+sandbox.selectSymbolCategory('Hebrew Vowelisation (Niqqud & Vocalised)');
+const niqqudGridHtml = mockGrid.innerHTML;
+const fonts = vm.runInContext('SIL_OFL_FONT_CATALOG', sandbox);
+const cats = vm.runInContext('CROSS_EDITOR_SYMBOL_CATEGORIES', sandbox);
+const syms = vm.runInContext('CROSS_EDITOR_SYMBOL_CATALOG', sandbox);
+const hebrewCats = [
+    'Hebrew Letters & Punctuation',
+    'Hebrew Vowelisation (Niqqud & Vocalised)',
+    'Hebrew Rashi Script (27 Letters)'
+];
+const hebrewDump = {};
+for (const c of hebrewCats) {
+    hebrewDump[c] = syms.filter((s) => s.category === c).map((s) => ({
+        char: s.char,
+        latex: s.latex,
+        name: s.name,
+        displayChar: s.displayChar || '',
+        script: s.script || '',
+        rashi: Boolean(s.rashi),
+        fontStack: s.fontStack || '',
+        dir: s.dir || ''
+    }));
+}
+const rashiAlef = syms.find((s) => s.category === 'Hebrew Rashi Script (27 Letters)' && s.char === '\u05D0');
+const kamatzMark = syms.find((s) => s.category === 'Hebrew Vowelisation (Niqqud & Vocalised)' && s.char === '\u05B8');
+const out = {
+    fontCount: fonts.length,
+    allOfl: fonts.every((f) => f.license === 'SIL OFL 1.1' && f.commercialSafe === true),
+    hebrewFonts: fonts.filter((f) => ['Noto Rashi Hebrew', 'Noto Serif Hebrew', 'Frank Ruhl Libre', 'Ezra SIL'].includes(f.name)).map((f) => f.name),
+    catCount: cats.length,
+    totalSyms: syms.length,
+    hebrewDump,
+    rashiLatex: sandbox.formatSymbolForEditor(rashiAlef, 'latex'),
+    rashiMarkdown: sandbox.formatSymbolForEditor(rashiAlef, 'markdown'),
+    rashiDocx: sandbox.formatSymbolForEditor(rashiAlef, 'docx'),
+    rashiUnicode: sandbox.formatSymbolForEditor(rashiAlef, 'unicode'),
+    kamatzMarkdown: sandbox.formatSymbolForEditor(kamatzMark, 'markdown'),
+    rashiGridHasFont: rashiGridHtml.includes('Noto Rashi Hebrew'),
+    rashiGridHasRtl: rashiGridHtml.includes('dir="rtl"'),
+    rashiGridHasBadge: rashiGridHtml.includes('RASHI'),
+    niqqudGridHasDottedKamatz: niqqudGridHtml.includes('\u25CC\u05B8')
+};
+process.stdout.write(JSON.stringify(out));
+"""
+        proc = subprocess.run(
+            [node_bin, "-e", probe_script, catalogs_js_path, features_js_path],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        js_data = json.loads(proc.stdout)
+        self.assertEqual(js_data["fontCount"], 30)
+        self.assertTrue(js_data["allOfl"])
+        self.assertEqual(
+            set(js_data["hebrewFonts"]),
+            {"Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL"},
+        )
+        self.assertEqual(js_data["catCount"], 15)
+        self.assertEqual(js_data["totalSyms"], 506)
+
+        # Bit-for-bit parity between Python and JS for all 3 Hebrew categories (123 symbols)
+        for cat in (
+            "Hebrew Letters & Punctuation",
+            "Hebrew Vowelisation (Niqqud & Vocalised)",
+            "Hebrew Rashi Script (27 Letters)",
+        ):
+            py_items = [
+                (e.symbol, e.latex, e.name, e.display_symbol, e.script)
+                for e in SYMBOL_CATALOG
+                if e.category == cat
+            ]
+            js_items = [
+                (x["char"], x["latex"], x["name"], x["displayChar"], x["script"])
+                for x in js_data["hebrewDump"][cat]
+            ]
+            self.assertEqual(py_items, js_items, f"Python/JS mismatch in category {cat}")
+
+        expected_rashi_span = (
+            '<span class="rashi-hebrew" '
+            "style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" "
+            'dir="rtl">\u05D0</span>'
+        )
+        self.assertEqual(js_data["rashiLatex"], "\\rashi{\u05D0}")
+        self.assertEqual(js_data["rashiMarkdown"], expected_rashi_span)
+        self.assertEqual(js_data["rashiDocx"], expected_rashi_span)
+        self.assertEqual(js_data["rashiUnicode"], "\u05D0")
+        self.assertEqual(js_data["kamatzMarkdown"], "\u05B8")
+        self.assertTrue(js_data["rashiGridHasFont"])
+        self.assertTrue(js_data["rashiGridHasRtl"])
+        self.assertTrue(js_data["rashiGridHasBadge"])
+        self.assertTrue(js_data["niqqudGridHasDottedKamatz"])
 
 
 class TestThreeCoreDesktopEditorsWaveK(unittest.TestCase):

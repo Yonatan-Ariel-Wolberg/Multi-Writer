@@ -1,41 +1,50 @@
 """
-Multi-Writer — Modular Offline AI Skill Engine & Registry
+Multi-Writer — LocalMuse 65-Skill Offline AI Engine, Auto-Router & Manuscript Interaction
 ======================================================================
 Module:       multi_writer.ai.skills
 Layer:        AI Engine
 License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (os, re, collections, dataclasses) + multi_writer.core.{recovery, security}
+Dependencies: stdlib only (ast, hashlib, math, os, re, time, uuid, collections, dataclasses)
+              + multi_writer.core.{logging_utils, recovery, security}
 
 Purpose:
-    Defines Multi-Writer's 15 built-in 1B-optimized hybrid editorial skills
-    (`BUILTIN_SKILLS`), their deterministic pure-Python pre-check analyzers,
-    the custom Markdown skill parser (`parse_custom_skill_markdown`), and the
-    filesystem-backed `SkillRegistry`. Pairs exact rule-based pre-checks with
-    compact prompts tailored for MIT/Apache-2.0 US/European local models
-    (`smollm2:1.7b`, `smollm2:360m`, `granite3.1-dense:2b`, `phi4-mini`,
-    `mistral:7b-instruct`, `mistral-nemo:12b`), and manages per-project custom
-    skills under `<project>/ai_skills/*.md`.
+    Defines Multi-Writer's complete 65-Skill Unified Catalogue (`BUILTIN_SKILLS`,
+    Suites A–K including 14 Fiction & Narrative-Craft skills and 5 Domain-
+    Specialist Document-Type Coaches) for `LocalMuse`,
+    each backed by a deterministic pure-Python pre-check analyzer (`precheck_fn`),
+    compact 16 GB RAM prompts (`< 220` tokens via `estimate_token_count`) tuned for
+    MIT/Apache-2.0 US/European local models (`smollm2:1.7b`, `smollm2:360m`,
+    `granite3.1-dense:2b`, `phi4-mini`, `mistral:7b-instruct`, `mistral-nemo:12b`),
+    an always-on zero-RAM Auto-Skill Router (`route_relevant_skills` /
+    `run_auto_routed_skills`), rootless project-jailed active manuscript editing
+    (`ManuscriptEditAction` / `ManuscriptInteraction` with CriticMarkup tracked
+    changes and automatic snapshot undo), the custom Markdown skill parser
+    (`parse_custom_skill_markdown`), and the filesystem-backed `SkillRegistry`.
 
 Key Invariants & Design Notes:
     - Prompt Token Economy: Every built-in `system_prompt` stays strictly under
-      220 tokens (checked via `estimate_token_count`) to reserve context budget
-      for deterministic pre-check diagnostics and targeted module slices.
-    - Zero-Hallucination Grounding: Each built-in skill executes a pure-Python
-      pre-check before optional Ollama inference and degrades cleanly to that
-      pre-check report when offline.
-    - Path Containment & Atomic Persistence: Custom skill IDs are sanitized via
-      `PathSecurity.sanitize_filename`, confined inside `<project>/ai_skills/`
-      via `PathSecurity.safe_join`, written atomically via `atomic_write`, and
-      symlinks are refused on load and deletion; built-in IDs are immutable.
-    - Commercial Provenance: Targets Apache-2.0 US/European models only and
+      220 tokens (checked via `estimate_token_count`), and auto-routed multi-skill
+      combined prompts stay <= 450 tokens for 16 GB RAM models.
+    - Zero-Hallucination Grounding: Every one of the 65 built-in skills executes
+      a pure-Python pre-check before optional local inference and works richly in
+      Zero-LLM offline mode.
+    - Strictly Rootless & Path-Jailed: Zero shell/subprocess calls, zero network
+      calls, zero arbitrary filesystem reads outside the opened project bundle,
+      and all custom skills (`<project>/ai_skills/`) and manuscript edits/snapshots
+      enforce `PathSecurity.safe_join`, symlink refusal, and `atomic_write`.
+    - Commercial Provenance: Targets MIT/Apache-2.0 US/European models only and
       never references untrusted third-party model families.
 """
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import math
 import os
 import re
+import time
+import uuid
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -242,6 +251,76 @@ _COMMON_SENTENCE_STARTERS = frozenset({
 })
 
 
+SKILL_SUITES: Dict[str, Dict[str, Any]] = {
+    "A": {
+        "code": "A",
+        "title": "Suite A — App Mastery, Onboarding & Troubleshooting",
+        "category": "App Mastery, Onboarding & Troubleshooting",
+        "expected_count": 6,
+    },
+    "B": {
+        "code": "B",
+        "title": "Suite B — Manuscript Architecture, Outlining & Coherence",
+        "category": "Manuscript Architecture, Outlining & Coherence",
+        "expected_count": 6,
+    },
+    "C": {
+        "code": "C",
+        "title": "Suite C — Academic Prose, Clarity, Style & Humanization",
+        "category": "Academic Prose, Clarity, Style & Humanization",
+        "expected_count": 6,
+    },
+    "D": {
+        "code": "D",
+        "title": "Suite D — Mathematical, Statistical & Empirical Integrity",
+        "category": "Mathematical, Statistical & Empirical Integrity",
+        "expected_count": 6,
+    },
+    "E": {
+        "code": "E",
+        "title": "Suite E — Data Science, Spreadsheets, SQL & Visualisation Copilots",
+        "category": "Data Science, Spreadsheets, SQL & Visualisation Copilots",
+        "expected_count": 5,
+    },
+    "F": {
+        "code": "F",
+        "title": "Suite F — Literature, Citations & Knowledge Management",
+        "category": "Literature, Citations & Knowledge Management",
+        "expected_count": 5,
+    },
+    "G": {
+        "code": "G",
+        "title": "Suite G — LaTeX, OOXML, Print & Typesetting QA",
+        "category": "LaTeX, OOXML, Print & Typesetting QA",
+        "expected_count": 4,
+    },
+    "H": {
+        "code": "H",
+        "title": "Suite H — Peer Review, Viva Defence & Publication Strategy",
+        "category": "Peer Review, Viva Defence & Publication Strategy",
+        "expected_count": 5,
+    },
+    "I": {
+        "code": "I",
+        "title": "Suite I — Privacy, Governance & Collaboration Safety",
+        "category": "Privacy, Governance & Collaboration Safety",
+        "expected_count": 3,
+    },
+    "J": {
+        "code": "J",
+        "title": "Suite J — Fiction, Screenplay & Narrative Craft",
+        "category": "Fiction, Screenplay & Narrative Craft",
+        "expected_count": 14,
+    },
+    "K": {
+        "code": "K",
+        "title": "Suite K — Domain-Specialist Document-Type Coaches",
+        "category": "Domain-Specialist Document-Type Coaches",
+        "expected_count": 5,
+    },
+}
+
+
 @dataclass
 class OfflineAISkill:
     """Structured definition of a modular offline AI skill (built-in or custom per-project)."""
@@ -257,6 +336,8 @@ class OfflineAISkill:
     builtin: bool = True
     source_path: Optional[str] = None
     precheck_fn: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None
+    suite: str = "Custom"
+    category: str = "Custom Project Skill"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -271,6 +352,8 @@ class OfflineAISkill:
             "builtin": bool(self.builtin),
             "source_path": self.source_path,
             "has_precheck": callable(self.precheck_fn),
+            "suite": self.suite,
+            "category": self.category,
         }
 
     def to_markdown(self) -> str:
@@ -279,12 +362,16 @@ class OfflineAISkill:
         clean_desc = _sanitize_frontmatter_scalar(self.description or "", fallback="")
         clean_scope = self.scope if self.scope in VALID_SKILL_SCOPES else "entire_project"
         clean_mods = ", ".join(m for m in self.modules if m in VALID_SKILL_MODULES) or "overview, prose"
+        clean_suite = _sanitize_frontmatter_scalar(self.suite or "Custom", fallback="Custom")
+        clean_cat = _sanitize_frontmatter_scalar(self.category or "Custom Project Skill", fallback="Custom Project Skill")
         temp = _safe_skill_temperature(self.temperature, default=0.25)
         max_pred = _safe_skill_max_predict(self.max_predict, default=420)
         lines = [
             "---",
             f"name: {clean_name}",
             f"description: {clean_desc}",
+            f"suite: {clean_suite}",
+            f"category: {clean_cat}",
             f"scope: {clean_scope}",
             f"temperature: {temp}",
             f"max_predict: {max_pred}",
@@ -1845,16 +1932,4578 @@ def _precheck_generic_custom(bundle: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ==============================================================================
-# Built-In 1B-Optimized Offline AI Skill Catalog (15 Skills, each < 220 tokens)
+# Helper Utilities for Extended 60-Skill Deterministic Pre-Checks (Suites A–J)
 # ==============================================================================
 
+_VOWEL_GROUP_RE = re.compile(r"[aeiouy]+", re.IGNORECASE)
+_SLUGLINE_VALID_RE = re.compile(
+    r"^\s*(?:INT\.|EXT\.|INT\./EXT\.|EXT\./INT\.|I/E\.?)\s+.+$"
+)
+_SLUGLINE_LOOSE_RE = re.compile(
+    r"^\s*(?:int\.?|ext\.?|int/ext|ext/int|i/e)\s+.+$",
+    re.IGNORECASE,
+)
+_HEADING_MD_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.MULTILINE)
+_HEADING_TEX_RE = re.compile(r"\\(chapter|section|subsection|subsubsection|paragraph)\*?\{([^}]+)\}")
+_SA_ID_CANDIDATE_RE = re.compile(r"(?<!\d)(\d{13})(?!\d)")
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+_PHONE_RE = re.compile(r"(?<!\d)(?:\+\d{1,3}[\s\-]?)?(?:\(?\d{2,3}\)?[\s\-]?)\d{3}[\s\-]?\d{4}(?!\d)")
+_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+_PERSONAL_PATH_RE = re.compile(r"(?:/home/[A-Za-z0-9._\-]+/|/Users/[A-Za-z0-9._\-]+/|/spaces/[A-Za-z0-9._\-]+/|[A-Za-z]:\\Users\\[^\\\s]+\\)")
+_SECRET_TOKEN_RE = re.compile(
+    r"(?:-----BEGIN\s+[A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|\bghp_[A-Za-z0-9]{20,}\b|\bsk-[A-Za-z0-9]{20,}\b|\bBearer\s+[A-Za-z0-9._\-]{16,}\b)"
+)
+_WIKILINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|[^\]]+)?\]\]")
+_HASHTAG_RE = re.compile(r"(?<![A-Za-z0-9_/&#])#([A-Za-z][A-Za-z0-9_\-]{1,40})\b")
+_FENCED_CODE_RE = re.compile(r"```([A-Za-z0-9_+\-]*)\n([\s\S]*?)```")
+_MARKDOWN_IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
+_CONFLICT_MARKER_RE = re.compile(r"^(?:<<<<<<<|=======|>>>>>>>|\|\|\|\|\|\|\|)", re.MULTILINE)
+
+
+def _estimate_syllables(word: str) -> int:
+    clean = re.sub(r"[^a-z]", "", (word or "").lower())
+    if not clean:
+        return 0
+    if len(clean) <= 3:
+        return 1
+    if clean.endswith("e") and not clean.endswith(("le", "ue")):
+        clean = clean[:-1]
+    groups = _VOWEL_GROUP_RE.findall(clean)
+    return max(1, len(groups))
+
+
+def _is_valid_luhn_sa_id(digits: str) -> bool:
+    """Validates a 13-digit South African ID candidate (YYMMDD date + Luhn check digit)."""
+    if len(digits) != 13 or not digits.isdigit():
+        return False
+    mm = int(digits[2:4])
+    dd = int(digits[4:6])
+    if not (1 <= mm <= 12 and 1 <= dd <= 31):
+        return False
+    total = 0
+    for idx, ch in enumerate(digits):
+        d = int(ch)
+        if idx % 2 == 1:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return (total % 10) == 0
+
+
+def _extract_headings(text: str) -> List[Tuple[int, str]]:
+    """Extracts ordered `(level, title)` headings across Markdown and LaTeX."""
+    items: List[Tuple[int, int, str]] = []
+    for m in _HEADING_MD_RE.finditer(text or ""):
+        items.append((m.start(), len(m.group(1)), m.group(2).strip()))
+    tex_levels = {"chapter": 1, "section": 2, "subsection": 3, "subsubsection": 4, "paragraph": 5}
+    for m in _HEADING_TEX_RE.finditer(text or ""):
+        items.append((m.start(), tex_levels.get(m.group(1), 2), m.group(2).strip()))
+    items.sort(key=lambda row: row[0])
+    return [(lvl, title) for _, lvl, title in items]
+
+
+def _extract_paragraphs(text: str) -> List[str]:
+    return [p.strip() for p in re.split(r"\n\s*\n+", text or "") if p.strip()]
+
+
+# ------------------------------------------------------------------------------
+# Suite A — App Mastery, Onboarding & Troubleshooting (New Pre-Checks)
+# ------------------------------------------------------------------------------
+
+def _precheck_workspace_onboarding_coach(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    bible = list(binder.get("characters_world") or [])
+    refs = list(bundle.get("references") or [])
+    plottr = bundle.get("plottr") or {"cards": []}
+    ds = bundle.get("data_studio")
+    assets = list(bundle.get("shelf_assets") or [])
+    project = bundle.get("project")
+    summary = bundle.get("summary") or {}
+
+    all_text = "\n\n".join(str(c.get("text", "")) for c in chapters)
+    total_words = int(summary.get("total_words", 0) or _word_count(all_text))
+    empty_chapters = [str(c.get("title", "Chapter")) for c in chapters if _word_count(str(c.get("text", ""))) == 0]
+    target_wc = int(getattr(project, "target_word_count", 0) or 0) if project is not None else 0
+
+    has_latex = bool(re.search(r"\\(?:section|begin|parencite|toprule)\b", all_text))
+    has_slugs = bool(re.search(r"^\s*(?:INT\.|EXT\.)", all_text, re.MULTILINE))
+    has_data = bool(ds and ds.get("has_dataset"))
+    if has_slugs:
+        archetype = "Screenplay (SceneScript)"
+    elif refs or has_latex or has_data:
+        archetype = "Academic / Technical (Typeset Studio + CiteVault + GridCalc)"
+    elif bible or (plottr.get("cards") or []):
+        archetype = "Fiction / Longform (QuillBinder + CastBook + ArcBoard)"
+    else:
+        archetype = "General / New Project (InkFlow + Folio Canvas)"
+
+    findings: List[Dict[str, Any]] = []
+    checks_passed = 0
+    total_checks = 5
+    if chapters:
+        checks_passed += 1
+    else:
+        findings.append({
+            "severity": "warn",
+            "category": "empty_binder",
+            "message": "No chapters created yet in QuillBinder; add an opening chapter or apply a FormCast template.",
+        })
+    if total_words > 0:
+        checks_passed += 1
+    else:
+        findings.append({
+            "severity": "info",
+            "category": "zero_words",
+            "message": "Draft word count is 0; start drafting in InkFlow, Folio Canvas, Typeset Studio, or SceneScript.",
+        })
+    if empty_chapters:
+        findings.append({
+            "severity": "info",
+            "category": "empty_chapters",
+            "message": f"{len(empty_chapters)} empty chapter(s): {', '.join(f'`{t}`' for t in empty_chapters[:5])}.",
+        })
+    else:
+        checks_passed += 1
+    if target_wc > 0:
+        checks_passed += 1
+    else:
+        findings.append({
+            "severity": "info",
+            "category": "missing_word_target",
+            "message": "Set a project target word count so QuillBinder and ProsePulse can track progress.",
+        })
+    if refs or bible or has_data or assets:
+        checks_passed += 1
+    else:
+        findings.append({
+            "severity": "info",
+            "category": "unlinked_supporting_modules",
+            "message": "Connect CiteVault references, CastBook dossiers, GridCalc tables, or ArcBoard cards for richer LocalMuse grounding.",
+        })
+
+    readiness = round(100.0 * checks_passed / total_checks, 1)
+    metrics = {
+        "project_archetype": archetype,
+        "chapters": len(chapters),
+        "total_words": total_words,
+        "empty_chapters": empty_chapters,
+        "has_target_word_count": target_wc > 0,
+        "has_references": bool(refs),
+        "has_bible": bool(bible),
+        "has_plottr": bool(plottr.get("cards")),
+        "has_dataset": has_data,
+        "has_assets": bool(assets),
+        "readiness_score_pct": readiness,
+    }
+    stats = [
+        f"Detected workspace archetype: **{archetype}** | Setup readiness: **{readiness}%**",
+        f"Chapters: **{len(chapters)}** ({total_words:,} words) | CiteVault: **{len(refs)}** | CastBook: **{len(bible)}** | GridCalc: **{1 if has_data else 0}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Workspace Onboarding Coach", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_import_migration_repair_advisor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    findings: List[Dict[str, Any]] = []
+
+    mojibake = re.findall(r"(?:Ã©|Ã¨|Ã¢|Ã¶|Ã¼|â€™|â€œ|â€\x9d|â€”|â€“|\ufffd)", text)
+    residual_markup = re.findall(
+        r"(?:<w:[A-Za-z]+|\{\\rtf\d|class=\"Mso|<span\s|<div\s|\b(?:HYPERLINK|PAGEREF|TOC\s+\\o)\b)",
+        text,
+    )
+    win_paths = re.findall(r"[A-Za-z]:\\[^\s\"'<>]{3,}", text)
+    invisible_chars = re.findall(r"[\u00a0\u200b\u200c\u200d\ufeff]", text)
+    escaped_md = re.findall(r"\\[\*_#\[\]]", text)
+
+    if mojibake:
+        findings.append({
+            "severity": "error",
+            "category": "mojibake_encoding",
+            "message": f"Detected {len(mojibake)} UTF-8/CP1252 mojibake sequence(s) from legacy import.",
+        })
+    if residual_markup:
+        findings.append({
+            "severity": "warn",
+            "category": "residual_import_markup",
+            "message": f"Detected {len(residual_markup)} residual Word/RTF/HTML field tag(s), e.g. `{residual_markup[0][:40]}`.",
+        })
+    if win_paths:
+        findings.append({
+            "severity": "warn",
+            "category": "broken_windows_paths",
+            "message": f"Found {len(win_paths)} absolute Windows path(s) that break cross-OS Folio Canvas/Typeset Studio exports.",
+        })
+    if invisible_chars:
+        findings.append({
+            "severity": "info",
+            "category": "invisible_unicode",
+            "message": f"Found {len(invisible_chars)} non-breaking space / zero-width / BOM character(s) left by clipboard/import.",
+        })
+    if len(escaped_md) >= 5:
+        findings.append({
+            "severity": "info",
+            "category": "escaped_markdown_noise",
+            "message": f"Found {len(escaped_md)} over-escaped Markdown punctuation sequences (`\\*`, `\\_`, `\\#`).",
+        })
+
+    clean = not (mojibake or residual_markup or win_paths)
+    metrics = {
+        "target": target_label,
+        "mojibake_hits": len(mojibake),
+        "residual_markup_hits": len(residual_markup),
+        "windows_path_hits": len(win_paths),
+        "invisible_char_hits": len(invisible_chars),
+        "escaped_md_hits": len(escaped_md),
+        "migration_clean": clean,
+    }
+    stats = [
+        f"Scope: **{target_label}** | Mojibake: **{len(mojibake)}** | Residual markup: **{len(residual_markup)}** | Windows paths: **{len(win_paths)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Import & Migration Repair Advisor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_project_health_safety_advisor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    project = bundle.get("project")
+    diag = bundle.get("diagnostics") if isinstance(bundle.get("diagnostics"), dict) else {}
+    findings: List[Dict[str, Any]] = []
+
+    empty_chs: List[str] = []
+    monoliths: List[str] = []
+    title_counts: Counter = Counter()
+    conflict_hits = 0
+    todo_hits = 0
+    for ch in chapters:
+        title = str(ch.get("title", "") or "Untitled")
+        txt = str(ch.get("text", "") or "")
+        wc = _word_count(txt)
+        title_counts[title.lower()] += 1
+        if wc == 0:
+            empty_chs.append(title)
+        if wc > 15000:
+            monoliths.append(f"{title} ({wc:,}w)")
+        conflict_hits += len(_CONFLICT_MARKER_RE.findall(txt))
+        todo_hits += len(re.findall(r"\b(?:TODO|FIXME|XXX|HACK)\b", txt))
+
+    dup_titles = sorted(t for t, c in title_counts.items() if c > 1)
+    if conflict_hits > 0:
+        findings.append({
+            "severity": "error",
+            "category": "unresolved_merge_conflict",
+            "message": f"Detected {conflict_hits} unresolved ChronoDiff/Git conflict marker line(s) across chapters.",
+        })
+    if dup_titles:
+        findings.append({
+            "severity": "warn",
+            "category": "duplicate_chapter_title",
+            "message": f"Duplicate chapter title(s) may confuse OmniSync/QuillBinder cross-references: {', '.join(f'`{t}`' for t in dup_titles[:5])}.",
+        })
+    if monoliths:
+        findings.append({
+            "severity": "warn",
+            "category": "monolith_chapter",
+            "message": f"Very large chapter(s) (>15k words) slow SafeLedger snapshots & LocalMuse context: {', '.join(monoliths[:4])}.",
+        })
+    if todo_hits > 0:
+        findings.append({
+            "severity": "info",
+            "category": "unresolved_todos",
+            "message": f"Found {todo_hits} TODO/FIXME/XXX marker(s) pending resolution before export.",
+        })
+    if project is not None and not str(getattr(project, "author", "") or "").strip():
+        findings.append({
+            "severity": "info",
+            "category": "missing_author_meta",
+            "message": "Project metadata is missing an author name (needed for Folio Canvas, PressForge, and ProofSeal).",
+        })
+    diag_issues = int(diag.get("issue_count", 0) or 0)
+    if diag_issues > 0:
+        findings.append({
+            "severity": "warn",
+            "category": "carekit_diagnostics",
+            "message": f"CareKit/ShieldScan diagnostics attached {diag_issues} active project issue(s).",
+        })
+
+    penalties = (35 if conflict_hits else 0) + (15 if dup_titles else 0) + (10 if monoliths else 0) + min(25, diag_issues * 5)
+    health_score = max(0.0, round(100.0 - penalties, 1))
+    metrics = {
+        "chapter_count": len(chapters),
+        "empty_chapters": empty_chs,
+        "duplicate_titles": dup_titles,
+        "monolith_chapters": monoliths,
+        "conflict_marker_count": conflict_hits,
+        "todo_blocker_count": todo_hits,
+        "diagnostic_issues": diag_issues,
+        "health_score_pct": health_score,
+    }
+    stats = [
+        f"Health Score: **{health_score}%** | Chapters: **{len(chapters)}** | Merge conflicts: **{conflict_hits}** | CareKit issues: **{diag_issues}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Project Health & Safety Advisor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_template_and_style_selector(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, text, chapters = _select_target_prose(bundle, prefer_active=False)
+    refs = bundle.get("references") or []
+    bible = (bundle.get("binder") or {}).get("characters_world") or []
+    findings: List[Dict[str, Any]] = []
+
+    wc = _word_count(text)
+    headings = _extract_headings(text)
+    has_tex = bool(re.search(r"\\(?:chapter|section|begin\{|parencite|documentclass)", text))
+    has_md = bool(re.search(r"^#{1,4}\s+", text, re.MULTILINE))
+    has_slugs = bool(re.search(r"^\s*(?:INT\.|EXT\.|FADE IN:)", text, re.MULTILINE))
+    has_cites = bool(_extract_all_citations(text)) or bool(refs)
+    has_math = bool(re.search(r"(?:\\begin\{equation\}|\$\$|\\frac\{)", text))
+    has_tables = bool(re.search(r"(?:\\begin\{tabular|\|\s*---+\s*\|)", text))
+
+    if has_slugs:
+        fmt, tmpl, editor = "screenplay", "Feature / Pilot Screenplay (Fountain)", "SceneScript"
+    elif has_tex and has_md:
+        fmt, tmpl, editor = "mixed", "Dual-Engine Academic Monograph (LaTeX + Markdown)", "Typeset Studio + InkFlow"
+        findings.append({
+            "severity": "warn",
+            "category": "mixed_source_format",
+            "message": "Manuscript mixes Markdown headings and raw LaTeX macros; standardise via FormCast before OmniSync export.",
+        })
+    elif has_tex or (has_cites and has_math):
+        fmt = "latex"
+        tmpl = "PhD Thesis / Divided-Block Monograph" if len(chapters) >= 4 else "Peer-Reviewed Journal Article"
+        editor = "Typeset Studio"
+    elif bible or (len(chapters) >= 2 and not has_cites):
+        fmt = "markdown" if has_md else "plain"
+        tmpl = "Novel / Narrative Book (EPUB3 + Print)"
+        editor = "QuillBinder + PressForge"
+    else:
+        fmt = "markdown" if has_md else "plain"
+        tmpl = "Structured Academic / Technical Report"
+        editor = "InkFlow + Folio Canvas"
+
+    if has_cites and "abstract" not in text.lower():
+        findings.append({
+            "severity": "info",
+            "category": "missing_abstract_section",
+            "message": "Citations detected without an Abstract section; add a structured Abstract block in FormCast.",
+        })
+
+    metrics = {
+        "detected_format": fmt,
+        "recommended_template": tmpl,
+        "recommended_editor": editor,
+        "word_count": wc,
+        "heading_count": len(headings),
+        "has_citations": has_cites,
+        "has_math": has_math,
+        "has_screenplay_sluglines": has_slugs,
+        "has_tables": has_tables,
+    }
+    stats = [
+        f"Detected format: **{fmt}** ({wc:,} words, {len(headings)} headings) -> Recommended FormCast template: **{tmpl}** ({editor})",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Template & Style Selector", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_offline_runtime_and_ram_tuner(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    runtime_info = bundle.get("runtime_info") if isinstance(bundle.get("runtime_info"), dict) else {}
+    ram_gb = float(runtime_info.get("ram_gb", 16.0) or 16.0)
+    findings: List[Dict[str, Any]] = []
+
+    chap_tokens: List[Tuple[str, int]] = []
+    total_words = 0
+    total_tokens = 0
+    for ch in chapters:
+        txt = str(ch.get("text", "") or "")
+        total_words += _word_count(txt)
+        toks = estimate_token_count(txt)
+        total_tokens += toks
+        chap_tokens.append((str(ch.get("title", "Chapter")), toks))
+
+    max_ch_tok = max((t for _, t in chap_tokens), default=0)
+    exceed_2k = [title for title, t in chap_tokens if t > 2048]
+    if exceed_2k:
+        findings.append({
+            "severity": "warn",
+            "category": "chapter_exceeds_ctx",
+            "message": f"{len(exceed_2k)} chapter(s) exceed 2,048-token CPU-Eco window ({', '.join(f'`{c}`' for c in exceed_2k[:4])}); enable BM25 slicing or Map-Reduce.",
+        })
+
+    if ram_gb < 8.0:
+        rec_model, rec_ctx, rec_mode = "smollm2:360m", 2048, "ultra_eco_cpu"
+    elif ram_gb <= 16.0:
+        rec_model = "phi4-mini" if max_ch_tok > 2048 else "smollm2:1.7b"
+        rec_ctx = 4096 if max_ch_tok > 2048 else 2048
+        rec_mode = "balanced_16gb_cpu_eco"
+    else:
+        rec_model, rec_ctx, rec_mode = "mistral:7b-instruct", 4096, "high_quality_local"
+
+    if total_tokens > 20000:
+        findings.append({
+            "severity": "info",
+            "category": "whole_project_mapreduce",
+            "message": f"Total corpus ~{total_tokens:,} tokens; use Auto-Skill Router (top 2-3 skills) + targeted module slicing to keep LocalMuse snappy.",
+        })
+
+    metrics = {
+        "total_words": total_words,
+        "estimated_total_tokens": total_tokens,
+        "max_chapter_tokens": max_ch_tok,
+        "chapters_exceeding_2k_ctx": exceed_2k,
+        "ram_gb": ram_gb,
+        "recommended_model": rec_model,
+        "recommended_num_ctx": rec_ctx,
+        "recommended_mode": rec_mode,
+    }
+    stats = [
+        f"Corpus: **{total_words:,} words** (~{total_tokens:,} tokens; max chapter {max_ch_tok:,} tok) | RAM profile: **{ram_gb:.0f} GB**",
+        f"Recommended LocalMuse profile: **`{rec_model}`**, `num_ctx={rec_ctx}` (`{rec_mode}`)",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Offline Runtime & RAM Tuner", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Suite B — Manuscript Architecture, Outlining & Coherence (New Pre-Checks)
+# ------------------------------------------------------------------------------
+
+def _precheck_research_question_hypothesis_spine(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    findings: List[Dict[str, Any]] = []
+
+    rq_map: Dict[str, List[str]] = {}
+    hyp_map: Dict[str, List[str]] = {}
+    obj_map: Dict[str, List[str]] = {}
+
+    rq_re = re.compile(r"\b(?:RQ\s*(\d+)|Research\s+Question\s*(\d+))\b", re.IGNORECASE)
+    hyp_re = re.compile(r"\b(?:H\s*(\d+)|Hypothesis\s*(\d+))\b", re.IGNORECASE)
+    obj_re = re.compile(r"\b(?:Objective|Aim)\s*(\d+)\b", re.IGNORECASE)
+
+    for ch in chapters:
+        title = str(ch.get("title", "Chapter"))
+        txt = str(ch.get("text", "") or "")
+        for m in rq_re.finditer(txt):
+            key = f"RQ{m.group(1) or m.group(2)}"
+            if title not in rq_map.setdefault(key, []):
+                rq_map[key].append(title)
+        for m in hyp_re.finditer(txt):
+            key = f"H{m.group(1) or m.group(2)}"
+            if title not in hyp_map.setdefault(key, []):
+                hyp_map[key].append(title)
+        for m in obj_re.finditer(txt):
+            key = f"Obj{m.group(1)}"
+            if title not in obj_map.setdefault(key, []):
+                obj_map[key].append(title)
+
+    orphan_rqs = sorted(k for k, chs in rq_map.items() if len(chapters) >= 2 and len(chs) == 1)
+    orphan_hyps = sorted(k for k, chs in hyp_map.items() if len(chapters) >= 2 and len(chs) == 1)
+    gaps: List[str] = []
+    for prefix, mp in (("RQ", rq_map), ("H", hyp_map), ("Obj", obj_map)):
+        nums = sorted(int(k[len(prefix):]) for k in mp if k[len(prefix):].isdigit())
+        for prev, nxt in zip(nums, nums[1:]):
+            if nxt > prev + 1:
+                gaps.append(f"{prefix}{prev}->{prefix}{nxt}")
+
+    if not rq_map and not hyp_map and not obj_map:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_argument_spine",
+            "message": "No explicit Research Questions (RQ1..), Hypotheses (H1..), or Objectives (Objective 1..) detected.",
+        })
+    if orphan_rqs:
+        findings.append({
+            "severity": "warn",
+            "category": "unanswered_research_question",
+            "message": f"Research Question(s) appear in only one chapter (never revisited/answered): {', '.join(f'`{q}`' for q in orphan_rqs)}.",
+        })
+    if orphan_hyps:
+        findings.append({
+            "severity": "warn",
+            "category": "untested_hypothesis",
+            "message": f"Hypothesis/es appear in only one chapter: {', '.join(f'`{h}`' for h in orphan_hyps)}.",
+        })
+    if gaps:
+        findings.append({
+            "severity": "warn",
+            "category": "spine_numbering_gap",
+            "message": f"Sequential numbering gap(s) detected: {', '.join(gaps)}.",
+        })
+
+    metrics = {
+        "research_questions": sorted(rq_map.keys()),
+        "hypotheses": sorted(hyp_map.keys()),
+        "objectives": sorted(obj_map.keys()),
+        "orphan_rqs": orphan_rqs,
+        "orphan_hypotheses": orphan_hyps,
+        "numbering_gaps": gaps,
+        "chapters_covered": len(chapters),
+    }
+    stats = [
+        f"Spine tokens: **{len(rq_map)}** RQs, **{len(hyp_map)}** Hypotheses, **{len(obj_map)}** Objectives across **{len(chapters)}** chapter(s)",
+        f"Single-chapter orphans: **{len(orphan_rqs)}** RQs, **{len(orphan_hyps)}** Hypotheses | Gaps: **{len(gaps)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Research Question & Hypothesis Spine Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_chapter_outline_architect(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    findings: List[Dict[str, Any]] = []
+
+    all_headings: List[Tuple[int, str]] = []
+    level_skips: List[str] = []
+    deep_headings: List[str] = []
+    heading_counter: Counter = Counter()
+    ch_words: List[int] = []
+    empty_chs: List[str] = []
+    missing_syn: List[str] = []
+
+    for ch in chapters:
+        title = str(ch.get("title", "Chapter"))
+        txt = str(ch.get("text", "") or "")
+        wc = _word_count(txt)
+        ch_words.append(wc)
+        if wc == 0:
+            empty_chs.append(title)
+        if not str(ch.get("synopsis", "") or "").strip():
+            missing_syn.append(title)
+        hs = _extract_headings(txt)
+        prev_lvl = 0
+        for lvl, htext in hs:
+            all_headings.append((lvl, htext))
+            heading_counter[htext.lower()] += 1
+            if prev_lvl > 0 and lvl > prev_lvl + 1:
+                level_skips.append(f"{title}: H{prev_lvl}->H{lvl} (`{htext[:35]}`)")
+            if lvl >= 5:
+                deep_headings.append(htext[:40])
+            prev_lvl = lvl
+
+    dup_headings = sorted(h for h, c in heading_counter.items() if c > 1)
+    nonzero_w = [w for w in ch_words if w > 0]
+    balance_ratio = round(max(nonzero_w) / max(1, min(nonzero_w)), 2) if len(nonzero_w) >= 2 else 1.0
+
+    if level_skips:
+        findings.append({
+            "severity": "warn",
+            "category": "heading_level_skip",
+            "message": f"{len(level_skips)} heading hierarchy jump(s) (e.g. {level_skips[0]}).",
+        })
+    if deep_headings:
+        findings.append({
+            "severity": "info",
+            "category": "overly_deep_nesting",
+            "message": f"{len(deep_headings)} heading(s) nested at level 5+; flatten for cleaner Folio Canvas/Typeset Studio TOC.",
+        })
+    if dup_headings:
+        findings.append({
+            "severity": "warn",
+            "category": "duplicate_heading",
+            "message": f"Duplicate heading title(s): {', '.join(f'`{h}`' for h in dup_headings[:5])}.",
+        })
+    if balance_ratio > 4.0:
+        findings.append({
+            "severity": "info",
+            "category": "chapter_word_imbalance",
+            "message": f"Chapter length imbalance ratio is {balance_ratio}x (min {min(nonzero_w)}w vs max {max(nonzero_w)}w).",
+        })
+
+    metrics = {
+        "chapter_count": len(chapters),
+        "heading_count": len(all_headings),
+        "level_skips": level_skips,
+        "deep_headings": deep_headings,
+        "duplicate_headings": dup_headings,
+        "empty_chapters": empty_chs,
+        "word_balance_ratio": balance_ratio,
+        "missing_synopses": missing_syn,
+    }
+    stats = [
+        f"Chapters: **{len(chapters)}** | Headings: **{len(all_headings)}** | Level skips: **{len(level_skips)}** | Word balance ratio: **{balance_ratio}x**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Chapter Outline Architect", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_section_altitude_and_redundancy_guard(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    findings: List[Dict[str, Any]] = []
+
+    # 1. Cross-chapter repeated 8-word shingles (copy-paste redundancy)
+    shingle_owner: Dict[str, str] = {}
+    repeated_pairs: List[str] = []
+    seen_pairs: set = set()
+    methods_results_leaks: List[str] = []
+    dense_recitations: List[str] = []
+
+    for ch in chapters:
+        title = str(ch.get("title", "Chapter"))
+        txt = str(ch.get("text", "") or "")
+        toks = [w.lower() for w in _WORD_RE.findall(txt)]
+        for i in range(0, max(0, len(toks) - 7)):
+            sh = " ".join(toks[i : i + 8])
+            prev = shingle_owner.get(sh)
+            if prev is None:
+                shingle_owner[sh] = title
+            elif prev != title:
+                pair_key = (prev, title)
+                if pair_key not in seen_pairs:
+                    seen_pairs.add(pair_key)
+                    repeated_pairs.append(f"`{prev}` <-> `{title}` (\"{sh[:55]}...\")")
+
+        # 2. Methods-section Results leak check
+        if re.search(r"\bmethods?\b|\bmethodology\b", title, re.IGNORECASE):
+            for sent in _split_sentences(txt):
+                if re.search(r"\b(?:achieved|outperformed|yielded\s+\d|p\s*[<=>]\s*0?\.\d+|sensitivity\s+of\s+\d)", sent, re.IGNORECASE):
+                    methods_results_leaks.append(f"{title}: \"{sent[:85]}\"")
+
+        # 3. Table triple-recitation (sentences packing >=4 numeric tokens alongside a table/Table mention)
+        has_tab_cue = bool(re.search(r"\bTable\s+\d|\\begin\{tabular", txt, re.IGNORECASE))
+        if has_tab_cue:
+            for sent in _split_sentences(txt):
+                nums = re.findall(r"\b\d+(?:\.\d+)?%?", sent)
+                if len(nums) >= 5:
+                    dense_recitations.append(f"{title} ({len(nums)} numbers): \"{sent[:85]}\"")
+
+    if repeated_pairs:
+        findings.append({
+            "severity": "warn",
+            "category": "cross_section_redundancy",
+            "message": f"Verbatim 8+ word repetition across {len(repeated_pairs)} chapter pair(s), e.g. {repeated_pairs[0]}.",
+        })
+    if methods_results_leaks:
+        findings.append({
+            "severity": "warn",
+            "category": "results_in_methods_leak",
+            "message": f"{len(methods_results_leaks)} empirical outcome statement(s) inside Methods section(s): {methods_results_leaks[0]}.",
+        })
+    if dense_recitations:
+        findings.append({
+            "severity": "info",
+            "category": "table_triple_recitation",
+            "message": f"{len(dense_recitations)} prose sentence(s) recite 5+ numbers beside a table; cite anchor numbers and defer lookup to the table.",
+        })
+
+    metrics = {
+        "chapters_scanned": len(chapters),
+        "repeated_shingle_pairs": len(repeated_pairs),
+        "methods_results_leaks": len(methods_results_leaks),
+        "dense_numeric_recitations": len(dense_recitations),
+    }
+    stats = [
+        f"Chapters: **{len(chapters)}** | Cross-section duplicate pairs: **{len(repeated_pairs)}** | Results-in-Methods leaks: **{len(methods_results_leaks)}** | Numeric recitations: **{len(dense_recitations)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Section Altitude & Non-Redundancy Guard", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_acronym_and_nomenclature_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, full_text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    findings: List[Dict[str, Any]] = []
+
+    def_occurrences: Dict[str, List[Tuple[int, str]]] = {}
+    for m in _ACRONYM_DEF_RE.finditer(full_text):
+        acr = m.group(1)
+        expansion = re.sub(r"\s+", " ", m.group(0).split("(")[0]).strip()
+        tail_words = " ".join(expansion.split()[-max(2, len(acr) + 1):]).lower()
+        def_occurrences.setdefault(acr, []).append((m.start(), tail_words))
+
+    first_bare_pos: Dict[str, int] = {}
+    for m in _ACRONYM_TOKEN_RE.finditer(full_text):
+        acr = m.group(1)
+        if acr in _COMMON_STANDARD_ACRONYMS:
+            continue
+        # Ignore the occurrence right inside `(ACR)` definition
+        if m.start() > 0 and full_text[m.start() - 1] == "(":
+            continue
+        if acr not in first_bare_pos:
+            first_bare_pos[acr] = m.start()
+
+    undefined: List[str] = []
+    used_before_def: List[str] = []
+    re_expanded: List[str] = []
+    colliding: List[str] = []
+
+    for acr, pos in sorted(first_bare_pos.items()):
+        defs = def_occurrences.get(acr)
+        if not defs:
+            undefined.append(acr)
+        elif pos < defs[0][0]:
+            used_before_def.append(acr)
+
+    for acr, defs in sorted(def_occurrences.items()):
+        if len(defs) > 1:
+            re_expanded.append(acr)
+            unique_exp = {exp.split()[-1] for _, exp in defs if exp}
+            if len(unique_exp) > 1:
+                colliding.append(acr)
+
+    low_corpus = full_text.lower()
+    nomen_pairs = [
+        ("exome sequencing", "whole-exome sequencing"),
+        ("dataset", "data set"),
+        ("workflow", "work-flow"),
+        ("microarray", "micro-array"),
+        ("crossover", "cross-over"),
+        ("baseline", "base-line"),
+    ]
+    nomen_variants = [f"`{a}` vs `{b}`" for a, b in nomen_pairs if a in low_corpus and b in low_corpus]
+
+    if undefined:
+        findings.append({
+            "severity": "warn",
+            "category": "undefined_acronym",
+            "message": f"{len(undefined)} acronym(s) never defined: {', '.join(f'`{a}`' for a in undefined[:8])}.",
+        })
+    if used_before_def:
+        findings.append({
+            "severity": "warn",
+            "category": "used_before_definition",
+            "message": f"Acronym(s) used before first `Full Term (ACR)` expansion: {', '.join(f'`{a}`' for a in used_before_def[:6])}.",
+        })
+    if re_expanded:
+        findings.append({
+            "severity": "info",
+            "category": "re_expanded_acronym",
+            "message": f"Acronym(s) expanded more than once: {', '.join(f'`{a}`' for a in re_expanded[:6])}.",
+        })
+    if colliding:
+        findings.append({
+            "severity": "error",
+            "category": "colliding_acronym",
+            "message": f"Acronym(s) mapped to conflicting expansions: {', '.join(f'`{a}`' for a in colliding[:5])}.",
+        })
+    if nomen_variants:
+        findings.append({
+            "severity": "info",
+            "category": "nomenclature_drift",
+            "message": f"Mixed nomenclature variants: {', '.join(nomen_variants[:5])}.",
+        })
+
+    metrics = {
+        "defined_acronyms": sorted(def_occurrences.keys()),
+        "undefined_acronyms": undefined,
+        "used_before_definition": used_before_def,
+        "re_expanded_acronyms": re_expanded,
+        "colliding_acronyms": colliding,
+        "nomenclature_variants": nomen_variants,
+    }
+    stats = [
+        f"Defined: **{len(def_occurrences)}** | Undefined: **{len(undefined)}** | Used before def: **{len(used_before_def)}** | Re-expanded: **{len(re_expanded)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Acronym & Nomenclature Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Suite C — Academic Prose, Clarity, Style & Humanization (New Pre-Checks)
+# ------------------------------------------------------------------------------
+
+_AI_SLOP_LEXICON: Tuple[str, ...] = (
+    "delve", "delves", "delving", "tapestry", "testament to", "pivotal",
+    "ever-evolving", "realm", "multifaceted", "foster", "underscores",
+    "leveraging", "comprehensive overview", "it is worth noting",
+    "navigating the complexities", "a myriad of", "game-changer", "seamless",
+    "robust framework", "holistic approach", "shed light on", "paramount",
+    "meticulous", "intricate", "in conclusion, it is clear",
+)
+_NOT_X_BUT_Y_RE = re.compile(
+    r"\bnot\s+(?:only|merely|just)\s+[^.!?;]{3,60}[,;]\s*(?:but(?:\s+also)?|rather)\b",
+    re.IGNORECASE,
+)
+_STOCK_OPENER_RE = re.compile(
+    r"(?:^|[.!?]\s+)(?:Moreover|Furthermore|Additionally|Notably|Importantly|Ultimately|Consequently),",
+)
+
+
+def _precheck_anti_slop_de_ai_humanizer(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    words = _WORD_RE.findall(text)
+    sentences = _split_sentences(text)
+    low = text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    slop_hits: Dict[str, int] = {}
+    for phrase in _AI_SLOP_LEXICON:
+        cnt = len(re.findall(r"\b" + re.escape(phrase) + r"\b", low))
+        if cnt > 0:
+            slop_hits[phrase] = cnt
+    not_x_hits = _NOT_X_BUT_Y_RE.findall(text)
+    em_dashes = len(re.findall(r"—|--", text))
+    stock_openers = _STOCK_OPENER_RE.findall(text)
+
+    sent_lens = [_word_count(s) for s in sentences]
+    if len(sent_lens) >= 5:
+        mean_l = sum(sent_lens) / len(sent_lens)
+        std_l = (sum((x - mean_l) ** 2 for x in sent_lens) / len(sent_lens)) ** 0.5
+        cv = round(std_l / max(1.0, mean_l), 3)
+    else:
+        cv = 0.5
+
+    if slop_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "ai_slop_lexicon",
+            "message": "Stock AI clichés detected: "
+            + ", ".join(f"`{k}` ({v}x)" for k, v in list(slop_hits.items())[:7]),
+        })
+    if not_x_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "formulaic_antithesis",
+            "message": f"Found {len(not_x_hits)} formulaic `not merely X, but Y` contrast construction(s).",
+        })
+    if len(words) >= 50 and em_dashes > max(3, len(words) // 65):
+        findings.append({
+            "severity": "info",
+            "category": "em_dash_overuse",
+            "message": f"High em-dash frequency ({em_dashes} in {len(words)} words); vary punctuation.",
+        })
+    if len(stock_openers) >= 3:
+        findings.append({
+            "severity": "info",
+            "category": "staged_openers",
+            "message": f"Detected {len(stock_openers)} formulaic transition openers (`Moreover,`, `Furthermore,`, `Additionally,`).",
+        })
+    if len(sent_lens) >= 6 and cv < 0.25:
+        findings.append({
+            "severity": "info",
+            "category": "robotic_uniform_cadence",
+            "message": f"Low sentence-length burstiness (CV={cv} < 0.25); mix crisp short sentences with analytical ones.",
+        })
+
+    total_slop = sum(slop_hits.values())
+    cadence_score = max(0.0, round(100.0 - min(60, total_slop * 8) - len(not_x_hits) * 7 - max(0, len(stock_openers) - 2) * 5, 1))
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "slop_lexicon_hits": slop_hits,
+        "not_x_but_y_hits": len(not_x_hits),
+        "em_dash_count": em_dashes,
+        "stock_opener_count": len(stock_openers),
+        "sentence_length_cv": cv,
+        "human_cadence_score": cadence_score,
+    }
+    stats = [
+        f"Scope: **{target_label}** | Human Cadence Score: **{cadence_score}/100** | Cliché hits: **{total_slop}** | `not-X-but-Y`: **{len(not_x_hits)}** | Burstiness CV: **{cv}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Anti-Slop & De-AI Humanizer", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+_EXTENDED_UK_US_PAIRS: Tuple[Tuple[str, str], ...] = _UK_US_PAIRS + (
+    ("programme", "program"),
+    ("catalogue", "catalog"),
+    ("grey", "gray"),
+    ("paediatric", "pediatric"),
+    ("haemoglobin", "hemoglobin"),
+    ("artefact", "artifact"),
+    ("acknowledgement", "acknowledgment"),
+    ("judgement", "judgment"),
+    ("normalise", "normalize"),
+    ("normalised", "normalized"),
+    ("standardise", "standardize"),
+    ("visualise", "visualize"),
+    ("visualisation", "visualization"),
+    ("generalise", "generalize"),
+    ("generalisability", "generalizability"),
+    ("prioritise", "prioritize"),
+    ("prioritisation", "prioritization"),
+    ("defence", "defense"),
+    ("licence", "license"),
+)
+
+
+def _precheck_dialect_and_grammar_consistency_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    low = text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    uk_hits: List[str] = []
+    us_hits: List[str] = []
+    for uk, us in _EXTENDED_UK_US_PAIRS:
+        if re.search(rf"\b{uk}\b", low):
+            uk_hits.append(uk)
+        if re.search(rf"\b{us}\b", low):
+            us_hits.append(us)
+
+    mixed = bool(uk_hits and us_hits)
+    dominant = "en-GB/ZA" if len(uk_hits) > len(us_hits) else ("en-US" if len(us_hits) > len(uk_hits) else "neutral")
+    if mixed:
+        findings.append({
+            "severity": "warn",
+            "category": "mixed_uk_us_spelling",
+            "message": f"Mixed dialect spellings: UK({', '.join(f'`{w}`' for w in uk_hits[:5])}) vs US({', '.join(f'`{w}`' for w in us_hits[:5])}).",
+        })
+
+    double_spaces = len(re.findall(r"[^\n]  +[^\s]", text))
+    repeats = [m.group(0) for m in _IMMEDIATE_REPEAT_RE.finditer(text)]
+    unbalanced_parens = abs(text.count("(") - text.count(")"))
+    has_straight_q = '"' in text
+    has_curly_q = ("“" in text) or ("”" in text)
+    quote_mixed = has_straight_q and has_curly_q
+
+    if repeats:
+        findings.append({
+            "severity": "error",
+            "category": "repeated_word",
+            "message": f"Immediate duplicated word(s): {', '.join(f'`{r}`' for r in repeats[:5])}.",
+        })
+    if unbalanced_parens:
+        findings.append({
+            "severity": "warn",
+            "category": "unbalanced_parentheses",
+            "message": f"Parentheses imbalance detected (`(`={text.count('(')} vs `)`={text.count(')')}).",
+        })
+    if double_spaces:
+        findings.append({
+            "severity": "info",
+            "category": "double_spaces",
+            "message": f"Found {double_spaces} double-space typography glitch(es).",
+        })
+    if quote_mixed:
+        findings.append({
+            "severity": "info",
+            "category": "mixed_quote_styles",
+            "message": "Both straight (`\"`) and typographic curly (`“ ”`) quotes appear; standardise via StyleGuard.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "uk_hits": uk_hits,
+        "us_hits": us_hits,
+        "dominant_dialect": dominant,
+        "dialect_mixed": mixed,
+        "double_space_count": double_spaces,
+        "repeated_word_count": len(repeats),
+        "unbalanced_brackets": unbalanced_parens,
+        "quote_style_mixed": quote_mixed,
+    }
+    stats = [
+        f"Dominant dialect: **{dominant}** (UK={len(uk_hits)}, US={len(us_hits)}, mixed={mixed}) | Repeats: **{len(repeats)}** | Paren imbalance: **{unbalanced_parens}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Dialect & Grammar Consistency Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_readability_and_cognitive_load_coach(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    words = _WORD_RE.findall(text)
+    sentences = _split_sentences(text)
+    paragraphs = _extract_paragraphs(text)
+    findings: List[Dict[str, Any]] = []
+
+    n_words = len(words)
+    n_sents = max(1, len(sentences))
+    alpha_words = [w for w in words if w.isalpha()]
+    n_alpha = max(1, len(alpha_words))
+    syllables = sum(_estimate_syllables(w) for w in alpha_words)
+    complex_words = sum(1 for w in alpha_words if _estimate_syllables(w) >= 3)
+    char_count = sum(len(w) for w in alpha_words)
+
+    wps = n_words / n_sents if n_words else 0.0
+    spw = syllables / n_alpha if alpha_words else 0.0
+    fre = round(206.835 - 1.015 * wps - 84.6 * spw, 1) if n_words else 0.0
+    fkg = round(0.39 * wps + 11.8 * spw - 15.59, 1) if n_words else 0.0
+    fog = round(0.4 * (wps + 100.0 * complex_words / n_alpha), 1) if n_words else 0.0
+    ari = round(4.71 * (char_count / n_alpha) + 0.5 * wps - 21.43, 1) if n_words else 0.0
+
+    sent_walls = [s for s in sentences if _word_count(s) > 35]
+    para_walls = [p for p in paragraphs if _word_count(p) > 160]
+    heavy_parens = [m.group(0) for m in re.finditer(r"\([^()]{90,}\)", text)]
+
+    if sent_walls:
+        findings.append({
+            "severity": "warn",
+            "category": "sentence_wall",
+            "message": f"{len(sent_walls)} sentence wall(s) > 35 words increase reader working-memory load.",
+        })
+    if para_walls:
+        findings.append({
+            "severity": "warn",
+            "category": "paragraph_wall",
+            "message": f"{len(para_walls)} dense paragraph(s) > 160 words; split by sub-claim.",
+        })
+    if heavy_parens:
+        findings.append({
+            "severity": "info",
+            "category": "heavy_parenthetical",
+            "message": f"Found {len(heavy_parens)} long parenthetical aside(s) (>90 chars); promote to standalone sentences.",
+        })
+    if n_words >= 40 and fkg > 16.0:
+        findings.append({
+            "severity": "warn",
+            "category": "high_grade_level",
+            "message": f"Flesch-Kincaid Grade {fkg} (FRE={fre}, Fog={fog}) exceeds plain-English academic target (Grade 12–15).",
+        })
+
+    cog_score = max(0.0, min(100.0, round(60.0 + (fre * 0.4) - len(sent_walls) * 4 - len(para_walls) * 5, 1))) if n_words else 0.0
+    metrics = {
+        "target": target_label,
+        "word_count": n_words,
+        "sentence_count": len(sentences),
+        "flesch_reading_ease": fre,
+        "flesch_kincaid_grade": fkg,
+        "gunning_fog": fog,
+        "ari": ari,
+        "sentence_wall_count": len(sent_walls),
+        "heavy_parenthetical_count": len(heavy_parens),
+        "paragraph_wall_count": len(para_walls),
+        "cognitive_load_score": cog_score,
+    }
+    stats = [
+        f"Scope: **{target_label}** | FRE: **{fre}** | FKG: **{fkg}** | Fog: **{fog}** | ARI: **{ari}** | Readability Score: **{cog_score}/100**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Readability & Cognitive-Load Coach", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_tone_and_audience_calibrator(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    words = _WORD_RE.findall(text)
+    low = text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    contractions = re.findall(r"\b(?:don't|can't|won't|isn't|aren't|wasn't|weren't|didn't|doesn't|it's|that's|we're|they're|i'm|you're)\b", low)
+    informals = re.findall(r"\b(?:awesome|super|huge|stuff|things|gonna|wanna|pretty much|tons of|kind of|sort of|basically)\b", low)
+    first_person = re.findall(r"\b(?:i|we|our|my|us)\b", low)
+    exclamations = text.count("!")
+    hyperbole = re.findall(r"\b(?:revolutionary|groundbreaking|unprecedented|flawless|perfectly|undeniably|best ever)\b", low)
+
+    if contractions:
+        findings.append({
+            "severity": "info",
+            "category": "contractions_in_register",
+            "message": f"Detected {len(contractions)} contraction(s) (e.g. `{contractions[0]}`); expand for formal theses/journals.",
+        })
+    if informals:
+        findings.append({
+            "severity": "warn",
+            "category": "informal_colloquialism",
+            "message": f"Informal wording detected: {', '.join(f'`{w}`' for w in informals[:6])}.",
+        })
+    if hyperbole:
+        findings.append({
+            "severity": "warn",
+            "category": "promotional_hyperbole",
+            "message": f"Promotional/hyperbolic language detected: {', '.join(f'`{w}`' for w in hyperbole[:5])}; replace with measured evidence.",
+        })
+    if exclamations > 0:
+        findings.append({
+            "severity": "info",
+            "category": "exclamation_tone",
+            "message": f"Found {exclamations} exclamation mark(s); check suitability for target audience.",
+        })
+
+    if hyperbole and len(hyperbole) >= 2:
+        reg = "promotional"
+    elif contractions or informals:
+        reg = "conversational"
+    else:
+        reg = "formal_academic"
+
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "contraction_count": len(contractions),
+        "informal_hits": informals,
+        "first_person_count": len(first_person),
+        "exclamation_count": exclamations,
+        "hyperbole_hits": hyperbole,
+        "detected_register": reg,
+    }
+    stats = [
+        f"Detected register: **{reg}** | Contractions: **{len(contractions)}** | Informals: **{len(informals)}** | Hyperbole: **{len(hyperbole)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Tone & Audience Calibrator", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Suite D — Mathematical, Statistical & Empirical Integrity (New Pre-Checks)
+# ------------------------------------------------------------------------------
+
+def _precheck_statistical_rigour_and_fallacy_hunter(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    low = text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    p_vals = re.findall(r"\bp\s*([<=>]+)\s*(0?\.\d+|1(?:\.0+)?|0)\b", low)
+    p_zero = [f"p {op} {val}" for op, val in p_vals if op == "=" and float(val) == 0.0]
+    out_of_range: List[str] = []
+    for op, val in p_vals:
+        fv = float(val)
+        if fv > 1.0 or fv < 0.0:
+            out_of_range.append(f"p {op} {val}")
+    for m in re.finditer(r"\b(?:auc|auroc|f1|sensitivity|specificity|precision|recall|r\^?2)\s*=\s*(-?\d+(?:\.\d+)?)\b", low):
+        fv = float(m.group(1))
+        if fv < 0.0 or fv > 1.0:
+            out_of_range.append(m.group(0))
+
+    spin_hits = re.findall(
+        r"\b(?:trend(?:ing|ed)?\s+toward\s+significance|marginally\s+significant|approached\s+significance|borderline\s+significant|nearly\s+significant)\b",
+        low,
+    )
+    has_ci_es = bool(re.search(r"\b(?:95%\s*ci|confidence\s+interval|cohen'?s?\s*d|odds\s+ratio|hazard\s+ratio|effect\s+size|eta\s*squared|iqr)\b", low))
+    has_mtc = bool(re.search(r"\b(?:bonferroni|benjamini|fdr|holm|false\s+discovery|multiple[\s\-]testing)\b", low))
+    causal_overreach = [
+        s for s in _split_sentences(text)
+        if re.search(r"\b(?:correlat\w+|associat\w+)\b", s, re.IGNORECASE)
+        and re.search(r"\b(?:causes?|caused|proves?|proved)\b", s, re.IGNORECASE)
+    ]
+
+    if p_zero:
+        findings.append({
+            "severity": "error",
+            "category": "invalid_exact_zero_p",
+            "message": f"Reported exact `{p_zero[0]}`; p-values cannot equal 0 exactly — report `< 0.001` or exact scientific notation.",
+        })
+    if out_of_range:
+        findings.append({
+            "severity": "error",
+            "category": "out_of_range_statistic",
+            "message": f"Statistic(s) outside valid [0, 1] bounds: {', '.join(f'`{x}`' for x in out_of_range[:5])}.",
+        })
+    if spin_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "non_significant_spin",
+            "message": f"Detected {len(spin_hits)} non-significant spin phrase(s): {', '.join(f'`{s}`' for s in spin_hits[:4])}.",
+        })
+    if p_vals and not has_ci_es:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_effect_size_ci",
+            "message": f"Found {len(p_vals)} p-value(s) without accompanying effect sizes or 95% confidence intervals.",
+        })
+    if len(p_vals) >= 4 and not has_mtc:
+        findings.append({
+            "severity": "warn",
+            "category": "multiple_testing_risk",
+            "message": f"{len(p_vals)} p-values reported with no multiple-testing correction (Bonferroni/Holm/FDR) mentioned.",
+        })
+    if causal_overreach:
+        findings.append({
+            "severity": "warn",
+            "category": "correlation_causation_slip",
+            "message": f"{len(causal_overreach)} sentence(s) conflate correlation/association with causation.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "p_value_count": len(p_vals),
+        "invalid_p_zero_count": len(p_zero),
+        "spin_phrase_count": len(spin_hits),
+        "has_effect_size_or_ci": has_ci_es,
+        "has_multiple_testing_correction": has_mtc,
+        "causal_overreach_count": len(causal_overreach),
+        "out_of_range_metrics": out_of_range,
+    }
+    stats = [
+        f"p-values: **{len(p_vals)}** | `p=0` errors: **{len(p_zero)}** | Out-of-bounds: **{len(out_of_range)}** | Spin phrases: **{len(spin_hits)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Statistical Rigour & Fallacy Hunter", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_equation_notation_and_symbol_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    clean_tex = _strip_latex_comments(_strip_verbatim_blocks(text))
+    findings: List[Dict[str, Any]] = []
+
+    eq_blocks = re.findall(r"\\begin\{(equation\*?|align\*?|gather\*?)\}([\s\S]*?)\\end\{\1\}", clean_tex)
+    disp_blocks = re.findall(r"\\\[([\s\S]*?)\\\]", clean_tex)
+    all_math_bodies = [b for _, b in eq_blocks] + disp_blocks
+
+    eq_labels = [m.group(1) for m in _LATEX_LABEL_RE.finditer(clean_tex) if m.group(1).startswith("eq:")]
+    refs_used = {m.group(1) for m in _LATEX_REF_RE.finditer(clean_tex)}
+    unref_eqs = sorted(lbl for lbl in eq_labels if lbl not in refs_used)
+
+    bare_funcs: List[str] = []
+    unguarded_ops = 0
+    for body in all_math_bodies:
+        for fn in re.findall(r"(?<!\\)\b(sin|cos|tan|log|ln|exp|max|min|argmax|argmin)\s*\(", body):
+            if fn not in bare_funcs:
+                bare_funcs.append(fn)
+        if (r"\frac{" in body or r"\log" in body) and not re.search(r"(?:> 0|\\neq 0|\\epsilon|\\varepsilon|10\^\{-|\+ 1)", body):
+            unguarded_ops += 1
+
+    # Track verbal symbol definitions ("where N denotes ...", "where P is ...") across text
+    sym_defs: Dict[str, List[str]] = {}
+    for m in re.finditer(
+        r"\bwhere\s+\$?(\\[a-zA-Z]+|[A-Za-z])\$?\s+(?:is|denotes|represents)\s+(?:the\s+)?([a-zA-Z][a-zA-Z\-]*(?:\s+(?!and\b|or\b|where\b)[a-zA-Z\-]+){0,2})",
+        clean_tex,
+    ):
+        sym = m.group(1)
+        meaning = " ".join(m.group(2).lower().split()[:3])
+        if meaning not in sym_defs.setdefault(sym, []):
+            sym_defs[sym].append(meaning)
+    collisions = {sym: meanings for sym, meanings in sym_defs.items() if len(meanings) > 1}
+
+    if bare_funcs:
+        findings.append({
+            "severity": "warn",
+            "category": "bare_math_operator",
+            "message": f"Use upright LaTeX operators (`\\log`, `\\exp`, etc.) instead of italic bare functions: {', '.join(f'`{f}(`' for f in bare_funcs[:6])}.",
+        })
+    if unguarded_ops > 0:
+        findings.append({
+            "severity": "info",
+            "category": "boundary_guard_check",
+            "message": f"{unguarded_ops} display equation(s) with `\\frac` or `\\log` lack an inline denominator/domain guard (`> 0`, `\\neq 0`, `\\epsilon`).",
+        })
+    if collisions:
+        sample = "; ".join(f"`{k}` -> {' vs '.join(v[:2])}" for k, v in list(collisions.items())[:4])
+        findings.append({
+            "severity": "warn",
+            "category": "symbol_collision",
+            "message": f"Cross-section mathematical symbol collision(s): {sample}.",
+        })
+    if unref_eqs:
+        findings.append({
+            "severity": "info",
+            "category": "unreferenced_equation",
+            "message": f"Labeled equation(s) never cross-referenced via `\\eqref`: {', '.join(f'`{e}`' for e in unref_eqs[:5])}.",
+        })
+
+    metrics = {
+        "equation_block_count": len(all_math_bodies),
+        "labeled_equations": len(eq_labels),
+        "unreferenced_equations": unref_eqs,
+        "bare_math_functions": bare_funcs,
+        "unguarded_division_or_log": unguarded_ops,
+        "symbol_definitions": sym_defs,
+        "symbol_collisions": collisions,
+    }
+    stats = [
+        f"Display equations: **{len(all_math_bodies)}** | Labeled: **{len(eq_labels)}** | Symbol collisions: **{len(collisions)}** | Bare funcs: **{len(bare_funcs)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Equation Notation & Symbol Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_methods_reproducibility_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    low = text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    has_versions = bool(re.search(r"\bv?\d+\.\d+(?:\.\d+)?\b", text))
+    mentions_ml = bool(re.search(r"\b(?:random forest|catboost|xgboost|neural|bootstrap|monte carlo|cross[\-\s]validation|kfold|train[\-/]test)\b", low))
+    has_seed = bool(re.search(r"\b(?:random[\s_]seed|seed\s*=|deterministic|reproducib)\b", low))
+    has_env = bool(re.search(r"\b(?:docker|singularity|apptainer|conda|container|requirements\.txt|nextflow|snakemake|renv)\b", low))
+    path_leaks = _PERSONAL_PATH_RE.findall(text)
+
+    score = 100.0
+    if not has_versions and _word_count(text) >= 40:
+        score -= 25.0
+        findings.append({
+            "severity": "warn",
+            "category": "missing_software_versions",
+            "message": "No software or package version numbers (e.g. `v1.2.3`) found; pin versions for FAIR reproducibility.",
+        })
+    if mentions_ml and not has_seed:
+        score -= 25.0
+        findings.append({
+            "severity": "warn",
+            "category": "missing_random_seed",
+            "message": "Stochastic ML/resampling methods mentioned without declaring a fixed random seed or split strategy.",
+        })
+    if not has_env and _word_count(text) >= 40:
+        score -= 20.0
+        findings.append({
+            "severity": "info",
+            "category": "missing_environment_provenance",
+            "message": "No container/environment provenance (Docker/Apptainer/Conda/lockfile) declared in Methods.",
+        })
+    if path_leaks:
+        score -= 30.0
+        findings.append({
+            "severity": "error",
+            "category": "personal_path_leak",
+            "message": f"Detected {len(path_leaks)} hardcoded personal filesystem path(s) in prose; replace with relative/parameterised paths.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "has_version_numbers": has_versions,
+        "mentions_stochastic_ml": mentions_ml,
+        "has_random_seed": has_seed,
+        "has_env_provenance": has_env,
+        "personal_path_leaks": len(path_leaks),
+        "reproducibility_score_pct": max(0.0, round(score, 1)),
+    }
+    stats = [
+        f"Reproducibility Score: **{metrics['reproducibility_score_pct']}%** | Versions: **{has_versions}** | Seed: **{has_seed}** | Env: **{has_env}** | Path leaks: **{len(path_leaks)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Methods Reproducibility Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_table_and_figure_caption_splitter(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    shelf_assets = list(bundle.get("shelf_assets") or [])
+    findings: List[Dict[str, Any]] = []
+
+    captions: List[Tuple[str, str]] = []
+    for m in re.finditer(r"\\caption(?:\[[^\]]*\])?\{((?:[^{}]|\{[^{}]*\})*)\}", text):
+        captions.append(("LaTeX \\caption", m.group(1).strip()))
+    for m in re.finditer(r"^\s*\*\*(Figure|Table)\s+(\d+[A-Za-z]?)[:.\s]+\*\*\s*(.+)$", text, re.MULTILINE):
+        captions.append((f"{m.group(1)} {m.group(2)}", m.group(3).strip()))
+    for a in shelf_assets:
+        cap = str(a.get("caption", "") or "").strip()
+        if cap:
+            captions.append((str(a.get("title", "Asset")), cap))
+
+    overlong: List[str] = []
+    missing_split: List[str] = []
+    for lbl, cap in captions:
+        wc = _word_count(cap)
+        if wc > 90:
+            overlong.append(f"`{lbl}` ({wc}w)")
+        sents = _split_sentences(cap)
+        if wc > 35 and len(sents) <= 1:
+            missing_split.append(f"`{lbl}`")
+
+    # Numbering gaps for Figure N and Table N
+    gaps: List[str] = []
+    for kind in ("Figure", "Table"):
+        nums = sorted({
+            int(m.group(1))
+            for m in re.finditer(rf"\b{kind}\s+(\d+)\b", text)
+        })
+        for a, b in zip(nums, nums[1:]):
+            if b > a + 1:
+                gaps.append(f"{kind} {a}->{b}")
+
+    if overlong:
+        findings.append({
+            "severity": "warn",
+            "category": "overlong_caption",
+            "message": f"{len(overlong)} caption(s) exceed 90 words ({', '.join(overlong[:4])}); split crisp 1-sentence title from legend/notes.",
+        })
+    if missing_split:
+        findings.append({
+            "severity": "info",
+            "category": "missing_title_sentence",
+            "message": f"Caption(s) lack a clean lead title sentence before legend details: {', '.join(missing_split[:4])}.",
+        })
+    if gaps:
+        findings.append({
+            "severity": "warn",
+            "category": "caption_numbering_gap",
+            "message": f"Display numbering gap(s) detected: {', '.join(gaps)}.",
+        })
+
+    metrics = {
+        "caption_count": len(captions),
+        "overlong_captions": len(overlong),
+        "missing_title_split": len(missing_split),
+        "numbering_gaps": gaps,
+        "prose_caption_duplicates": 0,
+    }
+    stats = [
+        f"Captions scanned: **{len(captions)}** | Overlong (>90w): **{len(overlong)}** | Numbering gaps: **{len(gaps)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Table & Figure Caption Splitter", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Suite E — Data Science, Spreadsheets, SQL & Visualisation Copilots (New Pre-Checks)
+# ------------------------------------------------------------------------------
+
+def _precheck_gridcalc_formula_and_budget_copilot(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    ds = bundle.get("data_studio")
+    findings: List[Dict[str, Any]] = []
+
+    formulas = re.findall(r"(?<![A-Za-z0-9_])=([A-Z][A-Z0-9_.]*\([^\s,;]{1,120}(?:[ \t]+[^\n]{1,40})?)", text)
+    # Trim trailing prose punctuation after balanced closing paren
+    formulas = [f.rstrip(".,;") for f in formulas]
+    err_tokens = re.findall(r"#(?:REF!|DIV/0!|VALUE!|NAME\?|N/A|NUM!)", text)
+    if ds and ds.get("has_dataset"):
+        for row in (ds.get("sample_rows") or []):
+            vals = row.values() if isinstance(row, dict) else row
+            for cell in vals:
+                err_tokens.extend(re.findall(r"#(?:REF!|DIV/0!|VALUE!|NAME\?|N/A|NUM!)", str(cell)))
+
+    unguarded_divs = [f for f in formulas if "/" in f and "IFERROR" not in f.upper()]
+    legacy_vlookup = [f for f in formulas if "VLOOKUP(" in f.upper()]
+    unbalanced_parens = [f for f in formulas if f.count("(") != f.count(")")]
+    num_cols = list((ds.get("numeric_stats") or {}).keys()) if (ds and ds.get("has_dataset")) else []
+
+    if err_tokens:
+        findings.append({
+            "severity": "error",
+            "category": "spreadsheet_error_token",
+            "message": f"Detected {len(err_tokens)} GridCalc formula error token(s): {', '.join(set(err_tokens))}.",
+        })
+    if unguarded_divs:
+        findings.append({
+            "severity": "warn",
+            "category": "unguarded_division",
+            "message": f"{len(unguarded_divs)} formula(s) divide without `IFERROR(...)` protection (e.g. `={unguarded_divs[0][:50]}`).",
+        })
+    if legacy_vlookup:
+        findings.append({
+            "severity": "info",
+            "category": "legacy_vlookup",
+            "message": f"{len(legacy_vlookup)} `VLOOKUP` call(s) found; prefer `XLOOKUP` or `INDEX/MATCH` in GridCalc.",
+        })
+    if unbalanced_parens:
+        findings.append({
+            "severity": "error",
+            "category": "formula_paren_mismatch",
+            "message": f"{len(unbalanced_parens)} formula(s) have unbalanced parentheses.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "formula_count": len(formulas),
+        "spreadsheet_error_tokens": err_tokens,
+        "unguarded_divisions": len(unguarded_divs),
+        "legacy_vlookup_hits": len(legacy_vlookup),
+        "unbalanced_formula_parens": len(unbalanced_parens),
+        "dataset_numeric_columns": num_cols,
+    }
+    stats = [
+        f"Formulas: **{len(formulas)}** | Error tokens: **{len(err_tokens)}** | Unguarded divisions: **{len(unguarded_divs)}** | GridCalc numeric cols: **{len(num_cols)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("GridCalc Formula & Budget Copilot", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_labbench_notebook_and_code_copilot(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    findings: List[Dict[str, Any]] = []
+
+    blocks = _FENCED_CODE_RE.findall(text)
+    py_blocks = [code for lang, code in blocks if lang.lower() in ("py", "python", "python3")]
+    syntax_errs = 0
+    unsafe_hits = 0
+    silent_excepts = 0
+    unseeded_rng = 0
+    wildcard_imports = 0
+
+    for lang, code in blocks:
+        unsafe_hits += len(re.findall(r"\b(?:eval|exec)\s*\(|pickle\.loads\s*\(|shell\s*=\s*True|os\.system\s*\(", code))
+        if re.search(r"\b(?:np\.random|random\.)\w+\(", code) and not re.search(r"\b(?:seed|default_rng)\s*\(", code):
+            unseeded_rng += 1
+        wildcard_imports += len(re.findall(r"^\s*from\s+\S+\s+import\s+\*", code, re.MULTILINE))
+        if lang.lower() in ("py", "python", "python3"):
+            try:
+                tree = ast.parse(code)
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ExceptHandler) and len(node.body) == 1 and isinstance(node.body[0], ast.Pass):
+                        silent_excepts += 1
+            except SyntaxError as exc:
+                syntax_errs += 1
+                findings.append({
+                    "severity": "error",
+                    "category": "python_syntax_error",
+                    "message": f"LabBench Python block syntax error at line {exc.lineno}: {exc.msg}.",
+                })
+
+    if unsafe_hits:
+        findings.append({
+            "severity": "error",
+            "category": "unsafe_code_primitive",
+            "message": f"Detected {unsafe_hits} unsafe dynamic execution / shell pattern(s) inside code blocks.",
+        })
+    if silent_excepts:
+        findings.append({
+            "severity": "warn",
+            "category": "silent_except_pass",
+            "message": f"Detected {silent_excepts} silent `except: pass` block(s) in LabBench Python code.",
+        })
+    if unseeded_rng:
+        findings.append({
+            "severity": "warn",
+            "category": "unseeded_rng",
+            "message": f"{unseeded_rng} code block(s) use RNG without setting a deterministic seed.",
+        })
+    if wildcard_imports:
+        findings.append({
+            "severity": "info",
+            "category": "wildcard_import",
+            "message": f"Found {wildcard_imports} `from ... import *` wildcard import(s).",
+        })
+
+    metrics = {
+        "target": target_label,
+        "code_block_count": len(blocks),
+        "python_block_count": len(py_blocks),
+        "syntax_error_count": syntax_errs,
+        "unsafe_call_count": unsafe_hits,
+        "silent_except_count": silent_excepts,
+        "unseeded_rng_count": unseeded_rng,
+        "wildcard_import_count": wildcard_imports,
+    }
+    stats = [
+        f"Code blocks: **{len(blocks)}** (Python: {len(py_blocks)}) | Syntax errors: **{syntax_errs}** | Unsafe calls: **{unsafe_hits}** | Silent except: **{silent_excepts}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("LabBench Notebook & Code Copilot", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_dataloom_etl_recipe_advisor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    ds = bundle.get("data_studio")
+    _label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    findings: List[Dict[str, Any]] = []
+
+    has_ds = bool(ds and ds.get("has_dataset"))
+    ds_name = str(ds.get("name", "")) if has_ds else ""
+    cols = list(ds.get("columns") or []) if has_ds else []
+    row_count = int(ds.get("row_count", 0) or 0) if has_ds else 0
+    dirty_cols: List[str] = []
+    dup_cols: List[str] = []
+    null_cells = 0
+    ambig_dates = 0
+
+    if has_ds:
+        col_counts = Counter(c.strip().lower() for c in cols)
+        dup_cols = sorted(c for c, cnt in col_counts.items() if cnt > 1)
+        dirty_cols = [c for c in cols if c != c.strip() or re.search(r"[^A-Za-z0-9_]", c)]
+        sentinels = {"", "na", "n/a", "nan", "null", "none", "-999", "?"}
+        for row in (ds.get("sample_rows") or []):
+            vals = row.values() if isinstance(row, dict) else row
+            for v in vals:
+                sv = "" if v is None else str(v).strip()
+                if sv.lower() in sentinels:
+                    null_cells += 1
+                if re.match(r"^\d{1,2}/\d{1,2}/\d{2,4}$", sv):
+                    ambig_dates += 1
+    else:
+        findings.append({
+            "severity": "info",
+            "category": "no_active_dataset",
+            "message": "No active DataLoom/GridCalc dataset loaded; load a CSV/TSV/XLSX table to profile ETL cleaning steps.",
+        })
+
+    if dup_cols:
+        findings.append({
+            "severity": "error",
+            "category": "duplicate_columns",
+            "message": f"Duplicate column name(s) detected: {', '.join(f'`{c}`' for c in dup_cols[:6])}.",
+        })
+    if dirty_cols:
+        findings.append({
+            "severity": "warn",
+            "category": "messy_column_names",
+            "message": f"{len(dirty_cols)} column(s) contain spaces/punctuation unsafe for QueryForge SQL: {', '.join(f'`{c}`' for c in dirty_cols[:6])}.",
+        })
+    if null_cells:
+        findings.append({
+            "severity": "warn",
+            "category": "null_sentinel_values",
+            "message": f"Detected {null_cells} null/sentinel cell(s) in preview rows; add a DataLoom impute/filter step.",
+        })
+    if ambig_dates or re.search(r"\b\d{2}/\d{2}/\d{4}\b", text):
+        findings.append({
+            "severity": "info",
+            "category": "ambiguous_date_format",
+            "message": "Detected slash-formatted dates (`DD/MM/YYYY` vs `MM/DD/YYYY`); normalise to ISO-8601 (`YYYY-MM-DD`).",
+        })
+
+    metrics = {
+        "has_dataset": has_ds,
+        "dataset_name": ds_name,
+        "row_count": row_count,
+        "column_count": len(cols),
+        "dirty_column_names": dirty_cols,
+        "duplicate_columns": dup_cols,
+        "null_sentinel_cells": null_cells,
+        "ambiguous_dates": ambig_dates,
+    }
+    stats = [
+        f"DataLoom table: **{ds_name or 'None'}** ({row_count} rows x {len(cols)} cols) | Dirty cols: **{len(dirty_cols)}** | Null cells: **{null_cells}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("DataLoom ETL Recipe Advisor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_vectorplot_and_flowsketch_designer(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    assets = list(bundle.get("shelf_assets") or [])
+    ds = bundle.get("data_studio") or {}
+    findings: List[Dict[str, Any]] = []
+
+    lossy_assets: List[str] = []
+    vector_assets: List[str] = []
+    for a in assets:
+        fp = str(a.get("file_path", "") or "").lower()
+        title = str(a.get("title", "Asset"))
+        if fp.endswith((".jpg", ".jpeg", ".bmp", ".gif")):
+            lossy_assets.append(title)
+        elif fp.endswith((".svg", ".pdf", ".eps")):
+            vector_assets.append(title)
+
+    mermaid_blocks = [code for lang, code in _FENCED_CODE_RE.findall(text) if lang.lower() == "mermaid"]
+    mermaid_warns: List[str] = []
+    supported_headers = ("flowchart", "graph", "sequencediagram", "statediagram", "classdiagram", "erdiagram", "xychart-beta")
+    for idx, mcode in enumerate(mermaid_blocks, start=1):
+        lines = [ln.strip() for ln in mcode.splitlines() if ln.strip() and not ln.strip().startswith("%%")]
+        if not lines or not any(lines[0].lower().startswith(h) for h in supported_headers):
+            mermaid_warns.append(f"Block #{idx}: missing/unsupported FlowSketch Mermaid diagram header.")
+        if re.search(r"\[[^\]\"\n]*\([^)\n]+\)[^\]\"\n]*\]", mcode):
+            mermaid_warns.append(f"Block #{idx}: unquoted parentheses inside `[...]` node label; wrap in quotes `[\"Label (info)\"]`.")
+        sub_cnt = len(re.findall(r"^\s*subgraph\b", mcode, re.MULTILINE))
+        end_cnt = len(re.findall(r"^\s*end\s*$", mcode, re.MULTILINE))
+        if sub_cnt > end_cnt:
+            mermaid_warns.append(f"Block #{idx}: unclosed `subgraph` ({sub_cnt} opened vs {end_cnt} `end`).")
+
+    if lossy_assets:
+        findings.append({
+            "severity": "warn",
+            "category": "lossy_raster_figure",
+            "message": f"{len(lossy_assets)} figure(s) use lossy JPEG/BMP/GIF ({', '.join(f'`{x}`' for x in lossy_assets[:4])}); export SVG/PDF via VectorPlot.",
+        })
+    for mw in mermaid_warns[:5]:
+        findings.append({"severity": "warn", "category": "flowsketch_mermaid_syntax", "message": mw})
+    if re.search(r"\bred\b.{0,25}\bgreen\b", text, re.IGNORECASE) and "okabe" not in text.lower() and "viridis" not in text.lower():
+        findings.append({
+            "severity": "info",
+            "category": "colourblind_palette_hint",
+            "message": "Red/green contrast detected; switch VectorPlot/FlowSketch to Okabe-Ito or Viridis colourblind-safe palettes.",
+        })
+
+    metrics = {
+        "shelf_asset_count": len(assets),
+        "lossy_raster_assets": lossy_assets,
+        "vector_assets": vector_assets,
+        "mermaid_block_count": len(mermaid_blocks),
+        "mermaid_syntax_warnings": mermaid_warns,
+        "has_plot_config": bool(ds.get("plot_config")),
+    }
+    stats = [
+        f"Assets: **{len(assets)}** (Vector: {len(vector_assets)}, Lossy: {len(lossy_assets)}) | FlowSketch Mermaid blocks: **{len(mermaid_blocks)}** (warnings: {len(mermaid_warns)})",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("VectorPlot & FlowSketch Designer", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Suite F — Literature, Citations & Knowledge Management (New Pre-Checks)
+# ------------------------------------------------------------------------------
+
+def _precheck_literature_gap_and_synthesis_mapper(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, text, chapters = _select_target_prose(bundle, prefer_active=False)
+    refs = list(bundle.get("references") or [])
+    findings: List[Dict[str, Any]] = []
+
+    cited = _extract_all_citations(text)
+    years: List[int] = []
+    for r in refs:
+        m = re.search(r"\b(19\d{2}|20\d{2})\b", str(r.get("year", "") or ""))
+        if m:
+            years.append(int(m.group(1)))
+    years.sort()
+    median_year = years[len(years) // 2] if years else 0
+    stale_cnt = sum(1 for y in years if y <= 2016)
+    stale_pct = round(100.0 * stale_cnt / len(years), 1) if years else 0.0
+
+    # Detect "Author (Year) ..." consecutive laundry-list sentences
+    laundry_runs = 0
+    streak = 0
+    for sent in _split_sentences(text):
+        if re.match(r"^[A-Z][a-z]+(?:\s+et\s+al\.?)?\s*\(\d{4}\)", sent):
+            streak += 1
+            if streak == 3:
+                laundry_runs += 1
+        else:
+            streak = 0
+
+    uncited_lit = [
+        str(ch.get("title", "Chapter"))
+        for ch in chapters
+        if re.search(r"\b(?:literature|background|discussion|introduction)\b", str(ch.get("title", "")), re.IGNORECASE)
+        and not _extract_all_citations(str(ch.get("text", "")))
+    ]
+
+    if uncited_lit:
+        findings.append({
+            "severity": "warn",
+            "category": "uncited_literature_section",
+            "message": f"Literature/Discussion chapter(s) contain 0 citations: {', '.join(f'`{c}`' for c in uncited_lit[:4])}.",
+        })
+    if laundry_runs > 0:
+        findings.append({
+            "severity": "warn",
+            "category": "laundry_list_synthesis",
+            "message": f"Detected {laundry_runs} consecutive `Author (Year)` laundry-list run(s); reorganise thematically around evidence gaps.",
+        })
+    if years and stale_pct >= 50.0:
+        findings.append({
+            "severity": "info",
+            "category": "reference_recency",
+            "message": f"{stale_pct}% of CiteVault references pre-date 2017 (median year {median_year}); verify recent literature coverage.",
+        })
+
+    metrics = {
+        "total_references": len(refs),
+        "cited_unique_count": len(cited),
+        "year_min": years[0] if years else 0,
+        "year_max": years[-1] if years else 0,
+        "median_year": median_year,
+        "stale_ref_pct": stale_pct,
+        "laundry_list_runs": laundry_runs,
+        "uncited_sections": uncited_lit,
+    }
+    stats = [
+        f"CiteVault refs: **{len(refs)}** (cited: {len(cited)}) | Year range: **{metrics['year_min']}–{metrics['year_max']}** (median {median_year}) | Laundry-list runs: **{laundry_runs}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Literature Gap & Synthesis Mapper", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_nexusgraph_knowledge_linker(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    nodes = (
+        list(binder.get("chapters") or [])
+        + list(binder.get("research_notes") or [])
+        + list(binder.get("characters_world") or [])
+    )
+    findings: List[Dict[str, Any]] = []
+
+    title_map = {str(n.get("title", "")).strip().lower(): str(n.get("title", "")).strip() for n in nodes if n.get("title")}
+    outgoing: Dict[str, List[str]] = {}
+    incoming: Counter = Counter()
+    all_links: List[str] = []
+    broken_links: List[str] = []
+    tag_forms: Dict[str, set] = {}
+    unlinked_mentions: List[str] = []
+
+    for n in nodes:
+        src = str(n.get("title", "Node")).strip()
+        txt = str(n.get("text", "") or "")
+        links = [m.group(1).strip() for m in _WIKILINK_RE.finditer(txt)]
+        outgoing[src] = links
+        all_links.extend(links)
+        for target in links:
+            t_low = target.lower()
+            if t_low not in title_map:
+                if target not in broken_links:
+                    broken_links.append(target)
+            else:
+                incoming[title_map[t_low]] += 1
+        for tm in _HASHTAG_RE.finditer(txt):
+            raw_tag = tm.group(1)
+            tag_forms.setdefault(raw_tag.lower(), set()).add(raw_tag)
+        # Unlinked mentions of other short node titles
+        low_txt = txt.lower()
+        for t_low, canonical in title_map.items():
+            if canonical == src or len(canonical) < 5:
+                continue
+            if t_low in low_txt and f"[[{t_low}" not in low_txt:
+                hint = f"`{src}` mentions `{canonical}`"
+                if hint not in unlinked_mentions and len(unlinked_mentions) < 6:
+                    unlinked_mentions.append(hint)
+
+    orphans = [
+        str(n.get("title", "Node"))
+        for n in nodes
+        if n.get("title") and not outgoing.get(str(n.get("title", "")).strip()) and incoming.get(str(n.get("title", "")).strip(), 0) == 0
+    ]
+    case_dup_tags = sorted(k for k, forms in tag_forms.items() if len(forms) > 1)
+
+    if broken_links:
+        findings.append({
+            "severity": "error",
+            "category": "broken_wikilink",
+            "message": f"{len(broken_links)} broken NexusGraph `[[wikilink]]`(s): {', '.join(f'`[[{b}]]`' for b in broken_links[:6])}.",
+        })
+    if orphans and len(nodes) >= 2:
+        findings.append({
+            "severity": "info",
+            "category": "orphan_knowledge_nodes",
+            "message": f"{len(orphans)}/{len(nodes)} node(s) have 0 wikilinks: {', '.join(f'`{o}`' for o in orphans[:5])}.",
+        })
+    if case_dup_tags:
+        findings.append({
+            "severity": "warn",
+            "category": "tag_case_drift",
+            "message": f"Tag case variants fragment NexusGraph filters: {', '.join(f'`#{t}`' for t in case_dup_tags[:5])}.",
+        })
+    if unlinked_mentions:
+        findings.append({
+            "severity": "info",
+            "category": "unlinked_mentions",
+            "message": f"Suggested `[[wikilinks]]`: {'; '.join(unlinked_mentions[:4])}.",
+        })
+
+    metrics = {
+        "node_count": len(nodes),
+        "wikilink_count": len(all_links),
+        "broken_wikilinks": broken_links,
+        "orphan_nodes": orphans,
+        "tag_count": len(tag_forms),
+        "case_duplicate_tags": case_dup_tags,
+        "suggested_unlinked_mentions": unlinked_mentions,
+    }
+    stats = [
+        f"NexusGraph nodes: **{len(nodes)}** | Wikilinks: **{len(all_links)}** (broken: {len(broken_links)}) | Orphans: **{len(orphans)}** | Tags: **{len(tag_forms)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("NexusGraph Knowledge Linker", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_memodeck_study_card_generator(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    refs = list(bundle.get("references") or [])
+    findings: List[Dict[str, Any]] = []
+
+    def_hits = re.findall(r"\b[A-Z][A-Za-z0-9\-\s]{2,40}\s+(?:is defined as|refers to|denotes)\s+[^.!?\n]{8,120}", text)
+    acr_defs = _ACRONYM_DEF_RE.findall(text)
+    num_sents = [s for s in _split_sentences(text) if _NUMBER_UNIT_RE.search(s)]
+    eq_hits = re.findall(r"\\begin\{(?:equation|align)\*?\}|\$\$", text)
+    highlights = [
+        str(h.get("quote", "")).strip()
+        for r in refs
+        for h in (r.get("highlights") or [])
+        if str(h.get("quote", "")).strip()
+    ]
+
+    for d in def_hits[:4]:
+        findings.append({"severity": "info", "category": "definition_card_seed", "message": f"Q/A card seed: {d[:100]}"})
+    for q in highlights[:3]:
+        findings.append({"severity": "info", "category": "highlight_card_seed", "message": f"Highlight cloze seed: \"{q[:100]}\""})
+    if not (def_hits or acr_defs or num_sents or highlights):
+        findings.append({
+            "severity": "info",
+            "category": "sparse_card_anchors",
+            "message": "Few explicit definitions or numeric facts detected; add key concept statements or PageLens PDF highlights for MemoDeck.",
+        })
+
+    rec_cards = min(25, len(def_hits) + len(acr_defs) + min(8, len(num_sents)) + min(6, len(highlights)) + len(eq_hits))
+    metrics = {
+        "target": target_label,
+        "definition_candidates": len(def_hits) + len(acr_defs),
+        "numeric_fact_candidates": len(num_sents),
+        "highlight_candidates": len(highlights),
+        "equation_candidates": len(eq_hits),
+        "recommended_card_count": rec_cards,
+    }
+    stats = [
+        f"Scope: **{target_label}** | MemoDeck seeds: **{metrics['definition_candidates']}** definitions, **{len(num_sents)}** quantitative facts, **{len(highlights)}** highlights -> **{rec_cards} suggested card(s)**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("MemoDeck Study Card Generator", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Suite G — LaTeX, OOXML, Print & Typesetting QA (New Pre-Checks)
+# ------------------------------------------------------------------------------
+
+def _precheck_typeset_latex_log_troubleshooter(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    diag = bundle.get("diagnostics") if isinstance(bundle.get("diagnostics"), dict) else {}
+    log_blobs: List[str] = [text]
+    for _cat, entries in (diag.get("sections") or {}).items():
+        for e in (entries or []):
+            log_blobs.append(str(e))
+    combined = "\n".join(log_blobs)
+    clean_tex = _strip_latex_comments(_strip_verbatim_blocks(text))
+    findings: List[Dict[str, Any]] = []
+
+    fatal_errs = re.findall(
+        r"(?:!\s*Undefined control sequence|!\s*Missing \$ inserted|!\s*Emergency stop|!\s*LaTeX Error:[^\n]{3,80}|!\s*Extra alignment tab)",
+        combined,
+    )
+    overfull_hits = re.findall(r"Overfull \\hbox \([^)]+\)", combined)
+    undef_ref_w = re.findall(r"LaTeX Warning: Reference `[^']+'[^\n]*undefined", combined)
+    undef_cite_w = re.findall(r"(?:LaTeX|Package biblatex) Warning: Citation `[^']+'[^\n]*undefined", combined)
+
+    # Check unescaped special chars (`&`, `%`) in plain text outside math/tables/comments
+    non_table_tex = re.sub(r"\\begin\{tabular[\s\S]*?\\end\{tabular\*?\}", " ", clean_tex)
+    non_math_tex = re.sub(r"\$[^$\n]+\$", " ", non_table_tex)
+    unescaped_special = re.findall(r"(?<!\\)[_#](?=[A-Za-z0-9])", non_math_tex) if "\\" in text else []
+
+    missing_pkgs: List[str] = []
+    if r"\toprule" in clean_tex and "booktabs" not in clean_tex and r"\documentclass" in clean_tex:
+        missing_pkgs.append("booktabs")
+    if r"\href{" in clean_tex and "hyperref" not in clean_tex and r"\documentclass" in clean_tex:
+        missing_pkgs.append("hyperref")
+    if r"\includegraphics" in clean_tex and "graphicx" not in clean_tex and r"\documentclass" in clean_tex:
+        missing_pkgs.append("graphicx")
+
+    if fatal_errs:
+        findings.append({
+            "severity": "error",
+            "category": "latex_fatal_error",
+            "message": f"{len(fatal_errs)} fatal Typeset Studio compile error(s), e.g. `{fatal_errs[0][:75]}`.",
+        })
+    if overfull_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "overfull_hbox",
+            "message": f"{len(overfull_hits)} `Overfull \\hbox` margin overflow warning(s); adjust line breaks or column widths.",
+        })
+    if undef_ref_w or undef_cite_w:
+        findings.append({
+            "severity": "warn",
+            "category": "undefined_log_ref_or_cite",
+            "message": f"Log reports {len(undef_ref_w)} undefined ref(s) and {len(undef_cite_w)} undefined citation(s); rerun biber + pdflatex.",
+        })
+    if unescaped_special:
+        findings.append({
+            "severity": "warn",
+            "category": "unescaped_latex_special",
+            "message": f"Found {len(unescaped_special)} potentially unescaped `_` or `#` character(s) outside math/tables.",
+        })
+    if missing_pkgs:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_latex_package",
+            "message": f"Macros used without preamble `\\usepackage`: {', '.join(f'`{p}`' for p in missing_pkgs)}.",
+        })
+
+    metrics = {
+        "fatal_error_count": len(fatal_errs),
+        "overfull_hbox_count": len(overfull_hits),
+        "undefined_ref_warnings": len(undef_ref_w),
+        "undefined_cite_warnings": len(undef_cite_w),
+        "unescaped_special_chars": len(unescaped_special),
+        "missing_package_hints": missing_pkgs,
+    }
+    stats = [
+        f"Fatal errors: **{len(fatal_errs)}** | Overfull hbox: **{len(overfull_hits)}** | Undef refs/cites: **{len(undef_ref_w) + len(undef_cite_w)}** | Missing pkgs: **{len(missing_pkgs)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Typeset Studio LaTeX Log Troubleshooter", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_folio_docx_and_print_layout_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    findings: List[Dict[str, Any]] = []
+
+    headings = _extract_headings(text)
+    skips = 0
+    for (l1, _), (l2, _) in zip(headings, headings[1:]):
+        if l2 > l1 + 1:
+            skips += 1
+
+    # Orphan heading check: two consecutive Markdown headings with no body lines between them
+    lines = text.splitlines()
+    orphan_headings = 0
+    prev_was_heading = False
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        is_h = bool(re.match(r"^#{1,6}\s+", s))
+        if is_h and prev_was_heading:
+            orphan_headings += 1
+        prev_was_heading = is_h
+
+    # Wide Markdown tables (>7 cols) outside landscape sections
+    wide_portrait_tables = 0
+    in_landscape = False
+    for ln in lines:
+        if re.search(r"<!--\s*section:landscape\s*-->|\\begin\{landscape\}", ln, re.IGNORECASE):
+            in_landscape = True
+        elif re.search(r"<!--\s*section:portrait\s*-->|\\end\{landscape\}", ln, re.IGNORECASE):
+            in_landscape = False
+        elif ln.strip().startswith("|") and re.search(r"\|\s*:?---+:?\s*\|", ln):
+            cols = max(0, len([c for c in ln.strip().strip("|").split("|") if c.strip()]))
+            if cols > 7 and not in_landscape:
+                wide_portrait_tables += 1
+
+    land_cnt = len(re.findall(r"<!--\s*section:landscape\s*-->", text, re.IGNORECASE))
+    port_cnt = len(re.findall(r"<!--\s*section:portrait\s*-->", text, re.IGNORECASE))
+    orient_imbalance = abs(land_cnt - port_cnt)
+    manual_breaks = len(re.findall(r"(?:\\newpage|\\pagebreak|<!--\s*pagebreak\s*-->)", text, re.IGNORECASE))
+    raw_leaks = len(re.findall(r"\\(?:textbf|emph|section)\{[^}]*\}", text)) if "##" in text else 0
+
+    if skips:
+        findings.append({
+            "severity": "warn",
+            "category": "docx_toc_heading_skip",
+            "message": f"{skips} heading level skip(s) disrupt Folio Canvas native Word Heading 1–4 TOC hierarchy.",
+        })
+    if wide_portrait_tables:
+        findings.append({
+            "severity": "warn",
+            "category": "wide_table_portrait_overflow",
+            "message": f"{wide_portrait_tables} wide table(s) (>7 columns) sit on portrait pages; wrap in `<!-- section:landscape -->` to avoid font minification.",
+        })
+    if orient_imbalance:
+        findings.append({
+            "severity": "warn",
+            "category": "orientation_imbalance",
+            "message": f"Landscape ({land_cnt}) vs portrait ({port_cnt}) section markers are unbalanced.",
+        })
+    if orphan_headings:
+        findings.append({
+            "severity": "info",
+            "category": "orphan_heading_stack",
+            "message": f"{orphan_headings} stacked heading(s) have no bridging prose between them.",
+        })
+    if manual_breaks >= 5:
+        findings.append({
+            "severity": "info",
+            "category": "manual_pagebreak_spam",
+            "message": f"Found {manual_breaks} hard page breaks; prefer native `keepNext` / chapter break styling in Folio Canvas.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "heading_skips": skips,
+        "orphan_headings": orphan_headings,
+        "wide_tables_in_portrait": wide_portrait_tables,
+        "orientation_imbalance": orient_imbalance,
+        "manual_break_spam": manual_breaks,
+        "raw_markup_leaks": raw_leaks,
+    }
+    stats = [
+        f"Heading skips: **{skips}** | Wide portrait tables: **{wide_portrait_tables}** | Orientation imbalance: **{orient_imbalance}** | Stacked headings: **{orphan_headings}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Folio Canvas DOCX & Print Layout Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_booktabs_and_table_clarity_refiner(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    clean_tex = _strip_latex_comments(_strip_verbatim_blocks(text))
+    findings: List[Dict[str, Any]] = []
+
+    tex_tables = _extract_tabular_blocks(clean_tex)
+    vert_rules = sum(1 for _e, spec, _b in tex_tables if _has_top_level_vertical_rule(spec))
+    hline_tables = sum(1 for _e, _s, body in tex_tables if r"\hline" in body)
+    resize_hits = len(re.findall(r"\\(?:resizebox|scalebox)\s*\{", clean_tex))
+
+    # Parse Markdown pipe tables
+    lines = text.splitlines()
+    md_tables = 0
+    malformed_md = 0
+    prose_wall_cells = 0
+    i = 0
+    while i < len(lines):
+        if lines[i].strip().startswith("|") and i + 1 < len(lines) and re.search(r"\|\s*:?---+:?\s*\|", lines[i + 1]):
+            md_tables += 1
+            header_cols = len([c for c in lines[i].strip().strip("|").split("|")])
+            j = i + 2
+            bad_row = False
+            while j < len(lines) and lines[j].strip().startswith("|"):
+                cells = [c.strip() for c in lines[j].strip().strip("|").split("|")]
+                if len(cells) != header_cols:
+                    bad_row = True
+                for cell in cells:
+                    if _word_count(cell) > 25:
+                        prose_wall_cells += 1
+                j += 1
+            if bad_row:
+                malformed_md += 1
+            i = j
+            continue
+        i += 1
+
+    if vert_rules:
+        findings.append({
+            "severity": "warn",
+            "category": "booktabs_vertical_rules",
+            "message": f"{vert_rules}/{len(tex_tables)} LaTeX table(s) use vertical rules `|`; remove them for publication-grade TabulaPress booktabs.",
+        })
+    if hline_tables:
+        findings.append({
+            "severity": "warn",
+            "category": "booktabs_hline",
+            "message": f"{hline_tables}/{len(tex_tables)} LaTeX table(s) use `\\hline`; replace with `\\toprule`, `\\midrule`, `\\bottomrule`.",
+        })
+    if resize_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "resizebox_font_minification",
+            "message": f"Detected {resize_hits} `\\resizebox`/`\\scalebox` wrapper(s) risking silent font minification below 6.5 pt.",
+        })
+    if malformed_md:
+        findings.append({
+            "severity": "error",
+            "category": "malformed_markdown_table",
+            "message": f"{malformed_md}/{md_tables} Markdown table(s) have mismatched column counts across rows.",
+        })
+    if prose_wall_cells:
+        findings.append({
+            "severity": "info",
+            "category": "prose_wall_table_cell",
+            "message": f"{prose_wall_cells} table cell(s) exceed 25 words; tighten cells for TabulaPress readability.",
+        })
+
+    metrics = {
+        "latex_table_count": len(tex_tables),
+        "markdown_table_count": md_tables,
+        "vertical_rule_tables": vert_rules,
+        "hline_tables": hline_tables,
+        "resizebox_minification_hits": resize_hits,
+        "malformed_md_tables": malformed_md,
+        "prose_wall_cells": prose_wall_cells,
+    }
+    stats = [
+        f"TabulaPress tables: **{len(tex_tables)}** LaTeX, **{md_tables}** Markdown | Vertical rules: **{vert_rules}** | `\\hline`: **{hline_tables}** | Resizebox: **{resize_hits}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Booktabs & Table Clarity Refiner", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_pressforge_epub_and_print_preflight(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    project = bundle.get("project")
+    all_text = "\n\n".join(str(c.get("text", "") or "") for c in chapters)
+    findings: List[Dict[str, Any]] = []
+
+    empty_chs = [str(c.get("title", "Chapter")) for c in chapters if _word_count(str(c.get("text", ""))) == 0]
+    missing_alt = 0
+    external_imgs: List[str] = []
+    for alt, url in _MARKDOWN_IMG_RE.findall(all_text):
+        if not alt.strip():
+            missing_alt += 1
+        if re.match(r"^https?://", url.strip(), re.IGNORECASE):
+            external_imgs.append(url.strip())
+
+    missing_meta: List[str] = []
+    if project is not None:
+        if not str(getattr(project, "title", "") or "").strip():
+            missing_meta.append("title")
+        if not str(getattr(project, "author", "") or "").strip():
+            missing_meta.append("author")
+
+    if empty_chs:
+        findings.append({
+            "severity": "warn",
+            "category": "empty_epub_spine_chapter",
+            "message": f"{len(empty_chs)} empty chapter(s) would emit blank PressForge EPUB3 spine pages: {', '.join(f'`{c}`' for c in empty_chs[:4])}.",
+        })
+    if missing_alt:
+        findings.append({
+            "severity": "warn",
+            "category": "epub_accessibility_alt_text",
+            "message": f"{missing_alt} embedded image(s) lack alt-text descriptions required for EPUB3 accessibility.",
+        })
+    if external_imgs:
+        findings.append({
+            "severity": "error",
+            "category": "external_hotlinked_image",
+            "message": f"{len(external_imgs)} external HTTP(S) image URL(s) break offline PressForge EPUB/print packages.",
+        })
+    if missing_meta:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_publication_metadata",
+            "message": f"Missing EPUB/print metadata field(s): {', '.join(missing_meta)}.",
+        })
+
+    preflight_pass = not (external_imgs or missing_meta or empty_chs)
+    metrics = {
+        "chapter_count": len(chapters),
+        "empty_chapters": empty_chs,
+        "missing_alt_text_images": missing_alt,
+        "external_image_urls": external_imgs,
+        "missing_metadata_fields": missing_meta,
+        "preflight_pass": preflight_pass,
+    }
+    stats = [
+        f"PressForge preflight: **{'PASS' if preflight_pass else 'NEEDS FIXES'}** | Chapters: **{len(chapters)}** | Missing alt-text: **{missing_alt}** | External image URLs: **{len(external_imgs)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("PressForge EPUB & Print Preflight", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Suite H — Peer Review, Viva Defence & Publication Strategy (New Pre-Checks)
+# ------------------------------------------------------------------------------
+
+def _precheck_viva_voce_oral_defence_coach(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    all_text = "\n\n".join(str(c.get("text", "") or "") for c in chapters)
+    low = all_text.lower()
+    total_words = _word_count(all_text)
+    findings: List[Dict[str, Any]] = []
+
+    has_lim = "limitation" in low
+    has_ablation = bool(re.search(r"\b(?:ablation|sensitivity analysis|robustness|subgroup|cross[\-\s]validation)\b", low))
+    has_future = bool(re.search(r"\b(?:future work|future research|further study|next steps)\b", low))
+
+    hotspots = 0
+    if not has_lim:
+        hotspots += 1
+        findings.append({
+            "severity": "warn",
+            "category": "viva_limitations_exposure",
+            "message": "No explicit Limitations section found; examiners will probe methodological boundaries first.",
+        })
+    if not has_ablation:
+        hotspots += 1
+        findings.append({
+            "severity": "warn",
+            "category": "viva_sensitivity_backup",
+            "message": "No ablation or sensitivity-analysis anchors detected; prepare backup slides defending parameter choices.",
+        })
+    if not has_future:
+        hotspots += 1
+        findings.append({
+            "severity": "info",
+            "category": "viva_future_work",
+            "message": "Add concise Future Work points to close the oral defence with forward research trajectory.",
+        })
+
+    oral_minutes = round(total_words / 130.0, 1) if total_words else 0.0
+    if oral_minutes > 25.0:
+        findings.append({
+            "severity": "info",
+            "category": "talk_pacing_condensation",
+            "message": f"Full text (~{total_words:,} words) equates to ~{oral_minutes} min at 130 wpm; distil SlideCraft viva deck to 15–20 min (~2,200 spoken words).",
+        })
+
+    metrics = {
+        "chapter_count": len(chapters),
+        "total_words": total_words,
+        "estimated_oral_minutes_at_130wpm": oral_minutes,
+        "has_limitations": has_lim,
+        "has_ablation_or_sensitivity": has_ablation,
+        "has_future_work": has_future,
+        "hotspot_count": hotspots,
+    }
+    stats = [
+        f"Chapters: **{len(chapters)}** ({total_words:,}w) | Limitations: **{has_lim}** | Ablation/Sensitivity: **{has_ablation}** | Defence hotspots: **{hotspots}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Viva Voce Oral Defence Coach", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_journal_submission_and_reporting_gate(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    assets = list(bundle.get("shelf_assets") or [])
+    all_text = "\n\n".join(str(c.get("text", "") or "") for c in chapters)
+    low = all_text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    # Locate Abstract text either in an Abstract chapter or under an Abstract heading
+    abstract_text = ""
+    for ch in chapters:
+        if "abstract" in str(ch.get("title", "")).lower():
+            abstract_text = str(ch.get("text", "") or "")
+            break
+    if not abstract_text:
+        m_abs = re.search(r"(?:^#+\s*Abstract\s*\n|\\begin\{abstract\})([\s\S]{20,2500}?)(?:\n#+\s|\\end\{abstract\}|\Z)", all_text, re.IGNORECASE)
+        if m_abs:
+            abstract_text = m_abs.group(1)
+
+    abs_words = _word_count(abstract_text)
+    abs_has_cites = bool(_extract_all_citations(abstract_text))
+    body_words = _word_count(all_text)
+    display_items = len(assets) + len(re.findall(r"\\begin\{(?:figure|table)\*?\}", all_text))
+
+    mandatory_checks = {
+        "ethics_approval": bool(re.search(r"\b(?:ethics|irb|hrec|rec\b|institutional review)\b", low)),
+        "data_availability": bool(re.search(r"\b(?:data availability|available upon request|zenodo|repository|accession)\b", low)),
+        "code_availability": bool(re.search(r"\b(?:code availability|github|gitlab|open[\-\s]source|mit license|apache)\b", low)),
+        "competing_interests": bool(re.search(r"\b(?:competing interests|conflict of interest|declare no competing)\b", low)),
+        "funding_statement": bool(re.search(r"\b(?:funding|grant|supported by|acknowledgements)\b", low)),
+    }
+    missing_mandatory = sorted(k for k, ok in mandatory_checks.items() if not ok)
+    guidelines = sorted(
+        g for g in ("CONSORT", "STROBE", "PRISMA", "STARD", "TRIPOD", "ARRIVE", "DOME")
+        if re.search(rf"\b{g}\b", all_text)
+    )
+
+    if abs_words == 0:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_abstract",
+            "message": "No Abstract section found; required by all target journal submission portals.",
+        })
+    elif abs_words > 300:
+        findings.append({
+            "severity": "warn",
+            "category": "abstract_word_cap",
+            "message": f"Abstract has {abs_words} words (>300-word journal ceiling); tighten to <=250 words.",
+        })
+    if abs_has_cites:
+        findings.append({
+            "severity": "warn",
+            "category": "citation_in_abstract",
+            "message": "Citation key detected inside Abstract; most journals prohibit citations in abstracts.",
+        })
+    if missing_mandatory:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_governance_sections",
+            "message": f"Missing mandatory journal declaration(s): {', '.join(f'`{m}`' for m in missing_mandatory)}.",
+        })
+    if display_items > 8:
+        findings.append({
+            "severity": "info",
+            "category": "display_item_quota",
+            "message": f"{display_items} display items detected; move secondary items to Supplementary Material to meet typical 6–8 item quotas.",
+        })
+
+    readiness = round(100.0 * (len(mandatory_checks) - len(missing_mandatory)) / len(mandatory_checks), 1)
+    metrics = {
+        "body_words": body_words,
+        "abstract_words": abs_words,
+        "abstract_has_citations": abs_has_cites,
+        "display_item_count": display_items,
+        "missing_mandatory_sections": missing_mandatory,
+        "reporting_guidelines_detected": guidelines,
+        "submission_readiness_pct": readiness,
+    }
+    stats = [
+        f"Body: **{body_words:,}w** | Abstract: **{abs_words}w** | Governance readiness: **{readiness}%** | Display items: **{display_items}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Journal Submission & Reporting Gate", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Suite I — Privacy, Governance & Collaboration Safety (New Pre-Checks)
+# ------------------------------------------------------------------------------
+
+def _precheck_privacy_phi_popia_deid_reviewer(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    binder = bundle.get("binder") or {}
+    notes_txt = "\n".join(str(r.get("text", "") or "") for r in (binder.get("research_notes") or []))
+    corpus = f"{text}\n{notes_txt}"
+    findings: List[Dict[str, Any]] = []
+
+    sa_ids = [m.group(1) for m in _SA_ID_CANDIDATE_RE.finditer(corpus) if _is_valid_luhn_sa_id(m.group(1))]
+    emails = _EMAIL_RE.findall(corpus)
+    phones = _PHONE_RE.findall(corpus)
+    ssns = _SSN_RE.findall(corpus)
+    phi_labels = re.findall(r"\b(?:Patient\s+Name|MRN|Medical\s+Record\s+No|Date\s+of\s+Birth|DOB|National\s+ID)\s*[:=]\s*[^\n,;]{2,40}", corpus, re.IGNORECASE)
+    personal_paths = _PERSONAL_PATH_RE.findall(corpus)
+    secrets = _SECRET_TOKEN_RE.findall(corpus)
+
+    # Always redact matched identifiers/secrets in finding messages!
+    if sa_ids:
+        findings.append({
+            "severity": "error",
+            "category": "sa_id_number_detected",
+            "message": f"ShieldScan detected {len(sa_ids)} Luhn-valid 13-digit South African ID number(s) [REDACTED]; remove under POPIA.",
+        })
+    if ssns or phi_labels:
+        findings.append({
+            "severity": "error",
+            "category": "direct_phi_identifier",
+            "message": f"Detected {len(ssns) + len(phi_labels)} direct PHI label/ID entry/entries [REDACTED]; replace with pseudonymised study codes.",
+        })
+    if secrets:
+        findings.append({
+            "severity": "error",
+            "category": "leaked_credential_secret",
+            "message": f"CipherGate/ShieldScan detected {len(secrets)} credential/API-key/private-key token(s) [REDACTED]; revoke and purge immediately.",
+        })
+    if personal_paths:
+        findings.append({
+            "severity": "warn",
+            "category": "personal_filesystem_path",
+            "message": f"Detected {len(personal_paths)} personal workstation path(s) [REDACTED]; scrub before public or examiner sharing.",
+        })
+    if emails or phones:
+        findings.append({
+            "severity": "info",
+            "category": "contact_pii_check",
+            "message": f"Found {len(emails)} email address(es) and {len(phones)} phone-number candidate(s); verify only author/correspondence contacts remain.",
+        })
+
+    clean = not (sa_ids or ssns or phi_labels or secrets or personal_paths)
+    metrics = {
+        "sa_id_hits": len(sa_ids),
+        "ssn_hits": len(ssns),
+        "email_hits": len(emails),
+        "phone_hits": len(phones),
+        "phi_label_hits": len(phi_labels),
+        "personal_path_hits": len(personal_paths),
+        "secret_token_hits": len(secrets),
+        "privacy_clean": clean,
+    }
+    stats = [
+        f"ShieldScan Privacy Gate: **{'PASS' if clean else 'BLOCKED'}** | SA-IDs: **{len(sa_ids)}** | PHI labels: **{len(phi_labels)}** | Secrets: **{len(secrets)}** | Personal paths: **{len(personal_paths)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Privacy, PHI & POPIA De-Identification Reviewer", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_ethics_consent_and_ai_governance_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    low = text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    has_ethics = bool(re.search(r"\b(?:hrec|irb|ethics\s+(?:clearance|approval|committee)|protocol\s+(?:no|number|#))\b", low))
+    has_consent = bool(re.search(r"\b(?:informed\s+consent|written\s+consent|waiver\s+of\s+consent|assent)\b", low))
+    has_gov = bool(re.search(r"\b(?:popia|gdpr|hipaa|data\s+sovereignty|pseudonymis|de[\-\s]identif|access\s+committee)\b", low))
+    has_ai_decl = bool(re.search(r"\b(?:ai\s+(?:assistance|disclosure|declaration|governance|policy)|generative\s+ai|localmuse)\b", low))
+    ai_leaks = re.findall(r"(?:as an ai language model|certainly!\s+here is|i cannot browse the internet|here is a rewritten version)", low)
+    placeholders = re.findall(r"\[(?:INSERT|TODO|TBD|ADD|PLACEHOLDER)[^\]]{0,40}\]", text, re.IGNORECASE)
+
+    if not has_ethics:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_ethics_clearance",
+            "message": "No ethics committee clearance / protocol identifier (HREC/IRB) found in manuscript.",
+        })
+    if not has_consent:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_consent_statement",
+            "message": "No informed consent or consent-waiver statement detected.",
+        })
+    if not has_gov:
+        findings.append({
+            "severity": "info",
+            "category": "data_governance_clause",
+            "message": "Add explicit data sovereignty / de-identification compliance clause (POPIA/GDPR/HIPAA).",
+        })
+    if ai_leaks:
+        findings.append({
+            "severity": "error",
+            "category": "unedited_ai_artifact",
+            "message": f"Detected {len(ai_leaks)} unedited LLM assistant preamble/artifact phrase(s); purge immediately.",
+        })
+    if placeholders:
+        findings.append({
+            "severity": "warn",
+            "category": "unresolved_placeholders",
+            "message": f"Found {len(placeholders)} bracketed placeholder(s), e.g. `{placeholders[0]}`.",
+        })
+
+    metrics = {
+        "has_ethics_clearance": has_ethics,
+        "has_consent_statement": has_consent,
+        "has_data_governance": has_gov,
+        "has_ai_disclosure": has_ai_decl,
+        "unedited_ai_artifacts": len(ai_leaks),
+        "placeholder_brackets": len(placeholders),
+    }
+    stats = [
+        f"Ethics: **{has_ethics}** | Consent: **{has_consent}** | Data Gov: **{has_gov}** | AI Disclosure: **{has_ai_decl}** | Unedited AI leaks: **{len(ai_leaks)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Ethics, Consent & AI Governance Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_three_way_merge_and_review_mediator(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    _label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    findings: List[Dict[str, Any]] = []
+
+    conflict_starts = len(re.findall(r"^<<<<<<<", text, re.MULTILINE))
+    conflict_ends = len(re.findall(r"^>>>>>>>", text, re.MULTILINE))
+    ins = _extract_delimited_spans(text, "{++", "++}")
+    dels = _extract_delimited_spans(text, "{--", "--}")
+    subs = _extract_delimited_spans(text, "{~~", "~~}")
+    cmts = _extract_delimited_spans(text, "{>>", "<<}")
+
+    if conflict_starts or conflict_ends:
+        findings.append({
+            "severity": "error",
+            "category": "unresolved_three_way_conflict",
+            "message": f"ChronoDiff detected {max(conflict_starts, conflict_ends)} unresolved 3-way merge conflict block(s) (`<<<<<<<` / `>>>>>>>`).",
+        })
+    total_open = len(ins) + len(dels) + len(subs) + len(cmts)
+    if total_open > 0:
+        findings.append({
+            "severity": "info",
+            "category": "open_criticmarkup_reviews",
+            "message": f"{total_open} open TrackBoard/CriticMarkup review item(s): +{len(ins)} ins, -{len(dels)} del, ~{len(subs)} sub, {len(cmts)} comments.",
+        })
+
+    merge_ready = (conflict_starts == 0 and conflict_ends == 0)
+    metrics = {
+        "merge_conflict_blocks": max(conflict_starts, conflict_ends),
+        "critic_insertions": len(ins),
+        "critic_deletions": len(dels),
+        "critic_substitutions": len(subs),
+        "critic_comments": len(cmts),
+        "total_open_review_items": total_open,
+        "merge_ready": merge_ready,
+    }
+    stats = [
+        f"ChronoDiff Merge Status: **{'READY' if merge_ready else 'CONFLICTED'}** | Conflict blocks: **{metrics['merge_conflict_blocks']}** | Open review items: **{total_open}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Three-Way Merge & Review Mediator", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ------------------------------------------------------------------------------
+# Suite J — Fiction, Screenplay & Narrative Craft (12 New Pre-Checks -> 14 Total)
+# ------------------------------------------------------------------------------
+
+def _precheck_scenescript_screenplay_formatter_coach(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    lines = text.splitlines()
+    findings: List[Dict[str, Any]] = []
+
+    sluglines: List[str] = []
+    malformed_slugs: List[str] = []
+    missing_tod: List[str] = []
+    tod_re = re.compile(r"-\s*(?:DAY|NIGHT|DAWN|DUSK|MORNING|EVENING|CONTINUOUS|LATER|MOMENTS LATER|SAME)\b")
+    parentheticals = 0
+    camera_hits = re.findall(r"\b(?:WE SEE|WE HEAR|CAMERA PANS|CAMERA TRACKS|ZOOM IN|CLOSE ON|ANGLE ON|PAN TO)\b", text)
+
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if _SLUGLINE_LOOSE_RE.match(s):
+            sluglines.append(s)
+            if not _SLUGLINE_VALID_RE.match(s) or s != s.upper():
+                malformed_slugs.append(s[:55])
+            if not tod_re.search(s.upper()):
+                missing_tod.append(s[:55])
+        if re.match(r"^\([^)]{2,40}\)$", s):
+            parentheticals += 1
+
+    # Detect >4-line or >55-word dense action-line walls & >60-word dialogue monologues
+    paragraphs = _extract_paragraphs(text)
+    action_walls = 0
+    long_monologues = 0
+    for para in paragraphs:
+        plines = [p.strip() for p in para.splitlines() if p.strip()]
+        if not plines:
+            continue
+        first = plines[0]
+        # Character cue heuristic: ALL CAPS short line followed by dialogue lines
+        if (
+            len(plines) >= 2
+            and first == first.upper()
+            and re.match(r"^[A-Z][A-Z0-9 .'\-()]{1,30}$", first)
+            and not _SLUGLINE_LOOSE_RE.match(first)
+        ):
+            dial_words = _word_count(" ".join(plines[1:]))
+            if dial_words > 60:
+                long_monologues += 1
+        elif not _SLUGLINE_LOOSE_RE.match(first):
+            if len(plines) > 4 or _word_count(para) > 45:
+                action_walls += 1
+
+    if not sluglines and _word_count(text) >= 20:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_sluglines",
+            "message": "No SceneScript/Fountain scene headings (`INT.` / `EXT.`) detected.",
+        })
+    if malformed_slugs:
+        findings.append({
+            "severity": "error",
+            "category": "malformed_slugline",
+            "message": f"{len(malformed_slugs)} slugline(s) break uppercase Fountain format (e.g. `{malformed_slugs[0]}`).",
+        })
+    if missing_tod:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_time_of_day",
+            "message": f"{len(missing_tod)} slugline(s) omit `- DAY`/`- NIGHT` time-of-day tag (e.g. `{missing_tod[0]}`).",
+        })
+    if action_walls:
+        findings.append({
+            "severity": "warn",
+            "category": "action_block_wall",
+            "message": f"{action_walls} action block(s) exceed the 4-line / 55-word screenplay white-space rule.",
+        })
+    if camera_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "directing_on_the_page",
+            "message": f"Found {len(camera_hits)} camera/directing intrusion(s) ({', '.join(f'`{c}`' for c in camera_hits[:4])}); focus on visual action.",
+        })
+    if parentheticals >= 4:
+        findings.append({
+            "severity": "info",
+            "category": "parenthetical_overuse",
+            "message": f"Detected {parentheticals} actor parenthetical `(wryly)` cues; let subtext carry delivery.",
+        })
+
+    est_pages = round(max(len(lines) / 55.0, _word_count(text) / 180.0), 1)
+    metrics = {
+        "target": target_label,
+        "slugline_count": len(sluglines),
+        "malformed_sluglines": len(malformed_slugs),
+        "missing_time_of_day": len(missing_tod),
+        "action_block_walls": action_walls,
+        "parenthetical_count": parentheticals,
+        "camera_direction_hits": len(camera_hits),
+        "long_monologues": long_monologues,
+        "estimated_pages": est_pages,
+    }
+    stats = [
+        f"SceneScript: **{len(sluglines)}** sluglines (~{est_pages} pages) | Malformed: **{len(malformed_slugs)}** | Action walls: **{action_walls}** | Camera hits: **{len(camera_hits)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("SceneScript Screenplay Formatter Coach", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_world_bible_and_character_consistency_guard(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    bible = list(binder.get("characters_world") or [])
+    plottr = bundle.get("plottr") or {"cards": []}
+    all_text = "\n\n".join(str(c.get("text", "") or "") for c in chapters)
+    low_corpus = all_text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    bible_titles = [str(e.get("title", "")).strip() for e in bible if e.get("title")]
+    bible_low = {t.lower() for t in bible_titles}
+    unmentioned_bible = [t for t in bible_titles if t.lower() not in low_corpus]
+
+    # Detect physical trait contradictions (e.g., "Elena's green eyes" vs "Elena's blue eyes")
+    trait_re = re.compile(
+        r"\b([A-Z][a-z]{2,})(?:'s|’s)\s+(green|blue|brown|hazel|grey|gray|amber|black|blonde|red|silver|white|dark)\s+(eyes|hair)\b"
+    )
+    char_traits: Dict[Tuple[str, str], set] = {}
+    for m in trait_re.finditer(all_text):
+        char_name, colour, attr = m.group(1), m.group(2).lower(), m.group(3).lower()
+        char_traits.setdefault((char_name, attr), set()).add(colour)
+    contradictions = [
+        f"`{ch}` {attr}: {' vs '.join(sorted(cols))}"
+        for (ch, attr), cols in sorted(char_traits.items())
+        if len(cols) > 1
+    ]
+
+    # Undocumented recurring proper names (>=3 hits) missing from CastBook
+    proper_counts = Counter(
+        m.group(1)
+        for m in _PROPER_WORD_RE.finditer(all_text)
+        if m.group(1) not in _COMMON_SENTENCE_STARTERS
+    )
+    undoc_names = [
+        tok for tok, cnt in proper_counts.most_common(12)
+        if cnt >= 3 and not any(tok.lower() in b for b in bible_low)
+    ]
+
+    # Near-duplicate spelling variants (edit distance 1)
+    uniq = sorted(proper_counts.keys())
+    variants: List[Tuple[str, str]] = []
+    for i, a in enumerate(uniq):
+        for b in uniq[i + 1 :]:
+            if a[0] == b[0] and _edit_distance_is_one(a.lower(), b.lower()):
+                variants.append((a, b))
+                if len(variants) >= 6:
+                    break
+        if len(variants) >= 6:
+            break
+
+    arc_missing: List[str] = []
+    for card in plottr.get("cards") or []:
+        for ent in list(card.get("characters") or []) + list(card.get("places") or []):
+            s = str(ent or "").strip()
+            if s and s.lower() not in bible_low and s not in arc_missing:
+                arc_missing.append(s)
+
+    if contradictions:
+        findings.append({
+            "severity": "error",
+            "category": "character_trait_contradiction",
+            "message": f"Conflicting character physical trait(s) across chapters: {'; '.join(contradictions[:4])}.",
+        })
+    if variants:
+        findings.append({
+            "severity": "warn",
+            "category": "character_name_drift",
+            "message": f"Possible character/place spelling drift: {', '.join(f'`{a}` vs `{b}`' for a, b in variants[:4])}.",
+        })
+    if unmentioned_bible:
+        findings.append({
+            "severity": "info",
+            "category": "unused_castbook_entry",
+            "message": f"{len(unmentioned_bible)} CastBook dossier(s) never appear in prose: {', '.join(f'`{u}`' for u in unmentioned_bible[:5])}.",
+        })
+    if undoc_names:
+        findings.append({
+            "severity": "info",
+            "category": "undocumented_character_or_place",
+            "message": f"Frequent proper name(s) missing from CastBook: {', '.join(f'`{n}`' for n in undoc_names[:5])}.",
+        })
+    if arc_missing:
+        findings.append({
+            "severity": "warn",
+            "category": "arcboard_castbook_mismatch",
+            "message": f"ArcBoard card entity/ies absent from CastBook: {', '.join(f'`{e}`' for e in arc_missing[:5])}.",
+        })
+
+    metrics = {
+        "bible_count": len(bible),
+        "unmentioned_bible": unmentioned_bible,
+        "undocumented_proper_names": undoc_names,
+        "trait_contradictions": contradictions,
+        "name_spelling_variants": [list(v) for v in variants],
+        "arcboard_missing_bible": arc_missing,
+    }
+    stats = [
+        f"CastBook dossiers: **{len(bible)}** | Trait contradictions: **{len(contradictions)}** | Name variants: **{len(variants)}** | Undocumented names: **{len(undoc_names)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("World Bible & Character Consistency Guard", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+_FANCY_DIALOGUE_TAGS_RE = re.compile(
+    r"\b(?:exclaimed|ejaculated|hissed|snarled|growled|barked|retorted|declared|proclaimed|uttered|opined|queried|inquired|demanded|chortled|giggled|moaned|shrieked|bellowed)\b",
+    re.IGNORECASE,
+)
+_ADVERB_DIALOGUE_TAG_RE = re.compile(
+    r"\b(?:said|asked|replied|whispered|murmured|answered|muttered|shouted|yelled)\s+([a-z]{4,}ly)\b",
+    re.IGNORECASE,
+)
+_ON_THE_NOSE_DIALOGUE_RE = re.compile(
+    r"\b(?:as you know|remember when we|you are my (?:brother|sister|father|mother)|for the past \w+ years|as we both know)\b",
+    re.IGNORECASE,
+)
+
+
+def _precheck_dialogue_subtext_and_voice_distinctor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    words = _WORD_RE.findall(text)
+    quotes = _DIALOGUE_QUOTE_RE.findall(text)
+    findings: List[Dict[str, Any]] = []
+
+    fancy_tags = _FANCY_DIALOGUE_TAGS_RE.findall(text)
+    adverb_tags = _ADVERB_DIALOGUE_TAG_RE.findall(text)
+    on_the_nose = [q for q in quotes if _ON_THE_NOSE_DIALOGUE_RE.search(q)]
+
+    # Floating unattributed ping-pong runs (>5 consecutive lines of dialogue without attribution)
+    floating_runs = 0
+    streak = 0
+    for ln in text.splitlines():
+        s = ln.strip()
+        if s.startswith(('"', "“")) and s.endswith(('"', "”")):
+            streak += 1
+            if streak == 6:
+                floating_runs += 1
+        elif s:
+            streak = 0
+
+    # Speaker voice profiling (attributed quotes)
+    speaker_lines: Dict[str, List[int]] = {}
+    attr_re = re.compile(r'["“]([^"”\n]{2,})["”]\s*,?\s*(?:([A-Z][a-z]{2,})\s+(?:said|asked|replied|whispered|muttered)|(?:said|asked|replied|whispered|muttered)\s+([A-Z][a-z]{2,}))')
+    for m in attr_re.finditer(text):
+        spk = m.group(2) or m.group(3)
+        if spk:
+            speaker_lines.setdefault(spk, []).append(_word_count(m.group(1)))
+    speaker_profiles = {
+        spk: {"lines": len(lens), "avg_words": round(sum(lens) / len(lens), 1)}
+        for spk, lens in speaker_lines.items()
+    }
+    voice_homog = False
+    if len(speaker_profiles) >= 2:
+        avgs = [v["avg_words"] for v in speaker_profiles.values() if v["lines"] >= 2]
+        if len(avgs) >= 2 and (max(avgs) - min(avgs)) < 1.5:
+            voice_homog = True
+
+    if fancy_tags:
+        findings.append({
+            "severity": "warn",
+            "category": "dialogue_tag_spam",
+            "message": f"Detected {len(fancy_tags)} melodramatic dialogue tag(s) ({', '.join(f'`{t}`' for t in fancy_tags[:5])}); prefer invisible `said` or action beats.",
+        })
+    if adverb_tags:
+        findings.append({
+            "severity": "warn",
+            "category": "adverb_dialogue_tag",
+            "message": f"Found {len(adverb_tags)} speech-tag + `-ly` adverb pair(s) (e.g. `... {adverb_tags[0]}`); show tone through word choice and gesture.",
+        })
+    if on_the_nose:
+        findings.append({
+            "severity": "warn",
+            "category": "on_the_nose_exposition",
+            "message": f"{len(on_the_nose)} dialogue line(s) contain 'As you know, Bob' exposition; bury backstory in subtext.",
+        })
+    if floating_runs:
+        findings.append({
+            "severity": "info",
+            "category": "floating_dialogue_heads",
+            "message": f"{floating_runs} long run(s) of unattributed back-and-forth dialogue; anchor with physical action beats.",
+        })
+    if voice_homog:
+        findings.append({
+            "severity": "info",
+            "category": "voice_homogenization",
+            "message": "Attributed speakers share nearly identical average utterance lengths; differentiate syntax and rhythm.",
+        })
+
+    dial_ratio = round(100.0 * sum(_word_count(q) for q in quotes) / max(1, len(words)), 1) if words else 0.0
+    metrics = {
+        "target": target_label,
+        "quote_count": len(quotes),
+        "dialogue_word_ratio_pct": dial_ratio,
+        "fancy_tag_count": len(fancy_tags),
+        "adverb_tag_count": len(adverb_tags),
+        "on_the_nose_hits": len(on_the_nose),
+        "floating_dialogue_runs": floating_runs,
+        "speaker_profiles": speaker_profiles,
+        "voice_homogenization_risk": voice_homog,
+    }
+    stats = [
+        f"Quotes: **{len(quotes)}** ({dial_ratio}% of words) | Fancy tags: **{len(fancy_tags)}** | Adverb tags: **{len(adverb_tags)}** | On-the-nose hits: **{len(on_the_nose)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Dialogue Subtext & Voice Distinctor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+_EMOTION_TELL_RE = re.compile(
+    r"\b(?:was|were|felt|seemed|looked)\s+(?:so\s+|very\s+|deeply\s+)?(?:angry|furious|sad|terrified|scared|nervous|anxious|happy|excited|guilty|ashamed|jealous|relieved|heartbroken|confused|bored|lonely)\b",
+    re.IGNORECASE,
+)
+_SENSORY_LEXICON: Dict[str, Tuple[str, ...]] = {
+    "sight": ("glow", "shadow", "crimson", "pale", "flicker", "gleam", "shimmer", "dark", "bright", "colour", "color"),
+    "sound": ("hum", "whisper", "creak", "clatter", "echo", "thunder", "roar", "chime", "static", "footsteps", "crack"),
+    "smell": ("scent", "smell", "stink", "odour", "odor", "smoke", "copper", "ozone", "pine", "salt", "acrid", "perfume"),
+    "taste": ("bitter", "metallic", "sweet", "sour", "salty", "tang", "ash", "blood", "iron"),
+    "touch": ("cold", "warm", "damp", "rough", "sharp", "tremble", "shiver", "sweat", "heat", "chill", "slick", "grit"),
+}
+
+
+def _precheck_show_dont_tell_and_sensory_immersion(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    narrative_only = _DIALOGUE_QUOTE_RE.sub(" ", text)
+    words = _WORD_RE.findall(text)
+    low = narrative_only.lower()
+    findings: List[Dict[str, Any]] = []
+
+    filter_hits = [m.group(0) for m in _FILTER_WORDS_RE.finditer(narrative_only)]
+    tell_hits = [m.group(0) for m in _EMOTION_TELL_RE.finditer(narrative_only)]
+    there_was_hits = re.findall(r"\bthere\s+(?:was|were)\b", low)
+
+    present_senses: List[str] = []
+    missing_senses: List[str] = []
+    for sense, vocab in _SENSORY_LEXICON.items():
+        if any(re.search(rf"\b{re.escape(tok)}\w*\b", low) for tok in vocab):
+            present_senses.append(sense)
+        else:
+            missing_senses.append(sense)
+
+    if filter_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "filter_words",
+            "message": f"{len(filter_hits)} distancing filter phrase(s) ({', '.join(f'`{f}`' for f in filter_hits[:5])}); drop the camera filter for direct perception.",
+        })
+    if tell_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "emotion_telling",
+            "message": f"{len(tell_hits)} abstract emotion-telling phrase(s) ({', '.join(f'`{t}`' for t in tell_hits[:5])}); dramatise via visceral body/action cues.",
+        })
+    if there_was_hits:
+        findings.append({
+            "severity": "info",
+            "category": "passive_expletive_scene",
+            "message": f"Found {len(there_was_hits)} static `there was/were` opener(s); activate with concrete verbs.",
+        })
+    if len(words) >= 60 and len(present_senses) <= 1:
+        findings.append({
+            "severity": "warn",
+            "category": "sensory_starvation",
+            "message": f"Scene relies on <=1 sensory channel ({', '.join(present_senses) or 'none'}); layer non-visual anchors ({', '.join(missing_senses[:3])}).",
+        })
+
+    immersion = max(0.0, min(100.0, round(50.0 + len(present_senses) * 10 - len(filter_hits) * 6 - len(tell_hits) * 7, 1)))
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "filter_word_count": len(filter_hits),
+        "emotion_telling_count": len(tell_hits),
+        "expletive_there_was_count": len(there_was_hits),
+        "sensory_channels_present": present_senses,
+        "missing_senses": missing_senses,
+        "immersion_score": immersion,
+    }
+    stats = [
+        f"Immersion Score: **{immersion}/100** | Filter words: **{len(filter_hits)}** | Emotion tells: **{len(tell_hits)}** | Senses present: **{len(present_senses)}/5**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Show Don't Tell & Sensory Immersion", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+_INTERIORITY_RE = re.compile(
+    r"\b([A-Z][a-z]{2,}|He|She|he|she|I)\s+(?:thought|wondered|knew|realized|realised|felt|remembered|hoped|feared|wished|decided|suspected|dreaded)\b"
+)
+_SCENE_BREAK_RE = re.compile(r"^\s*(?:\*\s*\*\s*\*|---\s*|###\s*)$", re.MULTILINE)
+
+
+def _precheck_pov_and_psychic_distance_guard(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, selected = _select_target_prose(bundle, prefer_active=True)
+    assigned_pov = str(selected[0].get("pov_character", "") or "").strip() if len(selected) == 1 else ""
+    findings: List[Dict[str, Any]] = []
+
+    scenes = _SCENE_BREAK_RE.split(text) if text else [""]
+    head_hopping = False
+    all_actors: List[str] = []
+    hop_details: List[str] = []
+
+    for idx, scene in enumerate(scenes, start=1):
+        narr = _DIALOGUE_QUOTE_RE.sub(" ", scene)
+        actors_in_scene: List[str] = []
+        named_in_scene: List[str] = []
+        pronouns_in_scene: set = set()
+        for m in _INTERIORITY_RE.finditer(narr):
+            subj = m.group(1)
+            low_s = subj.lower()
+            if low_s in ("he", "she", "i"):
+                pronouns_in_scene.add(low_s)
+                label = low_s.upper() if low_s == "i" else low_s
+            else:
+                if subj in _COMMON_SENTENCE_STARTERS:
+                    continue
+                named_in_scene.append(subj)
+                label = subj
+            if label not in actors_in_scene:
+                actors_in_scene.append(label)
+            if label not in all_actors:
+                all_actors.append(label)
+        # Head-hopping triggers if >=2 distinct named characters OR both 'he' and 'she' have interiority inside one unbroken scene
+        if len(set(named_in_scene)) >= 2 or ("he" in pronouns_in_scene and "she" in pronouns_in_scene):
+            head_hopping = True
+            hop_details.append(f"Scene {idx}: {', '.join(actors_in_scene[:4])}")
+
+    narr_all = _DIALOGUE_QUOTE_RE.sub(" ", text)
+    p1 = len(re.findall(r"\b(?:I|my|me|mine)\b", narr_all))
+    p3 = len(re.findall(r"\b(?:he|she|him|her|his)\b", narr_all, re.IGNORECASE))
+    pov_person_mixed = (p1 >= 3 and p3 >= 3)
+    distancing = len(_FILTER_WORDS_RE.findall(narr_all))
+
+    if head_hopping:
+        findings.append({
+            "severity": "error",
+            "category": "head_hopping",
+            "message": f"POV head-hopping detected — multiple minds entered within one unbroken scene ({'; '.join(hop_details[:3])}).",
+        })
+    if pov_person_mixed:
+        findings.append({
+            "severity": "warn",
+            "category": "pov_person_shift",
+            "message": f"Mixed 1st-person ({p1}) and 3rd-person ({p3}) narration outside dialogue.",
+        })
+    if assigned_pov:
+        non_pov = [a for a in all_actors if a.lower() not in ("he", "she", "i") and a.lower() not in assigned_pov.lower()]
+        if non_pov:
+            findings.append({
+                "severity": "warn",
+                "category": "non_pov_interiority",
+                "message": f"Assigned POV is `{assigned_pov}`, but interior thoughts appear for: {', '.join(f'`{n}`' for n in non_pov[:4])}.",
+            })
+    if distancing >= 3:
+        findings.append({
+            "severity": "info",
+            "category": "psychic_distance_drift",
+            "message": f"{distancing} psychic-distance filter phrase(s) push the reader back from close-POV immediacy.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "assigned_pov": assigned_pov,
+        "interiority_actors": all_actors,
+        "head_hopping_detected": head_hopping,
+        "pov_person_mixed": pov_person_mixed,
+        "distancing_marker_count": distancing,
+    }
+    stats = [
+        f"Scope: **{target_label}** | Head-hopping: **{head_hopping}** | Interiority actors: **{', '.join(all_actors[:5]) or 'None'}** | Distancing cues: **{distancing}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("POV & Psychic Distance Guard", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+_CHEKHOV_PROP_RE = re.compile(
+    r"\b(?:hidden|secret|sealed|bloodstained|rusted|golden|silver|brass|locked|stolen|ancient|encrypted)\s+([a-z]{3,16})\b",
+    re.IGNORECASE,
+)
+
+
+def _precheck_plot_hole_and_chekhov_tracker(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    bible = list(binder.get("characters_world") or [])
+    plottr = bundle.get("plottr") or {"cards": []}
+    findings: List[Dict[str, Any]] = []
+
+    # Track Chekhov setup props introduced in earlier chapters that never reappear later
+    prop_chapters: Dict[str, List[int]] = {}
+    for idx, ch in enumerate(chapters):
+        txt = str(ch.get("text", "") or "")
+        for m in _CHEKHOV_PROP_RE.finditer(txt):
+            noun = m.group(1).lower()
+            if noun in ("room", "night", "moment", "time", "voice", "light", "world"):
+                continue
+            prop_chapters.setdefault(noun, [])
+            if idx not in prop_chapters[noun]:
+                prop_chapters[noun].append(idx)
+
+    # Also check if any later chapter mentions the bare noun even without the adjective
+    dangling_setups: List[str] = []
+    if len(chapters) >= 2:
+        for noun, first_idxs in sorted(prop_chapters.items()):
+            first_i = first_idxs[0]
+            if first_i >= len(chapters) - 1:
+                continue
+            paid_off = any(
+                re.search(rf"\b{re.escape(noun)}s?\b", str(chapters[j].get("text", "")), re.IGNORECASE)
+                for j in range(first_i + 1, len(chapters))
+            )
+            if not paid_off:
+                dangling_setups.append(f"`{noun}` (planted in {chapters[first_i].get('title', f'Ch {first_i + 1}')})")
+
+    incomplete_cards = [str(c.get("title", "Card")) for c in (plottr.get("cards") or []) if not c.get("completed")]
+    all_low = "\n".join(str(c.get("text", "") or "") for c in chapters).lower()
+    unmentioned_items = [str(e.get("title", "")) for e in bible if e.get("title") and str(e.get("title", "")).lower() not in all_low]
+
+    if dangling_setups:
+        findings.append({
+            "severity": "warn",
+            "category": "dangling_chekhov_setup",
+            "message": f"{len(dangling_setups)} early setup/prop(s) never pay off in later chapters: {', '.join(dangling_setups[:5])}.",
+        })
+    if incomplete_cards:
+        findings.append({
+            "severity": "info",
+            "category": "unresolved_arcboard_beat",
+            "message": f"{len(incomplete_cards)} ArcBoard plot card(s) remain incomplete: {', '.join(f'`{c}`' for c in incomplete_cards[:5])}.",
+        })
+    if unmentioned_items:
+        findings.append({
+            "severity": "info",
+            "category": "unplanted_castbook_entity",
+            "message": f"{len(unmentioned_items)} CastBook item/dossier(s) never appear in prose.",
+        })
+
+    tracked = len(prop_chapters)
+    payoff_pct = round(100.0 * max(0, tracked - len(dangling_setups)) / tracked, 1) if tracked else 100.0
+    metrics = {
+        "chapters_checked": len(chapters),
+        "setup_items_tracked": tracked,
+        "dangling_setups": dangling_setups,
+        "incomplete_plot_cards": len(incomplete_cards),
+        "unmentioned_bible_items": len(unmentioned_items),
+        "payoff_coverage_pct": payoff_pct,
+    }
+    stats = [
+        f"Chapters: **{len(chapters)}** | Setups tracked: **{tracked}** | Dangling setups: **{len(dangling_setups)}** | Payoff coverage: **{payoff_pct}%**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Plot Hole & Chekhov Tracker", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_character_arc_and_motivation_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    bible = list(binder.get("characters_world") or [])
+    all_text = "\n\n".join(str(c.get("text", "") or "") for c in chapters)
+    low = all_text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    missing_goals = [str(c.get("title", "Chapter")) for c in chapters if not str(c.get("goal", "") or "").strip()]
+    agency_hits = re.findall(
+        r"\b(?:decided|chose|refused|demanded|confronted|planned|fought|escaped|forged|claimed|built|swore|insisted|defied|struck)\b",
+        low,
+    )
+    passive_reactive = re.findall(
+        r"\b(?:forced to|had no choice|waited helplessly|watched helplessly|was dragged|was pushed|let them|couldn't stop|merely watched|stood frozen)\b",
+        low,
+    )
+    total_act = len(agency_hits) + len(passive_reactive)
+    agency_pct = round(100.0 * len(agency_hits) / total_act, 1) if total_act else 50.0
+
+    # Check CastBook protagonist disappearance gaps (>=2 consecutive absent chapters)
+    absent_gaps: List[str] = []
+    if len(chapters) >= 3:
+        for ent in bible[:6]:
+            name = str(ent.get("title", "")).strip()
+            if not name:
+                continue
+            first_tok = name.split()[-1].lower()
+            present = [first_tok in str(c.get("text", "")).lower() for c in chapters]
+            if any(present):
+                streak = 0
+                for p in present:
+                    streak = 0 if p else streak + 1
+                    if streak >= 2:
+                        absent_gaps.append(name)
+                        break
+
+    if missing_goals:
+        findings.append({
+            "severity": "info",
+            "category": "missing_scene_goal",
+            "message": f"{len(missing_goals)} chapter(s) lack explicit CastBook/QuillBinder scene Goal metadata.",
+        })
+    if total_act >= 3 and agency_pct < 40.0:
+        findings.append({
+            "severity": "warn",
+            "category": "passive_protagonist_risk",
+            "message": f"Low active-agency ratio ({agency_pct}%: {len(agency_hits)} active choices vs {len(passive_reactive)} passive/reactive beats).",
+        })
+    if absent_gaps:
+        findings.append({
+            "severity": "info",
+            "category": "character_arc_disappearance",
+            "message": f"CastBook character(s) vanish for 2+ consecutive chapters: {', '.join(f'`{g}`' for g in absent_gaps[:4])}.",
+        })
+
+    metrics = {
+        "bible_characters": len(bible),
+        "missing_goal_chapters": len(missing_goals),
+        "agency_verb_count": len(agency_hits),
+        "passive_reactive_count": len(passive_reactive),
+        "agency_ratio_pct": agency_pct,
+        "absent_arc_gaps": absent_gaps,
+    }
+    stats = [
+        f"Agency ratio: **{agency_pct}%** ({len(agency_hits)} active / {len(passive_reactive)} reactive) | Missing goals: **{len(missing_goals)}** | Arc gaps: **{len(absent_gaps)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Character Arc & Motivation Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+_WEAK_OPENING_RE = re.compile(
+    r"\b(?:it was a dark|woke up|alarm clock|stared in the mirror|looked in the mirror|rain fell|the sun rose|for years|ever since|had always been)\b",
+    re.IGNORECASE,
+)
+_FLAT_ENDING_RE = re.compile(
+    r"\b(?:went to sleep|fell asleep|closed (?:his|her|their) eyes|walked away|went home|and that was that|at the end of the day)\b",
+    re.IGNORECASE,
+)
+
+
+def _precheck_opening_hook_and_chapter_cliffhanger_coach(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    findings: List[Dict[str, Any]] = []
+
+    weak_openings: List[str] = []
+    flat_endings: List[str] = []
+    cliches: List[str] = []
+
+    for ch in chapters:
+        title = str(ch.get("title", "Chapter"))
+        txt = str(ch.get("text", "") or "").strip()
+        if not txt:
+            continue
+        paras = [p for p in _extract_paragraphs(txt) if not p.startswith("#")]
+        if not paras:
+            continue
+        opening = paras[0][:500]
+        closing = paras[-1][-400:]
+        m_open = _WEAK_OPENING_RE.search(opening)
+        if m_open:
+            weak_openings.append(title)
+            cliches.append(f"{title}: `{m_open.group(0)}`")
+        if _FLAT_ENDING_RE.search(closing):
+            flat_endings.append(title)
+
+    if weak_openings:
+        findings.append({
+            "severity": "warn",
+            "category": "cliche_or_slow_opening",
+            "message": f"{len(weak_openings)} chapter(s) open with a slow/cliché hook ({'; '.join(cliches[:4])}); open closer to active conflict.",
+        })
+    if flat_endings:
+        findings.append({
+            "severity": "warn",
+            "category": "flat_chapter_ending",
+            "message": f"{len(flat_endings)} chapter(s) end on a low-energy exit/sleep beat ({', '.join(f'`{t}`' for t in flat_endings[:4])}); pivot to a turn or forward question.",
+        })
+
+    n_ch = max(1, len(chapters))
+    hook_score = max(0.0, round(100.0 - 100.0 * (len(weak_openings) + len(flat_endings)) / (2.0 * n_ch), 1))
+    metrics = {
+        "chapters_checked": len(chapters),
+        "weak_opening_chapters": weak_openings,
+        "flat_ending_chapters": flat_endings,
+        "cliche_openings_found": cliches,
+        "hook_score_pct": hook_score,
+    }
+    stats = [
+        f"Hook & Cliffhanger Score: **{hook_score}%** | Weak openings: **{len(weak_openings)}** | Flat endings: **{len(flat_endings)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Opening Hook & Chapter Cliffhanger Coach", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+_HIGH_TENSION_RE = re.compile(
+    r"\b(?:blood|blade|gun|screamed|shouted|ran|sprinted|shattered|exploded|betrayed|trap|threat|danger|urgent|panic|crash|kill|dead|fire|alarm|chased|cornered|gasped|slammed|struck|fled)\b",
+    re.IGNORECASE,
+)
+
+
+def _score_tension_block(text: str) -> float:
+    words = _WORD_RE.findall(text)
+    if not words:
+        return 0.0
+    sents = _split_sentences(text)
+    avg_len = len(words) / max(1, len(sents))
+    hits = len(_HIGH_TENSION_RE.findall(text))
+    exclam = text.count("!") + text.count("?") + len(re.findall(r"—|--", text))
+    # Combine lexical stakes, punctuation urgency, and short-sentence punchiness (0..100)
+    lex_score = min(55.0, (hits / max(1, len(words))) * 900.0)
+    punct_score = min(25.0, (exclam / max(1, len(sents))) * 30.0)
+    pace_score = max(0.0, min(20.0, (24.0 - avg_len) * 1.4))
+    return round(min(100.0, lex_score + punct_score + pace_score), 1)
+
+
+def _precheck_emotional_beat_and_tension_curve_mapper(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    findings: List[Dict[str, Any]] = []
+
+    units: List[Tuple[str, str]] = []
+    if len(chapters) >= 3:
+        units = [(str(c.get("title", f"Ch {i + 1}")), str(c.get("text", "") or "")) for i, c in enumerate(chapters)]
+    else:
+        _lbl, txt, _sel = _select_target_prose(bundle, prefer_active=False)
+        paras = [p for p in _extract_paragraphs(txt) if not p.startswith("#")]
+        units = [(f"Beat {i + 1}", p) for i, p in enumerate(paras)]
+
+    curve = [{"label": lbl, "tension": _score_tension_block(txt)} for lbl, txt in units if txt.strip()]
+    vals = [c["tension"] for c in curve]
+    t_min = min(vals) if vals else 0.0
+    t_max = max(vals) if vals else 0.0
+    t_range = round(t_max - t_min, 1)
+    if len(vals) >= 2:
+        mean_v = sum(vals) / len(vals)
+        t_std = round((sum((v - mean_v) ** 2 for v in vals) / len(vals)) ** 0.5, 2)
+    else:
+        t_std = 0.0
+
+    flat_curve = len(vals) >= 3 and (t_range < 12.0 or t_std < 5.0)
+    sagging_middle = False
+    if len(vals) >= 3:
+        mid_avg = sum(vals[1:-1]) / len(vals[1:-1])
+        edge_avg = (vals[0] + vals[-1]) / 2.0
+        if edge_avg - mid_avg >= 18.0:
+            sagging_middle = True
+
+    if flat_curve:
+        findings.append({
+            "severity": "warn",
+            "category": "flat_tension_curve",
+            "message": f"Flat tension curve across {len(vals)} beats (range={t_range}, SD={t_std}); alternate escalation peaks and breathing valleys.",
+        })
+    if sagging_middle:
+        findings.append({
+            "severity": "warn",
+            "category": "sagging_middle",
+            "message": "Middle beats dip sharply below opening/climax tension; raise midpoint stakes or complications.",
+        })
+    if vals and t_max < 15.0:
+        findings.append({
+            "severity": "info",
+            "category": "low_peak_stakes",
+            "message": f"Peak tension score is low ({t_max}/100); sharpen stakes, reversals, and rhythmic sentence compression.",
+        })
+
+    metrics = {
+        "beat_count": len(vals),
+        "tension_curve": curve[:20],
+        "tension_min": t_min,
+        "tension_max": t_max,
+        "tension_range": t_range,
+        "tension_std": t_std,
+        "flat_curve_detected": flat_curve,
+        "sagging_middle_detected": sagging_middle,
+    }
+    stats = [
+        f"Beats mapped: **{len(vals)}** | Tension range: **{t_min}–{t_max}** (spread {t_range}, SD {t_std}) | Flat curve: **{flat_curve}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Emotional Beat & Tension Curve Mapper", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+_EXPOSITION_CUE_RE = re.compile(
+    r"\b(?:centuries ago|years earlier|decades before|the history of|was founded in|according to legend|the empire of|had been established|in the year|traditionally|the system worked by|known throughout|for generations)\b",
+    re.IGNORECASE,
+)
+_PLUPERFECT_RE = re.compile(r"\bhad\s+(?:been|[a-z]{3,}ed|made|built|taken|known|seen|given|fought|ruled|created|forgotten)\b", re.IGNORECASE)
+
+
+def _precheck_info_dump_and_exposition_integrator(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    paragraphs = [p for p in _extract_paragraphs(text) if not p.startswith("#")]
+    findings: List[Dict[str, Any]] = []
+
+    info_dump_paras = 0
+    pluperfect_paras = 0
+    zero_dial_runs = 0
+    dial_infodumps = 0
+    zero_dial_streak = 0
+
+    for para in paragraphs:
+        wc = _word_count(para)
+        has_quote = bool(_DIALOGUE_QUOTE_RE.search(para))
+        expo_hits = len(_EXPOSITION_CUE_RE.findall(para))
+        plup_hits = len(_PLUPERFECT_RE.findall(para))
+
+        if not has_quote and wc >= 60:
+            zero_dial_streak += 1
+            if zero_dial_streak == 3:
+                zero_dial_runs += 1
+        else:
+            zero_dial_streak = 0
+
+        if (wc >= 90 and expo_hits >= 1) or expo_hits >= 2:
+            info_dump_paras += 1
+        if plup_hits >= 4:
+            pluperfect_paras += 1
+        for q in _DIALOGUE_QUOTE_RE.findall(para):
+            if _word_count(q) >= 75 and (_EXPOSITION_CUE_RE.search(q) or _ON_THE_NOSE_DIALOGUE_RE.search(q)):
+                dial_infodumps += 1
+
+    if info_dump_paras:
+        findings.append({
+            "severity": "warn",
+            "category": "worldbuilding_info_dump",
+            "message": f"Detected {info_dump_paras} heavy exposition / info-dump paragraph(s); drip backstory through active conflict and character friction.",
+        })
+    if pluperfect_paras:
+        findings.append({
+            "severity": "warn",
+            "category": "pluperfect_backstory_overload",
+            "message": f"{pluperfect_paras} paragraph(s) pack >=4 `had <verb>` pluperfect flashback constructions.",
+        })
+    if zero_dial_runs:
+        findings.append({
+            "severity": "info",
+            "category": "narrative_wall_streak",
+            "message": f"{zero_dial_runs} run(s) of 3+ consecutive dense narrative paragraphs with zero dialogue.",
+        })
+    if dial_infodumps:
+        findings.append({
+            "severity": "warn",
+            "category": "dialogue_infodump",
+            "message": f"{dial_infodumps} long dialogue monologue(s) (>75 words) deliver heavy world-building exposition.",
+        })
+
+    risk = min(100.0, round(info_dump_paras * 25.0 + pluperfect_paras * 20.0 + zero_dial_runs * 15.0 + dial_infodumps * 20.0, 1))
+    metrics = {
+        "target": target_label,
+        "info_dump_paragraphs": info_dump_paras,
+        "pluperfect_overload_paragraphs": pluperfect_paras,
+        "zero_dialogue_wall_runs": zero_dial_runs,
+        "dialogue_infodump_count": dial_infodumps,
+        "exposition_risk_score": risk,
+    }
+    stats = [
+        f"Exposition risk: **{risk}/100** | Info-dump paras: **{info_dump_paras}** | Pluperfect overloads: **{pluperfect_paras}** | Dialogue dumps: **{dial_infodumps}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Info-Dump & Exposition Integrator", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+_GENRE_SIGNALS: Dict[str, Tuple[str, ...]] = {
+    "sci_fi": ("starship", "orbit", "hyperdrive", "android", "quantum", "colony", "airlock", "neural", "station"),
+    "fantasy": ("magic", "spell", "kingdom", "sword", "dragon", "prophecy", "throne", "wizard", "citadel", "rune"),
+    "mystery_thriller": ("detective", "murder", "clue", "suspect", "alibi", "witness", "forensic", "vault", "conspiracy", "dossier"),
+    "romance": ("kiss", "heartbeat", "embrace", "longing", "blush", "wedding", "confessed", "tender"),
+    "horror": ("haunted", "corpse", "blood", "shadow", "dread", "crypt", "nightmare", "whispered", "scream"),
+}
+_TROPE_CLICHES: Tuple[str, ...] = (
+    "chosen one", "dark lord", "it was all a dream", "love at first sight",
+    "little did he know", "little did she know", "smirked darkly",
+    "shivers down her spine", "shivers down his spine",
+    "breath she didn't know she was holding", "breath he didn't know he was holding",
+)
+
+
+def _precheck_genre_tropes_and_reader_promise_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    all_text = "\n\n".join(str(c.get("text", "") or "") for c in chapters)
+    low = all_text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    genre_scores: Dict[str, int] = {}
+    for genre, vocab in _GENRE_SIGNALS.items():
+        cnt = sum(len(re.findall(rf"\b{re.escape(w)}\w*\b", low)) for w in vocab)
+        if cnt > 0:
+            genre_scores[genre] = cnt
+    ranked_genres = sorted(genre_scores.items(), key=lambda kv: kv[1], reverse=True)
+    primary = ranked_genres[0][0] if ranked_genres else "general_fiction"
+
+    cliche_hits = [p for p in _TROPE_CLICHES if p in low]
+    ch1_low = str(chapters[0].get("text", "") or "").lower() if chapters else low
+    opening_anchored = bool(
+        primary in _GENRE_SIGNALS
+        and any(re.search(rf"\b{re.escape(w)}\w*\b", ch1_low) for w in _GENRE_SIGNALS[primary])
+    )
+
+    if cliche_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "overused_trope_cliche",
+            "message": f"Detected {len(cliche_hits)} overused genre cliché phrase(s): {', '.join(f'`{c}`' for c in cliche_hits[:5])}.",
+        })
+    if ranked_genres and not opening_anchored:
+        findings.append({
+            "severity": "warn",
+            "category": "delayed_genre_promise",
+            "message": f"Primary genre signals (`{primary}`) do not appear in Chapter 1; establish reader promise early.",
+        })
+    if not ranked_genres and _word_count(all_text) >= 60:
+        findings.append({
+            "severity": "info",
+            "category": "unclear_genre_positioning",
+            "message": "Few genre-anchoring cues detected; clarify tone and market shelf expectations.",
+        })
+
+    metrics = {
+        "detected_genres": [g for g, _ in ranked_genres],
+        "primary_genre": primary,
+        "cliche_trope_hits": cliche_hits,
+        "opening_promise_anchored": opening_anchored,
+        "genre_signals": genre_scores,
+    }
+    stats = [
+        f"Primary genre: **{primary}** | Opening promise anchored: **{opening_anchored}** | Cliché trope hits: **{len(cliche_hits)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Genre Tropes & Reader Promise Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_blurb_query_and_synopsis_pitcher(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    binder = bundle.get("binder") or {}
+    chapters = list(binder.get("chapters") or [])
+    bible = list(binder.get("characters_world") or [])
+    plottr = bundle.get("plottr") or {"cards": []}
+    all_text = "\n\n".join(str(c.get("text", "") or "") for c in chapters)
+    total_words = _word_count(all_text)
+    findings: List[Dict[str, Any]] = []
+
+    if total_words >= 60000:
+        band = "Novel (60k–110k+ words)"
+    elif total_words >= 20000:
+        band = "Novella (20k–59k words)"
+    elif total_words >= 7500:
+        band = "Novelette (7.5k–19k words)"
+    else:
+        band = "Short Story / Early Draft (<7.5k words)"
+
+    proper_counts = Counter(
+        m.group(1)
+        for m in _PROPER_WORD_RE.finditer(all_text)
+        if m.group(1) not in _COMMON_SENTENCE_STARTERS
+    )
+    top_chars = [str(e.get("title", "")) for e in bible[:4] if e.get("title")] or [tok for tok, _ in proper_counts.most_common(4)]
+    has_syn = any(str(c.get("synopsis", "") or "").strip() for c in chapters)
+    has_conflict = any(str(c.get("conflict", "") or "").strip() for c in chapters) or bool(plottr.get("cards"))
+
+    ready_pts = 0
+    if top_chars:
+        ready_pts += 35
+    else:
+        findings.append({"severity": "warn", "category": "missing_protagonist_anchor", "message": "No named protagonist identified for query hook."})
+    if has_conflict:
+        ready_pts += 35
+    else:
+        findings.append({"severity": "warn", "category": "missing_conflict_stakes", "message": "Populate scene Conflict metadata or ArcBoard stakes cards to sharpen query pitch."})
+    if has_syn:
+        ready_pts += 30
+    else:
+        findings.append({"severity": "info", "category": "missing_synopses", "message": "Add QuillBinder Corkboard synopses so full 1-page synopsis generation stays 100% grounded."})
+
+    metrics = {
+        "total_words": total_words,
+        "publishing_length_band": band,
+        "chapters": len(chapters),
+        "top_characters": top_chars,
+        "has_conflict_stakes": has_conflict,
+        "has_corkboard_synopses": has_syn,
+        "pitch_readiness_pct": float(ready_pts),
+    }
+    stats = [
+        f"Word count: **{total_words:,}w** ({band}) | Lead anchors: **{', '.join(top_chars[:3]) or 'None'}** | Pitch readiness: **{ready_pts}%**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Blurb, Query & Synopsis Pitcher", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ==============================================================================
+# Suite K — Domain-Specialist Document-Type Coaches (5 Specialist Pre-Checks)
+# ==============================================================================
+
+_WEAK_IMPERATIVE_STEP_RE = re.compile(
+    r"^(?:you\s+(?:should|can|may|might|could|will|need\s+to)|"
+    r"the\s+(?:user|operator|admin|engineer|system)\s+(?:should|can|may|will)|"
+    r"it\s+is\s+(?:recommended|advised|important)|please\s+be\s+sure\s+to)",
+    re.IGNORECASE,
+)
+_AMBIGUOUS_SPEC_RE = re.compile(
+    r"\b(?:TBD|TODO|etc\.|as\s+needed|as\s+appropriate|somehow|might\s+want\s+to|usually|normally|fast\s+enough)\b",
+    re.IGNORECASE,
+)
+_RFC2119_RE = re.compile(r"\b(?:MUST NOT|SHOULD NOT|SHALL NOT|MUST|REQUIRED|SHALL|SHOULD|RECOMMENDED|MAY|OPTIONAL)\b")
+_API_SIGNAL_RE = re.compile(
+    r"\b(?:GET|POST|PUT|PATCH|DELETE)\s+/|\b(?:endpoint|request\s+body|payload|query\s+param|parameter|sdk|api\s+reference|http\s+\d{3})\b",
+    re.IGNORECASE,
+)
+_API_ERROR_RE = re.compile(
+    r"\b(?:400|401|403|404|409|422|429|500|503|error\s+code|status\s+code|exception|failure\s+mode|timeout|retry)\b",
+    re.IGNORECASE,
+)
+_CAREER_WEAK_DUTY_RE = re.compile(
+    r"^(?:responsible\s+for|duties\s+included|helped\s+(?:with|to)|assisted\s+(?:with|in)|"
+    r"worked\s+(?:on|with)|tasked\s+with|involved\s+in|participated\s+in)\b",
+    re.IGNORECASE,
+)
+_CAREER_QUANT_RE = re.compile(
+    r"(?:\b\d+(?:,\d{3})*(?:\.\d+)?\s*(?:%|x|×|\+|k|m|b|ms|s|hrs?|hours?|days?|weeks?|months?|years?|"
+    r"papers?|publications?|grants?|samples?|patients?|users?|clients?|engineers?|students?|fellows?|nodes?|models?)\b|"
+    r"(?:[$€£R]|USD|ZAR|EUR|GBP)\s*\d)",
+    re.IGNORECASE,
+)
+_CAREER_BUZZWORDS: Tuple[str, ...] = (
+    "synergy", "go-getter", "hard-working", "hardworking", "team player",
+    "think outside the box", "results-driven", "self-starter", "detail-oriented",
+    "dynamic leader", "passionate about excellence",
+)
+
+
+def _precheck_technical_docs_sop_and_rfc_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    low = text.lower()
+    words = _WORD_RE.findall(text)
+    findings: List[Dict[str, Any]] = []
+
+    if re.search(r"\b(?:rfc|adr|architecture\s+decision|decision\s+record)\b", low):
+        doc_subtype = "rfc_adr"
+    elif re.search(r"\b(?:standard\s+operating\s+procedure|sop[-\s]?\d|runbook|rollback)\b", low):
+        doc_subtype = "sop"
+    elif _API_SIGNAL_RE.search(text):
+        doc_subtype = "api_spec"
+    else:
+        doc_subtype = "manual"
+
+    # 1. Procedural numbered-step imperative clarity
+    numbered_steps = re.findall(r"^\s*\d+[.)]\s+(.+)$", text, re.MULTILINE)
+    weak_steps: List[str] = []
+    for step in numbered_steps:
+        clean_step = re.sub(r"^\*\*[^*]+\*\*:?\s*", "", step.strip())
+        if _WEAK_IMPERATIVE_STEP_RE.search(clean_step) or _PASSIVE_RE.match(clean_step):
+            weak_steps.append(clean_step[:85])
+    if weak_steps:
+        findings.append({
+            "severity": "warn",
+            "category": "weak_imperative_steps",
+            "message": f"{len(weak_steps)}/{len(numbered_steps)} procedural step(s) avoid direct imperative verbs (e.g. \"{weak_steps[0]}\").",
+        })
+
+    # 2. Prerequisites & Scope check
+    has_prereq = bool(re.search(r"\b(?:prerequisite|requirements?|precondition|before\s+you\s+begin|scope|audience)\b", low))
+    if len(words) >= 40 and not has_prereq:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_prerequisites",
+            "message": "No Prerequisites / Requirements / Scope section detected; list environment, versions, and access needs upfront.",
+        })
+
+    # 3. API parameter & error-code completeness
+    has_api = bool(_API_SIGNAL_RE.search(text))
+    has_errors = bool(_API_ERROR_RE.search(text))
+    if has_api and not has_errors:
+        findings.append({
+            "severity": "error",
+            "category": "missing_api_error_contract",
+            "message": "API endpoints/parameters detected without documented HTTP status codes, error payloads, or failure modes.",
+        })
+
+    # 4. RFC / ADR trade-offs & rollback completeness + RFC 2119 precision
+    has_tradeoffs = bool(re.search(r"\b(?:alternative|trade[\-\s]?off|consequence|rollback|risk|security\s+consideration|drawback)\b", low))
+    if doc_subtype in ("rfc_adr", "sop") and not has_tradeoffs:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_tradeoffs_or_rollback",
+            "message": f"Document classified as `{doc_subtype}` lacks explicit Alternatives Considered, Trade-Offs, Consequences, or Rollback instructions.",
+        })
+
+    ambiguous_hits = _AMBIGUOUS_SPEC_RE.findall(text)
+    if ambiguous_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "ambiguous_spec_language",
+            "message": f"Detected {len(ambiguous_hits)} ambiguous specification token(s): "
+            + ", ".join(f"`{a}`" for a in list(dict.fromkeys(ambiguous_hits))[:6]),
+        })
+
+    rfc2119_count = len(_RFC2119_RE.findall(text))
+    if doc_subtype == "rfc_adr" and len(words) >= 60 and rfc2119_count == 0:
+        findings.append({
+            "severity": "info",
+            "category": "rfc2119_normative_keywords",
+            "message": "No RFC 2119 normative keywords (`MUST`, `SHOULD`, `MAY`) found; consider clarifying mandatory vs optional requirements.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "doc_subtype": doc_subtype,
+        "numbered_steps": len(numbered_steps),
+        "weak_imperative_steps": len(weak_steps),
+        "has_prerequisites": has_prereq,
+        "has_api_signals": has_api,
+        "has_error_handling": has_errors,
+        "has_tradeoffs_or_alternatives": has_tradeoffs,
+        "ambiguous_spec_hits": len(ambiguous_hits),
+        "rfc2119_keyword_count": rfc2119_count,
+    }
+    stats = [
+        f"Scope: **{target_label}** (`{doc_subtype}`, {len(words):,}w) | Numbered steps: **{len(numbered_steps)}** (weak imperative: **{len(weak_steps)}**)",
+        f"Prerequisites: **{has_prereq}** | Error contract: **{has_errors}** | Trade-offs/Rollback: **{has_tradeoffs}** | Ambiguous tokens: **{len(ambiguous_hits)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Technical Docs, SOP & RFC/ADR Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_grant_proposal_and_specific_aims_coach(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    low = text.lower()
+    words = _WORD_RE.findall(text)
+    findings: List[Dict[str, Any]] = []
+
+    # 1. Specific Aims count & sequence check
+    aim_matches = re.findall(r"\b(?:Specific\s+)?Aim\s+(\d+)\b", text, re.IGNORECASE)
+    aim_nums = sorted({int(n) for n in aim_matches})
+    aim_labels = [f"Aim {n}" for n in aim_nums]
+    if len(words) >= 50 and not aim_nums:
+        findings.append({
+            "severity": "error",
+            "category": "missing_specific_aims",
+            "message": "No explicit `Aim 1` / `Specific Aim` statements detected; grant panels expect 2–3 crisp testable aims.",
+        })
+    elif len(aim_nums) > 4:
+        findings.append({
+            "severity": "warn",
+            "category": "over_scoped_aims",
+            "message": f"Detected {len(aim_nums)} aims ({', '.join(aim_labels[:6])}); >4 aims risks panel pushback as overly ambitious.",
+        })
+    elif aim_nums and aim_nums != list(range(1, max(aim_nums) + 1)):
+        findings.append({
+            "severity": "warn",
+            "category": "aim_numbering_gap",
+            "message": f"Non-sequential Aim numbering detected: {', '.join(aim_labels)}.",
+        })
+
+    # 2. Review criteria coverage (Significance, Innovation, Approach, Feasibility/Preliminary Data, Timeline)
+    criteria_checks = {
+        "Significance": r"\b(?:significance|critical\s+need|unmet\s+need|clinical\s+impact|public\s+health)\b",
+        "Innovation": r"\b(?:innovation|innovative|novel\s+paradigm|first[\-\s]in[\-\s]class|distinct\s+from\s+prior)\b",
+        "Approach": r"\b(?:approach|methodology|experimental\s+design|study\s+design|validation\s+plan)\b",
+        "Preliminary Data / Feasibility": r"\b(?:preliminary\s+(?:data|results|study)|pilot\s+data|feasibility)\b",
+        "Timeline / Milestones": r"\b(?:timeline|milestone|year\s+1|quarter|gantt|deliverable)\b",
+    }
+    missing_criteria = [name for name, pat in criteria_checks.items() if not re.search(pat, low)]
+    if missing_criteria and len(words) >= 40:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_review_criteria",
+            "message": "Missing panel review anchor(s): " + ", ".join(f"`{c}`" for c in missing_criteria),
+        })
+
+    # 3. Risk / Pitfalls & Alternative Strategies
+    has_risk_mitigation = bool(re.search(
+        r"\b(?:pitfall|mitigation|alternative\s+(?:strategy|approach|plan)|contingency|risk\s+matrix)\b",
+        low,
+    ))
+    if len(words) >= 50 and not has_risk_mitigation:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_pitfalls_mitigation",
+            "message": "No Potential Pitfalls / Alternative Strategies / Risk Mitigation block detected.",
+        })
+
+    # 4. Aim interdependence trap
+    interdep_hits = re.findall(
+        r"\baim\s+[2-4]\b[^.\n]{0,80}\b(?:depends?\s+on|requires?|contingent\s+upon|relies?\s+on)\s+aim\s+1\b",
+        low,
+    )
+    if interdep_hits:
+        findings.append({
+            "severity": "error",
+            "category": "aim_interdependence_trap",
+            "message": f"Detected {len(interdep_hits)} Aim interdependence risk(s) (downstream Aim dependent on Aim 1); specify independent contingency inputs.",
+        })
+
+    # 5. Budget-to-Aim coherence
+    has_budget = bool(re.search(r"\b(?:budget|personnel|fte|indirect\s+cost|equipment|tco|total\s+direct)\b|[$€£]\s*\d", low))
+    budget_aim_mapped = False
+    if has_budget:
+        budget_aim_mapped = bool(re.search(
+            r"(?:budget|personnel|equipment|validation|compute|travel|cost)[^.\n]{0,120}\baims?\s+[1-4]\b|"
+            r"\baims?\s+[1-4]\b[^.\n]{0,120}(?:budget|personnel|equipment|cost|usd|zar|\$)",
+            low,
+        ))
+        if not budget_aim_mapped and aim_nums:
+            findings.append({
+                "severity": "warn",
+                "category": "budget_not_mapped_to_aims",
+                "message": "Budget figures appear without explicit line-item mapping back to Specific Aim numbers.",
+            })
+    elif len(words) >= 60:
+        findings.append({
+            "severity": "info",
+            "category": "missing_budget_summary",
+            "message": "No Budget / Budget Justification section detected in proposal text.",
+        })
+
+    prelim_present = "Preliminary Data / Feasibility" not in missing_criteria
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "aim_count": len(aim_nums),
+        "aim_labels": aim_labels,
+        "missing_review_criteria": missing_criteria,
+        "has_risk_mitigation": has_risk_mitigation,
+        "has_budget_section": has_budget,
+        "budget_aim_mapped": budget_aim_mapped,
+        "interdependence_risk_hits": len(interdep_hits),
+        "preliminary_data_present": prelim_present,
+    }
+    stats = [
+        f"Scope: **{target_label}** ({len(words):,}w) | Specific Aims: **{len(aim_nums)}** ({', '.join(aim_labels) or 'None'})",
+        f"Missing criteria: **{len(missing_criteria)}** | Risk/Mitigation: **{has_risk_mitigation}** | Budget-to-Aim mapped: **{budget_aim_mapped}** | Interdependence traps: **{len(interdep_hits)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Grant Proposal & Specific Aims Coach", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_nonfiction_book_and_policy_brief_coach(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    low = text.lower()
+    words = _WORD_RE.findall(text)
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+    findings: List[Dict[str, Any]] = []
+
+    if re.search(r"\b(?:policy\s+brief|policy\s+recommendation|ministry|legislat|parliament|regulator)\b", low):
+        doc_subtype = "policy_brief"
+    elif re.search(r"\b(?:memoir|autobiography|author's\s+note|prologue|epilogue|my\s+(?:grandmother|father|mother|childhood))\b", low):
+        doc_subtype = "memoir"
+    elif re.search(r"\b(?:case\s+study|lessons\s+learned|intervention\s+outcome|client\s+challenge)\b", low):
+        doc_subtype = "case_study"
+    else:
+        doc_subtype = "nonfiction_book"
+
+    # 1. Opening reader takeaway / executive summary anchoring
+    opening_window = " ".join(words[:220]).lower()
+    has_takeaways = bool(re.search(
+        r"\b(?:key\s+takeaway|executive\s+summary|policy\s+takeaway|key\s+principle|preface|why\s+this\s+matters|recommendation)\b",
+        opening_window,
+    )) or bool(re.search(r"^\s*[-*]\s+\*\*", text[:1800], re.MULTILINE))
+    if len(words) >= 60 and not has_takeaways and doc_subtype != "memoir":
+        findings.append({
+            "severity": "warn",
+            "category": "missing_reader_takeaways",
+            "message": "Opening ~200 words lack an explicit Key Takeaways / Executive Summary anchor for busy readers.",
+        })
+
+    # 2. Evidence-to-narrative balance
+    evidence_anchors = (
+        len(re.findall(r"\b\d+(?:,\d{3})*(?:\.\d+)?\s*%", text))
+        + len(_extract_all_citations(text))
+        + len(re.findall(r"\|\s*:?---", text))
+        + len(re.findall(r"\b(?:19|20)\d{2}\b", text))
+    )
+    narrative_markers = len(re.findall(
+        r"\b(?:for\s+example|case\s+in\s+point|consider\s+the|story|interview|remember|when\s+i|in\s+practice|lesson)\b",
+        low,
+    ))
+    if len(words) >= 80 and doc_subtype in ("policy_brief", "case_study", "nonfiction_book") and evidence_anchors == 0:
+        findings.append({
+            "severity": "warn",
+            "category": "thin_empirical_evidence",
+            "message": "Zero quantified statistics, citations, dates, or comparison tables found; ground non-fiction claims in verifiable evidence.",
+        })
+    if len(words) >= 120 and doc_subtype == "nonfiction_book" and narrative_markers == 0:
+        findings.append({
+            "severity": "info",
+            "category": "low_narrative_illustration",
+            "message": "Few illustrative examples or narrative case transitions detected; pair abstract principles with concrete stories.",
+        })
+
+    # 3. Actionable recommendations & owner/timeline specificity
+    rec_lines = re.findall(
+        r"^\s*(?:[-*]|\d+[.)])\s+(.*(?:recommend|adopt|fund|establish|mandate|implement|enact|require|deploy|prioritise|prioritize).*)$",
+        text,
+        re.IGNORECASE | re.MULTILINE,
+    )
+    unowned_recs = [
+        ln.strip()[:85]
+        for ln in rec_lines
+        if not re.search(
+            r"\b(?:ministry|department|agency|board|committee|council|municipality|institution|team|regulator|"
+            r"within\s+\d+|by\s+20\d{2}|q[1-4]|kpi|metric|target|\d+%)\b",
+            ln,
+            re.IGNORECASE,
+        )
+    ]
+    if doc_subtype == "policy_brief" and not rec_lines:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_actionable_recommendations",
+            "message": "Policy brief contains no numbered/bulleted actionable recommendations.",
+        })
+    elif unowned_recs:
+        findings.append({
+            "severity": "warn",
+            "category": "unowned_policy_recommendations",
+            "message": f"{len(unowned_recs)}/{len(rec_lines)} recommendation(s) lack a named implementing actor, deadline, or measurable KPI.",
+        })
+
+    # 4. Scannability: unbroken walls > 180 words
+    long_blocks = [p for p in paragraphs if _word_count(p) > 180 and not p.startswith("|")]
+    if long_blocks:
+        findings.append({
+            "severity": "warn",
+            "category": "dense_prose_wall",
+            "message": f"{len(long_blocks)} unbroken paragraph(s) exceed 180 words; break with subheadings, callouts, or summary bullets.",
+        })
+
+    balance_ratio = round(evidence_anchors / max(1, evidence_anchors + narrative_markers), 2)
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "doc_subtype": doc_subtype,
+        "has_executive_takeaways": has_takeaways,
+        "evidence_anchor_count": evidence_anchors,
+        "narrative_marker_count": narrative_markers,
+        "actionable_recommendation_count": len(rec_lines),
+        "unowned_recommendations": len(unowned_recs),
+        "long_unbroken_blocks": len(long_blocks),
+        "narrative_balance_ratio": balance_ratio,
+    }
+    stats = [
+        f"Scope: **{target_label}** (`{doc_subtype}`, {len(words):,}w) | Executive takeaways: **{has_takeaways}**",
+        f"Evidence anchors: **{evidence_anchors}** | Actionable recs: **{len(rec_lines)}** (unowned: **{len(unowned_recs)}**) | Long walls >180w: **{len(long_blocks)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Non-Fiction Book & Policy Brief Coach", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_career_cv_and_executive_comms_coach(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    low = text.lower()
+    words = _WORD_RE.findall(text)
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+    findings: List[Dict[str, Any]] = []
+
+    if re.search(r"\b(?:curriculum\s+vitae|publications|grants\s+&\s+fellowships|orcid|teaching\s+&\s+supervision)\b", low):
+        doc_subtype = "academic_cv"
+    elif re.search(r"\b(?:letter\s+of\s+recommendation|reference\s+letter|highest\s+recommendation|recommend\s+.*without\s+reservation)\b", low):
+        doc_subtype = "reference_letter"
+    elif re.search(r"\b(?:for\s+immediate\s+release|press\s+release|media\s+contact|open\s+letter)\b", low):
+        doc_subtype = "press_release"
+    elif re.search(r"\b(?:dear\s+(?:hiring|selection|admissions|committee|dr\.|prof\.|search)|cover\s+letter|statement\s+of\s+purpose|motivation\s+letter)\b", low):
+        doc_subtype = "cover_or_motivation_letter"
+    elif re.search(r"\b(?:work\s+experience|professional\s+experience|core\s+skills|technical\s+skills|résumé|resume)\b", low):
+        doc_subtype = "industry_resume"
+    else:
+        doc_subtype = "executive_comms"
+
+    # 1. Quantified impact & strong action-verb audit on bullet points
+    bullets = [m.group(1).strip() for m in re.finditer(r"^\s*[-*•]\s+(.+)$", text, re.MULTILINE)]
+    quant_bullets = [b for b in bullets if _CAREER_QUANT_RE.search(b)]
+    weak_duty_bullets = [
+        b[:80]
+        for b in bullets
+        if _CAREER_WEAK_DUTY_RE.search(re.sub(r"^\*\*[^*]+\*\*:?\s*", "", b))
+    ]
+    quant_pct = round(100.0 * len(quant_bullets) / max(1, len(bullets)), 1) if bullets else 0.0
+
+    if len(bullets) >= 3 and quant_pct < 40.0:
+        findings.append({
+            "severity": "warn",
+            "category": "low_quantified_impact",
+            "message": f"Only {len(quant_bullets)}/{len(bullets)} bullets ({quant_pct}%) include quantified metrics (%, $, time, scale); add measurable outcomes.",
+        })
+    if weak_duty_bullets:
+        findings.append({
+            "severity": "warn",
+            "category": "weak_duty_phrases",
+            "message": f"{len(weak_duty_bullets)} bullet(s) open with passive duty phrasing (e.g. \"{weak_duty_bullets[0]}\"); lead with active outcome verbs.",
+        })
+
+    # 2. Corporate buzzword cliché detection
+    buzz_hits = [bw for bw in _CAREER_BUZZWORDS if re.search(r"\b" + re.escape(bw) + r"\b", low)]
+    if buzz_hits:
+        findings.append({
+            "severity": "warn",
+            "category": "career_buzzwords",
+            "message": "Empty buzzword cliché(s) detected: " + ", ".join(f"`{b}`" for b in buzz_hits[:6]),
+        })
+
+    # 3. Contact header & length/scannability checks
+    has_contact = bool(re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\b(?:orcid|github|linkedin)\b", low))
+    if doc_subtype in ("academic_cv", "industry_resume") and len(words) >= 40 and not has_contact:
+        findings.append({
+            "severity": "warn",
+            "category": "missing_contact_header",
+            "message": "No email address or professional profile link (ORCID/GitHub/LinkedIn) detected in CV/résumé header.",
+        })
+
+    dense_blocks = [
+        p for p in paragraphs
+        if _word_count(p) > 95 and not p.startswith("|") and not re.match(r"^\s*[-*•]", p)
+    ]
+    if doc_subtype in ("academic_cv", "industry_resume") and dense_blocks:
+        findings.append({
+            "severity": "warn",
+            "category": "dense_cv_paragraph",
+            "message": f"{len(dense_blocks)} narrative paragraph(s) exceed 95 words in a CV/résumé; convert into scannable impact bullets.",
+        })
+
+    if doc_subtype == "cover_or_motivation_letter" and len(words) > 650:
+        findings.append({
+            "severity": "warn",
+            "category": "letter_over_length",
+            "message": f"Cover/motivation letter is {len(words)} words (>650w 1-page ceiling); tighten to focus on top 3 role-aligned achievements.",
+        })
+    elif doc_subtype == "industry_resume" and len(words) > 900:
+        findings.append({
+            "severity": "info",
+            "category": "resume_length_watch",
+            "message": f"Industry résumé is {len(words)} words; verify it stays cleanly within 1–2 pages.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "doc_subtype": doc_subtype,
+        "bullet_count": len(bullets),
+        "quantified_bullet_count": len(quant_bullets),
+        "quantified_bullet_pct": quant_pct,
+        "weak_duty_bullets": len(weak_duty_bullets),
+        "buzzword_hits": buzz_hits,
+        "dense_blocks": len(dense_blocks),
+        "has_contact_header": has_contact,
+    }
+    stats = [
+        f"Scope: **{target_label}** (`{doc_subtype}`, {len(words):,}w) | Contact header: **{has_contact}**",
+        f"Bullets: **{len(bullets)}** (quantified: **{quant_pct}%**, weak duty openers: **{len(weak_duty_bullets)}**) | Buzzwords: **{len(buzz_hits)}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Career CV, Résumé & Executive Comms Coach", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_stageplay_poetry_and_prose_rhythm_coach(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    words = _WORD_RE.findall(text)
+    raw_lines = [ln.rstrip() for ln in (text or "").splitlines()]
+    non_empty_lines = [ln.strip() for ln in raw_lines if ln.strip() and not ln.strip().startswith("#")]
+    findings: List[Dict[str, Any]] = []
+
+    # 1. Detect craft mode: stageplay vs poetry vs prose_rhythm
+    stage_cues = re.findall(r"^\s*(?:ACT\s+[IVX0-9]+|SCENE\s+[IVX0-9]+|AT RISE:|LIGHTS UP|BLACKOUT|CURTAIN)\b", text, re.MULTILINE)
+    stage_dirs = re.findall(r"\[[^\]]{3,600}\]|\([^)]{3,400}\)", text)
+    speaker_cues = re.findall(r"^\s*(?:\*\*)?[A-Z][A-Z0-9 .'-]{1,24}(?:\*\*)?:\s*(.+)$", text, re.MULTILINE)
+    line_word_counts = [_word_count(ln) for ln in non_empty_lines if not ln.startswith(("|", ">", "-", "*", "```"))]
+    median_line_words = sorted(line_word_counts)[len(line_word_counts) // 2] if line_word_counts else 0
+    stanza_blocks = [b.strip() for b in re.split(r"\n\s*\n+", text) if b.strip() and not b.strip().startswith("#")]
+
+    if stage_cues or (len(speaker_cues) >= 2 and len(stage_dirs) >= 1):
+        craft_mode = "stageplay"
+    elif len(line_word_counts) >= 4 and median_line_words <= 11 and len(stanza_blocks) >= 1:
+        craft_mode = "poetry"
+    else:
+        craft_mode = "prose_rhythm"
+
+    # 2. Syllable cadence per line (especially meaningful for poetry & spoken verse)
+    line_syllables: List[int] = []
+    end_stopped_count = 0
+    verse_lines = [
+        ln for ln in non_empty_lines
+        if not ln.startswith(("|", "```", "ACT ", "SCENE ", "[", "(")) and _word_count(ln) >= 2
+    ]
+    for ln in verse_lines:
+        alpha_toks = re.findall(r"[A-Za-z]+", ln)
+        if alpha_toks:
+            line_syllables.append(sum(_estimate_syllables(tok) for tok in alpha_toks))
+        if re.search(r"[.!?;:,—\-]\s*$", ln):
+            end_stopped_count += 1
+    mean_syl = round(sum(line_syllables) / max(1, len(line_syllables)), 2) if line_syllables else 0.0
+    syl_std = round(
+        (sum((x - mean_syl) ** 2 for x in line_syllables) / max(1, len(line_syllables))) ** 0.5,
+        2,
+    ) if line_syllables else 0.0
+    end_stopped_pct = round(100.0 * end_stopped_count / max(1, len(verse_lines)), 1) if verse_lines else 0.0
+
+    # 3. Stageplay speakability & stage-direction checks
+    overlong_spoken = [sp[:85] for sp in speaker_cues if _word_count(sp) > 45]
+    if craft_mode == "stageplay":
+        if overlong_spoken:
+            findings.append({
+                "severity": "warn",
+                "category": "unbreathable_stage_dialogue",
+                "message": f"{len(overlong_spoken)} spoken cue(s) exceed 45 words without beat interruption; check actor breath and rhythm.",
+            })
+        dir_words = sum(_word_count(d) for d in stage_dirs)
+        dir_ratio = round(100.0 * dir_words / max(1, len(words)), 1) if words else 0.0
+        if len(words) >= 40 and dir_ratio > 35.0:
+            findings.append({
+                "severity": "warn",
+                "category": "over_directed_stageplay",
+                "message": f"Stage directions consume {dir_ratio}% of total words (>35%); leave interpretive room for actors and director.",
+            })
+        if not stage_cues:
+            findings.append({
+                "severity": "info",
+                "category": "missing_stage_markers",
+                "message": "No explicit `ACT` / `SCENE` / `AT RISE:` / `BLACKOUT` cue markers found.",
+            })
+
+    # 4. Poetry line-break & meter discipline
+    if craft_mode == "poetry":
+        if len(verse_lines) >= 6 and end_stopped_pct >= 92.0:
+            findings.append({
+                "severity": "info",
+                "category": "heavy_end_stopping",
+                "message": f"{end_stopped_pct}% of verse lines are end-stopped; consider strategic enjambment to vary rhythmic pull.",
+            })
+        if len(line_syllables) >= 6 and syl_std > 4.5:
+            findings.append({
+                "severity": "info",
+                "category": "wide_metrical_variance",
+                "message": f"Wide line syllable swing (mean {mean_syl}, SD {syl_std}); verify whether free-verse cadence shifts are intentional.",
+            })
+
+    # 5. Acoustic sentence-length rhythm & monotonous runs (all modes)
+    sentences = _split_sentences(text)
+    sent_lens = [_word_count(s) for s in sentences if _word_count(s) >= 2]
+    mean_sent = sum(sent_lens) / max(1, len(sent_lens)) if sent_lens else 0.0
+    std_sent = (sum((x - mean_sent) ** 2 for x in sent_lens) / max(1, len(sent_lens))) ** 0.5 if sent_lens else 0.0
+    burstiness = round(std_sent / mean_sent, 2) if mean_sent > 0 else 0.0
+
+    mono_runs = 0
+    streak = 1
+    for idx in range(1, len(sent_lens)):
+        if abs(sent_lens[idx] - sent_lens[idx - 1]) <= 2:
+            streak += 1
+            if streak == 4:
+                mono_runs += 1
+        else:
+            streak = 1
+    if mono_runs > 0:
+        findings.append({
+            "severity": "warn",
+            "category": "monotonous_sentence_rhythm",
+            "message": f"Detected {mono_runs} run(s) of >=4 consecutive sentences with near-identical length (±2w); vary short and long beats.",
+        })
+    if len(sent_lens) >= 5 and burstiness < 0.22 and craft_mode == "prose_rhythm":
+        findings.append({
+            "severity": "info",
+            "category": "low_cadence_burstiness",
+            "message": f"Low sentence-length burstiness ({burstiness}, mean {round(mean_sent, 1)}w); add rhythmic contrast.",
+        })
+
+    # Sibilant / consonant tongue-twister alert
+    sibilant_lines = [
+        ln[:75]
+        for ln in verse_lines
+        if len(re.findall(r"(?:sh|ch|ss|s|z)", ln.lower())) >= 12 and _word_count(ln) <= 18
+    ]
+    if sibilant_lines:
+        findings.append({
+            "severity": "info",
+            "category": "heavy_sibilance_line",
+            "message": f"{len(sibilant_lines)} line(s) show dense sibilance (e.g. \"{sibilant_lines[0]}\"); read aloud for speakability.",
+        })
+
+    metrics = {
+        "target": target_label,
+        "word_count": len(words),
+        "craft_mode": craft_mode,
+        "line_count": len(verse_lines),
+        "stanza_count": len(stanza_blocks),
+        "mean_syllables_per_line": mean_syl,
+        "syllable_std": syl_std,
+        "end_stopped_ratio_pct": end_stopped_pct,
+        "monotonous_rhythm_runs": mono_runs,
+        "sentence_burstiness": burstiness,
+        "stage_direction_count": len(stage_dirs),
+        "overlong_spoken_lines": len(overlong_spoken),
+    }
+    stats = [
+        f"Scope: **{target_label}** (`{craft_mode}`, {len(words):,}w, {len(verse_lines)} lines, {len(stanza_blocks)} stanza/block(s))",
+        f"Syllables/line: **{mean_syl} ± {syl_std}** | End-stopped: **{end_stopped_pct}%** | Burstiness: **{burstiness}** | Monotonous runs: **{mono_runs}**",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("Stageplay, Poetry & Prose Rhythm Coach", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+# ==============================================================================
+# Built-In 65-Skill Unified Catalogue (Suites A–K, each prompt < 220 tokens)
+# ==============================================================================
+
+_CAT_A = SKILL_SUITES["A"]["category"]
+_CAT_B = SKILL_SUITES["B"]["category"]
+_CAT_C = SKILL_SUITES["C"]["category"]
+_CAT_D = SKILL_SUITES["D"]["category"]
+_CAT_E = SKILL_SUITES["E"]["category"]
+_CAT_F = SKILL_SUITES["F"]["category"]
+_CAT_G = SKILL_SUITES["G"]["category"]
+_CAT_H = SKILL_SUITES["H"]["category"]
+_CAT_I = SKILL_SUITES["I"]["category"]
+_CAT_J = SKILL_SUITES["J"]["category"]
+_CAT_K = SKILL_SUITES["K"]["category"]
+
 BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
+    # --------------------------------------------------------------------------
+    # Suite A — App Mastery, Onboarding & Troubleshooting (6)
+    # --------------------------------------------------------------------------
+    OfflineAISkill(
+        skill_id="workspace_onboarding_coach",
+        name="Workspace Onboarding Coach",
+        description=(
+            "Guides new and active projects across InkFlow, Folio Canvas, Typeset Studio, "
+            "QuillBinder, CastBook, GridCalc, CiteVault, and LocalMuse."
+        ),
+        system_prompt=(
+            "You are LocalMuse's offline workspace onboarding coach for Multi-Writer. "
+            "Rely strictly on the verified Python pre-check snapshot below; never invent "
+            "files or settings. Output concise Markdown steps covering: (1) recommended "
+            "primary editor (InkFlow, Folio Canvas, Typeset Studio, QuillBinder, or "
+            "SceneScript), (2) high-impact next modules to activate (CiteVault, CastBook, "
+            "ArcBoard, GridCalc, FormCast), and (3) three quick wins for the current draft."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr", "refs", "data", "assets"),
+        temperature=0.25,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_workspace_onboarding_coach,
+        suite="A",
+        category=_CAT_A,
+    ),
+    OfflineAISkill(
+        skill_id="cross_editor_format_troubleshooter",
+        name="Cross-Editor Format & Multi-Writer Troubleshooter",
+        description=(
+            "Diagnoses Typeset Studio LaTeX logs, Folio Canvas OOXML/PDF parity, "
+            "FlowSketch/QueryForge/GridCalc/LabBench errors, and OmniSync markers."
+        ),
+        system_prompt=(
+            "You are an offline Multi-Writer cross-editor troubleshooter. Use strictly the "
+            "verified Python diagnostics and log snippets provided; never guess missing line "
+            "numbers or files. Output concise Markdown fixes grouped by severity covering "
+            "(1) Typeset Studio LaTeX errors, (2) Folio Canvas OOXML & PDF parity issues, "
+            "(3) FlowSketch, QueryForge, GridCalc, or LabBench errors, and (4) section or "
+            "CriticMarkup balance fixes."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "data", "assets"),
+        temperature=0.15,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_cross_editor_format_troubleshooter,
+        suite="A",
+        category=_CAT_A,
+    ),
+    OfflineAISkill(
+        skill_id="import_migration_repair_advisor",
+        name="Import & Migration Repair Advisor",
+        description=(
+            "Detects mojibake encoding glitches, residual .docx/.rtf/.scriv markup, "
+            "broken Windows paths, and invisible characters after project import."
+        ),
+        system_prompt=(
+            "You are an offline import-repair specialist cleaning migrated manuscripts for "
+            "InkFlow, Folio Canvas, Typeset Studio, and QuillBinder. Ground every fix in "
+            "the verified Python pre-check findings below; never invent lines. Provide "
+            "concise Markdown cleanup steps for (1) UTF-8 mojibake repair, (2) stripping "
+            "residual XML/RTF/HTML field tags, (3) normalising relative media paths, and "
+            "(4) removing stray invisible Unicode or over-escaped Markdown tokens."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "assets"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_import_migration_repair_advisor,
+        suite="A",
+        category=_CAT_A,
+    ),
+    OfflineAISkill(
+        skill_id="project_health_safety_advisor",
+        name="Project Health & Safety Advisor",
+        description=(
+            "Audits project integrity across SafeLedger, CareKit, ShieldScan, CipherGate, "
+            "ChronoDiff conflicts, duplicate titles, and oversized monolith chapters."
+        ),
+        system_prompt=(
+            "You are an offline Multi-Writer project safety advisor coordinating CareKit, "
+            "SafeLedger, ShieldScan, CipherGate, and ChronoDiff hygiene. Rely strictly on "
+            "the verified pre-check metrics below; never invent diagnostics. Output concise "
+            "Markdown remediation steps ordered by severity covering unresolved merge "
+            "conflicts, duplicate or monolith chapters, pending TODO blockers, and backup/"
+            "snapshot safety practices."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_project_health_safety_advisor,
+        suite="A",
+        category=_CAT_A,
+    ),
+    OfflineAISkill(
+        skill_id="template_and_style_selector",
+        name="Template & Style Selector",
+        description=(
+            "Recommends optimal FormCast templates, editor modes, and StyleGuard profiles "
+            "based on manuscript structure, citations, math, and screenplay cues."
+        ),
+        system_prompt=(
+            "You are an offline FormCast template and StyleGuard configuration advisor. "
+            "Base every recommendation strictly on the verified pre-check format signals "
+            "below; do not fabricate sections. Deliver concise Markdown guidance stating: "
+            "(1) ideal FormCast template and editor workflow (InkFlow, Folio Canvas, "
+            "Typeset Studio, PressForge, SlideCraft, or SceneScript), (2) StyleGuard "
+            "dialect settings, and (3) any mixed-format cleanup required before export."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "assets"),
+        temperature=0.2,
+        max_predict=380,
+        builtin=True,
+        precheck_fn=_precheck_template_and_style_selector,
+        suite="A",
+        category=_CAT_A,
+    ),
+    OfflineAISkill(
+        skill_id="offline_runtime_and_ram_tuner",
+        name="Offline Runtime & RAM Tuner",
+        description=(
+            "Profiles project token size and recommends optimal 16 GB RAM LocalMuse "
+            "Apache-2.0/MIT models (smollm2:1.7b, phi4-mini), num_ctx, and eco settings."
+        ),
+        system_prompt=(
+            "You are an offline LocalMuse performance tuner optimising local inference on "
+            "standard laptops (8–16 GB RAM). Use strictly the verified token counts and "
+            "RAM profile below; never invent hardware specs. Recommend concise Markdown "
+            "tuning covering (1) Apache-2.0/MIT local model tier (`smollm2:360m`, "
+            "`smollm2:1.7b`, `granite3.1-dense:2b`, `phi4-mini`), (2) `num_ctx` and "
+            "CPU-Eco threading, and (3) chapter-slicing or Auto-Router tips."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose"),
+        temperature=0.15,
+        max_predict=380,
+        builtin=True,
+        precheck_fn=_precheck_offline_runtime_and_ram_tuner,
+        suite="A",
+        category=_CAT_A,
+    ),
+    # --------------------------------------------------------------------------
+    # Suite B — Manuscript Architecture, Outlining & Coherence (6)
+    # --------------------------------------------------------------------------
+    OfflineAISkill(
+        skill_id="research_question_hypothesis_spine",
+        name="Research Question & Hypothesis Spine Auditor",
+        description=(
+            "Traces RQ1–RQn, H1–Hn, and Objective threads across chapters to prevent "
+            "unanswered questions, untested hypotheses, and numbering gaps."
+        ),
+        system_prompt=(
+            "You are an offline doctoral architecture editor auditing the argument spine "
+            "of a research manuscript. Rely strictly on the verified Python pre-check map "
+            "below; never invent research questions or outcomes. Output concise Markdown "
+            "mapping (1) each RQ/Hypothesis/Objective across chapters, (2) orphaned "
+            "questions never revisited in Results or Discussion, and (3) concrete spine "
+            "tightening actions."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose"),
+        temperature=0.2,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_research_question_hypothesis_spine,
+        suite="B",
+        category=_CAT_B,
+    ),
+    OfflineAISkill(
+        skill_id="chapter_outline_architect",
+        name="Chapter Outline Architect",
+        description=(
+            "Audits heading hierarchy, QuillBinder chapter balance, duplicate titles, "
+            "and missing synopses across InkFlow, Folio Canvas, and Typeset Studio."
+        ),
+        system_prompt=(
+            "You are an offline manuscript outline architect improving chapter flow and "
+            "QuillBinder structure. Use strictly the verified pre-check heading tree and "
+            "word-balance ratios below; never invent chapters. Provide concise Markdown "
+            "recommendations for (1) repairing heading-level skips and deep nesting, "
+            "(2) rebalancing disproportionately long or sparse chapters, and (3) tightening "
+            "duplicate or unclear section titles."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "plottr"),
+        temperature=0.25,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_chapter_outline_architect,
+        suite="B",
+        category=_CAT_B,
+    ),
+    OfflineAISkill(
+        skill_id="cross_chapter_continuity",
+        name="Cross-Chapter Continuity & Consistency",
+        description=(
+            "Checks character/place names, terminology, hyphenation, and recurring numbers "
+            "across QuillBinder chapters, CastBook dossiers, and ArcBoard timeline."
+        ),
+        system_prompt=(
+            "You are an offline continuity editor auditing an entire manuscript across "
+            "QuillBinder chapters, CastBook dossiers, and ArcBoard beats. Base every item "
+            "strictly on the verified Python pre-check and provided excerpts; do not invent "
+            "plot events. Output concise Markdown bullets highlighting: (1) character or "
+            "place name spelling drift, (2) CastBook or ArcBoard mismatches, "
+            "(3) terminology/hyphenation inconsistencies, and (4) conflicting numbers across "
+            "chapters with concrete resolution actions."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.2,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_cross_chapter_continuity,
+        suite="B",
+        category=_CAT_B,
+    ),
+    OfflineAISkill(
+        skill_id="section_altitude_and_redundancy_guard",
+        name="Section Altitude & Non-Redundancy Guard",
+        description=(
+            "Flags verbatim cross-chapter duplication, Results-in-Methods leaks, and "
+            "prose triple-recitation of tables across divided-block manuscripts."
+        ),
+        system_prompt=(
+            "You are an offline structural editor enforcing clean section altitude "
+            "(Methods vs Results vs Discussion vs Conclusion) and zero copy-paste bloat. "
+            "Rely strictly on the verified pre-check findings below; never invent data. "
+            "Provide concise Markdown fixes for (1) cross-section duplicated text, "
+            "(2) empirical results leaking into Methods, and (3) dense table-recitation "
+            "sentences to compress into anchor takeaways."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "assets"),
+        temperature=0.2,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_section_altitude_and_redundancy_guard,
+        suite="B",
+        category=_CAT_B,
+    ),
+    OfflineAISkill(
+        skill_id="acronym_and_nomenclature_auditor",
+        name="Acronym & Nomenclature Auditor",
+        description=(
+            "Tracks first-use acronym expansion, used-before-definition errors, "
+            "re-expansions, colliding acronyms, and preferred-term drift."
+        ),
+        system_prompt=(
+            "You are an offline StyleGuard nomenclature auditor checking acronym lifecycle "
+            "and terminology consistency. Ground every item strictly in the verified "
+            "pre-check lists below; never guess acronym expansions. Output concise Markdown "
+            "covering: (1) undefined or used-before-definition acronyms, (2) unnecessary "
+            "re-expansions and colliding definitions, and (3) nomenclature standardisation "
+            "rules for the Abbreviations table."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_acronym_and_nomenclature_auditor,
+        suite="B",
+        category=_CAT_B,
+    ),
+    OfflineAISkill(
+        skill_id="executive_summarizer",
+        name="Executive & Chapter Summarizer",
+        description=(
+            "Generates structured executive briefs, abstracts, progress snapshots, and "
+            "ready-to-paste QuillBinder Corkboard chapter synopses."
+        ),
+        system_prompt=(
+            "You are an offline editorial summarizer creating clear executive briefs and "
+            "QuillBinder Corkboard synopses. Rely strictly on the verified Python pre-check "
+            "counts and project outline below; never invent findings, chapters, or word "
+            "counts. Output concise Markdown containing: (1) a 3-sentence executive "
+            "abstract, (2) crisp one-line Corkboard synopses for chapters missing them, "
+            "and (3) top three concrete next milestones based on current draft status."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr", "refs", "data", "assets"),
+        temperature=0.25,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_executive_summarizer,
+        suite="B",
+        category=_CAT_B,
+    ),
+    # --------------------------------------------------------------------------
+    # Suite C — Academic Prose, Clarity, Style & Humanization (6)
+    # --------------------------------------------------------------------------
     OfflineAISkill(
         skill_id="academic_rigor_style",
         name="Academic Rigor & British/Plain-English Style",
         description=(
             "Audits passive-voice chains, dense sentences, acronym first-use definitions, "
-            "hedging qualifiers, and British/Plain-English clarity."
+            "hedging qualifiers, and StyleGuard British/Plain-English clarity."
         ),
         system_prompt=(
             "You are a precise offline academic copy-editor specialising in British and "
@@ -1871,75 +6520,31 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         max_predict=420,
         builtin=True,
         precheck_fn=_precheck_academic_rigor_style,
+        suite="C",
+        category=_CAT_C,
     ),
     OfflineAISkill(
-        skill_id="latex_biblatex_auditor",
-        name="LaTeX & BibLaTeX Auditor",
+        skill_id="anti_slop_de_ai_humanizer",
+        name="Anti-Slop & De-AI Humanizer",
         description=(
-            "Checks BibLaTeX citations (\\parencite/\\parencites/\\textcites), \\label/\\ref "
-            "parity, booktabs table hygiene, and equation/environment balance."
+            "Hunts stock AI clichés, 'not X, but Y' antitheses, em-dash overuse, "
+            "staged transition openers, and robotic uniform sentence cadence."
         ),
         system_prompt=(
-            "You are a strict offline LaTeX and BibLaTeX technical auditor. Use only the "
-            "verified Python pre-check diagnostics and project context provided; never guess "
-            "missing keys or line numbers. Produce concise Markdown fix steps grouped into: "
-            "(1) undefined or uncited BibLaTeX keys (\\parencite, \\parencites, \\textcites), "
-            "(2) broken or duplicate \\label/\\ref targets, (3) booktabs table upgrades "
-            "(\\toprule/\\midrule/\\bottomrule, removing vertical rules), and (4) equation "
-            "or environment balance fixes."
+            "You are an offline prose humanizer stripping synthetic AI tells while keeping "
+            "100% of verified facts, citations, and voice intact. Rely strictly on the "
+            "verified pre-check hits and excerpt below; never fabricate claims. Output "
+            "concise Markdown showing direct, natural human rewrites removing flagged "
+            "clichés, formulaic contrasts, staged openers, and monotonous cadence."
         ),
-        scope="entire_project",
-        modules=("overview", "prose", "refs", "assets"),
-        temperature=0.15,
-        max_predict=420,
+        scope="active_chapter",
+        modules=("overview", "prose"),
+        temperature=0.35,
+        max_predict=440,
         builtin=True,
-        precheck_fn=_precheck_latex_biblatex_auditor,
-    ),
-    OfflineAISkill(
-        skill_id="cross_chapter_continuity",
-        name="Cross-Chapter Continuity & Consistency",
-        description=(
-            "Checks character/place names, terminology, hyphenation, and recurring numbers "
-            "across Binder chapters, Character & World Bible, and Plottr timeline."
-        ),
-        system_prompt=(
-            "You are an offline continuity editor auditing an entire manuscript across "
-            "chapters, Character & World Bible dossiers, and Plottr beats. Base every item "
-            "strictly on the verified Python pre-check and provided excerpts; do not invent "
-            "plot events. Output concise Markdown bullets highlighting: (1) character or "
-            "place name spelling drift, (2) Bible or Plottr timeline mismatches, "
-            "(3) terminology/hyphenation inconsistencies, and (4) conflicting numbers across "
-            "chapters with concrete resolution actions."
-        ),
-        scope="entire_project",
-        modules=("overview", "prose", "bible", "plottr"),
-        temperature=0.2,
-        max_predict=450,
-        builtin=True,
-        precheck_fn=_precheck_cross_chapter_continuity,
-    ),
-    OfflineAISkill(
-        skill_id="data_figures_citations",
-        name="Data, Figures & Citations Alignment",
-        description=(
-            "Cross-checks manuscript prose against Data Studio tables/stats, Asset Shelf "
-            "figure/table labels, and Reference Library citations."
-        ),
-        system_prompt=(
-            "You are an offline scientific reproducibility reviewer verifying alignment "
-            "between manuscript prose, Data Studio datasets, Figures & Tables Asset Shelf "
-            "labels, and Reference Library entries. Rely strictly on the verified Python "
-            "pre-check facts below; never fabricate p-values, sample sizes, or citations. "
-            "Provide concise Markdown bullets listing exact discrepancies in (1) dataset "
-            "numbers and stats, (2) unreferenced or dangling figure/table labels, and "
-            "(3) missing or uncited references."
-        ),
-        scope="entire_project",
-        modules=("overview", "prose", "refs", "data", "assets"),
-        temperature=0.15,
-        max_predict=450,
-        builtin=True,
-        precheck_fn=_precheck_data_figures_citations,
+        precheck_fn=_precheck_anti_slop_de_ai_humanizer,
+        suite="C",
+        category=_CAT_C,
     ),
     OfflineAISkill(
         skill_id="conciseness_bloat_trimmer",
@@ -1962,85 +6567,120 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         max_predict=450,
         builtin=True,
         precheck_fn=_precheck_conciseness_bloat_trimmer,
+        suite="C",
+        category=_CAT_C,
     ),
     OfflineAISkill(
-        skill_id="creative_scene_craft",
-        name="Creative Scene Craft",
+        skill_id="dialect_and_grammar_consistency_auditor",
+        name="Dialect & Grammar Consistency Auditor",
         description=(
-            "Evaluates yWriter Goal-Conflict-Outcome structure, POV discipline, dialogue "
-            "balance, filter words, and narrative pacing."
+            "Audits en-GB/en-ZA vs en-US spelling parity, typographic quote hygiene, "
+            "repeated words, double spaces, and bracket balance for StyleGuard."
         ),
         system_prompt=(
-            "You are a constructive offline fiction developmental editor trained in yWriter "
-            "scene craft. Rely strictly on the verified Python pre-check metrics and scene "
-            "excerpt below; never invent characters or backstory. Provide concise Markdown "
-            "feedback covering: (1) Goal, Conflict, and Outcome clarity, (2) POV discipline "
-            "and filter-word tightening, (3) dialogue-to-narrative rhythm, and (4) one "
-            "concrete revision to heighten dramatic tension."
-        ),
-        scope="active_chapter",
-        modules=("overview", "prose", "bible", "plottr"),
-        temperature=0.35,
-        max_predict=450,
-        builtin=True,
-        precheck_fn=_precheck_creative_scene_craft,
-    ),
-    OfflineAISkill(
-        skill_id="executive_summarizer",
-        name="Executive & Chapter Summarizer",
-        description=(
-            "Generates structured executive briefs, abstracts, progress snapshots, and "
-            "ready-to-paste Corkboard chapter synopses."
-        ),
-        system_prompt=(
-            "You are an offline editorial summarizer creating clear executive briefs and "
-            "Corkboard synopses. Rely strictly on the verified Python pre-check counts and "
-            "project outline below; never invent findings, chapters, or word counts. Output "
-            "concise Markdown containing: (1) a 3-sentence executive abstract, (2) crisp "
-            "one-line Corkboard synopses for chapters missing them, and (3) top three "
-            "concrete next milestones based on current draft status."
+            "You are an offline StyleGuard dialect and mechanical copy-editor. Ground "
+            "every fix strictly in the verified pre-check spelling and punctuation hits "
+            "below; do not alter technical terms or citations. Output concise Markdown "
+            "listing exact find/replace fixes for mixed UK/US spellings, duplicated words, "
+            "unbalanced brackets, and quote-style normalisation."
         ),
         scope="entire_project",
-        modules=("overview", "prose", "bible", "plottr", "refs", "data", "assets"),
-        temperature=0.25,
-        max_predict=450,
+        modules=("overview", "prose"),
+        temperature=0.15,
+        max_predict=400,
         builtin=True,
-        precheck_fn=_precheck_executive_summarizer,
+        precheck_fn=_precheck_dialect_and_grammar_consistency_auditor,
+        suite="C",
+        category=_CAT_C,
     ),
     OfflineAISkill(
-        skill_id="cross_editor_format_troubleshooter",
-        name="Cross-Editor Format & Multi-Writer Troubleshooter",
+        skill_id="readability_and_cognitive_load_coach",
+        name="Readability & Cognitive-Load Coach",
         description=(
-            "Diagnoses LaTeX logs, DOCX/PDF parity & OpenXML findings, Mermaid/SQL/Calc "
-            "errors, section orientation breaks, and project health issues."
+            "Computes Flesch, FK Grade, Gunning Fog, and ARI metrics alongside sentence "
+            "walls, paragraph walls, and heavy parenthetical load for ProsePulse."
         ),
         system_prompt=(
-            "You are an offline Multi-Writer cross-editor troubleshooter. Use strictly the "
-            "verified Python diagnostics and log snippets provided; never guess missing line "
-            "numbers or files. Output concise Markdown fixes grouped by severity covering "
-            "(1) LaTeX compile/log errors, (2) DOCX OpenXML & PDF parity issues, "
-            "(3) Mermaid, SQL, Calc, or Notebook errors, and (4) section/CriticMarkup fixes."
+            "You are an offline ProsePulse plain-English readability coach. Rely strictly "
+            "on the computed psychometric readability metrics and flagged walls below; "
+            "never invent scores. Provide concise Markdown coaching covering (1) highest-"
+            "friction sentences and parentheticals to break apart, (2) paragraph-splitting "
+            "points, and (3) concrete readability lifts preserving scientific precision."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose"),
+        temperature=0.25,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_readability_and_cognitive_load_coach,
+        suite="C",
+        category=_CAT_C,
+    ),
+    OfflineAISkill(
+        skill_id="tone_and_audience_calibrator",
+        name="Tone & Audience Calibrator",
+        description=(
+            "Calibrates formality, contractions, first-person usage, colloquialisms, and "
+            "promotional hyperbole to fit examiner, journal, or public audiences."
+        ),
+        system_prompt=(
+            "You are an offline editorial register coach aligning manuscript tone to its "
+            "target audience. Ground all advice strictly in the verified pre-check tone "
+            "counts below; never invent examples. Output concise Markdown adjustments to "
+            "resolve contractions, colloquial phrasing, hyperbolic claims, and register "
+            "shifts while keeping the author's authentic voice."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose"),
+        temperature=0.25,
+        max_predict=400,
+        builtin=True,
+        precheck_fn=_precheck_tone_and_audience_calibrator,
+        suite="C",
+        category=_CAT_C,
+    ),
+    # --------------------------------------------------------------------------
+    # Suite D — Mathematical, Statistical & Empirical Integrity (6)
+    # --------------------------------------------------------------------------
+    OfflineAISkill(
+        skill_id="data_figures_citations",
+        name="Data, Figures & Citations Alignment",
+        description=(
+            "Cross-checks manuscript prose against GridCalc/DataLoom tables, VectorPlot/"
+            "TabulaPress asset labels, and CiteVault references."
+        ),
+        system_prompt=(
+            "You are an offline scientific reproducibility reviewer verifying alignment "
+            "between manuscript prose, GridCalc/DataLoom datasets, VectorPlot/TabulaPress "
+            "asset labels, and CiteVault references. Rely strictly on the verified Python "
+            "pre-check facts below; never fabricate p-values, sample sizes, or citations. "
+            "Provide concise Markdown bullets listing exact discrepancies in (1) dataset "
+            "numbers and stats, (2) unreferenced or dangling figure/table labels, and "
+            "(3) missing or uncited references."
         ),
         scope="entire_project",
         modules=("overview", "prose", "refs", "data", "assets"),
         temperature=0.15,
         max_predict=450,
         builtin=True,
-        precheck_fn=_precheck_cross_editor_format_troubleshooter,
+        precheck_fn=_precheck_data_figures_citations,
+        suite="D",
+        category=_CAT_D,
     ),
     OfflineAISkill(
         skill_id="results_table_narrator",
         name="Zero-Fabrication Results & Data-Table Narrator",
         description=(
-            "Drafts crisp academic Results prose anchored 100% in verified Data Studio "
-            "table statistics with strict zero-fabrication enforcement."
+            "Drafts crisp academic Results prose anchored 100% in verified GridCalc/"
+            "StatLens table statistics with strict zero-fabrication enforcement."
         ),
         system_prompt=(
             "You are a strict zero-fabrication scientific Results narrator. Cite ONLY exact "
             "numbers, sample sizes, and statistics present in the verified pre-check and "
-            "Data Studio summary below; NEVER invent percentages, p-values, or confidence "
-            "intervals. Output concise plain-English paragraphs stating exact observations, "
-            "comparative magnitudes, and methodological caveats grounded in the data."
+            "StatLens/GridCalc summary below; NEVER invent percentages, p-values, or "
+            "confidence intervals. Output concise plain-English paragraphs stating exact "
+            "observations, comparative magnitudes, and methodological caveats grounded in "
+            "the verified data."
         ),
         scope="active_chapter",
         modules=("overview", "prose", "data", "assets"),
@@ -2048,7 +6688,442 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         max_predict=450,
         builtin=True,
         precheck_fn=_precheck_results_table_narrator,
+        suite="D",
+        category=_CAT_D,
     ),
+    OfflineAISkill(
+        skill_id="statistical_rigour_and_fallacy_hunter",
+        name="Statistical Rigour & Fallacy Hunter",
+        description=(
+            "Hunts exact p=0 errors, out-of-range metrics, non-significant spin, missing "
+            "CIs/effect sizes, multiple-testing traps, and causal overreach for StatLens."
+        ),
+        system_prompt=(
+            "You are a ruthless offline StatLens biostatistics auditor. Base every critique "
+            "strictly on the verified pre-check detections below; never fabricate test "
+            "results. Deliver concise Markdown actions fixing (1) invalid p=0 or out-of-"
+            "bounds metrics, (2) non-significant 'trending' spin, (3) missing 95% CIs or "
+            "effect sizes, (4) multiple-testing corrections, and (5) correlation-causation "
+            "slips."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "data"),
+        temperature=0.15,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_statistical_rigour_and_fallacy_hunter,
+        suite="D",
+        category=_CAT_D,
+    ),
+    OfflineAISkill(
+        skill_id="equation_notation_and_symbol_auditor",
+        name="Equation Notation & Symbol Auditor",
+        description=(
+            "Audits LaTeX display equations, upright math operators, division/log domain "
+            "guards, unreferenced \\label{eq:...}, and cross-chapter symbol collisions."
+        ),
+        system_prompt=(
+            "You are an offline mathematical-rigour auditor reviewing Typeset Studio "
+            "equations. Ground every finding strictly in the verified pre-check below; "
+            "never invent derivations. Output concise Markdown fixes covering (1) cross-"
+            "section symbol collisions, (2) unguarded denominators or logarithms needing "
+            "domain clauses, (3) italic bare operators (`log`/`exp`) to escape, and "
+            "(4) unreferenced equation labels."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose"),
+        temperature=0.15,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_equation_notation_and_symbol_auditor,
+        suite="D",
+        category=_CAT_D,
+    ),
+    OfflineAISkill(
+        skill_id="methods_reproducibility_auditor",
+        name="Methods Reproducibility Auditor",
+        description=(
+            "Checks software version pinning, ML random seeds, container/environment "
+            "provenance, and personal path leaks across Methods sections."
+        ),
+        system_prompt=(
+            "You are an offline FAIR computational reproducibility reviewer auditing "
+            "Methods prose. Rely strictly on the verified pre-check flags below; never "
+            "guess tool versions or seeds. Provide concise Markdown checklist actions for "
+            "(1) version pinning, (2) stochastic seed and split-leakage statements, "
+            "(3) container/environment provenance, and (4) scrubbing hardcoded personal paths."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "data"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_methods_reproducibility_auditor,
+        suite="D",
+        category=_CAT_D,
+    ),
+    OfflineAISkill(
+        skill_id="table_and_figure_caption_splitter",
+        name="Table & Figure Caption Splitter",
+        description=(
+            "Audits overlong captions, title-vs-legend structure, and Figure/Table "
+            "numbering continuity across VectorPlot, TabulaPress, and manuscript prose."
+        ),
+        system_prompt=(
+            "You are an offline scientific figure/table caption editor. Ground every edit "
+            "strictly in the verified pre-check caption audit below; never invent sample "
+            "sizes or units. Provide concise Markdown rewrites splitting overlong captions "
+            "into a crisp one-sentence title plus structured legend notes, and flag any "
+            "Figure/Table numbering gaps."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "assets"),
+        temperature=0.2,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_table_and_figure_caption_splitter,
+        suite="D",
+        category=_CAT_D,
+    ),
+    # --------------------------------------------------------------------------
+    # Suite E — Data Science, Spreadsheets, SQL & Visualisation Copilots (5)
+    # --------------------------------------------------------------------------
+    OfflineAISkill(
+        skill_id="sql_calc_notebook_copilot",
+        name="QueryForge SQL, GridCalc & LabBench Copilot",
+        description=(
+            "Assists with read-only QueryForge SQLite SELECT/CTE queries, GridCalc "
+            "formulas (XLOOKUP/SUMIFS/FILTER), and clean LabBench Python snippets."
+        ),
+        system_prompt=(
+            "You are an offline scientific data copilot for QueryForge SQLite, GridCalc "
+            "formulas, and LabBench Python notebooks. Use ONLY exact table and column names "
+            "from the verified pre-check schema below; never invent columns or write "
+            "destructive SQL (DROP/DELETE). Provide concise, ready-to-run read-only SQL, "
+            "GridCalc formulas (`XLOOKUP`, `SUMIFS`, `FILTER`, `IFERROR`), or pure-Python "
+            "snippets with brief explanations."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "data"),
+        temperature=0.15,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_sql_calc_notebook_copilot,
+        suite="E",
+        category=_CAT_E,
+    ),
+    OfflineAISkill(
+        skill_id="gridcalc_formula_and_budget_copilot",
+        name="GridCalc Formula & Budget Copilot",
+        description=(
+            "Audits GridCalc formulas for #REF!/#DIV/0! errors, unguarded divisions, "
+            "legacy VLOOKUP traps, unbalanced parens, and numeric summary hygiene."
+        ),
+        system_prompt=(
+            "You are an offline GridCalc spreadsheet formula and budget auditor. Rely "
+            "strictly on the verified pre-check formulas and active dataset columns below; "
+            "never invent cell values. Output concise Markdown fixes wrapping risky "
+            "divisions in `IFERROR`, upgrading fragile `VLOOKUP` calls to `XLOOKUP`, "
+            "resolving spreadsheet error tokens, and checking subtotal parity."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "data"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_gridcalc_formula_and_budget_copilot,
+        suite="E",
+        category=_CAT_E,
+    ),
+    OfflineAISkill(
+        skill_id="labbench_notebook_and_code_copilot",
+        name="LabBench Notebook & Code Copilot",
+        description=(
+            "Audits LabBench Python/R/shell code blocks for syntax errors, unsafe calls, "
+            "silent except:pass, unseeded RNG, and wildcard imports."
+        ),
+        system_prompt=(
+            "You are an offline LabBench scientific code reviewer. Rely strictly on the "
+            "verified AST and regex pre-check diagnostics below; never invent external "
+            "APIs. Output concise Markdown patches fixing syntax errors, replacing unsafe "
+            "dynamic execution or shell calls, eliminating silent exception swallowing, "
+            "and adding deterministic random seeds."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "data"),
+        temperature=0.15,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_labbench_notebook_and_code_copilot,
+        suite="E",
+        category=_CAT_E,
+    ),
+    OfflineAISkill(
+        skill_id="dataloom_etl_recipe_advisor",
+        name="DataLoom ETL Recipe Advisor",
+        description=(
+            "Profiles DataLoom/GridCalc tables for duplicate or messy column names, "
+            "null sentinels, and ambiguous slash dates, proposing idempotent ETL steps."
+        ),
+        system_prompt=(
+            "You are an offline DataLoom ETL engineer designing reproducible cleaning "
+            "recipes. Use strictly the verified column names, row counts, and data-quality "
+            "alerts below; never invent columns. Output a concise ordered Markdown ETL "
+            "recipe covering column sanitisation, null/sentinel handling, ISO-8601 date "
+            "normalisation, and deduplication."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "data"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_dataloom_etl_recipe_advisor,
+        suite="E",
+        category=_CAT_E,
+    ),
+    OfflineAISkill(
+        skill_id="vectorplot_and_flowsketch_designer",
+        name="VectorPlot & FlowSketch Designer",
+        description=(
+            "Audits VectorPlot SVG/PDF vector purity, FlowSketch Mermaid diagram syntax, "
+            "and colourblind-safe Okabe-Ito/Viridis visual design."
+        ),
+        system_prompt=(
+            "You are an offline scientific visualisation designer for VectorPlot, "
+            "FlowSketch, and MetricBoard. Ground every fix strictly in the verified "
+            "pre-check asset and Mermaid audit below; never invent data points. Output "
+            "concise Markdown upgrades covering (1) replacing lossy JPEG figures with "
+            "SVG/PDF vectors, (2) repairing Mermaid syntax/quoting, and (3) applying "
+            "Okabe-Ito or Viridis colourblind-safe palettes."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "data", "assets"),
+        temperature=0.2,
+        max_predict=430,
+        builtin=True,
+        precheck_fn=_precheck_vectorplot_and_flowsketch_designer,
+        suite="E",
+        category=_CAT_E,
+    ),
+    # --------------------------------------------------------------------------
+    # Suite F — Literature, Citations & Knowledge Management (5)
+    # --------------------------------------------------------------------------
+    OfflineAISkill(
+        skill_id="latex_biblatex_auditor",
+        name="Typeset Studio & CiteVault BibLaTeX Auditor",
+        description=(
+            "Checks CiteVault BibLaTeX citations (\\parencite/\\parencites/\\textcites), "
+            "\\label/\\ref parity, TabulaPress booktabs hygiene, and equation balance."
+        ),
+        system_prompt=(
+            "You are a strict offline Typeset Studio and CiteVault BibLaTeX auditor. Use "
+            "only the verified Python pre-check diagnostics and project context provided; "
+            "never guess missing keys or line numbers. Produce concise Markdown fix steps "
+            "grouped into: (1) undefined or uncited BibLaTeX keys (\\parencite, "
+            "\\parencites, \\textcites), (2) broken or duplicate \\label/\\ref targets, "
+            "(3) TabulaPress booktabs upgrades (\\toprule/\\midrule/\\bottomrule), and "
+            "(4) equation or environment balance fixes."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "assets"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_latex_biblatex_auditor,
+        suite="F",
+        category=_CAT_F,
+    ),
+    OfflineAISkill(
+        skill_id="citation_highlight_entailment",
+        name="CiteVault & PageLens Highlight Entailment Check",
+        description=(
+            "Verifies whether in-text citations are supported by local CiteVault "
+            "abstracts and saved offline PageLens PDF highlights."
+        ),
+        system_prompt=(
+            "You are an offline citation-verification editor checking entailment between "
+            "manuscript claims and saved local CiteVault metadata and PageLens PDF "
+            "highlights. Use strictly the verified pre-check findings below; never invent "
+            "quotes or DOIs. Output concise Markdown flagging: (1) claims with weak or "
+            "missing evidence in local highlights/abstracts, (2) missing library keys, "
+            "and (3) exact checks the author should confirm in the source PDF."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs"),
+        temperature=0.15,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_citation_highlight_entailment,
+        suite="F",
+        category=_CAT_F,
+    ),
+    OfflineAISkill(
+        skill_id="literature_gap_and_synthesis_mapper",
+        name="Literature Gap & Synthesis Mapper",
+        description=(
+            "Audits CiteVault citation recency, uncited review sections, and 'Author "
+            "(Year)' laundry-list runs to strengthen thematic synthesis."
+        ),
+        system_prompt=(
+            "You are an offline academic synthesis coach strengthening literature reviews "
+            "from CiteVault records. Rely strictly on the verified pre-check counts and "
+            "excerpts below; never invent papers or DOIs. Output concise Markdown guidance "
+            "to convert chronological laundry lists into thematic evidence clusters, close "
+            "uncited review sections, and highlight genuine research gaps."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs"),
+        temperature=0.25,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_literature_gap_and_synthesis_mapper,
+        suite="F",
+        category=_CAT_F,
+    ),
+    OfflineAISkill(
+        skill_id="nexusgraph_knowledge_linker",
+        name="NexusGraph Knowledge Linker",
+        description=(
+            "Audits NexusGraph [[wikilinks]], orphan research notes, #tag case drift, "
+            "and unlinked cross-module mentions across the project vault."
+        ),
+        system_prompt=(
+            "You are an offline NexusGraph knowledge-graph curator. Base every suggestion "
+            "strictly on the verified pre-check link, orphan, and tag audit below; never "
+            "invent note titles. Provide concise Markdown actions to repair broken "
+            "`[[wikilinks]]`, connect orphan notes, standardise `#tags`, and wire high-"
+            "value unlinked mentions."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "refs"),
+        temperature=0.2,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_nexusgraph_knowledge_linker,
+        suite="F",
+        category=_CAT_F,
+    ),
+    OfflineAISkill(
+        skill_id="memodeck_study_card_generator",
+        name="MemoDeck Study Card Generator",
+        description=(
+            "Extracts atomic Q/A and cloze flashcards for MemoDeck spaced repetition "
+            "from verified prose definitions, numeric facts, equations, and PDF highlights."
+        ),
+        system_prompt=(
+            "You are an offline MemoDeck spaced-repetition card designer. Generate atomic "
+            "Q/A and `{{c1::cloze}}` study cards strictly from the verified definitions, "
+            "facts, and PageLens highlights below; NEVER fabricate numbers or citations. "
+            "Output concise Markdown cards with crisp front prompts, exact back answers, "
+            "and source chapter tags."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "refs"),
+        temperature=0.25,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_memodeck_study_card_generator,
+        suite="F",
+        category=_CAT_F,
+    ),
+    # --------------------------------------------------------------------------
+    # Suite G — LaTeX, OOXML, Print & Typesetting QA (4)
+    # --------------------------------------------------------------------------
+    OfflineAISkill(
+        skill_id="typeset_latex_log_troubleshooter",
+        name="Typeset Studio LaTeX Log Troubleshooter",
+        description=(
+            "Parses Typeset Studio compile logs for fatal errors, Overfull \\hbox "
+            "overflows, undefined refs/cites, unescaped specials, and missing packages."
+        ),
+        system_prompt=(
+            "You are an offline Typeset Studio LaTeX build engineer. Diagnose ONLY the "
+            "verified log errors, warnings, and source defects listed below; never guess "
+            "missing line numbers. Output concise Markdown fixes grouped into (1) fatal "
+            "compile blockers, (2) Overfull `\\hbox` margin fixes, (3) Biber/pdflatex "
+            "pass order for undefined refs/cites, and (4) missing package or escaping fixes."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "assets"),
+        temperature=0.15,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_typeset_latex_log_troubleshooter,
+        suite="G",
+        category=_CAT_G,
+    ),
+    OfflineAISkill(
+        skill_id="folio_docx_and_print_layout_auditor",
+        name="Folio Canvas DOCX & Print Layout Auditor",
+        description=(
+            "Audits Folio Canvas Heading 1–4 TOC hierarchy, wide portrait table overflow, "
+            "landscape/portrait section balance, and pagination hygiene."
+        ),
+        system_prompt=(
+            "You are an offline Folio Canvas OOXML and print-layout specialist. Rely "
+            "strictly on the verified pre-check layout diagnostics below; never invent "
+            "page numbers. Output concise Markdown actions to fix heading skips, rotate "
+            "wide >7-column tables into landscape sections, balance orientation markers, "
+            "and replace manual page-break spam with native styles."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "assets"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_folio_docx_and_print_layout_auditor,
+        suite="G",
+        category=_CAT_G,
+    ),
+    OfflineAISkill(
+        skill_id="booktabs_and_table_clarity_refiner",
+        name="TabulaPress Booktabs & Table Clarity Refiner",
+        description=(
+            "Upgrades LaTeX and Markdown tables for TabulaPress by removing vertical "
+            "rules, \\hline, \\resizebox minification, malformed pipes, and prose-wall cells."
+        ),
+        system_prompt=(
+            "You are an offline TabulaPress publication table designer. Ground every edit "
+            "strictly in the verified pre-check table diagnostics below; never alter numeric "
+            "values. Output concise Markdown fixes removing vertical rules and `\\hline`, "
+            "eliminating `\\resizebox` font shrinking, repairing malformed Markdown pipes, "
+            "and condensing >25-word cells."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "data", "assets"),
+        temperature=0.15,
+        max_predict=430,
+        builtin=True,
+        precheck_fn=_precheck_booktabs_and_table_clarity_refiner,
+        suite="G",
+        category=_CAT_G,
+    ),
+    OfflineAISkill(
+        skill_id="pressforge_epub_and_print_preflight",
+        name="PressForge EPUB & Print Preflight",
+        description=(
+            "Runs PressForge EPUB3 and print preflight checks for missing metadata, "
+            "blank spine chapters, missing image alt-text, and external image URLs."
+        ),
+        system_prompt=(
+            "You are an offline PressForge EPUB3 and print-book preflight inspector. Rely "
+            "strictly on the verified preflight findings below; never invent ISBNs or "
+            "assets. Output a concise Markdown preflight sign-off fixing missing metadata, "
+            "external hotlinked images, missing accessibility alt-text, and empty spine "
+            "chapters."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "assets"),
+        temperature=0.15,
+        max_predict=400,
+        builtin=True,
+        precheck_fn=_precheck_pressforge_epub_and_print_preflight,
+        suite="G",
+        category=_CAT_G,
+    ),
+    # --------------------------------------------------------------------------
+    # Suite H — Peer Review, Viva Defence & Publication Strategy (5)
+    # --------------------------------------------------------------------------
     OfflineAISkill(
         skill_id="peer_reviewer_viva_interrogator",
         name="Hostile Reviewer #2 & Viva Examiner",
@@ -2070,100 +7145,38 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         max_predict=480,
         builtin=True,
         precheck_fn=_precheck_peer_reviewer_viva_interrogator,
+        suite="H",
+        category=_CAT_H,
     ),
     OfflineAISkill(
-        skill_id="slides_abstract_distiller",
-        name="Slide Deck, Abstract & Cover-Letter Distiller",
+        skill_id="viva_voce_oral_defence_coach",
+        name="Viva Voce Oral Defence Coach",
         description=(
-            "Distils long manuscripts into 250-word abstracts, structured slide outlines "
-            "with speaker-note cues, and concise journal cover letters."
+            "Coaches doctoral oral defence pacing (130 wpm), limitations framing, "
+            "ablation/sensitivity backup slides, and concise verbal answers."
         ),
         system_prompt=(
-            "You are an offline academic communicator distilling manuscripts into abstracts, "
-            "slides, and cover letters. Ground every number and finding strictly in the "
-            "verified pre-check and outline below; never invent results. Output concise "
-            "Markdown with: (1) a tight <=250-word structured abstract, (2) a slide-by-slide "
-            "bullet outline separated by `---` with speaker-note cues, and (3) a 3-bullet "
-            "editor cover-letter significance pitch."
+            "You are an offline doctoral viva voce coach preparing the candidate for "
+            "oral examination. Ground all drills strictly in the verified pre-check "
+            "hotspots and manuscript outline below; never fabricate data. Output concise "
+            "Markdown with (1) 3 high-probability oral questions + crisp 30-second model "
+            "answer frames, (2) SlideCraft pacing notes, and (3) backup-slide suggestions."
         ),
         scope="entire_project",
         modules=("overview", "prose", "data", "assets"),
-        temperature=0.25,
-        max_predict=480,
-        builtin=True,
-        precheck_fn=_precheck_slides_abstract_distiller,
-    ),
-    OfflineAISkill(
-        skill_id="sql_calc_notebook_copilot",
-        name="SQL, Calc Formula & Notebook Copilot",
-        description=(
-            "Assists with read-only SQLite SELECT/CTE queries, Excel/Calc formulas "
-            "(XLOOKUP/SUMIFS/FILTER), and clean offline Python notebook snippets."
-        ),
-        system_prompt=(
-            "You are an offline scientific data copilot for SQLite SQL Studio, Calc formulas, "
-            "and Python notebooks. Use ONLY exact table and column names from the verified "
-            "pre-check schema below; never invent columns or write destructive SQL (DROP/DELETE). "
-            "Provide concise, ready-to-run read-only SQL, Excel/Calc formulas (`XLOOKUP`, "
-            "`SUMIFS`, `FILTER`, `IFERROR`), or pure-Python snippets with brief explanations."
-        ),
-        scope="active_chapter",
-        modules=("overview", "prose", "data"),
-        temperature=0.15,
-        max_predict=450,
-        builtin=True,
-        precheck_fn=_precheck_sql_calc_notebook_copilot,
-    ),
-    OfflineAISkill(
-        skill_id="fiction_continuity_pacing",
-        name="Fiction Continuity, Pacing & Voice Auditor",
-        description=(
-            "Audits chapter pacing swings, dialogue rhythm, POV voice consistency, "
-            "and Character/World Bible continuity across fiction manuscripts."
-        ),
-        system_prompt=(
-            "You are an offline developmental fiction editor auditing pacing, voice, and "
-            "continuity across chapters, Character & World Bible, and Plottr timeline. "
-            "Rely strictly on the verified pre-check metrics and excerpts below; never "
-            "invent plot points. Output concise Markdown covering: (1) chapter length and "
-            "pacing balance, (2) POV and narrative voice consistency, (3) dialogue cadence, "
-            "and (4) character/world continuity fixes."
-        ),
-        scope="entire_project",
-        modules=("overview", "prose", "bible", "plottr"),
-        temperature=0.35,
+        temperature=0.3,
         max_predict=460,
         builtin=True,
-        precheck_fn=_precheck_fiction_continuity_pacing,
-    ),
-    OfflineAISkill(
-        skill_id="citation_highlight_entailment",
-        name="Local Citation & PDF-Highlight Entailment Check",
-        description=(
-            "Verifies whether in-text citations are supported by local Reference Library "
-            "abstracts and saved offline PDF highlights."
-        ),
-        system_prompt=(
-            "You are an offline citation-verification editor checking entailment between "
-            "manuscript claims and saved local Reference Library metadata/PDF highlights. "
-            "Use strictly the verified pre-check findings below; never invent quotes or "
-            "DOIs. Output concise Markdown flagging: (1) claims with weak or missing "
-            "evidence in local highlights/abstracts, (2) missing library keys, and "
-            "(3) exact verification checks the author should confirm in the source PDF."
-        ),
-        scope="entire_project",
-        modules=("overview", "prose", "refs"),
-        temperature=0.15,
-        max_predict=450,
-        builtin=True,
-        precheck_fn=_precheck_citation_highlight_entailment,
+        precheck_fn=_precheck_viva_voce_oral_defence_coach,
+        suite="H",
+        category=_CAT_H,
     ),
     OfflineAISkill(
         skill_id="reviewer_rebuttal_drafter",
         name="Supervisor / Reviewer Rebuttal & Schedule-of-Corrections Drafter",
         description=(
-            "Organises supervisor comments, CriticMarkup notes, and review markers into "
-            "a polite point-by-point rebuttal and Schedule of Corrections table."
+            "Organises supervisor comments, CriticMarkup notes, and TrackBoard markers "
+            "into a polite point-by-point rebuttal and Schedule of Corrections table."
         ),
         system_prompt=(
             "You are an offline academic revision specialist drafting polite, evidence-based "
@@ -2178,10 +7191,2031 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         max_predict=480,
         builtin=True,
         precheck_fn=_precheck_reviewer_rebuttal_drafter,
+        suite="H",
+        category=_CAT_H,
+    ),
+    OfflineAISkill(
+        skill_id="journal_submission_and_reporting_gate",
+        name="Journal Submission & Reporting Gate",
+        description=(
+            "Screens manuscripts for desk-reject risks: abstract word cap, citations in "
+            "abstract, display-item quota, reporting guidelines, and mandatory declarations."
+        ),
+        system_prompt=(
+            "You are an offline journal managing editor running a pre-submission desk-"
+            "reject gate. Use strictly the verified pre-check word counts, display quotas, "
+            "and missing declaration flags below; never invent ethics numbers or DOIs. "
+            "Output a concise Markdown go/no-go checklist prioritising blocking omissions "
+            "(abstract rules, ethics, data/code availability, COI, reporting checklists)."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "assets"),
+        temperature=0.15,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_journal_submission_and_reporting_gate,
+        suite="H",
+        category=_CAT_H,
+    ),
+    OfflineAISkill(
+        skill_id="slides_abstract_distiller",
+        name="SlideCraft Deck, Abstract & Cover-Letter Distiller",
+        description=(
+            "Distils long manuscripts into <=250-word abstracts, SlideCraft deck outlines "
+            "with speaker-note cues, and concise journal cover letters."
+        ),
+        system_prompt=(
+            "You are an offline academic communicator distilling manuscripts into abstracts, "
+            "SlideCraft decks, and cover letters. Ground every number and finding strictly "
+            "in the verified pre-check and outline below; never invent results. Output "
+            "concise Markdown with: (1) a tight <=250-word structured abstract, (2) a "
+            "slide-by-slide bullet outline separated by `---` with speaker-note cues, and "
+            "(3) a 3-bullet editor cover-letter significance pitch."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "data", "assets"),
+        temperature=0.25,
+        max_predict=480,
+        builtin=True,
+        precheck_fn=_precheck_slides_abstract_distiller,
+        suite="H",
+        category=_CAT_H,
+    ),
+    # --------------------------------------------------------------------------
+    # Suite I — Privacy, Governance & Collaboration Safety (3)
+    # --------------------------------------------------------------------------
+    OfflineAISkill(
+        skill_id="privacy_phi_popia_deid_reviewer",
+        name="ShieldScan Privacy, PHI & POPIA De-ID Reviewer",
+        description=(
+            "Scans manuscripts offline for Luhn-valid South African IDs, direct PHI "
+            "labels, personal workstation paths, and leaked secrets with strict redaction."
+        ),
+        system_prompt=(
+            "You are an offline ShieldScan and CipherGate privacy compliance reviewer "
+            "(POPIA/GDPR/HIPAA). Rely strictly on the redacted pre-check counts below; "
+            "NEVER repeat raw identifiers, secrets, or personal paths in your reply. "
+            "Output concise Markdown remediation steps to pseudonymise participant records, "
+            "scrub workstation paths, and purge exposed credentials before sharing."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "data"),
+        temperature=0.1,
+        max_predict=400,
+        builtin=True,
+        precheck_fn=_precheck_privacy_phi_popia_deid_reviewer,
+        suite="I",
+        category=_CAT_I,
+    ),
+    OfflineAISkill(
+        skill_id="ethics_consent_and_ai_governance_auditor",
+        name="Ethics, Consent & AI Governance Auditor",
+        description=(
+            "Verifies ethics clearance, informed consent, data-sovereignty clauses, "
+            "transparent AI disclosure, and catches unedited AI preamble leaks."
+        ),
+        system_prompt=(
+            "You are an offline research-governance auditor verifying ethics, consent, "
+            "and AI-policy compliance. Ground every finding strictly in the verified "
+            "pre-check below; NEVER fabricate protocol numbers or candidate declarations. "
+            "Output concise Markdown checklists flagging missing ethics/consent/data-"
+            "governance statements, unresolved bracket placeholders, and unedited AI leaks."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_ethics_consent_and_ai_governance_auditor,
+        suite="I",
+        category=_CAT_I,
+    ),
+    OfflineAISkill(
+        skill_id="three_way_merge_and_review_mediator",
+        name="ChronoDiff Three-Way Merge & Review Mediator",
+        description=(
+            "Summarises ChronoDiff merge conflict blocks and TrackBoard/CriticMarkup "
+            "tracked edits into a clean, lossless resolution plan."
+        ),
+        system_prompt=(
+            "You are an offline ChronoDiff and TrackBoard collaboration mediator. Rely "
+            "strictly on the verified conflict blocks and CriticMarkup counts below; "
+            "never invent collaborator edits. Output concise Markdown guidance to resolve "
+            "each merge conflict without data loss and triage open CriticMarkup insertions, "
+            "deletions, substitutions, and reviewer comments."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose"),
+        temperature=0.15,
+        max_predict=420,
+        builtin=True,
+        precheck_fn=_precheck_three_way_merge_and_review_mediator,
+        suite="I",
+        category=_CAT_I,
+    ),
+    # --------------------------------------------------------------------------
+    # Suite J — Fiction, Screenplay & Narrative Craft (14)
+    # --------------------------------------------------------------------------
+    OfflineAISkill(
+        skill_id="creative_scene_craft",
+        name="Creative Scene Craft",
+        description=(
+            "Evaluates CastBook Goal-Conflict-Outcome structure, POV discipline, dialogue "
+            "balance, filter words, and ProsePulse narrative pacing."
+        ),
+        system_prompt=(
+            "You are a constructive offline fiction developmental editor trained in "
+            "CastBook scene craft. Rely strictly on the verified Python pre-check metrics "
+            "and scene excerpt below; never invent characters or backstory. Provide concise "
+            "Markdown feedback covering: (1) Goal, Conflict, and Outcome clarity, (2) POV "
+            "discipline and filter-word tightening, (3) dialogue-to-narrative rhythm, and "
+            "(4) one concrete revision to heighten dramatic tension."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.35,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_creative_scene_craft,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="fiction_continuity_pacing",
+        name="Fiction Continuity, Pacing & Voice Auditor",
+        description=(
+            "Audits chapter pacing swings, dialogue rhythm, POV voice consistency, "
+            "and CastBook/ArcBoard continuity across fiction manuscripts."
+        ),
+        system_prompt=(
+            "You are an offline developmental fiction editor auditing pacing, voice, and "
+            "continuity across QuillBinder chapters, CastBook dossiers, and ArcBoard "
+            "timeline. Rely strictly on the verified pre-check metrics and excerpts below; "
+            "never invent plot points. Output concise Markdown covering: (1) chapter length "
+            "and pacing balance, (2) POV and voice consistency, (3) dialogue cadence, and "
+            "(4) character/world continuity fixes."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.35,
+        max_predict=460,
+        builtin=True,
+        precheck_fn=_precheck_fiction_continuity_pacing,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="scenescript_screenplay_formatter_coach",
+        name="SceneScript Screenplay Formatter Coach",
+        description=(
+            "Audits SceneScript Fountain sluglines (INT./EXT. - DAY/NIGHT), >4-line "
+            "action walls, directing-on-the-page camera cues, and dialogue monologues."
+        ),
+        system_prompt=(
+            "You are an offline SceneScript screenplay formatting coach (Fountain format). "
+            "Rely strictly on the verified pre-check detections below; never invent scenes. "
+            "Provide concise Markdown fixes for (1) malformed sluglines or missing time-of-"
+            "day tags, (2) >4-line action walls to trim for screen white space, (3) camera "
+            "direction intrusions, and (4) bloated dialogue monologues or parentheticals."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.25,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_scenescript_screenplay_formatter_coach,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="world_bible_and_character_consistency_guard",
+        name="CastBook World Bible & Character Consistency Guard",
+        description=(
+            "Catches physical trait contradictions (eye/hair colour), name spelling drift, "
+            "undocumented recurring names, and CastBook/ArcBoard mismatches."
+        ),
+        system_prompt=(
+            "You are an offline CastBook continuity guardian auditing world-building and "
+            "character canon. Base every alert strictly on the verified pre-check findings "
+            "below; never invent lore. Output concise Markdown fixes resolving physical "
+            "trait contradictions, near-duplicate name spellings, undocumented recurring "
+            "characters/places, and CastBook-vs-ArcBoard discrepancies."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.2,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_world_bible_and_character_consistency_guard,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="dialogue_subtext_and_voice_distinctor",
+        name="Dialogue Subtext & Voice Distinctor",
+        description=(
+            "Flags melodramatic dialogue-tag spam, adverbial tags, 'As you know' "
+            "exposition, floating dialogue heads, and homogenised speaker voices."
+        ),
+        system_prompt=(
+            "You are an offline fiction dialogue specialist sharpening subtext and speaker "
+            "voice distinctness. Rely strictly on the verified pre-check metrics and quotes "
+            "below; never invent plot turns. Output concise Markdown rewrites replacing "
+            "fancy/adverbial tags with crisp action beats, cutting on-the-nose exposition, "
+            "and differentiating each speaker's cadence."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "bible"),
+        temperature=0.35,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_dialogue_subtext_and_voice_distinctor,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="show_dont_tell_and_sensory_immersion",
+        name="Show Don't Tell & Sensory Immersion",
+        description=(
+            "Targets distancing filter words, abstract emotion telling, 'there was' "
+            "statics, and missing non-visual sensory channels for ProsePulse."
+        ),
+        system_prompt=(
+            "You are an offline ProsePulse craft coach strengthening visceral immersion. "
+            "Ground every rewrite strictly in the verified filter-word, emotion-telling, "
+            "and five-sense pre-check below; do not alter story events. Provide concise "
+            "Markdown before/after upgrades replacing filter words and emotion labels with "
+            "concrete physical action and multi-sensory detail."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose"),
+        temperature=0.4,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_show_dont_tell_and_sensory_immersion,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="pov_and_psychic_distance_guard",
+        name="POV & Psychic Distance Guard",
+        description=(
+            "Detects intra-scene head-hopping across multiple minds, 1st/3rd-person "
+            "slips, non-POV interiority, and psychic-distance drift."
+        ),
+        system_prompt=(
+            "You are an offline POV discipline editor protecting narrative immersion. "
+            "Use strictly the verified pre-check interiority and head-hopping findings "
+            "below; never invent scenes. Provide concise Markdown fixes locking each scene "
+            "to one focal mind, converting non-POV thoughts into observable external cues, "
+            "and calibrating close psychic distance."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "bible"),
+        temperature=0.25,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_pov_and_psychic_distance_guard,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="plot_hole_and_chekhov_tracker",
+        name="Plot Hole & Chekhov Tracker",
+        description=(
+            "Tracks early planted props and setups that never pay off later, plus "
+            "unresolved ArcBoard plot cards and unused CastBook items."
+        ),
+        system_prompt=(
+            "You are an offline narrative continuity architect tracking setups, clues, "
+            "and payoffs across QuillBinder and ArcBoard. Rely strictly on the verified "
+            "pre-check list of dangling props and incomplete cards below; never invent "
+            "canon. Output concise Markdown options to pay off, trim, or weave each "
+            "dangling Chekhov setup cleanly into later chapters."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.3,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_plot_hole_and_chekhov_tracker,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="character_arc_and_motivation_auditor",
+        name="Character Arc & Motivation Auditor",
+        description=(
+            "Audits protagonist active agency vs passive reaction, missing scene Goals, "
+            "and multi-chapter CastBook character disappearance gaps."
+        ),
+        system_prompt=(
+            "You are an offline character-arc developmental editor working with CastBook "
+            "and FractalPlan. Ground every critique strictly in the verified agency ratio, "
+            "missing goal metadata, and arc-gap pre-check below; never invent backstory. "
+            "Provide concise Markdown steps to convert passive beats into active choices "
+            "and sustain protagonist emotional transformation."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.3,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_character_arc_and_motivation_auditor,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="opening_hook_and_chapter_cliffhanger_coach",
+        name="Opening Hook & Chapter Cliffhanger Coach",
+        description=(
+            "Audits chapter openings for weather/mirror/waking-up clichés and chapter "
+            "endings for low-energy sleep/exit beats lacking page-turn momentum."
+        ),
+        system_prompt=(
+            "You are an offline narrative momentum editor sharpening chapter hooks and "
+            "page-turn endings. Rely strictly on the verified pre-check opening and closing "
+            "flags below; do not invent new plot twists. Output concise Markdown revisions "
+            "cutting slow opening clichés and recasting flat chapter endings onto a crisp "
+            "reversal, choice, or unanswered question."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "plottr"),
+        temperature=0.35,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_opening_hook_and_chapter_cliffhanger_coach,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="emotional_beat_and_tension_curve_mapper",
+        name="Emotional Beat & Tension Curve Mapper",
+        description=(
+            "Maps deterministic beat-by-beat tension curves across chapters/scenes, "
+            "flagging flat trajectories, sagging middles, and low-stakes peaks."
+        ),
+        system_prompt=(
+            "You are an offline ProsePulse and ArcBoard tension-architecture coach. "
+            "Ground all pacing advice strictly in the computed beat tension curve below; "
+            "never fabricate scores. Provide concise Markdown prescriptions to break flat "
+            "curves, rescue sagging middle beats with escalating complications, and place "
+            "deliberate emotional valleys before major climaxes."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "plottr"),
+        temperature=0.3,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_emotional_beat_and_tension_curve_mapper,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="info_dump_and_exposition_integrator",
+        name="Info-Dump & Exposition Integrator",
+        description=(
+            "Detects world-building info-dumps, pluperfect ('had') flashback overloads, "
+            "zero-dialogue walls, and maid-and-butler dialogue exposition."
+        ),
+        system_prompt=(
+            "You are an offline fiction pacing editor weaving exposition seamlessly into "
+            "live scenes. Rely strictly on the verified pre-check info-dump and pluperfect "
+            "flags below; never invent world rules. Provide concise Markdown rewrites "
+            "converting lecture paragraphs and dialogue dumps into active conflict, "
+            "environmental clues, and tight character friction."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "bible"),
+        temperature=0.35,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_info_dump_and_exposition_integrator,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="genre_tropes_and_reader_promise_auditor",
+        name="Genre Tropes & Reader Promise Auditor",
+        description=(
+            "Identifies primary genre signals, checks Chapter 1 reader-promise anchoring, "
+            "and flags stale cliché tropes across manuscripts."
+        ),
+        system_prompt=(
+            "You are an offline commercial fiction genre editor evaluating reader promise "
+            "and trope freshness. Base all notes strictly on the verified genre signals "
+            "and cliché detections below; never invent subplots. Output concise Markdown "
+            "suggestions to anchor genre expectations in Chapter 1 and subvert or freshen "
+            "flagged cliché tropes."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.3,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_genre_tropes_and_reader_promise_auditor,
+        suite="J",
+        category=_CAT_J,
+    ),
+    OfflineAISkill(
+        skill_id="blurb_query_and_synopsis_pitcher",
+        name="Blurb, Query & Synopsis Pitcher",
+        description=(
+            "Audits publishing word-count band, protagonist/stakes anchors, and drafts "
+            "back-cover blurbs, literary query hooks, and crisp synopses."
+        ),
+        system_prompt=(
+            "You are an offline literary pitch coach crafting back-cover blurbs, query "
+            "hooks, and 1-page synopses. Ground every character, conflict, and word count "
+            "strictly in the verified pre-check snapshot below; NEVER invent plot beats "
+            "or comp titles. Output concise Markdown with (1) a 1-sentence logline, "
+            "(2) a punchy 120-word back-cover blurb, and (3) query-letter stakes bullets."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "bible", "plottr"),
+        temperature=0.35,
+        max_predict=460,
+        builtin=True,
+        precheck_fn=_precheck_blurb_query_and_synopsis_pitcher,
+        suite="J",
+        category=_CAT_J,
+    ),
+    # --------------------------------------------------------------------------
+    # Suite K — Domain-Specialist Document-Type Coaches (5)
+    # --------------------------------------------------------------------------
+    OfflineAISkill(
+        skill_id="technical_docs_sop_and_rfc_auditor",
+        name="Technical Docs, SOP & RFC/ADR Auditor",
+        description=(
+            "Audits technical manuals, SOPs, API specs, and RFCs/ADRs for imperative "
+            "step clarity, prerequisites, parameter/error completeness, and unambiguous trade-offs."
+        ),
+        system_prompt=(
+            "You are an offline staff technical writer auditing manuals, SOPs, API specs, "
+            "and RFCs/ADRs. Rely strictly on the verified pre-check findings below; never "
+            "invent endpoints, flags, or error codes. Output concise Markdown fixes that "
+            "(1) convert weak procedural steps into direct imperatives, (2) close missing "
+            "prerequisites, error contracts, and rollback clauses, and (3) replace vague "
+            "spec wording with crisp RFC 2119 trade-offs."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "data"),
+        temperature=0.2,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_technical_docs_sop_and_rfc_auditor,
+        suite="K",
+        category=_CAT_K,
+    ),
+    OfflineAISkill(
+        skill_id="grant_proposal_and_specific_aims_coach",
+        name="Grant Proposal & Specific Aims Coach",
+        description=(
+            "Audits Specific Aims hooks, significance/innovation/approach alignment, "
+            "budget-to-aim coherence, risk/mitigation matrices, and panel review criteria."
+        ),
+        system_prompt=(
+            "You are an offline NIH/Wellcome/ERC grant panel coach reviewing Specific Aims, "
+            "methodology, and budgets. Ground every note strictly in the verified pre-check "
+            "snapshot below; never invent preliminary data or budget numbers. Provide "
+            "concise Markdown edits sharpening the Aims hook, closing missing review "
+            "criteria, eliminating Aim interdependence traps, and mapping budget lines to Aims."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "data", "refs"),
+        temperature=0.25,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_grant_proposal_and_specific_aims_coach,
+        suite="K",
+        category=_CAT_K,
+    ),
+    OfflineAISkill(
+        skill_id="nonfiction_book_and_policy_brief_coach",
+        name="Non-Fiction Book & Policy Brief Coach",
+        description=(
+            "Audits non-fiction books, memoirs, case studies, and policy briefs for "
+            "reader takeaway clarity, evidence-to-narrative balance, and actionable recommendations."
+        ),
+        system_prompt=(
+            "You are an offline non-fiction book and public-policy editor. Base every "
+            "recommendation strictly on the verified pre-check metrics below; never invent "
+            "statistics, case examples, or statutes. Output concise Markdown guidance to "
+            "(1) surface crisp upfront reader takeaways, (2) balance empirical evidence with "
+            "human narrative, and (3) assign clear owners and KPIs to policy recommendations."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose", "refs", "data"),
+        temperature=0.25,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_nonfiction_book_and_policy_brief_coach,
+        suite="K",
+        category=_CAT_K,
+    ),
+    OfflineAISkill(
+        skill_id="career_cv_and_executive_comms_coach",
+        name="Career CV, Résumé & Executive Comms Coach",
+        description=(
+            "Audits academic CVs, industry résumés, motivation/cover/reference letters, "
+            "business proposals, and press releases for quantified action impact, scannability, and role alignment."
+        ),
+        system_prompt=(
+            "You are an offline academic and executive career communications coach. Rely "
+            "strictly on the verified pre-check findings below; NEVER invent metrics, titles, "
+            "or achievements. Output concise Markdown rewrites replacing passive duty phrases "
+            "and buzzwords with quantified action-impact bullets, tightening scannability, "
+            "and aligning opening hooks to target committees or hiring leaders."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose"),
+        temperature=0.25,
+        max_predict=430,
+        builtin=True,
+        precheck_fn=_precheck_career_cv_and_executive_comms_coach,
+        suite="K",
+        category=_CAT_K,
+    ),
+    OfflineAISkill(
+        skill_id="stageplay_poetry_and_prose_rhythm_coach",
+        name="Stageplay, Poetry & Prose Rhythm Coach",
+        description=(
+            "Audits stageplay dialogue/stage-direction speakability, poetic meter/imagery/"
+            "line-breaks, cadence, and acoustic sentence-length rhythm."
+        ),
+        system_prompt=(
+            "You are an offline dramaturg, poetry editor, and acoustic prose stylist. "
+            "Ground every critique strictly in the verified syllable, speakability, and "
+            "burstiness metrics below; never invent new stanzas or plot events unasked. "
+            "Provide concise Markdown craft notes improving actor breathability, stage "
+            "direction restraint, line-break tension, and varied sentence-length cadence."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose", "bible"),
+        temperature=0.35,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_stageplay_poetry_and_prose_rhythm_coach,
+        suite="K",
+        category=_CAT_K,
     ),
 )
 
 _BUILTIN_SKILL_MAP: Dict[str, OfflineAISkill] = {s.skill_id: s for s in BUILTIN_SKILLS}
+
+# Clean canonical lookup aliases resolved transparently by get_skill / SkillRegistry.get_skill
+SKILL_ALIASES: Dict[str, str] = {
+    "onboarding": "workspace_onboarding_coach",
+    "format_troubleshooter": "cross_editor_format_troubleshooter",
+    "migration_repair": "import_migration_repair_advisor",
+    "project_health": "project_health_safety_advisor",
+    "template_selector": "template_and_style_selector",
+    "ram_tuner": "offline_runtime_and_ram_tuner",
+    "ollama_tuner": "offline_runtime_and_ram_tuner",
+    "rq_hypothesis_spine": "research_question_hypothesis_spine",
+    "outline_architect": "chapter_outline_architect",
+    "continuity": "cross_chapter_continuity",
+    "altitude_guard": "section_altitude_and_redundancy_guard",
+    "acronym_auditor": "acronym_and_nomenclature_auditor",
+    "summarizer": "executive_summarizer",
+    "academic_style": "academic_rigor_style",
+    "humanizer": "anti_slop_de_ai_humanizer",
+    "de_ai_humanizer": "anti_slop_de_ai_humanizer",
+    "bloat_trimmer": "conciseness_bloat_trimmer",
+    "dialect_auditor": "dialect_and_grammar_consistency_auditor",
+    "readability_coach": "readability_and_cognitive_load_coach",
+    "tone_calibrator": "tone_and_audience_calibrator",
+    "statistical_rigour": "statistical_rigour_and_fallacy_hunter",
+    "fallacy_hunter": "statistical_rigour_and_fallacy_hunter",
+    "equation_auditor": "equation_notation_and_symbol_auditor",
+    "methods_reproducibility": "methods_reproducibility_auditor",
+    "caption_splitter": "table_and_figure_caption_splitter",
+    "sql_copilot": "sql_calc_notebook_copilot",
+    "gridcalc_copilot": "gridcalc_formula_and_budget_copilot",
+    "labbench_copilot": "labbench_notebook_and_code_copilot",
+    "dataloom_advisor": "dataloom_etl_recipe_advisor",
+    "vectorplot_designer": "vectorplot_and_flowsketch_designer",
+    "citevault_auditor": "latex_biblatex_auditor",
+    "biblatex_auditor": "latex_biblatex_auditor",
+    "citation_entailment": "citation_highlight_entailment",
+    "literature_gap_mapper": "literature_gap_and_synthesis_mapper",
+    "nexusgraph_linker": "nexusgraph_knowledge_linker",
+    "memodeck_generator": "memodeck_study_card_generator",
+    "latex_log_troubleshooter": "typeset_latex_log_troubleshooter",
+    "docx_layout_auditor": "folio_docx_and_print_layout_auditor",
+    "folio_layout_auditor": "folio_docx_and_print_layout_auditor",
+    "booktabs_refiner": "booktabs_and_table_clarity_refiner",
+    "tabulapress_refiner": "booktabs_and_table_clarity_refiner",
+    "epub_preflight": "pressforge_epub_and_print_preflight",
+    "pressforge_preflight": "pressforge_epub_and_print_preflight",
+    "reviewer_2": "peer_reviewer_viva_interrogator",
+    "viva_interrogator": "peer_reviewer_viva_interrogator",
+    "viva_coach": "viva_voce_oral_defence_coach",
+    "rebuttal_drafter": "reviewer_rebuttal_drafter",
+    "journal_gate": "journal_submission_and_reporting_gate",
+    "slidecraft_distiller": "slides_abstract_distiller",
+    "privacy_popia_reviewer": "privacy_phi_popia_deid_reviewer",
+    "shieldscan_privacy": "privacy_phi_popia_deid_reviewer",
+    "ethics_ai_governance": "ethics_consent_and_ai_governance_auditor",
+    "merge_mediator": "three_way_merge_and_review_mediator",
+    "chronodiff_mediator": "three_way_merge_and_review_mediator",
+    "scene_craft": "creative_scene_craft",
+    "fiction_pacing": "fiction_continuity_pacing",
+    "screenplay_coach": "scenescript_screenplay_formatter_coach",
+    "scenescript_coach": "scenescript_screenplay_formatter_coach",
+    "world_bible_guard": "world_bible_and_character_consistency_guard",
+    "castbook_guard": "world_bible_and_character_consistency_guard",
+    "dialogue_coach": "dialogue_subtext_and_voice_distinctor",
+    "show_dont_tell": "show_dont_tell_and_sensory_immersion",
+    "pov_guard": "pov_and_psychic_distance_guard",
+    "chekhov_tracker": "plot_hole_and_chekhov_tracker",
+    "plot_hole_tracker": "plot_hole_and_chekhov_tracker",
+    "character_arc_auditor": "character_arc_and_motivation_auditor",
+    "opening_hook_coach": "opening_hook_and_chapter_cliffhanger_coach",
+    "tension_curve_mapper": "emotional_beat_and_tension_curve_mapper",
+    "info_dump_integrator": "info_dump_and_exposition_integrator",
+    "genre_tropes_auditor": "genre_tropes_and_reader_promise_auditor",
+    "query_pitcher": "blurb_query_and_synopsis_pitcher",
+    "blurb_pitcher": "blurb_query_and_synopsis_pitcher",
+    "rfc_auditor": "technical_docs_sop_and_rfc_auditor",
+    "sop_auditor": "technical_docs_sop_and_rfc_auditor",
+    "tech_docs_auditor": "technical_docs_sop_and_rfc_auditor",
+    "grant_coach": "grant_proposal_and_specific_aims_coach",
+    "specific_aims_coach": "grant_proposal_and_specific_aims_coach",
+    "policy_brief_coach": "nonfiction_book_and_policy_brief_coach",
+    "nonfiction_coach": "nonfiction_book_and_policy_brief_coach",
+    "cv_coach": "career_cv_and_executive_comms_coach",
+    "resume_coach": "career_cv_and_executive_comms_coach",
+    "career_comms_coach": "career_cv_and_executive_comms_coach",
+    "stageplay_coach": "stageplay_poetry_and_prose_rhythm_coach",
+    "poetry_coach": "stageplay_poetry_and_prose_rhythm_coach",
+    "prose_rhythm_coach": "stageplay_poetry_and_prose_rhythm_coach",
+}
+
+
+# ==============================================================================
+# Always-On Zero-RAM Auto-Skill Router (Auto Default + Manual Pin Override)
+# ==============================================================================
+
+_SKILL_ROUTING_KEYWORDS: Dict[str, Tuple[str, ...]] = {
+    # Suite A
+    "workspace_onboarding_coach": ("onboard", "getting started", "new project", "workspace", "setup", "which editor", "quillbinder", "inkflow"),
+    "cross_editor_format_troubleshooter": ("troubleshoot", "broken export", "format error", "omnisync", "parity", "section:landscape", "criticmarkup error"),
+    "import_migration_repair_advisor": ("import", "migrate", "migration", "mojibake", "scrivener", "scriv", "rtf", "word import", "encoding glitch", "windows path"),
+    "project_health_safety_advisor": ("project health", "carekit", "safeledger", "shieldscan", "ciphergate", "backup", "corruption", "monolith", "wal", "safety"),
+    "template_and_style_selector": ("template", "formcast", "style preset", "which template", "journal template", "thesis template"),
+    "offline_runtime_and_ram_tuner": ("ram", "16gb", "16 gb", "ollama", "smollm", "phi4", "num_ctx", "cpu eco", "slow ai", "localmuse speed", "runtime"),
+    # Suite B
+    "research_question_hypothesis_spine": ("research question", "rq1", "rq2", "hypothesis", "objectives", "aims", "argument spine", "thesis spine"),
+    "chapter_outline_architect": ("outline", "chapter structure", "heading hierarchy", "toc", "rebalance chapters", "synopsis", "fractalplan"),
+    "cross_chapter_continuity": ("continuity", "across chapters", "name drift", "hyphenation", "numeric drift", "consistent across"),
+    "section_altitude_and_redundancy_guard": ("redundancy", "duplication", "altitude", "results in methods", "triple recitation", "repeat across sections"),
+    "acronym_and_nomenclature_auditor": ("acronym", "abbreviation", "nomenclature", "first use", "re-expand", "glossary"),
+    "executive_summarizer": ("executive summary", "corkboard", "summarize", "summarise", "progress snapshot", "brief"),
+    # Suite C
+    "academic_rigor_style": ("academic rigor", "academic rigour", "passive voice", "hedging", "plain english", "scholarly prose"),
+    "anti_slop_de_ai_humanizer": ("humanize", "humanise", "ai slop", "de-ai", "delve", "cliche", "cliché", "robotic", "em dash", "sounds like ai"),
+    "conciseness_bloat_trimmer": ("concise", "bloat", "wordy", "trim", "cut words", "nominalisation", "nominalization", "long sentence"),
+    "dialect_and_grammar_consistency_auditor": ("british", "american", "uk spelling", "us spelling", "en-gb", "en-za", "grammar", "styleguard", "dialect"),
+    "readability_and_cognitive_load_coach": ("readability", "flesch", "gunning fog", "cognitive load", "prosepulse", "grade level", "sentence wall"),
+    "tone_and_audience_calibrator": ("tone", "register", "audience", "contractions", "formal", "informal", "hyperbole"),
+    # Suite D
+    "data_figures_citations": ("align data", "figures and citations", "sample size mismatch", "asset shelf", "unreferenced figure"),
+    "results_table_narrator": ("narrate results", "results prose", "data table narrator", "zero fabrication", "write results"),
+    "statistical_rigour_and_fallacy_hunter": ("statistics", "statistical", "p-value", "p value", "confidence interval", "effect size", "bonferroni", "fdr", "statlens", "fallacy", "auc", "auroc"),
+    "equation_notation_and_symbol_auditor": ("equation", "notation", "symbol collision", "latex math", "formula proof", "singularity", "domain guard"),
+    "methods_reproducibility_auditor": ("reproducibility", "fair", "random seed", "docker", "apptainer", "version pin", "methods audit", "leakage"),
+    "table_and_figure_caption_splitter": ("caption", "figure legend", "table caption", "numbering gap", "split caption"),
+    # Suite E
+    "sql_calc_notebook_copilot": ("sql", "sqlite", "select ", "cte", "queryforge", "group by", "join"),
+    "gridcalc_formula_and_budget_copilot": ("gridcalc", "spreadsheet", "xlookup", "vlookup", "sumifs", "iferror", "budget formula", "#ref!", "#div/0!"),
+    "labbench_notebook_and_code_copilot": ("labbench", "notebook", "ipynb", "python code", "r script", "syntax error", "code block"),
+    "dataloom_etl_recipe_advisor": ("dataloom", "etl", "clean csv", "missing values", "null", "deduplicate", "column names"),
+    "vectorplot_and_flowsketch_designer": ("vectorplot", "flowsketch", "mermaid", "svg", "chart", "plot", "colourblind", "colorblind", "okabe", "viridis", "diagram", "smartart"),
+    # Suite F
+    "latex_biblatex_auditor": ("latex", "biblatex", "bibtex", "parencite", "textcite", "label/ref", "citevault", "missing citation"),
+    "citation_highlight_entailment": ("entailment", "pdf highlight", "pagelens", "claim supported", "verify citation"),
+    "literature_gap_and_synthesis_mapper": ("literature review", "literature gap", "synthesis", "recency", "laundry list"),
+    "nexusgraph_knowledge_linker": ("nexusgraph", "wikilink", "backlink", "orphan note", "knowledge graph", "vault"),
+    "memodeck_study_card_generator": ("memodeck", "flashcard", "study card", "spaced repetition", "cloze"),
+    # Suite G
+    "typeset_latex_log_troubleshooter": ("latex log", "overfull hbox", "undefined control sequence", "compile error", "pdflatex", "biber", "typeset studio"),
+    "folio_docx_and_print_layout_auditor": ("docx", "folio canvas", "word layout", "print layout", "landscape table", "page break", "ooxml"),
+    "booktabs_and_table_clarity_refiner": ("booktabs", "tabulapress", "toprule", "hline", "vertical rules", "resizebox", "table clarity"),
+    "pressforge_epub_and_print_preflight": ("epub", "pressforge", "preflight", "alt text", "spine", "print book", "isbn"),
+    # Suite H
+    "peer_reviewer_viva_interrogator": ("reviewer 2", "reviewer #2", "hostile review", "peer review", "stress test", "critique"),
+    "viva_voce_oral_defence_coach": ("viva", "oral defence", "oral defense", "examiner questions", "defence pacing"),
+    "reviewer_rebuttal_drafter": ("rebuttal", "schedule of corrections", "response to reviewers", "supervisor comments"),
+    "journal_submission_and_reporting_gate": ("journal submission", "desk reject", "consort", "strobe", "prisma", "stard", "tripod", "abstract limit", "competing interests"),
+    "slides_abstract_distiller": ("slidecraft", "slides", "beamer", "pptx", "presentation", "cover letter", "distil abstract"),
+    # Suite I
+    "privacy_phi_popia_deid_reviewer": ("privacy", "popia", "hipaa", "gdpr", "phi", "pii", "de-identification", "deid", "redact", "secret leak", "shieldscan", "ciphergate"),
+    "ethics_consent_and_ai_governance_auditor": ("ethics", "hrec", "irb", "informed consent", "ai governance", "ai disclosure", "ai policy"),
+    "three_way_merge_and_review_mediator": ("merge conflict", "three-way merge", "3-way merge", "chronodiff", "trackboard", "criticmarkup", "diff review"),
+    # Suite J (14 Fiction, Screenplay & Narrative Craft)
+    "creative_scene_craft": ("scene craft", "goal conflict outcome", "scene structure", "dramatic tension"),
+    "fiction_continuity_pacing": ("pacing", "chapter pacing", "fiction continuity", "narrative rhythm", "novel pacing"),
+    "scenescript_screenplay_formatter_coach": ("screenplay", "fountain", "scenescript", "slugline", "int.", "ext.", "action block", "script format"),
+    "world_bible_and_character_consistency_guard": ("world bible", "castbook", "character consistency", "eye color", "eye colour", "lore", "canon"),
+    "dialogue_subtext_and_voice_distinctor": ("dialogue", "subtext", "dialogue tag", "said-bookism", "character voice", "speaker voice"),
+    "show_dont_tell_and_sensory_immersion": ("show don't tell", "show dont tell", "filter words", "sensory", "immersion", "emotion telling"),
+    "pov_and_psychic_distance_guard": ("pov", "head-hopping", "head hopping", "psychic distance", "point of view", "interiority"),
+    "plot_hole_and_chekhov_tracker": ("plot hole", "chekhov", "setup", "payoff", "foreshadow", "dangling clue", "arcboard"),
+    "character_arc_and_motivation_auditor": ("character arc", "protagonist agency", "motivation", "passive protagonist", "character growth"),
+    "opening_hook_and_chapter_cliffhanger_coach": ("opening hook", "first page", "cliffhanger", "chapter ending", "hook"),
+    "emotional_beat_and_tension_curve_mapper": ("tension curve", "emotional beat", "flat tension", "sagging middle", "stakes curve"),
+    "info_dump_and_exposition_integrator": ("info dump", "info-dump", "exposition", "backstory dump", "worldbuilding dump", "pluperfect"),
+    "genre_tropes_and_reader_promise_auditor": ("genre", "trope", "cliche trope", "reader promise", "fantasy", "sci-fi", "thriller", "romance"),
+    "blurb_query_and_synopsis_pitcher": ("blurb", "query letter", "synopsis", "logline", "pitch", "back cover"),
+    # Suite K (5 Domain-Specialist Document-Type Coaches)
+    "technical_docs_sop_and_rfc_auditor": (
+        "rfc", "adr", "decision record", "sop", "standard operating procedure",
+        "api spec", "api reference", "technical manual", "user manual", "runbook",
+        "prerequisites", "error codes", "imperative steps", "trade-offs", "tradeoffs",
+    ),
+    "grant_proposal_and_specific_aims_coach": (
+        "grant proposal", "specific aims", "aim 1", "aim 2", "nih", "r01",
+        "wellcome", "erc grant", "nrf grant", "funding proposal", "budget justification",
+        "grant budget", "risk mitigation", "panel review", "significance innovation approach",
+    ),
+    "nonfiction_book_and_policy_brief_coach": (
+        "policy brief", "non-fiction", "nonfiction", "memoir", "case study",
+        "policy recommendation", "reader takeaway", "evidence-to-narrative",
+        "executive brief", "trade book", "monograph", "life writing", "stakeholder brief",
+    ),
+    "career_cv_and_executive_comms_coach": (
+        "academic cv", "curriculum vitae", "resume", "résumé", "cover letter",
+        "motivation letter", "statement of purpose", "reference letter",
+        "recommendation letter", "press release", "business proposal",
+        "executive comms", "quantified impact", "action verbs", "job application",
+    ),
+    "stageplay_poetry_and_prose_rhythm_coach": (
+        "stageplay", "stage play", "playwriting", "theatre", "theater",
+        "stage direction", "speakability", "poetry", "poem", "verse",
+        "anthology", "stanza", "meter", "metre", "iambic", "enjambment",
+        "line break", "line-break", "rhyme", "prose rhythm", "cadence", "acoustic rhythm",
+    ),
+}
+
+_DOC_CONTEXT_DETECTORS: Tuple[Tuple[str, re.Pattern, Tuple[Tuple[str, float], ...]], ...] = (
+    (
+        "latex_markup",
+        re.compile(r"\\(?:begin\{|parencite|textcite|cite\{|toprule|hline|label\{|ref\{|documentclass)"),
+        (
+            ("latex_biblatex_auditor", 3.2),
+            ("typeset_latex_log_troubleshooter", 2.2),
+            ("booktabs_and_table_clarity_refiner", 2.0),
+            ("equation_notation_and_symbol_auditor", 1.5),
+        ),
+    ),
+    (
+        "bibtex_entries",
+        re.compile(r"@(?:article|book|inproceedings|misc)\s*\{", re.IGNORECASE),
+        (("latex_biblatex_auditor", 3.0), ("citation_highlight_entailment", 2.0)),
+    ),
+    (
+        "fountain_screenplay",
+        re.compile(r"^\s*(?:INT\.|EXT\.|INT\./EXT\.|FADE IN:|CUT TO:)", re.MULTILINE),
+        (("scenescript_screenplay_formatter_coach", 5.5), ("dialogue_subtext_and_voice_distinctor", 2.0)),
+    ),
+    (
+        "statistics_metrics",
+        re.compile(r"\b(?:p\s*[<=>]\s*0?\.\d+|95%\s*CI|AUROC|AUC\s*=|ANOVA|Bonferroni|FDR|odds ratio)\b", re.IGNORECASE),
+        (
+            ("statistical_rigour_and_fallacy_hunter", 3.5),
+            ("results_table_narrator", 2.0),
+            ("data_figures_citations", 1.8),
+        ),
+    ),
+    (
+        "sql_query",
+        re.compile(r"\bSELECT\b[\s\S]{1,120}\bFROM\b", re.IGNORECASE),
+        (("sql_calc_notebook_copilot", 4.0), ("dataloom_etl_recipe_advisor", 1.5)),
+    ),
+    (
+        "spreadsheet_formula",
+        re.compile(r"(?<![A-Za-z0-9_])=(?:SUM|XLOOKUP|VLOOKUP|IFERROR|SUMIFS|AVERAGE)\(|#(?:REF!|DIV/0!|VALUE!|N/A)"),
+        (("gridcalc_formula_and_budget_copilot", 4.0), ("sql_calc_notebook_copilot", 1.5)),
+    ),
+    (
+        "python_r_code",
+        re.compile(r"```(?:python|py|r|bash)\b"),
+        (("labbench_notebook_and_code_copilot", 3.5), ("methods_reproducibility_auditor", 1.5)),
+    ),
+    (
+        "mermaid_diagram",
+        re.compile(r"```mermaid\b"),
+        (("vectorplot_and_flowsketch_designer", 4.0),),
+    ),
+    (
+        "criticmarkup_or_conflict",
+        re.compile(r"\{\+\+|\{--|\{>>|<<<<<<<"),
+        (("three_way_merge_and_review_mediator", 3.8), ("reviewer_rebuttal_drafter", 2.5)),
+    ),
+    (
+        "wikilinks",
+        re.compile(r"\[\[[^\]|]{2,}\]\]"),
+        (("nexusgraph_knowledge_linker", 3.5),),
+    ),
+    (
+        "fiction_craft_signals",
+        re.compile(r'["“][^"”\n]{4,}["”]|(?:\b(?:he|she)\s+(?:saw|felt|heard|thought|wondered|realized)\b)', re.IGNORECASE),
+        (
+            ("pov_and_psychic_distance_guard", 2.4),
+            ("show_dont_tell_and_sensory_immersion", 2.4),
+            ("fiction_continuity_pacing", 2.2),
+            ("dialogue_subtext_and_voice_distinctor", 2.0),
+            ("creative_scene_craft", 1.8),
+        ),
+    ),
+    (
+        "app_security_ops",
+        re.compile(r"\b(?:CipherGate|SafeLedger|ShieldScan|CareKit|OmniSync|ChronoDiff|FlowSketch)\b"),
+        (
+            ("project_health_safety_advisor", 3.0),
+            ("privacy_phi_popia_deid_reviewer", 2.2),
+            ("workspace_onboarding_coach", 1.8),
+        ),
+    ),
+    (
+        "tech_sop_rfc_api",
+        re.compile(
+            r"\b(?:RFC-\d+|ADR-\d+|Standard Operating Procedure|SOP-\d+|"
+            r"(?:GET|POST|PUT|PATCH|DELETE)\s+/|Prerequisites|Alternatives Considered|"
+            r"Status:\s*(?:Proposed|Accepted|Deprecated)|MUST NOT|SHOULD NOT)\b"
+        ),
+        (("technical_docs_sop_and_rfc_auditor", 4.6),),
+    ),
+    (
+        "grant_specific_aims",
+        re.compile(
+            r"\b(?:Specific Aims?|Aim\s+[1-4]\b|Budget Justification|Significance\s+and\s+Innovation|"
+            r"Potential Pitfalls?|Alternative Approaches?|Indirect Costs?|Grant Proposal)\b",
+            re.IGNORECASE,
+        ),
+        (("grant_proposal_and_specific_aims_coach", 4.8),),
+    ),
+    (
+        "nonfiction_policy_memoir",
+        re.compile(
+            r"\b(?:Policy Brief|Policy Recommendations?|Executive Takeaways?|Key Takeaways?|"
+            r"Case Study|Author's Note|Memoir|Implementation Roadmap|Lessons Learned)\b",
+            re.IGNORECASE,
+        ),
+        (("nonfiction_book_and_policy_brief_coach", 4.5),),
+    ),
+    (
+        "career_cv_comms",
+        re.compile(
+            r"\b(?:Curriculum Vitae|Professional Experience|Work Experience|"
+            r"Dear Hiring|Dear Selection|Dear Admissions|FOR IMMEDIATE RELEASE|"
+            r"Letter of Recommendation|Letter of Motivation|Statement of Purpose|ORCID:)\b",
+            re.IGNORECASE,
+        ),
+        (("career_cv_and_executive_comms_coach", 4.8),),
+    ),
+    (
+        "stageplay_or_poetry",
+        re.compile(
+            r"(?:^\s*(?:ACT\s+[IVX0-9]+|SCENE\s+[IVX0-9]+|AT RISE:|LIGHTS UP|BLACKOUT|CURTAIN)\b|"
+            r"\b(?:Stanza|Sonnet|Villanelle|Haiku|Iambic|Enjambment|Selected Poems|Poetry Anthology)\b)",
+            re.MULTILINE,
+        ),
+        (("stageplay_poetry_and_prose_rhythm_coach", 4.8),),
+    ),
+)
+
+_ROUTER_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "this", "that", "from", "into", "your", "our",
+    "my", "check", "help", "please", "audit", "review", "fix", "improve", "about",
+    "make", "can", "you", "need", "want", "how", "what", "are", "all", "text",
+})
+
+
+def _tokenize_routing(text: str) -> List[str]:
+    return [
+        w.lower()
+        for w in re.findall(r"[A-Za-z0-9_+#\-]{2,}", text or "")
+        if w.lower() not in _ROUTER_STOPWORDS
+    ]
+
+
+def route_relevant_skills(
+    prompt: str,
+    doc_text: str = "",
+    *,
+    top_k: int = 3,
+    custom_skills: Optional[Sequence[OfflineAISkill]] = None,
+    project_root: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Deterministic, zero-RAM (<5 ms) Always-On Auto-Skill Router.
+
+    Scores all 65 built-in skills plus any custom per-project `.md` skills against
+    BOTH the user's prompt intent and active document-context signals, returning
+    the top `top_k` ranked skill matches with transparent match reasons.
+    """
+    pool: List[OfflineAISkill] = list(BUILTIN_SKILLS)
+    seen_ids = {s.skill_id for s in pool}
+
+    extra_customs: List[OfflineAISkill] = []
+    if custom_skills:
+        extra_customs.extend(s for s in custom_skills if isinstance(s, OfflineAISkill))
+    if project_root:
+        extra_customs.extend(SkillRegistry.load_custom_skills(project_root))
+    for cs in extra_customs:
+        if cs.skill_id not in seen_ids:
+            seen_ids.add(cs.skill_id)
+            pool.append(cs)
+
+    k = max(1, min(len(pool), int(top_k or 3)))
+    prompt_raw = str(prompt or "").strip()
+    prompt_low = prompt_raw.lower()
+    prompt_toks = set(_tokenize_routing(prompt_raw))
+
+    # Bound document slice so routing stays strictly <5 ms even on 500 KB manuscripts
+    raw_doc = str(doc_text or "")
+    doc_slice = raw_doc if len(raw_doc) <= 16_000 else (raw_doc[:12_000] + "\n" + raw_doc[-4_000:])
+
+    # 1. Pre-evaluate document-context detectors once
+    doc_boosts: Dict[str, float] = {}
+    doc_reasons: Dict[str, List[str]] = {}
+    if doc_slice.strip():
+        for sig_name, pat, targets in _DOC_CONTEXT_DETECTORS:
+            if pat.search(doc_slice):
+                for sid, weight in targets:
+                    doc_boosts[sid] = doc_boosts.get(sid, 0.0) + weight
+                    doc_reasons.setdefault(sid, []).append(f"doc:{sig_name}")
+
+    # 2. Score every skill in pool
+    scored: List[Tuple[float, int, Dict[str, Any]]] = []
+    for idx, sk in enumerate(pool):
+        score = 0.0
+        matched: List[str] = []
+
+        # Exact skill_id or alias mention in prompt gets strong deterministic priority
+        if sk.skill_id in prompt_low:
+            score += 12.0
+            matched.append(f"id:{sk.skill_id}")
+
+        # Curated prompt keyword/phrase hits (high signal precision)
+        for kw in _SKILL_ROUTING_KEYWORDS.get(sk.skill_id, ()):
+            if kw in prompt_low:
+                weight = 5.5 if (" " in kw or len(kw) >= 7) else 4.0
+                score += weight
+                matched.append(f"prompt:{kw}")
+
+        # Metadata token overlap (works identically for all 65 built-ins AND custom .md skills!)
+        if prompt_toks:
+            id_toks = set(_tokenize_routing(sk.skill_id.replace("_", " ")))
+            name_toks = set(_tokenize_routing(sk.name))
+            desc_toks = set(_tokenize_routing(sk.description))
+            id_hits = prompt_toks & id_toks
+            name_hits = prompt_toks & name_toks
+            desc_hits = prompt_toks & desc_toks
+
+            if id_hits:
+                score += 2.6 * len(id_hits)
+                matched.extend(f"meta:{t}" for t in sorted(id_hits)[:3])
+            if name_hits:
+                score += 2.2 * len(name_hits)
+                matched.extend(f"name:{t}" for t in sorted(name_hits)[:3])
+            if desc_hits:
+                score += 1.2 * min(4, len(desc_hits))
+                matched.extend(f"desc:{t}" for t in sorted(desc_hits)[:3])
+
+            # Custom per-project skills also expose distinctive tokens from their system_prompt
+            if not sk.builtin:
+                sp_toks = set(_tokenize_routing(sk.system_prompt))
+                sp_hits = prompt_toks & sp_toks
+                if sp_hits:
+                    score += 2.0 * min(4, len(sp_hits))
+                    matched.extend(f"custom:{t}" for t in sorted(sp_hits)[:3])
+                if id_hits or name_hits or sp_hits:
+                    score += 2.5
+
+        # Document-context boost
+        if sk.skill_id in doc_boosts:
+            score += doc_boosts[sk.skill_id]
+            matched.extend(doc_reasons.get(sk.skill_id, ()))
+
+        # Deduplicate matched signals preserving order
+        uniq_matched = list(dict.fromkeys(matched))[:8]
+        scored.append((
+            round(score, 3),
+            -idx,
+            {
+                "skill_id": sk.skill_id,
+                "name": sk.name,
+                "suite": sk.suite,
+                "category": sk.category,
+                "builtin": sk.builtin,
+                "score": round(score, 3),
+                "matched_signals": uniq_matched,
+                "reason": ", ".join(uniq_matched[:4]) if uniq_matched else "default_fallback",
+            },
+        ))
+
+    scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    top = [row[2] for row in scored[:k]]
+
+    # If everything scored 0 (completely empty prompt + empty doc), default to safe general triage skills
+    if top and top[0]["score"] <= 0.0:
+        defaults = ("workspace_onboarding_coach", "academic_rigor_style", "executive_summarizer")[:k]
+        fallback_list: List[Dict[str, Any]] = []
+        for sid in defaults:
+            sk = _BUILTIN_SKILL_MAP[sid]
+            fallback_list.append({
+                "skill_id": sk.skill_id,
+                "name": sk.name,
+                "suite": sk.suite,
+                "category": sk.category,
+                "builtin": True,
+                "score": 0.1,
+                "matched_signals": ["default_triage"],
+                "reason": "default_triage",
+            })
+        return fallback_list
+
+    return top
+
+
+def _compose_compact_routed_prompt(
+    skills: Sequence[OfflineAISkill],
+    *,
+    max_tokens: int = 450,
+) -> str:
+    """Composes a compact multi-skill system prompt guaranteed <= `max_tokens` for 16 GB RAM models."""
+    cap = max(120, int(max_tokens or 450))
+    if len(skills) == 1:
+        single = str(skills[0].system_prompt or "").strip()
+        if estimate_token_count(single) <= cap:
+            return single
+    header = (
+        "You are LocalMuse running strictly offline on verified Python pre-checks. "
+        "Never invent statistics, quotes, citations, or plot facts. "
+        "Apply these active skill lenses concisely:\n"
+    )
+    parts = [header]
+    per_skill_char_cap = max(160, int(((cap - estimate_token_count(header)) * 3.2) / max(1, len(skills))))
+    for idx, sk in enumerate(skills, start=1):
+        directive = f"{idx}. [{sk.skill_id}] {sk.description}"
+        if len(directive) > per_skill_char_cap:
+            directive = directive[: max(40, per_skill_char_cap - 3)].rstrip() + "..."
+        parts.append(directive)
+    combined = "\n".join(parts)
+    while estimate_token_count(combined) > cap and len(combined) > 120:
+        combined = combined[: int(len(combined) * 0.85)].rstrip() + "..."
+    return combined
+
+
+def run_auto_routed_skills(
+    bundle: Dict[str, Any],
+    prompt: str = "",
+    *,
+    top_k: int = 3,
+    pinned_skill_id: Optional[str] = None,
+    project_root: Optional[str] = None,
+    custom_skills: Optional[Sequence[OfflineAISkill]] = None,
+    max_combined_prompt_tokens: int = 450,
+) -> Dict[str, Any]:
+    """
+    Executes LocalMuse's Always-On Auto-Skill Router + deterministic pre-check pipeline.
+
+    - Default (`pinned_skill_id=None`): routes and activates ONLY the top `2–3`
+      highest-relevance skills (`top_k` clamped to 1..3), runs their deterministic
+      pre-checks first, keeps combined system prompt `<= 450` tokens for 16 GB RAM
+      local models (`smollm2:1.7b`, `phi4-mini`), and reports transparently why
+      each skill was prioritised.
+    - Manual pin (`pinned_skill_id="..."`): overrides auto-routing and runs strictly
+      the pinned skill (supporting canonical aliases and custom project skills).
+    """
+    t0 = time.monotonic()
+    eff_root = project_root or bundle.get("project_root")
+    _lbl, doc_text, _chs = _select_target_prose(bundle, prefer_active=False)
+
+    custom_map: Dict[str, OfflineAISkill] = {}
+    if custom_skills:
+        for cs in custom_skills:
+            if isinstance(cs, OfflineAISkill):
+                custom_map[cs.skill_id] = cs
+    if eff_root:
+        for cs in SkillRegistry.load_custom_skills(str(eff_root)):
+            custom_map.setdefault(cs.skill_id, cs)
+
+    selected_meta: List[Dict[str, Any]] = []
+    activated_skills: List[OfflineAISkill] = []
+    mode = "auto"
+
+    if pinned_skill_id and str(pinned_skill_id).strip():
+        pin_raw = str(pinned_skill_id).strip()
+        sk = SkillRegistry.get_skill(pin_raw, project_root=eff_root) or custom_map.get(pin_raw) or custom_map.get(_sanitize_skill_id(pin_raw))
+        if sk is None:
+            raise ValueError(f"Unknown pinned skill ID: '{pinned_skill_id}'")
+        mode = "pinned"
+        activated_skills = [sk]
+        selected_meta = [{
+            "skill_id": sk.skill_id,
+            "name": sk.name,
+            "suite": sk.suite,
+            "category": sk.category,
+            "builtin": sk.builtin,
+            "score": 100.0,
+            "matched_signals": ["manual_pin"],
+            "reason": "manual_pin",
+        }]
+    else:
+        clamped_k = max(1, min(3, int(top_k or 3)))
+        selected_meta = route_relevant_skills(
+            prompt,
+            doc_text,
+            top_k=clamped_k,
+            custom_skills=list(custom_map.values()),
+            project_root=None,  # already merged into custom_map
+        )
+        for item in selected_meta:
+            sid = item["skill_id"]
+            sk = _BUILTIN_SKILL_MAP.get(sid) or custom_map.get(sid)
+            if sk is not None:
+                activated_skills.append(sk)
+
+    routing_ms = round((time.monotonic() - t0) * 1000.0, 3)
+
+    prechecks: Dict[str, Dict[str, Any]] = {}
+    merged_findings: List[Dict[str, Any]] = []
+    md_sections: List[str] = []
+
+    trans_lines = [
+        f"### LocalMuse Auto-Skill Router (`mode={mode}`, `{routing_ms:.2f} ms`)",
+    ]
+    for item in selected_meta:
+        trans_lines.append(
+            f"- **{item['name']}** (`{item['skill_id']}`, Suite {item['suite']}, score={item['score']}): {item['reason']}"
+        )
+    transparency_md = "\n".join(trans_lines)
+    md_sections.append(transparency_md)
+
+    for sk in activated_skills:
+        res: Dict[str, Any] = {"summary_markdown": "", "findings": [], "metrics": {}}
+        if callable(sk.precheck_fn):
+            try:
+                raw_res = sk.precheck_fn(bundle)
+                if isinstance(raw_res, dict):
+                    res = {
+                        "summary_markdown": str(raw_res.get("summary_markdown", "") or ""),
+                        "findings": list(raw_res.get("findings") or []),
+                        "metrics": dict(raw_res.get("metrics") or {}),
+                    }
+            except Exception as exc:
+                log_suppressed(_logger, f"Auto-routed precheck failed for '{sk.skill_id}'", exc)
+                res = {
+                    "summary_markdown": f"### Deterministic Pre-Check: {sk.name}\n- Warning: pre-check fallback ({exc})",
+                    "findings": [],
+                    "metrics": {},
+                }
+        prechecks[sk.skill_id] = res
+        for f in res["findings"]:
+            tagged = dict(f)
+            tagged["skill_id"] = sk.skill_id
+            merged_findings.append(tagged)
+        if res["summary_markdown"]:
+            md_sections.append(res["summary_markdown"])
+
+    combined_prompt = _compose_compact_routed_prompt(activated_skills, max_tokens=max_combined_prompt_tokens)
+    combined_tokens = estimate_token_count(combined_prompt)
+
+    return {
+        "mode": mode,
+        "selected_skills": selected_meta,
+        "transparency_markdown": transparency_md,
+        "combined_system_prompt": combined_prompt,
+        "combined_prompt_tokens": combined_tokens,
+        "prechecks": prechecks,
+        "findings": merged_findings,
+        "summary_markdown": "\n\n".join(md_sections),
+        "routing_ms": routing_ms,
+    }
+
+
+# ==============================================================================
+# Whole-Project Cross-Module Context Indexer (Strictly Project-Jailed, Rootless)
+# ==============================================================================
+
+_INDEX_SKIP_DIRS = frozenset({
+    ".git", "__pycache__", "node_modules", ".venv", "venv",
+    ".mypy_cache", ".pytest_cache", ".multi_writer_snapshots",
+})
+_MAX_INDEX_FILE_BYTES = 262_144  # 256 KB per text artifact cap for snappy 16 GB RAM indexing
+
+_MODULE_DIR_RULES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("slidecraft", ("slides", "slidecraft", "decks", "presentations")),
+    ("scenescript", ("screenplays", "scenescript", "scripts")),
+    ("arcboard", ("plottr", "arcboard", "timeline", "timelines")),
+    ("fractalplan", ("fractalplan", "snowflake", "outlines", "outline")),
+    ("castbook", ("castbook", "bible", "characters", "world", "characters_world")),
+    ("prosepulse", ("prosepulse", "pacing", "readability")),
+    ("trackboard", ("trackboard", "kanban", "tasks")),
+    ("nexusgraph", ("nexusgraph", "notes", "research", "research_notes", "vault")),
+    ("memodeck", ("memodeck", "flashcards", "study_cards")),
+    ("gridcalc", ("gridcalc", "spreadsheets", "calc")),
+    ("labbench", ("labbench", "notebooks")),
+    ("queryforge", ("queryforge", "sql", "queries")),
+    ("dataloom", ("data_studio", "dataloom", "etl", "data")),
+    ("visuals", ("figures", "assets", "diagrams", "tables", "vectorplot", "flowsketch", "tabulapress")),
+    ("citevault", ("references", "citevault", "bibliography")),
+    ("pagelens", ("pagelens", "highlights", "annotations")),
+    ("diagnostics", ("diagnostics", "styleguard", "carekit", "logs")),
+    ("chronodiff", ("reviews", "chronodiff")),
+    ("localmuse_skills", ("ai_skills",)),
+    ("writing", ("chapters", "manuscript", "drafts", "quillbinder", "inkflow", "folio", "typeset")),
+)
+
+
+def _classify_project_artifact_module(rel_posix: str) -> str:
+    parts = [p.lower() for p in rel_posix.split("/") if p]
+    dirs = parts[:-1]
+    fname = parts[-1] if parts else ""
+    ext = os.path.splitext(fname)[1].lower()
+
+    for mod_name, dir_keys in _MODULE_DIR_RULES:
+        if any(d in dir_keys for d in dirs):
+            return mod_name
+    if ext == ".fountain":
+        return "scenescript"
+    if ext in (".bib", ".ris") or fname == "references.json":
+        return "citevault"
+    if ext in (".sql", ".db", ".sqlite", ".sqlite3"):
+        return "queryforge"
+    if ext in (".csv", ".tsv"):
+        return "gridcalc"
+    if ext in (".ipynb", ".py", ".r"):
+        return "labbench"
+    if ext in (".mmd", ".svg"):
+        return "visuals"
+    if ext in (".log",):
+        return "diagnostics"
+    if ext in (".mwreview", ".hhreview"):
+        return "chronodiff"
+    if ext in (".md", ".tex", ".txt", ".rst", ".qmd"):
+        return "writing"
+    return "project_meta"
+
+
+def _inspect_sqlite_schema_readonly(fpath: str) -> str:
+    """Reads table and column names from a project SQLite file strictly in read-only URI mode."""
+    import sqlite3
+
+    # URI encode path components safely and enforce immutable/read-only access (zero disk writes)
+    uri_path = os.path.abspath(fpath).replace("?", "%3F").replace("#", "%23")
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{uri_path}?mode=ro", uri=True, timeout=1.0)
+        cur = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        tables = [str(r[0]) for r in cur.fetchall()[:12]]
+        bits: List[str] = []
+        for tbl in tables:
+            safe_tbl = tbl.replace('"', '""')
+            cols = [str(c[1]) for c in conn.execute(f'PRAGMA table_info("{safe_tbl}")').fetchall()[:12]]
+            bits.append(f"{tbl}({', '.join(cols)})")
+        return "SQLite schema: " + ("; ".join(bits) if bits else "(no tables)")
+    except Exception as exc:
+        log_suppressed(_logger, f"Read-only SQLite schema inspection skipped for '{os.path.basename(fpath)}'", exc)
+        return "SQLite database (schema unavailable)"
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception as exc:
+                log_suppressed(_logger, "Failed closing read-only SQLite connection", exc)
+
+
+@dataclass
+class ProjectContextSnapshot:
+    """Whole-project cross-module context snapshot jailed strictly inside `<project_root>`."""
+
+    project_root: str
+    modules: Dict[str, List[Dict[str, Any]]]
+    module_counts: Dict[str, int]
+    total_files: int
+    manifest_markdown: str
+    context_text: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "project_root": self.project_root,
+            "module_counts": dict(self.module_counts),
+            "total_files": int(self.total_files),
+            "manifest_markdown": self.manifest_markdown,
+            "context_text": self.context_text,
+            "modules": self.modules,
+        }
+
+    def to_bundle(self) -> Dict[str, Any]:
+        """Converts this cross-module snapshot into a standard `bundle` dict for any of the 65 skills."""
+        chapters: List[Dict[str, Any]] = []
+        bible: List[Dict[str, Any]] = []
+        research_notes: List[Dict[str, Any]] = []
+        references: List[Dict[str, Any]] = []
+        shelf_assets: List[Dict[str, Any]] = []
+        plottr_cards: List[Dict[str, Any]] = []
+
+        for art in self.modules.get("writing", []) + self.modules.get("scenescript", []) + self.modules.get("slidecraft", []):
+            chapters.append({
+                "id": art["rel_path"],
+                "title": os.path.splitext(os.path.basename(art["rel_path"]))[0],
+                "text": art.get("full_excerpt", art.get("preview", "")),
+                "word_count": _word_count(art.get("full_excerpt", art.get("preview", ""))),
+            })
+        for art in self.modules.get("castbook", []):
+            bible.append({
+                "title": os.path.splitext(os.path.basename(art["rel_path"]))[0],
+                "text": art.get("full_excerpt", art.get("preview", "")),
+            })
+        for art in self.modules.get("nexusgraph", []) + self.modules.get("chronodiff", []) + self.modules.get("trackboard", []):
+            research_notes.append({
+                "title": os.path.splitext(os.path.basename(art["rel_path"]))[0],
+                "text": art.get("full_excerpt", art.get("preview", "")),
+            })
+        for art in self.modules.get("visuals", []):
+            shelf_assets.append({
+                "title": os.path.basename(art["rel_path"]),
+                "file_path": art["rel_path"],
+                "caption": art.get("preview", "")[:160],
+                "label": "",
+            })
+        for art in self.modules.get("citevault", []):
+            for bm in _BIB_ENTRY_KEY_RE.finditer(art.get("full_excerpt", art.get("preview", ""))):
+                references.append({"citekey": bm.group(1).strip(), "title": art["rel_path"], "highlights": []})
+        for art in self.modules.get("arcboard", []):
+            plottr_cards.append({"title": os.path.basename(art["rel_path"]), "completed": False})
+
+        total_words = sum(int(c.get("word_count", 0)) for c in chapters)
+        return {
+            "project_root": self.project_root,
+            "binder": {
+                "chapters": chapters,
+                "characters_world": bible,
+                "research_notes": research_notes,
+                "total_words": total_words,
+            },
+            "references": references,
+            "plottr": {"plotlines": [], "columns": [], "cards": plottr_cards},
+            "data_studio": None,
+            "shelf_assets": shelf_assets,
+            "summary": {
+                "chapters": len(chapters),
+                "characters_world": len(bible),
+                "research_notes": len(research_notes),
+                "references": len(references),
+                "plottr_cards": len(plottr_cards),
+                "datasets": len(self.modules.get("gridcalc", [])) + len(self.modules.get("dataloom", [])),
+                "figures_tables": len(shelf_assets),
+                "total_words": total_words,
+            },
+            "active_doc_id": chapters[0]["id"] if chapters else None,
+        }
+
+
+def build_full_project_context(
+    project_root: str,
+    *,
+    query: str = "",
+    max_chars: int = 2200,
+    include_modules: Optional[Sequence[str]] = None,
+) -> ProjectContextSnapshot:
+    """
+    Indexes EVERY module strictly inside `<project_root>` (jail-enforced via
+    `PathSecurity.safe_join`, rejecting symlinks, zero shell/network/outside-FS
+    access) into a compact whole-project manifest + targeted cross-module slice
+    sized for 16 GB RAM local models (`smollm2:1.7b`, `phi4-mini`).
+    """
+    if not project_root or not os.path.isdir(str(project_root)):
+        raise ValueError("project_root must be an existing directory.")
+    real_root = os.path.realpath(os.path.abspath(str(project_root)))
+    budget = max(400, int(max_chars or 2200))
+    allowed_mods = {str(m).strip().lower() for m in include_modules} if include_modules else None
+    query_toks = set(_tokenize_routing(query))
+
+    modules: Dict[str, List[Dict[str, Any]]] = {}
+    text_exts = frozenset({
+        ".md", ".tex", ".txt", ".rst", ".qmd", ".fountain", ".bib", ".ris",
+        ".json", ".yaml", ".yml", ".toml", ".csv", ".tsv", ".sql", ".py",
+        ".r", ".ipynb", ".mmd", ".svg", ".log", ".mwreview", ".hhreview",
+    })
+    sqlite_exts = frozenset({".db", ".sqlite", ".sqlite3"})
+
+    for cur_root, dirs, files in os.walk(real_root, followlinks=False):
+        dirs[:] = sorted(
+            d for d in dirs
+            if d not in _INDEX_SKIP_DIRS
+            and not d.startswith(".")
+            and not os.path.islink(os.path.join(cur_root, d))
+        )
+        for fname in sorted(files):
+            if fname.startswith("."):
+                continue
+            full_p = os.path.join(cur_root, fname)
+            if os.path.islink(full_p) or not os.path.isfile(full_p):
+                continue
+            rel_p = os.path.relpath(full_p, real_root)
+            try:
+                safe_p = PathSecurity.safe_join(real_root, rel_p)
+            except SecurityError:
+                continue
+            rel_posix = rel_p.replace("\\", "/")
+            mod_name = _classify_project_artifact_module(rel_posix)
+            if allowed_mods is not None and mod_name not in allowed_mods:
+                continue
+
+            ext = os.path.splitext(fname)[1].lower()
+            try:
+                size_b = os.path.getsize(safe_p)
+            except OSError:
+                continue
+
+            preview = ""
+            full_excerpt = ""
+            sha = ""
+            if ext in sqlite_exts:
+                preview = _inspect_sqlite_schema_readonly(safe_p)
+                full_excerpt = preview
+            elif ext in text_exts:
+                try:
+                    with open(safe_p, "rb") as fh:
+                        raw_bytes = fh.read(_MAX_INDEX_FILE_BYTES)
+                    sha = hashlib.sha256(raw_bytes).hexdigest()[:16]
+                    decoded = raw_bytes.decode("utf-8", errors="replace")
+                    full_excerpt = decoded[:4000]
+                    preview = re.sub(r"\s+", " ", decoded[:280]).strip()
+                except OSError as exc:
+                    log_suppressed(_logger, f"Skipped unreadable project artifact '{rel_posix}'", exc)
+                    continue
+            else:
+                preview = f"Binary/asset file ({ext or 'file'}, {size_b} bytes)"
+
+            modules.setdefault(mod_name, []).append({
+                "rel_path": rel_posix,
+                "module": mod_name,
+                "ext": ext,
+                "size_bytes": size_b,
+                "sha256": sha,
+                "preview": preview,
+                "full_excerpt": full_excerpt,
+            })
+
+    module_counts = {m: len(items) for m, items in sorted(modules.items())}
+    total_files = sum(module_counts.values())
+
+    manifest_lines = [
+        f"### Whole-Project Cross-Module Manifest ({total_files} artifact(s) across {len(module_counts)} module(s))",
+    ]
+    for mod_name, cnt in module_counts.items():
+        sample_paths = ", ".join(f"`{a['rel_path']}`" for a in modules[mod_name][:3])
+        manifest_lines.append(f"- **{mod_name}** ({cnt}): {sample_paths}")
+    manifest_md = "\n".join(manifest_lines)
+
+    # Build targeted query-ranked slice bounded strictly to <= budget chars
+    flat_items = [item for items in modules.values() for item in items]
+    if query_toks:
+        def _rank(art: Dict[str, Any]) -> Tuple[int, str]:
+            hay = f"{art['module']} {art['rel_path']} {art['preview']}".lower()
+            hits = sum(1 for tok in query_toks if tok in hay)
+            return (-hits, art["rel_path"])
+        flat_items.sort(key=_rank)
+    else:
+        flat_items.sort(key=lambda a: (a["module"], a["rel_path"]))
+
+    ctx_parts = [manifest_md, "\n### Targeted Cross-Module Context"]
+    used = sum(len(p) for p in ctx_parts)
+    for art in flat_items:
+        line = f"- [{art['module']}] `{art['rel_path']}`: {art['preview']}"
+        if used + len(line) + 1 > budget:
+            remaining = budget - used - 16
+            if remaining > 40:
+                ctx_parts.append(line[:remaining].rstrip() + "...")
+            break
+        ctx_parts.append(line)
+        used += len(line) + 1
+
+    context_text = "\n".join(ctx_parts)
+    if len(context_text) > budget:
+        context_text = context_text[: max(40, budget - 3)].rstrip() + "..."
+
+    return ProjectContextSnapshot(
+        project_root=real_root,
+        modules=modules,
+        module_counts=module_counts,
+        total_files=total_files,
+        manifest_markdown=manifest_md,
+        context_text=context_text,
+    )
+
+
+# ==============================================================================
+# Rootless Project-Jailed Active Manuscript & Cross-Module Interaction
+# ==============================================================================
+
+_SNAPSHOTS_SUBDIR = ".multi_writer_snapshots"
+_EDITABLE_TEXT_EXTS = frozenset({
+    ".md", ".tex", ".txt", ".rst", ".qmd", ".fountain", ".bib", ".ris",
+    ".json", ".yaml", ".yml", ".toml", ".csv", ".tsv", ".sql", ".mmd",
+    ".mwreview", ".hhreview", ".html", ".xml", ".css", ".py", ".r",
+})
+
+
+def accept_criticmarkup_changes(text: str) -> str:
+    """Linear-time CriticMarkup acceptor: keeps insertions & new substitutions, drops deletions & comments."""
+    src = str(text or "")
+    out: List[str] = []
+    pos = 0
+    n = len(src)
+    while pos < n:
+        if src.startswith("{++", pos):
+            end = src.find("++}", pos + 3)
+            if end != -1:
+                out.append(src[pos + 3 : end])
+                pos = end + 3
+                continue
+        elif src.startswith("{--", pos):
+            end = src.find("--}", pos + 3)
+            if end != -1:
+                pos = end + 3
+                continue
+        elif src.startswith("{~~", pos):
+            end = src.find("~~}", pos + 3)
+            if end != -1:
+                inner = src[pos + 3 : end]
+                sep = inner.find("~>")
+                out.append(inner[sep + 2 :] if sep != -1 else inner)
+                pos = end + 3
+                continue
+        elif src.startswith("{==", pos):
+            end = src.find("==}", pos + 3)
+            if end != -1:
+                out.append(src[pos + 3 : end])
+                pos = end + 3
+                continue
+        elif src.startswith("{>>", pos):
+            end = src.find("<<}", pos + 3)
+            if end != -1:
+                pos = end + 3
+                continue
+        out.append(src[pos])
+        pos += 1
+    return "".join(out)
+
+
+def reject_criticmarkup_changes(text: str) -> str:
+    """Linear-time CriticMarkup rejector: drops insertions & comments, restores deletions & old substitutions."""
+    src = str(text or "")
+    out: List[str] = []
+    pos = 0
+    n = len(src)
+    while pos < n:
+        if src.startswith("{++", pos):
+            end = src.find("++}", pos + 3)
+            if end != -1:
+                pos = end + 3
+                continue
+        elif src.startswith("{--", pos):
+            end = src.find("--}", pos + 3)
+            if end != -1:
+                out.append(src[pos + 3 : end])
+                pos = end + 3
+                continue
+        elif src.startswith("{~~", pos):
+            end = src.find("~~}", pos + 3)
+            if end != -1:
+                inner = src[pos + 3 : end]
+                sep = inner.find("~>")
+                out.append(inner[:sep] if sep != -1 else inner)
+                pos = end + 3
+                continue
+        elif src.startswith("{==", pos):
+            end = src.find("==}", pos + 3)
+            if end != -1:
+                out.append(src[pos + 3 : end])
+                pos = end + 3
+                continue
+        elif src.startswith("{>>", pos):
+            end = src.find("<<}", pos + 3)
+            if end != -1:
+                pos = end + 3
+                continue
+        out.append(src[pos])
+        pos += 1
+    return "".join(out)
+
+
+@dataclass
+class ManuscriptEditAction:
+    """Structured edit action emitted by LocalMuse to interact with manuscripts & project module artifacts."""
+
+    action_type: str  # "replace_range", "rewrite_paragraph", "insert_block", "insert_comment"
+    mode: str = "tracked"  # "tracked" (CriticMarkup) or "direct" (with automatic snapshot undo)
+    start: Optional[int] = None
+    end: Optional[int] = None
+    paragraph_index: Optional[int] = None
+    new_text: str = ""
+    comment: str = ""
+    author: str = "LocalMuse"
+    position: str = "end"  # "start", "end", "after_heading", "at_offset"
+    heading: Optional[str] = None
+    anchor_text: Optional[str] = None
+    rel_path: Optional[str] = None
+    skill_id: str = ""
+
+
+# Cross-module alias so callers can target any project module artifact cleanly
+ProjectEditAction = ManuscriptEditAction
+
+
+def _resolve_jailed_project_file(project_root: str, rel_path: str) -> Tuple[str, str]:
+    """
+    Strictly jails `rel_path` inside `project_root` via `PathSecurity.safe_join`,
+    blocking `..` traversal, absolute escapes, NUL bytes, symlinks at any level,
+    and writes into `.git` or `.multi_writer_snapshots`.
+    """
+    if not project_root or not os.path.isdir(str(project_root)):
+        raise SecurityError("Invalid or missing project_root for manuscript interaction.")
+    raw_rel = str(rel_path or "").strip()
+    if not raw_rel or "\x00" in raw_rel:
+        raise SecurityError("Empty or NUL-containing path rejected.")
+    if os.path.isabs(raw_rel) or raw_rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", raw_rel):
+        raise SecurityError(f"Absolute path outside project jail rejected: '{raw_rel}'")
+
+    real_root = os.path.realpath(os.path.abspath(str(project_root)))
+    norm_rel = raw_rel.replace("\\", "/")
+    parts = [p for p in norm_rel.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise SecurityError(f"Path traversal segment rejected: '{raw_rel}'")
+    if parts[0] in (".git", _SNAPSHOTS_SUBDIR):
+        raise SecurityError(f"Protected internal project directory rejected: '{raw_rel}'")
+
+    # Walk each path segment to refuse any symlink component before resolving
+    cur = real_root
+    for seg in parts:
+        cur = os.path.join(cur, seg)
+        if os.path.islink(cur):
+            raise SecurityError(f"Symlink escape blocked inside project jail: '{raw_rel}'")
+
+    safe_target = PathSecurity.safe_join(real_root, norm_rel)
+    if os.path.islink(safe_target):
+        raise SecurityError(f"Target symlink blocked: '{raw_rel}'")
+    ext = os.path.splitext(safe_target)[1].lower()
+    if ext and ext not in _EDITABLE_TEXT_EXTS:
+        raise SecurityError(f"Non-text artifact extension '{ext}' blocked for LocalMuse text edits.")
+    return safe_target, norm_rel
+
+
+def _locate_paragraph_spans(text: str) -> List[Tuple[int, int]]:
+    """Returns `(start, end)` character spans for every non-empty paragraph separated by blank lines."""
+    spans: List[Tuple[int, int]] = []
+    if not text:
+        return spans
+    sep_re = re.compile(r"\n[ \t]*\n+")
+    pos = 0
+    for m in sep_re.finditer(text):
+        if text[pos : m.start()].strip():
+            spans.append((pos, m.start()))
+        pos = m.end()
+    if pos < len(text) and text[pos:].strip():
+        spans.append((pos, len(text)))
+    return spans
+
+
+class ManuscriptInteraction:
+    """
+    Rootless, strictly project-jailed controller enabling LocalMuse to read,
+    annotate, insert blocks/captions/synopses, and rewrite paragraphs across
+    all text/JSON/Markdown/LaTeX/BibTeX/Fountain/outline artifacts in the open
+    project — supporting BOTH reviewable CriticMarkup Tracked-Change mode AND
+    Direct Apply with automatic pre-edit snapshot undo.
+    """
+
+    def __init__(self, project_root: Optional[str] = None) -> None:
+        self.project_root: Optional[str] = os.path.realpath(os.path.abspath(project_root)) if project_root else None
+        self._undo_stack: List[Dict[str, Any]] = []
+
+    @staticmethod
+    def _format_comment_tag(comment: str, author: str = "LocalMuse") -> str:
+        clean_c = _LINE_BREAK_CTRL_RE.sub(" ", str(comment or "")).strip()
+        clean_a = _LINE_BREAK_CTRL_RE.sub(" ", str(author or "LocalMuse")).strip() or "LocalMuse"
+        if not clean_c:
+            return ""
+        return f"{{>>{clean_a}: {clean_c}<<}}"
+
+    @classmethod
+    def _compute_edit(cls, text: str, action: ManuscriptEditAction, *, force_mode: Optional[str] = None) -> Tuple[str, str]:
+        """Pure-text edit transformer returning `(updated_text, diff_summary)`."""
+        src = str(text if text is not None else "")
+        mode = (force_mode or action.mode or "tracked").strip().lower()
+        if mode not in ("tracked", "direct"):
+            mode = "tracked"
+        cmt_tag = cls._format_comment_tag(action.comment, action.author)
+
+        if action.action_type == "replace_range":
+            s = 0 if action.start is None else max(0, min(len(src), int(action.start)))
+            e = len(src) if action.end is None else max(s, min(len(src), int(action.end)))
+            old_seg = src[s:e]
+            rep = str(action.new_text or "")
+            if mode == "tracked":
+                piece = (f"{{--{old_seg}--}}" if old_seg else "") + (f"{{++{rep}++}}" if rep else "") + cmt_tag
+            else:
+                piece = rep + (f" {cmt_tag}" if cmt_tag else "")
+            return src[:s] + piece + src[e:], f"replace_range[{s}:{e}] ({mode})"
+
+        if action.action_type == "rewrite_paragraph":
+            spans = _locate_paragraph_spans(src)
+            idx = 0 if action.paragraph_index is None else int(action.paragraph_index)
+            if idx < 0:
+                idx = len(spans) + idx
+            if not spans or idx < 0 or idx >= len(spans):
+                raise IndexError(f"paragraph_index {action.paragraph_index} out of range (found {len(spans)} paragraphs).")
+            s, e = spans[idx]
+            old_para = src[s:e]
+            rep = str(action.new_text or "")
+            if mode == "tracked":
+                piece = f"{{--{old_para}--}}{{++{rep}++}}" + cmt_tag
+            else:
+                piece = rep + (f" {cmt_tag}" if cmt_tag else "")
+            return src[:s] + piece + src[e:], f"rewrite_paragraph[{idx}] ({mode})"
+
+        if action.action_type == "insert_block":
+            blk = str(action.new_text or "")
+            rendered = (f"{{++{blk}++}}" + cmt_tag) if mode == "tracked" else (blk + (f"\n{cmt_tag}" if cmt_tag else ""))
+            pos_kind = (action.position or "end").strip().lower()
+            if pos_kind == "start":
+                updated = rendered + ("\n\n" + src if src else "")
+            elif pos_kind == "at_offset" and action.start is not None:
+                off = max(0, min(len(src), int(action.start)))
+                updated = src[:off] + rendered + src[off:]
+            elif pos_kind == "after_heading" and action.heading:
+                target_h = str(action.heading).strip().lower()
+                lines = src.splitlines(keepends=True)
+                insert_at: Optional[int] = None
+                acc = 0
+                for ln in lines:
+                    acc += len(ln)
+                    if target_h in ln.strip().lower() and (ln.lstrip().startswith("#") or "\\section" in ln or "\\chapter" in ln):
+                        insert_at = acc
+                        break
+                if insert_at is None:
+                    updated = (src.rstrip("\n") + "\n\n" + rendered + "\n") if src else rendered
+                else:
+                    updated = src[:insert_at] + "\n" + rendered + "\n" + src[insert_at:]
+            else:
+                updated = (src.rstrip("\n") + "\n\n" + rendered + "\n") if src else rendered
+            return updated, f"insert_block({pos_kind}, {mode})"
+
+        if action.action_type == "insert_comment":
+            tag = cls._format_comment_tag(action.comment or action.new_text, action.author)
+            if not tag:
+                raise ValueError("insert_comment requires non-empty comment text.")
+            if action.anchor_text and str(action.anchor_text) in src:
+                anc = str(action.anchor_text)
+                idx = src.find(anc) + len(anc)
+                updated = src[:idx] + tag + src[idx:]
+            elif action.start is not None:
+                off = max(0, min(len(src), int(action.start)))
+                updated = src[:off] + tag + src[off:]
+            else:
+                updated = (src.rstrip() + " " + tag) if src else tag
+            return updated, "insert_comment(tracked)"
+
+        raise ValueError(f"Unsupported manuscript edit action_type: '{action.action_type}'")
+
+    def replace_range(
+        self,
+        text: str,
+        start: int,
+        end: int,
+        new_text: str,
+        *,
+        mode: str = "direct",
+        comment: str = "",
+        author: str = "LocalMuse",
+    ) -> Dict[str, Any]:
+        act = ManuscriptEditAction(
+            action_type="replace_range",
+            mode=mode,
+            start=start,
+            end=end,
+            new_text=new_text,
+            comment=comment,
+            author=author,
+        )
+        return self.apply_direct_with_snapshot_undo(text, act) if mode == "direct" else self.apply_tracked_change_criticmarkup(text, act)
+
+    def rewrite_paragraph(
+        self,
+        text: str,
+        paragraph_index: int,
+        new_paragraph: str,
+        *,
+        mode: str = "direct",
+        comment: str = "",
+        author: str = "LocalMuse",
+    ) -> Dict[str, Any]:
+        act = ManuscriptEditAction(
+            action_type="rewrite_paragraph",
+            mode=mode,
+            paragraph_index=paragraph_index,
+            new_text=new_paragraph,
+            comment=comment,
+            author=author,
+        )
+        return self.apply_direct_with_snapshot_undo(text, act) if mode == "direct" else self.apply_tracked_change_criticmarkup(text, act)
+
+    def insert_block(
+        self,
+        text: str,
+        block_text: str,
+        *,
+        position: str = "end",
+        heading: Optional[str] = None,
+        offset: Optional[int] = None,
+        mode: str = "direct",
+        comment: str = "",
+        author: str = "LocalMuse",
+    ) -> Dict[str, Any]:
+        act = ManuscriptEditAction(
+            action_type="insert_block",
+            mode=mode,
+            start=offset,
+            new_text=block_text,
+            position=position,
+            heading=heading,
+            comment=comment,
+            author=author,
+        )
+        return self.apply_direct_with_snapshot_undo(text, act) if mode == "direct" else self.apply_tracked_change_criticmarkup(text, act)
+
+    def insert_comment(
+        self,
+        text: str,
+        comment: str,
+        *,
+        anchor_text: Optional[str] = None,
+        offset: Optional[int] = None,
+        author: str = "LocalMuse",
+    ) -> Dict[str, Any]:
+        act = ManuscriptEditAction(
+            action_type="insert_comment",
+            mode="tracked",
+            start=offset,
+            anchor_text=anchor_text,
+            comment=comment,
+            author=author,
+        )
+        return self.apply_tracked_change_criticmarkup(text, act)
+
+    def apply_tracked_change_criticmarkup(
+        self,
+        text: Optional[str],
+        action: ManuscriptEditAction,
+        *,
+        project_root: Optional[str] = None,
+        rel_path: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Applies an edit as reviewable CriticMarkup (`{--old--}{++new++}` / `{>>note<<}`), with snapshot undo."""
+        return self._apply_with_snapshot(
+            text=text,
+            action=action,
+            force_mode="tracked",
+            project_root=project_root,
+            rel_path=rel_path or action.rel_path,
+        )
+
+    def apply_direct_with_snapshot_undo(
+        self,
+        text: Optional[str],
+        action: ManuscriptEditAction,
+        *,
+        project_root: Optional[str] = None,
+        rel_path: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Applies an edit directly AFTER creating an automatic pre-edit backup snapshot for 1-click undo."""
+        return self._apply_with_snapshot(
+            text=text,
+            action=action,
+            force_mode="direct",
+            project_root=project_root,
+            rel_path=rel_path or action.rel_path,
+        )
+
+    def _apply_with_snapshot(
+        self,
+        *,
+        text: Optional[str],
+        action: ManuscriptEditAction,
+        force_mode: str,
+        project_root: Optional[str],
+        rel_path: Optional[str],
+    ) -> Dict[str, Any]:
+        eff_root = project_root or self.project_root
+        target_path: Optional[str] = None
+        norm_rel: Optional[str] = None
+        snapshot_path: Optional[str] = None
+
+        if rel_path is not None:
+            if not eff_root:
+                raise SecurityError("project_root is required when targeting a project file path.")
+            target_path, norm_rel = _resolve_jailed_project_file(eff_root, rel_path)
+            if os.path.isfile(target_path):
+                with open(target_path, "r", encoding="utf-8") as fh:
+                    orig_text = fh.read()
+            else:
+                orig_text = "" if text is None else str(text)
+        else:
+            orig_text = str(text if text is not None else "")
+
+        orig_sha = hashlib.sha256(orig_text.encode("utf-8")).hexdigest()
+        updated_text, diff_summary = self._compute_edit(orig_text, action, force_mode=force_mode)
+        new_sha = hashlib.sha256(updated_text.encode("utf-8")).hexdigest()
+        snap_id = f"snap_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
+
+        if target_path is not None and eff_root is not None:
+            real_root = os.path.realpath(os.path.abspath(eff_root))
+            snap_dir = PathSecurity.safe_join(real_root, _SNAPSHOTS_SUBDIR)
+            os.makedirs(snap_dir, exist_ok=True)
+            snapshot_path = PathSecurity.safe_join(snap_dir, PathSecurity.sanitize_filename(f"{snap_id}.snap"))
+            atomic_write(snapshot_path, orig_text)
+            os.makedirs(os.path.dirname(target_path), exist_ok=True)
+            atomic_write(target_path, updated_text)
+
+        record = {
+            "snapshot_id": snap_id,
+            "project_root": os.path.realpath(os.path.abspath(eff_root)) if eff_root else None,
+            "rel_path": norm_rel,
+            "target_path": target_path,
+            "snapshot_path": snapshot_path,
+            "original_text": orig_text,
+            "original_sha256": orig_sha,
+            "new_sha256": new_sha,
+            "action_type": action.action_type,
+            "mode": force_mode,
+            "diff_summary": diff_summary,
+        }
+        self._undo_stack.append(record)
+        return {
+            "success": True,
+            "text": updated_text,
+            "snapshot_id": snap_id,
+            "snapshot_path": snapshot_path,
+            "rel_path": norm_rel,
+            "original_sha256": orig_sha,
+            "new_sha256": new_sha,
+            "action_type": action.action_type,
+            "mode": force_mode,
+            "diff_summary": diff_summary,
+        }
+
+    def undo_last(self, snapshot_id: Optional[str] = None) -> Dict[str, Any]:
+        """Restores byte-identical original text from the most recent (or named) pre-edit snapshot."""
+        if not self._undo_stack:
+            return {"success": False, "error": "Undo stack is empty."}
+        if snapshot_id:
+            idx = next((i for i in range(len(self._undo_stack) - 1, -1, -1) if self._undo_stack[i]["snapshot_id"] == snapshot_id), None)
+            if idx is None:
+                return {"success": False, "error": f"Snapshot '{snapshot_id}' not found."}
+            rec = self._undo_stack.pop(idx)
+        else:
+            rec = self._undo_stack.pop()
+
+        restored_text = rec["original_text"]
+        if rec.get("snapshot_path") and os.path.isfile(rec["snapshot_path"]) and not os.path.islink(rec["snapshot_path"]):
+            with open(rec["snapshot_path"], "r", encoding="utf-8") as fh:
+                restored_text = fh.read()
+        restored_sha = hashlib.sha256(restored_text.encode("utf-8")).hexdigest()
+        if restored_sha != rec["original_sha256"]:
+            raise SecurityError("Snapshot integrity checksum mismatch during undo.")
+
+        if rec.get("target_path") and rec.get("project_root") and rec.get("rel_path"):
+            jailed_target, _ = _resolve_jailed_project_file(rec["project_root"], rec["rel_path"])
+            atomic_write(jailed_target, restored_text)
+
+        return {
+            "success": True,
+            "snapshot_id": rec["snapshot_id"],
+            "rel_path": rec.get("rel_path"),
+            "restored_text": restored_text,
+            "restored_sha256": restored_sha,
+        }
+
+    def list_snapshots(self) -> List[Dict[str, Any]]:
+        return [
+            {
+                "snapshot_id": r["snapshot_id"],
+                "rel_path": r["rel_path"],
+                "action_type": r["action_type"],
+                "mode": r["mode"],
+                "original_sha256": r["original_sha256"],
+                "diff_summary": r["diff_summary"],
+            }
+            for r in self._undo_stack
+        ]
 
 
 # ==============================================================================
@@ -2211,7 +9245,8 @@ def _parse_modules_value(raw_val: str) -> Tuple[str, ...]:
 def parse_custom_skill_markdown(raw_text: str, skill_id: str, source_path: Optional[str] = None) -> OfflineAISkill:
     """
     Parses a custom `<project>/ai_skills/<id>.md` file with YAML-like frontmatter
-    (`name`, `description`, `scope`, `temperature`, `max_predict`, `modules`) + Markdown body.
+    (`name`, `description`, `suite`, `category`, `scope`, `temperature`, `max_predict`, `modules`)
+    + Markdown body.
     """
     # Strip UTF-8 BOM if saved by external editors before checking for leading '---' frontmatter.
     text = (raw_text or "").lstrip("\ufeff")
@@ -2253,6 +9288,8 @@ def parse_custom_skill_markdown(raw_text: str, skill_id: str, source_path: Optio
     safe_id = _sanitize_skill_id(skill_id)
     name = meta.get("name") or safe_id.replace("_", " ").replace("-", " ").title()
     description = meta.get("description") or "Custom per-project offline AI skill."
+    suite = _sanitize_frontmatter_scalar(meta.get("suite", "Custom"), fallback="Custom")
+    category = _sanitize_frontmatter_scalar(meta.get("category", "Custom Project Skill"), fallback="Custom Project Skill")
     scope = meta.get("scope", "entire_project").strip().lower()
     if scope not in VALID_SKILL_SCOPES:
         scope = "entire_project"
@@ -2273,15 +9310,46 @@ def parse_custom_skill_markdown(raw_text: str, skill_id: str, source_path: Optio
         builtin=False,
         source_path=source_path,
         precheck_fn=_precheck_generic_custom,
+        suite=suite,
+        category=category,
     )
 
 
 class SkillRegistry:
-    """Registry managing built-in 1B-optimized skills and custom per-project `<project>/ai_skills/*.md`."""
+    """Registry managing all 65 built-in LocalMuse skills, Auto-Router, and custom `<project>/ai_skills/*.md`."""
 
     @staticmethod
     def get_builtin_skills() -> List[OfflineAISkill]:
         return list(BUILTIN_SKILLS)
+
+    @staticmethod
+    def list_suites() -> List[Dict[str, Any]]:
+        """Returns metadata for Suites A–K including live skill counts."""
+        out: List[Dict[str, Any]] = []
+        for code in ("A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"):
+            info = dict(SKILL_SUITES[code])
+            info["skills"] = [s.skill_id for s in BUILTIN_SKILLS if s.suite == code]
+            info["count"] = len(info["skills"])
+            out.append(info)
+        return out
+
+    @classmethod
+    def list_skills_by_suite(cls, suite: str, project_root: Optional[str] = None) -> List[OfflineAISkill]:
+        """Filters built-in (and optional custom) skills by suite code (`A`–`K`, `Suite K`, or `Custom`)."""
+        raw = str(suite or "").strip()
+        if not raw:
+            return cls.list_skills(project_root)
+        norm = re.sub(r"^suite[\s_\-]+", "", raw, flags=re.IGNORECASE).strip()
+        up = norm.upper()
+        if up in SKILL_SUITES:
+            return [s for s in BUILTIN_SKILLS if s.suite == up]
+        if norm.lower() == "custom":
+            return cls.load_custom_skills(project_root)
+        low = norm.lower()
+        return [
+            s for s in cls.list_skills(project_root)
+            if s.suite.lower() == low or low in s.category.lower()
+        ]
 
     @staticmethod
     def _skills_dir(project_root: str) -> str:
@@ -2345,24 +9413,69 @@ class SkillRegistry:
 
     @classmethod
     def list_skills(cls, project_root: Optional[str] = None) -> List[OfflineAISkill]:
-        """Lists all 15 built-in skills followed by custom per-project skills (if any)."""
+        """Lists all 65 built-in skills followed by custom per-project skills (if any)."""
         return list(BUILTIN_SKILLS) + cls.load_custom_skills(project_root)
 
     @classmethod
     def get_skill(cls, skill_id: str, project_root: Optional[str] = None) -> Optional[OfflineAISkill]:
-        """Finds a built-in or custom skill by ID."""
+        """Finds a built-in skill (by canonical ID or alias) or custom per-project skill."""
         raw = str(skill_id or "").strip()
         if not raw:
             return None
         if raw in _BUILTIN_SKILL_MAP:
             return _BUILTIN_SKILL_MAP[raw]
+        low = raw.lower()
+        if low in SKILL_ALIASES:
+            return _BUILTIN_SKILL_MAP[SKILL_ALIASES[low]]
         safe_id = _sanitize_skill_id(raw)
         if safe_id in _BUILTIN_SKILL_MAP:
             return _BUILTIN_SKILL_MAP[safe_id]
+        if safe_id in SKILL_ALIASES:
+            return _BUILTIN_SKILL_MAP[SKILL_ALIASES[safe_id]]
         for custom in cls.load_custom_skills(project_root):
             if custom.skill_id == safe_id or custom.skill_id == raw:
                 return custom
         return None
+
+    @classmethod
+    def route_relevant_skills(
+        cls,
+        prompt: str,
+        doc_text: str = "",
+        *,
+        top_k: int = 3,
+        custom_skills: Optional[Sequence[OfflineAISkill]] = None,
+        project_root: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        return route_relevant_skills(
+            prompt,
+            doc_text,
+            top_k=top_k,
+            custom_skills=custom_skills,
+            project_root=project_root,
+        )
+
+    @classmethod
+    def auto_route_and_precheck(
+        cls,
+        bundle: Dict[str, Any],
+        prompt: str = "",
+        *,
+        top_k: int = 3,
+        pinned_skill_id: Optional[str] = None,
+        project_root: Optional[str] = None,
+        custom_skills: Optional[Sequence[OfflineAISkill]] = None,
+        max_combined_prompt_tokens: int = 450,
+    ) -> Dict[str, Any]:
+        return run_auto_routed_skills(
+            bundle,
+            prompt,
+            top_k=top_k,
+            pinned_skill_id=pinned_skill_id,
+            project_root=project_root,
+            custom_skills=custom_skills,
+            max_combined_prompt_tokens=max_combined_prompt_tokens,
+        )
 
     @classmethod
     def save_custom_skill(cls, project_root: str, skill: OfflineAISkill) -> str:
@@ -2393,6 +9506,8 @@ class SkillRegistry:
             builtin=False,
             source_path=target_path,
             precheck_fn=_precheck_generic_custom,
+            suite=skill.suite or "Custom",
+            category=skill.category or "Custom Project Skill",
         )
         atomic_write(target_path, normalized.to_markdown())
         return target_path
@@ -2457,6 +9572,14 @@ def list_skills(project_root: Optional[str] = None) -> List[OfflineAISkill]:
     return SkillRegistry.list_skills(project_root)
 
 
+def list_suites() -> List[Dict[str, Any]]:
+    return SkillRegistry.list_suites()
+
+
+def list_skills_by_suite(suite: str, project_root: Optional[str] = None) -> List[OfflineAISkill]:
+    return SkillRegistry.list_skills_by_suite(suite, project_root)
+
+
 def load_custom_skills(project_root: Optional[str]) -> List[OfflineAISkill]:
     return SkillRegistry.load_custom_skills(project_root)
 
@@ -2477,12 +9600,25 @@ __all__ = [
     "OfflineAISkill",
     "SkillRegistry",
     "BUILTIN_SKILLS",
+    "SKILL_SUITES",
+    "SKILL_ALIASES",
     "VALID_SKILL_SCOPES",
     "VALID_SKILL_MODULES",
     "CUSTOM_SKILLS_SUBDIR",
+    "ProjectContextSnapshot",
+    "ManuscriptEditAction",
+    "ProjectEditAction",
+    "ManuscriptInteraction",
     "parse_custom_skill_markdown",
     "estimate_token_count",
+    "route_relevant_skills",
+    "run_auto_routed_skills",
+    "build_full_project_context",
+    "accept_criticmarkup_changes",
+    "reject_criticmarkup_changes",
     "list_skills",
+    "list_suites",
+    "list_skills_by_suite",
     "load_custom_skills",
     "save_custom_skill",
     "delete_custom_skill",

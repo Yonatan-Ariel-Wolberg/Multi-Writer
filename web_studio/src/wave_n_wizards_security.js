@@ -1222,4 +1222,819 @@
         function initWaveNWizardsAndSecurity() {
             wnSyncLockOverlayUi();
             updateSetupWizardPreview();
+            if (typeof initFlowSketchSmartArtGallery === "function") {
+                initFlowSketchSmartArtGallery();
+            }
+        }
+
+        // =====================================================================
+        // Wave N2: FlowSketch SmartArt Visual Gallery Modal (9 Geometric Layouts)
+        // =====================================================================
+
+        const WN_SMARTART_PALETTES = Object.freeze({
+            okabe_ito: {
+                id: "okabe_ito",
+                name: "Okabe-Ito",
+                bg: "#FFFFFF",
+                fg: "#0F172A",
+                muted: "#475569",
+                stroke: "#1E293B",
+                colors: ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#004D7A"]
+            },
+            viridis: {
+                id: "viridis",
+                name: "Viridis",
+                bg: "#FFFFFF",
+                fg: "#0F172A",
+                muted: "#475569",
+                stroke: "#1E293B",
+                colors: ["#440154", "#3B528B", "#21918C", "#5EC962", "#2C728E", "#472D7B", "#8FD744"]
+            },
+            academic_navy: {
+                id: "academic_navy",
+                name: "Academic Navy",
+                bg: "#FFFFFF",
+                fg: "#0F172A",
+                muted: "#475569",
+                stroke: "#1E3A8A",
+                colors: ["#1E3A8A", "#2563EB", "#0F766E", "#334155", "#0369A1", "#475569", "#1D4ED8"]
+            },
+            monochrome: {
+                id: "monochrome",
+                name: "Monochrome",
+                bg: "#FFFFFF",
+                fg: "#111827",
+                muted: "#4B5563",
+                stroke: "#111827",
+                colors: ["#111827", "#374151", "#4B5563", "#6B7280", "#1F2937", "#52525B", "#030712"]
+            }
+        });
+
+        const WN_SMARTART_LAYOUTS = Object.freeze([
+            {
+                id: "chevron_process",
+                name: "Chevron Process",
+                shortName: "Chevron",
+                defaultTitle: "Sequential Research Workflow",
+                defaultOutline: "- Data Ingest\n  - QC & Validation\n- Feature Extraction\n  - Normalization\n- Model Training\n  - Cross-Validation\n- Clinical Sign-Out\n  - Verified Report"
+            },
+            {
+                id: "circular_cycle",
+                name: "Circular Cycle",
+                shortName: "Cycle",
+                defaultTitle: "Iterative Peer-Review Cycle",
+                defaultOutline: "- Draft Manuscript\n- Automated Audit\n- Supervisor Review\n- Targeted Revision\n- Release Certification"
+            },
+            {
+                id: "pyramid",
+                name: "Pyramid",
+                shortName: "Pyramid",
+                defaultTitle: "Evidence Hierarchy Pyramid",
+                defaultOutline: "- Systematic Reviews\n- Randomized Trials\n- Cohort Studies\n- Case-Control Data\n- Expert Consensus"
+            },
+            {
+                id: "inverted_funnel",
+                name: "Inverted Funnel",
+                shortName: "Funnel",
+                defaultTitle: "Variant Filtering Funnel",
+                defaultOutline: "- Raw Candidates (12,400)\n- Quality & Coverage Gate (4,120)\n- Rare Allele Filter (680)\n- Pathogenic Tiering (14)"
+            },
+            {
+                id: "venn",
+                name: "2/3-Set Venn",
+                shortName: "Venn",
+                defaultTitle: "Multi-Caller Consensus Overlap",
+                defaultOutline: "- Read-Depth Callers\n  - Exon coverage\n- Split-Read Assembly\n  - Breakpoint precision\n- ML Prioritization\n  - Calibrated score"
+            },
+            {
+                id: "matrix_2x2",
+                name: "2x2 Matrix",
+                shortName: "2x2 Matrix",
+                defaultTitle: "Impact vs Effort Prioritization Matrix",
+                defaultOutline: "- Quick Wins\n  - High impact, low effort\n- Strategic Bets\n  - High impact, high effort\n- Routine Hygiene\n  - Low impact, low effort\n- Defer / Archive\n  - Low impact, high effort"
+            },
+            {
+                id: "radial_hub",
+                name: "Radial Hub",
+                shortName: "Radial Hub",
+                defaultTitle: "Offline Studio Architecture Hub",
+                defaultOutline: "- Multi-Writer Core\n- InkFlow Markdown\n- Typeset Studio\n- Folio Canvas\n- CiteVault BibTeX\n- VectorPlot Charts"
+            },
+            {
+                id: "concentric_target",
+                name: "Concentric Target",
+                shortName: "Target",
+                defaultTitle: "Defense-in-Depth Security Layers",
+                defaultOutline: "- AES-256-GCM Vault\n- HKDF Domain Keys\n- ShieldScan Privacy Gate\n- OS Full-Disk Encryption"
+            },
+            {
+                id: "pillar_cards",
+                name: "Pillar Cards",
+                shortName: "Pillars",
+                defaultTitle: "Three Pillars of Reproducible Science",
+                defaultOutline: "- Open Standards\n  - LaTeX & OOXML\n  - Pure SVG vectors\n- Cryptographic Integrity\n  - PBKDF2 & HKDF\n  - Atomic WAL commits\n- Strict Privacy\n  - Zero telemetry\n  - Local-only AI"
+            }
+        ]);
+
+        let wnSmartArtState = {
+            layout: "chevron_process",
+            palette: "okabe_ito",
+            target: "markdown",
+            title: WN_SMARTART_LAYOUTS[0].defaultTitle,
+            outline: WN_SMARTART_LAYOUTS[0].defaultOutline
+        };
+
+        function wnEscapeXml(value) {
+            return String(value == null ? "" : value)
+                .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        function _wnTruncateLabel(text, maxLen = 28) {
+            const clean = String(text || "").replace(/\s+/g, " ").trim();
+            if (clean.length <= maxLen) return clean;
+            return clean.slice(0, Math.max(4, maxLen - 1)).trim() + "…";
+        }
+
+        function _wnContrastTextColor(hexColor) {
+            const clean = String(hexColor || "#0072B2").replace("#", "");
+            if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "#FFFFFF";
+            const r = parseInt(clean.slice(0, 2), 16);
+            const g = parseInt(clean.slice(2, 4), 16);
+            const b = parseInt(clean.slice(4, 6), 16);
+            const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+            return lum > 0.62 ? "#0F172A" : "#FFFFFF";
+        }
+
+        function _wnEncodeSvgDataUri(svgText) {
+            const raw = String(svgText || "");
+            if (typeof m2EncodeUtf8Base64 === "function") {
+                return `data:image/svg+xml;base64,${m2EncodeUtf8Base64(raw)}`;
+            }
+            const bytes = typeof utf8ToBytes === "function" ? utf8ToBytes(raw) : new TextEncoder().encode(raw);
+            let bin = "";
+            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            return `data:image/svg+xml;base64,${btoa(bin)}`;
+        }
+
+        function parseSmartArtOutline(outlineText) {
+            const lines = String(outlineText == null ? "" : outlineText).replace(/\r\n/g, "\n").split("\n");
+            const items = [];
+            for (let i = 0; i < lines.length; i++) {
+                const rawLine = lines[i];
+                if (!rawLine || !rawLine.trim()) continue;
+                const indentMatch = rawLine.match(/^(\s*)/);
+                const indentSpaces = indentMatch ? indentMatch[1].replace(/\t/g, "  ").length : 0;
+                const stripped = rawLine.trim().replace(/^(?:[-*•+]|(?:\d+[.)]))\s+/, "").trim();
+                if (!stripped) continue;
+                if (indentSpaces >= 2 && items.length > 0) {
+                    if (items[items.length - 1].children.length < 4) {
+                        items[items.length - 1].children.push(stripped);
+                    }
+                } else {
+                    items.push({ title: stripped, children: [] });
+                }
+                if (items.length >= 8) break;
+            }
+            if (items.length === 0) {
+                return [
+                    { title: "Step 1", children: [] },
+                    { title: "Step 2", children: [] },
+                    { title: "Step 3", children: [] }
+                ];
+            }
+            return items;
+        }
+
+        function _wnSmartArtHeaderSvg(title, palette) {
+            const cleanTitle = _wnTruncateLabel(title || "FlowSketch Diagram", 64);
+            return `<rect x="0" y="0" width="800" height="460" rx="14" fill="${palette.bg}" stroke="#E2E8F0" stroke-width="1.5"/>` +
+                `<text x="400" y="38" text-anchor="middle" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="${palette.fg}">${wnEscapeXml(cleanTitle)}</text>`;
+        }
+
+        function _wnRenderChevronProcess(items, palette) {
+            const list = items.slice(0, 6);
+            const n = Math.max(1, list.length);
+            const marginX = 34;
+            const totalW = 800 - marginX * 2;
+            const gap = 8;
+            const tip = Math.min(26, Math.max(14, Math.floor(totalW / (n * 5))));
+            const stepW = (totalW - gap * (n - 1)) / n;
+            const topY = 128;
+            const boxH = 190;
+            const midY = topY + boxH / 2;
+            const parts = [];
+            for (let i = 0; i < n; i++) {
+                const x = marginX + i * (stepW + gap);
+                const x2 = x + stepW;
+                const color = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(color);
+                const pts = i === 0
+                    ? `${x},${topY} ${x2 - tip},${topY} ${x2},${midY} ${x2 - tip},${topY + boxH} ${x},${topY + boxH}`
+                    : `${x},${topY} ${x2 - tip},${topY} ${x2},${midY} ${x2 - tip},${topY + boxH} ${x},${topY + boxH} ${x + tip},${midY}`;
+                parts.push(`<polygon points="${pts}" fill="${color}" stroke="${palette.bg}" stroke-width="2"/>`);
+                const cx = x + stepW * 0.48 + (i === 0 ? 0 : tip * 0.25);
+                const label = _wnTruncateLabel(list[i].title, Math.max(12, Math.floor(stepW / 8.5)));
+                parts.push(`<text x="${cx.toFixed(1)}" y="${(midY - 26).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700" fill="${fg}">${wnEscapeXml(String(i + 1))}</text>`);
+                parts.push(`<text x="${cx.toFixed(1)}" y="${(midY + 2).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${fg}">${wnEscapeXml(label)}</text>`);
+                if (list[i].children && list[i].children.length > 0) {
+                    const sub = _wnTruncateLabel(list[i].children[0], Math.max(12, Math.floor(stepW / 7.5)));
+                    parts.push(`<text x="${cx.toFixed(1)}" y="${(midY + 28).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" fill="${fg}" opacity="0.92">${wnEscapeXml(sub)}</text>`);
+                }
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderCircularCycle(items, palette) {
+            const list = items.slice(0, 7);
+            const n = Math.max(2, list.length);
+            const cx = 400;
+            const cy = 248;
+            const ringR = 136;
+            const nodeR = n <= 4 ? 54 : (n <= 6 ? 46 : 40);
+            const parts = [];
+            parts.push(`<circle cx="${cx}" cy="${cy}" r="${ringR}" fill="none" stroke="${palette.muted}" stroke-width="3" stroke-dasharray="6 5" opacity="0.55"/>`);
+            parts.push(`<circle cx="${cx}" cy="${cy}" r="34" fill="${palette.bg}" stroke="${palette.stroke}" stroke-width="2"/>`);
+            parts.push(`<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="700" fill="${palette.fg}">CYCLE</text>`);
+            for (let i = 0; i < n; i++) {
+                const angle = (-Math.PI / 2) + (2 * Math.PI * i) / n;
+                const nextAngle = (-Math.PI / 2) + (2 * Math.PI * ((i + 1) % n)) / n;
+                const midAngle = angle + (Math.PI / n);
+                const ax = cx + Math.cos(midAngle) * ringR;
+                const ay = cy + Math.sin(midAngle) * ringR;
+                const tangent = midAngle + Math.PI / 2;
+                const p1x = ax + Math.cos(tangent) * 8;
+                const p1y = ay + Math.sin(tangent) * 8;
+                const p2x = ax + Math.cos(tangent + 2.4) * 7;
+                const p2y = ay + Math.sin(tangent + 2.4) * 7;
+                const p3x = ax + Math.cos(tangent - 2.4) * 7;
+                const p3y = ay + Math.sin(tangent - 2.4) * 7;
+                parts.push(`<polygon points="${p1x.toFixed(1)},${p1y.toFixed(1)} ${p2x.toFixed(1)},${p2y.toFixed(1)} ${p3x.toFixed(1)},${p3y.toFixed(1)}" fill="${palette.stroke}" opacity="0.75"/>`);
+
+                const nx = cx + Math.cos(angle) * ringR;
+                const ny = cy + Math.sin(angle) * ringR;
+                const color = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(color);
+                parts.push(`<circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${nodeR}" fill="${color}" stroke="${palette.bg}" stroke-width="3"/>`);
+                const label = _wnTruncateLabel(list[i] ? list[i].title : `Stage ${i + 1}`, 15);
+                parts.push(`<text x="${nx.toFixed(1)}" y="${(ny - 6).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="700" fill="${fg}" opacity="0.9">${wnEscapeXml(String(i + 1))}</text>`);
+                parts.push(`<text x="${nx.toFixed(1)}" y="${(ny + 11).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="700" fill="${fg}">${wnEscapeXml(label)}</text>`);
+                void nextAngle;
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderPyramid(items, palette) {
+            const list = items.slice(0, 6);
+            const n = Math.max(2, list.length);
+            const topY = 72;
+            const totalH = 342;
+            const gap = 6;
+            const tierH = (totalH - gap * (n - 1)) / n;
+            const minW = 130;
+            const maxW = 620;
+            const cx = 400;
+            const parts = [];
+            for (let i = 0; i < n; i++) {
+                const y0 = topY + i * (tierH + gap);
+                const y1 = y0 + tierH;
+                const w0 = minW + (maxW - minW) * (i / n);
+                const w1 = minW + (maxW - minW) * ((i + 1) / n);
+                const color = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(color);
+                const pts = `${(cx - w0 / 2).toFixed(1)},${y0.toFixed(1)} ${(cx + w0 / 2).toFixed(1)},${y0.toFixed(1)} ${(cx + w1 / 2).toFixed(1)},${y1.toFixed(1)} ${(cx - w1 / 2).toFixed(1)},${y1.toFixed(1)}`;
+                parts.push(`<polygon points="${pts}" fill="${color}" stroke="${palette.bg}" stroke-width="2"/>`);
+                const label = _wnTruncateLabel(list[i] ? list[i].title : `Tier ${i + 1}`, Math.max(14, Math.floor(w0 / 7.5)));
+                parts.push(`<text x="${cx}" y="${(y0 + tierH * 0.58).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${fg}">${wnEscapeXml(label)}</text>`);
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderInvertedFunnel(items, palette) {
+            const list = items.slice(0, 6);
+            const n = Math.max(2, list.length);
+            const topY = 74;
+            const totalH = 338;
+            const gap = 6;
+            const tierH = (totalH - gap * (n - 1)) / n;
+            const maxW = 640;
+            const minW = 170;
+            const cx = 400;
+            const parts = [];
+            for (let i = 0; i < n; i++) {
+                const y0 = topY + i * (tierH + gap);
+                const y1 = y0 + tierH;
+                const w0 = maxW - (maxW - minW) * (i / n);
+                const w1 = maxW - (maxW - minW) * ((i + 1) / n);
+                const color = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(color);
+                const pts = `${(cx - w0 / 2).toFixed(1)},${y0.toFixed(1)} ${(cx + w0 / 2).toFixed(1)},${y0.toFixed(1)} ${(cx + w1 / 2).toFixed(1)},${y1.toFixed(1)} ${(cx - w1 / 2).toFixed(1)},${y1.toFixed(1)}`;
+                parts.push(`<polygon points="${pts}" fill="${color}" stroke="${palette.bg}" stroke-width="2"/>`);
+                const label = _wnTruncateLabel(list[i] ? list[i].title : `Stage ${i + 1}`, Math.max(16, Math.floor(w1 / 8)));
+                parts.push(`<text x="${cx}" y="${(y0 + tierH * 0.58).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${fg}">${wnEscapeXml(label)}</text>`);
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderVenn(items, palette) {
+            const isTwoSet = items.length <= 2;
+            const parts = [];
+            if (isTwoSet) {
+                const a = items[0] || { title: "Set A", children: [] };
+                const b = items[1] || { title: "Set B", children: [] };
+                const c0 = palette.colors[0];
+                const c1 = palette.colors[1];
+                parts.push(`<circle cx="315" cy="245" r="132" fill="${c0}" fill-opacity="0.42" stroke="${c0}" stroke-width="3"/>`);
+                parts.push(`<circle cx="485" cy="245" r="132" fill="${c1}" fill-opacity="0.42" stroke="${c1}" stroke-width="3"/>`);
+                parts.push(`<text x="262" y="236" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="700" fill="${palette.fg}">${wnEscapeXml(_wnTruncateLabel(a.title, 18))}</text>`);
+                if (a.children && a.children[0]) {
+                    parts.push(`<text x="262" y="258" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12" fill="${palette.muted}">${wnEscapeXml(_wnTruncateLabel(a.children[0], 20))}</text>`);
+                }
+                parts.push(`<text x="538" y="236" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="700" fill="${palette.fg}">${wnEscapeXml(_wnTruncateLabel(b.title, 18))}</text>`);
+                if (b.children && b.children[0]) {
+                    parts.push(`<text x="538" y="258" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12" fill="${palette.muted}">${wnEscapeXml(_wnTruncateLabel(b.children[0], 20))}</text>`);
+                }
+                parts.push(`<text x="400" y="249" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700" fill="${palette.fg}">Overlap</text>`);
+                return parts.join("");
+            }
+
+            const sets = [
+                { item: items[0], cx: 332, cy: 205, tx: 274, ty: 190 },
+                { item: items[1], cx: 468, cy: 205, tx: 526, ty: 190 },
+                { item: items[2], cx: 400, cy: 310, tx: 400, ty: 356 }
+            ];
+            for (let i = 0; i < 3; i++) {
+                const s = sets[i];
+                const col = palette.colors[i % palette.colors.length];
+                parts.push(`<circle cx="${s.cx}" cy="${s.cy}" r="118" fill="${col}" fill-opacity="0.38" stroke="${col}" stroke-width="3"/>`);
+            }
+            for (let i = 0; i < 3; i++) {
+                const s = sets[i];
+                const label = _wnTruncateLabel(s.item ? s.item.title : `Set ${i + 1}`, 18);
+                parts.push(`<text x="${s.tx}" y="${s.ty}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${palette.fg}">${wnEscapeXml(label)}</text>`);
+                if (s.item && s.item.children && s.item.children[0]) {
+                    parts.push(`<text x="${s.tx}" y="${s.ty + 19}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" fill="${palette.muted}">${wnEscapeXml(_wnTruncateLabel(s.item.children[0], 18))}</text>`);
+                }
+            }
+            parts.push(`<text x="400" y="247" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12.5" font-weight="700" fill="${palette.fg}">Core</text>`);
+            return parts.join("");
+        }
+
+        function _wnRenderMatrix2x2(items, palette) {
+            const quads = [
+                items[0] || { title: "Quadrant I", children: [] },
+                items[1] || { title: "Quadrant II", children: [] },
+                items[2] || { title: "Quadrant III", children: [] },
+                items[3] || { title: "Quadrant IV", children: [] }
+            ];
+            const boxW = 310;
+            const boxH = 158;
+            const coords = [
+                { x: 82, y: 76 },
+                { x: 408, y: 76 },
+                { x: 82, y: 248 },
+                { x: 408, y: 248 }
+            ];
+            const parts = [];
+            parts.push(`<line x1="400" y1="64" x2="400" y2="418" stroke="${palette.stroke}" stroke-width="2" stroke-dasharray="5 4"/>`);
+            parts.push(`<line x1="68" y1="241" x2="732" y2="241" stroke="${palette.stroke}" stroke-width="2" stroke-dasharray="5 4"/>`);
+            for (let i = 0; i < 4; i++) {
+                const c = coords[i];
+                const col = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(col);
+                parts.push(`<rect x="${c.x}" y="${c.y}" width="${boxW}" height="${boxH}" rx="12" fill="${col}" fill-opacity="0.14" stroke="${col}" stroke-width="2.5"/>`);
+                parts.push(`<rect x="${c.x}" y="${c.y}" width="${boxW}" height="38" rx="12" fill="${col}"/>`);
+                parts.push(`<text x="${c.x + boxW / 2}" y="${c.y + 24}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${fg}">${wnEscapeXml(_wnTruncateLabel(quads[i].title, 28))}</text>`);
+                const bullets = (quads[i].children && quads[i].children.length > 0)
+                    ? quads[i].children.slice(0, 3)
+                    : [`Priority block ${i + 1}`];
+                for (let b = 0; b < bullets.length; b++) {
+                    parts.push(`<text x="${c.x + 18}" y="${c.y + 68 + b * 24}" font-family="Inter, Arial, sans-serif" font-size="12.5" fill="${palette.fg}">• ${wnEscapeXml(_wnTruncateLabel(bullets[b], 34))}</text>`);
+                }
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderRadialHub(items, palette) {
+            const hub = items[0] || { title: "Central Hub", children: [] };
+            const spokes = items.length > 1
+                ? items.slice(1, 8)
+                : [
+                    { title: "Node A", children: [] },
+                    { title: "Node B", children: [] },
+                    { title: "Node C", children: [] },
+                    { title: "Node D", children: [] }
+                ];
+            const cx = 400;
+            const cy = 248;
+            const dist = 148;
+            const parts = [];
+            for (let i = 0; i < spokes.length; i++) {
+                const angle = (-Math.PI / 2) + (2 * Math.PI * i) / spokes.length;
+                const nx = cx + Math.cos(angle) * dist;
+                const ny = cy + Math.sin(angle) * dist;
+                const col = palette.colors[(i + 1) % palette.colors.length];
+                const fg = _wnContrastTextColor(col);
+                parts.push(`<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="${col}" stroke-width="3.5" opacity="0.75"/>`);
+                parts.push(`<rect x="${(nx - 66).toFixed(1)}" y="${(ny - 24).toFixed(1)}" width="132" height="48" rx="24" fill="${col}" stroke="${palette.bg}" stroke-width="2.5"/>`);
+                parts.push(`<text x="${nx.toFixed(1)}" y="${(ny + 5).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12.5" font-weight="700" fill="${fg}">${wnEscapeXml(_wnTruncateLabel(spokes[i].title, 18))}</text>`);
+            }
+            const hubCol = palette.colors[0];
+            const hubFg = _wnContrastTextColor(hubCol);
+            parts.push(`<circle cx="${cx}" cy="${cy}" r="60" fill="${hubCol}" stroke="${palette.bg}" stroke-width="4"/>`);
+            parts.push(`<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${hubFg}">${wnEscapeXml(_wnTruncateLabel(hub.title, 16))}</text>`);
+            return parts.join("");
+        }
+
+        function _wnRenderConcentricTarget(items, palette) {
+            const list = items.slice(0, 5);
+            const n = Math.max(2, list.length);
+            const cx = 290;
+            const cy = 252;
+            const maxR = 166;
+            const minR = 44;
+            const parts = [];
+            for (let i = n - 1; i >= 0; i--) {
+                const r = minR + ((maxR - minR) * i) / Math.max(1, n - 1);
+                const col = palette.colors[i % palette.colors.length];
+                parts.push(`<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${col}" fill-opacity="${i === 0 ? "0.95" : "0.24"}" stroke="${col}" stroke-width="3"/>`);
+            }
+            const coreFg = _wnContrastTextColor(palette.colors[0]);
+            parts.push(`<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="700" fill="${coreFg}">${wnEscapeXml(_wnTruncateLabel(list[0].title, 11))}</text>`);
+            for (let i = 0; i < n; i++) {
+                const r = minR + ((maxR - minR) * i) / Math.max(1, n - 1);
+                const ly = 112 + i * Math.min(72, Math.floor(290 / n));
+                const lx = 510;
+                const col = palette.colors[i % palette.colors.length];
+                parts.push(`<line x1="${(cx + r * 0.85).toFixed(1)}" y1="${(cy - r * 0.25 + i * 10).toFixed(1)}" x2="${lx - 10}" y2="${ly}" stroke="${col}" stroke-width="2"/>`);
+                parts.push(`<circle cx="${lx - 6}" cy="${ly}" r="5" fill="${col}"/>`);
+                parts.push(`<text x="${lx + 8}" y="${ly + 4}" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="700" fill="${palette.fg}">${wnEscapeXml(_wnTruncateLabel(list[i].title, 28))}</text>`);
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderPillarCards(items, palette) {
+            const list = items.slice(0, 5);
+            const n = Math.max(2, list.length);
+            const marginX = 48;
+            const totalW = 800 - marginX * 2;
+            const gap = 16;
+            const colW = (totalW - gap * (n - 1)) / n;
+            const parts = [];
+            parts.push(`<polygon points="40,104 400,62 760,104" fill="${palette.colors[0]}" opacity="0.92"/>`);
+            parts.push(`<rect x="44" y="106" width="712" height="12" rx="3" fill="${palette.stroke}"/>`);
+            for (let i = 0; i < n; i++) {
+                const x = marginX + i * (colW + gap);
+                const col = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(col);
+                parts.push(`<rect x="${x.toFixed(1)}" y="130" width="${colW.toFixed(1)}" height="252" rx="10" fill="${col}" fill-opacity="0.11" stroke="${col}" stroke-width="2.2"/>`);
+                parts.push(`<rect x="${x.toFixed(1)}" y="130" width="${colW.toFixed(1)}" height="42" rx="10" fill="${col}"/>`);
+                parts.push(`<text x="${(x + colW / 2).toFixed(1)}" y="156" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="700" fill="${fg}">${wnEscapeXml(_wnTruncateLabel(list[i].title, Math.max(12, Math.floor(colW / 9))))}</text>`);
+                const subs = (list[i].children && list[i].children.length > 0)
+                    ? list[i].children.slice(0, 4)
+                    : [`Core capability ${i + 1}`];
+                for (let s = 0; s < subs.length; s++) {
+                    parts.push(`<text x="${(x + 12).toFixed(1)}" y="${202 + s * 30}" font-family="Inter, Arial, sans-serif" font-size="12" fill="${palette.fg}">• ${wnEscapeXml(_wnTruncateLabel(subs[s], Math.max(14, Math.floor(colW / 7.8))))}</text>`);
+                }
+            }
+            parts.push(`<rect x="40" y="394" width="720" height="24" rx="6" fill="${palette.stroke}"/>`);
+            parts.push(`<text x="400" y="410" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF">FOUNDATION · 100% OFFLINE VECTOR ARCHITECTURE</text>`);
+            return parts.join("");
+        }
+
+        function generateSmartArtSvg(layoutId, outlineText, opts = {}) {
+            const layoutMeta = WN_SMARTART_LAYOUTS.find((l) => l.id === layoutId) || WN_SMARTART_LAYOUTS[0];
+            const palette = WN_SMARTART_PALETTES[opts.palette] || WN_SMARTART_PALETTES.okabe_ito;
+            const title = String(opts.title != null ? opts.title : layoutMeta.defaultTitle).trim() || layoutMeta.defaultTitle;
+            const items = parseSmartArtOutline(outlineText != null ? outlineText : layoutMeta.defaultOutline);
+
+            let bodySvg = "";
+            if (layoutMeta.id === "chevron_process") bodySvg = _wnRenderChevronProcess(items, palette);
+            else if (layoutMeta.id === "circular_cycle") bodySvg = _wnRenderCircularCycle(items, palette);
+            else if (layoutMeta.id === "pyramid") bodySvg = _wnRenderPyramid(items, palette);
+            else if (layoutMeta.id === "inverted_funnel") bodySvg = _wnRenderInvertedFunnel(items, palette);
+            else if (layoutMeta.id === "venn") bodySvg = _wnRenderVenn(items, palette);
+            else if (layoutMeta.id === "matrix_2x2") bodySvg = _wnRenderMatrix2x2(items, palette);
+            else if (layoutMeta.id === "radial_hub") bodySvg = _wnRenderRadialHub(items, palette);
+            else if (layoutMeta.id === "concentric_target") bodySvg = _wnRenderConcentricTarget(items, palette);
+            else bodySvg = _wnRenderPillarCards(items, palette);
+
+            const svg =
+                `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 460" width="800" height="460" role="img" aria-label="${wnEscapeXml(title)}">` +
+                `<title>${wnEscapeXml(title)}</title>` +
+                _wnSmartArtHeaderSvg(title, palette) +
+                bodySvg +
+                `</svg>`;
+            const dataUri = _wnEncodeSvgDataUri(svg);
+            return {
+                ok: true,
+                layout: layoutMeta.id,
+                layoutName: layoutMeta.name,
+                palette: palette.id,
+                paletteName: palette.name,
+                title,
+                itemCount: items.length,
+                items,
+                svg,
+                dataUri
+            };
+        }
+
+        function _wnMiniThumbSvg(layoutId) {
+            const p = WN_SMARTART_PALETTES.okabe_ito.colors;
+            if (layoutId === "chevron_process") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><polygon points="2,8 20,8 25,18 20,28 2,28" fill="${p[0]}"/><polygon points="23,8 42,8 47,18 42,28 23,28 28,18" fill="${p[1]}"/><polygon points="45,8 62,8 67,18 62,28 45,28 50,18" fill="${p[2]}"/></svg>`;
+            }
+            if (layoutId === "circular_cycle") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><circle cx="34" cy="18" r="11" fill="none" stroke="#94A3B8" stroke-width="1.5"/><circle cx="34" cy="7" r="5" fill="${p[0]}"/><circle cx="44" cy="24" r="5" fill="${p[1]}"/><circle cx="24" cy="24" r="5" fill="${p[2]}"/></svg>`;
+            }
+            if (layoutId === "pyramid") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><polygon points="34,4 44,13 24,13" fill="${p[0]}"/><polygon points="22,15 46,15 53,24 15,24" fill="${p[1]}"/><polygon points="13,26 55,26 62,33 6,33" fill="${p[2]}"/></svg>`;
+            }
+            if (layoutId === "inverted_funnel") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><polygon points="6,4 62,4 54,13 14,13" fill="${p[0]}"/><polygon points="16,15 52,15 44,24 24,24" fill="${p[1]}"/><polygon points="26,26 42,26 38,33 30,33" fill="${p[2]}"/></svg>`;
+            }
+            if (layoutId === "venn") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><circle cx="27" cy="16" r="11" fill="${p[0]}" fill-opacity="0.5"/><circle cx="41" cy="16" r="11" fill="${p[1]}" fill-opacity="0.5"/><circle cx="34" cy="24" r="10" fill="${p[2]}" fill-opacity="0.5"/></svg>`;
+            }
+            if (layoutId === "matrix_2x2") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><rect x="10" y="4" width="22" height="12" rx="2" fill="${p[0]}"/><rect x="36" y="4" width="22" height="12" rx="2" fill="${p[1]}"/><rect x="10" y="20" width="22" height="12" rx="2" fill="${p[2]}"/><rect x="36" y="20" width="22" height="12" rx="2" fill="${p[3]}"/></svg>`;
+            }
+            if (layoutId === "radial_hub") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><line x1="34" y1="18" x2="12" y2="8" stroke="${p[1]}" stroke-width="2"/><line x1="34" y1="18" x2="56" y2="8" stroke="${p[2]}" stroke-width="2"/><line x1="34" y1="18" x2="12" y2="28" stroke="${p[3]}" stroke-width="2"/><line x1="34" y1="18" x2="56" y2="28" stroke="${p[4]}" stroke-width="2"/><circle cx="34" cy="18" r="7" fill="${p[0]}"/><circle cx="12" cy="8" r="4" fill="${p[1]}"/><circle cx="56" cy="8" r="4" fill="${p[2]}"/><circle cx="12" cy="28" r="4" fill="${p[3]}"/><circle cx="56" cy="28" r="4" fill="${p[4]}"/></svg>`;
+            }
+            if (layoutId === "concentric_target") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><circle cx="34" cy="18" r="15" fill="${p[2]}" fill-opacity="0.28" stroke="${p[2]}" stroke-width="1.5"/><circle cx="34" cy="18" r="10" fill="${p[1]}" fill-opacity="0.35" stroke="${p[1]}" stroke-width="1.5"/><circle cx="34" cy="18" r="5" fill="${p[0]}"/></svg>`;
+            }
+            return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><polygon points="6,9 34,2 62,9" fill="${p[0]}"/><rect x="8" y="12" width="14" height="17" rx="2" fill="${p[0]}"/><rect x="27" y="12" width="14" height="17" rx="2" fill="${p[1]}"/><rect x="46" y="12" width="14" height="17" rx="2" fill="${p[2]}"/><rect x="6" y="31" width="56" height="3" fill="#334155"/></svg>`;
+        }
+
+        function initFlowSketchSmartArtGallery() {
+            const grid = document.getElementById("wn-smartart-gallery");
+            if (grid) {
+                grid.innerHTML = WN_SMARTART_LAYOUTS.map((l) => {
+                    const active = l.id === wnSmartArtState.layout ? " active" : "";
+                    return `<button type="button" class="wn-smartart-card${active}" data-smartart-layout="${escapeHtml(l.id)}" onclick="selectFlowSketchSmartArtLayout('${escapeHtml(l.id)}')">${_wnMiniThumbSvg(l.id)}<span>${escapeHtml(l.name)}</span></button>`;
+                }).join("");
+            }
+            const titleEl = document.getElementById("wn-smartart-title-input");
+            const outEl = document.getElementById("wn-smartart-outline-input");
+            const palEl = document.getElementById("wn-smartart-palette-select");
+            if (titleEl && !titleEl.value) titleEl.value = wnSmartArtState.title;
+            if (outEl && !outEl.value) outEl.value = wnSmartArtState.outline;
+            if (palEl) palEl.value = wnSmartArtState.palette;
+            renderFlowSketchSmartArtPreview();
+        }
+
+        function selectFlowSketchSmartArtLayout(layoutId, loadDefaultOutline = true) {
+            const meta = WN_SMARTART_LAYOUTS.find((l) => l.id === layoutId);
+            if (!meta) return null;
+            wnSmartArtState.layout = meta.id;
+            const titleEl = document.getElementById("wn-smartart-title-input");
+            const outEl = document.getElementById("wn-smartart-outline-input");
+            if (loadDefaultOutline) {
+                wnSmartArtState.title = meta.defaultTitle;
+                wnSmartArtState.outline = meta.defaultOutline;
+                if (titleEl) titleEl.value = meta.defaultTitle;
+                if (outEl) outEl.value = meta.defaultOutline;
+            }
+            const grid = document.getElementById("wn-smartart-gallery");
+            if (grid && typeof grid.querySelectorAll === "function") {
+                grid.querySelectorAll("[data-smartart-layout]").forEach((btn) => {
+                    btn.classList.toggle("active", btn.getAttribute("data-smartart-layout") === meta.id);
+                });
+            }
+            return renderFlowSketchSmartArtPreview();
+        }
+
+        function renderFlowSketchSmartArtPreview() {
+            const titleEl = document.getElementById("wn-smartart-title-input");
+            const outEl = document.getElementById("wn-smartart-outline-input");
+            const palEl = document.getElementById("wn-smartart-palette-select");
+            const targetEl = document.getElementById("wn-smartart-target-select");
+            if (titleEl && titleEl.value) wnSmartArtState.title = titleEl.value;
+            if (outEl && outEl.value) wnSmartArtState.outline = outEl.value;
+            if (palEl && WN_SMARTART_PALETTES[palEl.value]) wnSmartArtState.palette = palEl.value;
+            if (targetEl && targetEl.value) wnSmartArtState.target = targetEl.value;
+
+            const built = generateSmartArtSvg(wnSmartArtState.layout, wnSmartArtState.outline, {
+                palette: wnSmartArtState.palette,
+                title: wnSmartArtState.title
+            });
+            const stage = document.getElementById("wn-smartart-preview-stage");
+            if (stage) stage.innerHTML = built.svg;
+            const metaLbl = document.getElementById("wn-smartart-meta");
+            if (metaLbl) {
+                metaLbl.textContent = `${built.layoutName} · ${built.paletteName} palette · ${built.itemCount} nodes · 100% crisp SVG vector`;
+            }
+            return built;
+        }
+
+        function openFlowSketchSmartArtModal(targetMode) {
+            const active = targetMode || (typeof getActiveStudioTabId === "function" ? getActiveStudioTabId() : "editor");
+            if (active === "latex") wnSmartArtState.target = "latex";
+            else if (active === "docx") wnSmartArtState.target = "docx";
+            else if (active === "slides") wnSmartArtState.target = "slides";
+            else wnSmartArtState.target = "markdown";
+
+            const targetEl = document.getElementById("wn-smartart-target-select");
+            if (targetEl) targetEl.value = wnSmartArtState.target;
+            initFlowSketchSmartArtGallery();
+            const modal = document.getElementById("wn-smartart-modal");
+            if (modal) modal.classList.add("open");
+            return renderFlowSketchSmartArtPreview();
+        }
+
+        function closeFlowSketchSmartArtModal() {
+            const modal = document.getElementById("wn-smartart-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        function insertFlowSketchSvgIntoTarget(opts = {}) {
+            const layout = opts.layout || wnSmartArtState.layout;
+            const outline = opts.outline != null ? opts.outline : wnSmartArtState.outline;
+            const palette = opts.palette || wnSmartArtState.palette;
+            const title = opts.title != null ? opts.title : wnSmartArtState.title;
+            const target = ["markdown", "docx", "latex", "slides"].includes(opts.target)
+                ? opts.target
+                : wnSmartArtState.target;
+
+            const built = generateSmartArtSvg(layout, outline, { palette, title });
+            const filename = `smartart_${built.layout}.svg`;
+            const relPath = `figures/${filename}`;
+            const safeLof = built.title.replace(/[\r\n]+/g, " ").replace(/-->/g, "").replace(/<!--/g, "").trim();
+            const safeAlt = safeLof.replace(/\[/g, "(").replace(/\]/g, ")");
+            let snippet = "";
+
+            if (target === "latex") {
+                const escCap = wnEscapeLatexCaption(safeLof);
+                snippet =
+                    `\n\\begin{figure}[htbp]\n` +
+                    `  \\centering\n` +
+                    `  \\includegraphics[width=0.90\\linewidth]{${relPath}}\n` +
+                    `  \\caption[${escCap.replace(/]/g, "{]}")}]{${escCap} (FlowSketch ${wnEscapeLatexCaption(built.layoutName)})}\n` +
+                    `  \\label{fig:smartart_${built.layout}}\n` +
+                    `\\end{figure}\n`;
+                if (typeof insertLatexSnippet === "function") {
+                    insertLatexSnippet(snippet);
+                } else {
+                    const lx = document.getElementById("live-latex-input");
+                    if (lx) { lx.value += snippet; if (typeof updateLiveLatexPreview === "function") updateLiveLatexPreview(); }
+                }
+            } else if (target === "docx") {
+                snippet = `\n<!-- lof: ${safeLof} -->\n![${safeAlt}](${built.dataUri})\n`;
+                if (typeof insertDocxTag === "function") {
+                    insertDocxTag(snippet, "");
+                } else {
+                    const dx = document.getElementById("live-docx-input");
+                    if (dx) { dx.value += snippet; if (typeof updateLiveDocxPreview === "function") updateLiveDocxPreview(); }
+                }
+            } else if (target === "slides") {
+                snippet = `\n![${safeAlt}](${built.dataUri})\n`;
+                if (typeof webSlidesState !== "undefined" && Array.isArray(webSlidesState) && webSlidesState.length > 0) {
+                    const idx = typeof webActiveSlideIdx === "number"
+                        ? Math.max(0, Math.min(webActiveSlideIdx, webSlidesState.length - 1))
+                        : 0;
+                    webSlidesState[idx].body = (webSlidesState[idx].body || "") + snippet;
+                    const sBody = document.getElementById("web-slide-body-input");
+                    if (sBody) sBody.value = webSlidesState[idx].body;
+                    if (typeof renderWebSlideStudio === "function") renderWebSlideStudio();
+                } else {
+                    const sBody = document.getElementById("web-slide-body-input");
+                    if (sBody) sBody.value += snippet;
+                }
+            } else {
+                snippet = `\n<!-- lof: ${safeLof} -->\n![${safeAlt}](${built.dataUri})\n`;
+                if (typeof insertMarkdownSnippet === "function") {
+                    insertMarkdownSnippet(snippet);
+                } else {
+                    const md = document.getElementById("live-markdown-input");
+                    if (md) { md.value += snippet; if (typeof updateLivePreview === "function") updateLivePreview(); }
+                }
+            }
+
+            if (typeof createProjectFile === "function") {
+                try { createProjectFile(relPath, built.svg); } catch (_) {}
+            }
+            if (typeof showStudioToast === "function") {
+                showStudioToast("FlowSketch SVG Inserted", `Inserted ${built.layoutName} (${relPath}) into ${target}.`);
+            }
+            return { ok: true, target, filename, relativePath: relPath, snippet, svg: built.svg, dataUri: built.dataUri, layout: built.layout };
+        }
+
+        function confirmFlowSketchSmartArtInsert() {
+            renderFlowSketchSmartArtPreview();
+            const res = insertFlowSketchSvgIntoTarget({
+                layout: wnSmartArtState.layout,
+                outline: wnSmartArtState.outline,
+                palette: wnSmartArtState.palette,
+                title: wnSmartArtState.title,
+                target: wnSmartArtState.target
+            });
+            if (res.ok) closeFlowSketchSmartArtModal();
+            return res;
+        }
+
+        function downloadFlowSketchSmartArtSvg() {
+            const built = renderFlowSketchSmartArtPreview();
+            const filename = `flowsketch_${built.layout}.svg`;
+            try {
+                const blob = new Blob([built.svg], { type: "image/svg+xml;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch (_) {}
+            return { ok: true, filename, svg: built.svg };
+        }
+
+        function getWaveN2SmartArtTestDefs() {
+            return [
+                { id: 77, run: () => {
+                    const expectedLayouts = [
+                        "chevron_process", "circular_cycle", "pyramid", "inverted_funnel",
+                        "venn", "matrix_2x2", "radial_hub", "concentric_target", "pillar_cards"
+                    ];
+                    const svgs = expectedLayouts.map((lid) => generateSmartArtSvg(lid, "- Alpha\n  - Detail A\n- Beta\n  - Detail B\n- Gamma\n- Delta"));
+                    const allValid = svgs.every((r) =>
+                        r.ok &&
+                        r.svg.startsWith("<svg ") &&
+                        r.svg.endsWith("</svg>") &&
+                        r.svg.includes('viewBox="0 0 800 460"') &&
+                        r.dataUri.startsWith("data:image/svg+xml;base64,")
+                    );
+                    const uniqueShapes = new Set(svgs.map((r) => r.svg)).size === 9;
+                    return expectedLayouts.length === 9 && WN_SMARTART_LAYOUTS.length === 9 && allValid && uniqueShapes;
+                }},
+                { id: 78, run: () => {
+                    const parsed = parseSmartArtOutline("- Step One\n  - Sub A\n  - Sub B\n* Step Two\n1. Step Three\n");
+                    const paletteIds = ["okabe_ito", "viridis", "academic_navy", "monochrome"];
+                    const palSvgs = paletteIds.map((pid) => generateSmartArtSvg("pillar_cards", "- P1\n- P2\n- P3", { palette: pid }));
+                    return parsed.length === 3 &&
+                        parsed[0].title === "Step One" &&
+                        parsed[0].children.length === 2 &&
+                        parsed[2].title === "Step Three" &&
+                        palSvgs.every((r, idx) => r.ok && r.svg.includes(WN_SMARTART_PALETTES[paletteIds[idx]].colors[0]));
+                }},
+                { id: 79, run: () => {
+                    const hostileTitle = 'Title"><script>alert(1)<' + '/script><img src=x onerror=alert(2)>';
+                    const hostileOutline = '- <script>void(0)<' + '/script>\n  - " onload="evil()\n- Safe & Sound <3>';
+                    const res = generateSmartArtSvg("chevron_process", hostileOutline, { title: hostileTitle });
+                    const low = res.svg.toLowerCase();
+                    const strippedAttrVals = res.svg.replace(/"[^"]*"/g, '""');
+                    const hasEventAttr = /<[a-z][^>]*\bon[a-z]+\s*=/i.test(strippedAttrVals);
+                    return res.ok &&
+                        !low.includes("<script") &&
+                        !low.includes("<img") &&
+                        !hasEventAttr &&
+                        res.svg.includes("&lt;script&gt;") &&
+                        res.svg.includes("Safe &amp; Sound &lt;3&gt;") &&
+                        wnValidateSafeImageDataUri(res.dataUri) === true;
+                }},
+                { id: 80, run: () => {
+                    const mdEl = document.getElementById("live-markdown-input");
+                    const dxEl = document.getElementById("live-docx-input");
+                    const lxEl = document.getElementById("live-latex-input");
+                    const prevMd = mdEl ? mdEl.value : "";
+                    const prevDx = dxEl ? dxEl.value : "";
+                    const prevLx = lxEl ? lxEl.value : "";
+                    const prevSlides = typeof webSlidesState !== "undefined" ? JSON.parse(JSON.stringify(webSlidesState)) : null;
+                    try {
+                        const rMd = insertFlowSketchSvgIntoTarget({ layout: "chevron_process", target: "markdown", title: "Workflow" });
+                        const rDx = insertFlowSketchSvgIntoTarget({ layout: "pyramid", target: "docx", title: "Hierarchy" });
+                        const rLx = insertFlowSketchSvgIntoTarget({ layout: "matrix_2x2", target: "latex", title: "Matrix 50% & A_1" });
+                        const rSl = insertFlowSketchSvgIntoTarget({ layout: "radial_hub", target: "slides", title: "Deck Hub" });
+                        return rMd.ok && rMd.snippet.includes("data:image/svg+xml;base64,") &&
+                            rDx.ok && rDx.snippet.includes("<!-- lof: Hierarchy -->") &&
+                            rLx.ok && rLx.snippet.includes("\\begin{figure}") && rLx.snippet.includes("figures/smartart_matrix_2x2.svg") &&
+                            rLx.snippet.includes("50\\% \\& A\\_1") &&
+                            rSl.ok && rSl.snippet.includes("data:image/svg+xml;base64,");
+                    } finally {
+                        if (mdEl) mdEl.value = prevMd;
+                        if (dxEl) dxEl.value = prevDx;
+                        if (lxEl) lxEl.value = prevLx;
+                        if (prevSlides && typeof webSlidesState !== "undefined") webSlidesState = prevSlides;
+                    }
+                }},
+                { id: 81, run: () => {
+                    const venn2 = generateSmartArtSvg("venn", "- Set A\n- Set B", { palette: "viridis", title: "Two-Set" });
+                    const venn3 = generateSmartArtSvg("venn", "- Set A\n- Set B\n- Set C", { palette: "okabe_ito", title: "Three-Set" });
+                    const opened = openFlowSketchSmartArtModal("slides");
+                    const switched = selectFlowSketchSmartArtLayout("concentric_target", true);
+                    closeFlowSketchSmartArtModal();
+                    return venn2.svg.includes("Overlap") &&
+                        venn3.svg.includes("Core") &&
+                        opened.ok &&
+                        switched && switched.layout === "concentric_target" &&
+                        switched.svg.includes("<circle");
+                }}
+            ];
         }

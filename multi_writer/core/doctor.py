@@ -32,6 +32,8 @@ Key Invariants & Design Notes:
 
 from __future__ import annotations
 
+import argparse
+import ctypes
 import datetime
 import io
 import json
@@ -46,7 +48,7 @@ import tempfile
 import time
 import zipfile
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .logging_utils import get_logger, log_suppressed
 from .recovery import (
@@ -1073,11 +1075,386 @@ class MultiWriterDoctor:
             "overall_status": env_report["overall_status"],
         }
 
+    def build_optional_runtime_guide(
+        self,
+        *,
+        system_name: Optional[str] = None,
+        which_fn: Optional[Callable[[str], Optional[str]]] = None,
+    ) -> Dict[str, Any]:
+        """Inspect optional external runtimes and return zero-sudo install guidance for missing ones."""
+        return build_optional_runtime_guide(system_name=system_name, which_fn=which_fn)
+
+    def check_rootless_unprivileged(
+        self,
+        *,
+        raise_on_privileged: bool = False,
+    ) -> Dict[str, Any]:
+        """Verify Multi-Writer is running strictly unprivileged (no root/sudo/Administrator)."""
+        return enforce_rootless_unprivileged(raise_on_privileged=raise_on_privileged)
+
+
+# ==============================================================================
+# 2b. Strict Rootless / Zero-Special-Access Runtime Guard
+# ==============================================================================
+
+
+class PrivilegedExecutionError(PermissionError):
+    """Raised when Multi-Writer is executed with elevated root/sudo/Administrator privileges."""
+
+
+def _is_windows_admin_default() -> bool:
+    """Safely probe Windows Administrator token without requiring pywin32."""
+    if os.name != "nt":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())  # type: ignore[attr-defined]
+    except Exception as exc:
+        log_suppressed(_logger, "Windows IsUserAnAdmin probe failed", exc)
+        return False
+
+
+def enforce_rootless_unprivileged(
+    *,
+    raise_on_privileged: bool = False,
+    env: Optional[Dict[str, str]] = None,
+    platform_name: Optional[str] = None,
+    geteuid_fn: Optional[Callable[[], int]] = None,
+    is_windows_admin_fn: Optional[Callable[[], bool]] = None,
+) -> Dict[str, Any]:
+    """
+    Verify Multi-Writer is running strictly in unprivileged user-space (zero special access):
+      - Unix (Linux / macOS): rejects effective UID 0 (`os.geteuid() == 0`) or
+        elevation markers (`SUDO_UID`, `SUDO_USER`, `DOAS_USER`).
+      - Windows: rejects Administrator tokens (`ctypes.windll.shell32.IsUserAnAdmin()`).
+    """
+    os_key = _normalize_guide_os(platform_name)
+    environ = env if env is not None else os.environ
+    reasons: List[str] = []
+
+    if os_key in ("linux", "darwin"):
+        euid_probe = geteuid_fn if callable(geteuid_fn) else getattr(os, "geteuid", None)
+        if callable(euid_probe):
+            try:
+                if int(euid_probe()) == 0:
+                    reasons.append("Process is running as root (effective UID == 0).")
+            except Exception as exc:
+                log_suppressed(_logger, "geteuid() probe failed", exc)
+        for marker in ("SUDO_UID", "SUDO_USER", "DOAS_USER"):
+            val = str(environ.get(marker, "") or "").strip()
+            if val:
+                reasons.append(f"Elevated privilege marker '{marker}' is active in environment.")
+    elif os_key == "windows":
+        admin_probe = is_windows_admin_fn if callable(is_windows_admin_fn) else _is_windows_admin_default
+        try:
+            if bool(admin_probe()):
+                reasons.append("Process is running with Windows Administrator privileges (IsUserAnAdmin() == True).")
+        except Exception as exc:
+            log_suppressed(_logger, "Windows admin elevation probe failed", exc)
+
+    is_privileged = len(reasons) > 0
+    remediation = (
+        "Re-run Multi-Writer as a standard unprivileged user account without elevated privileges."
+        if is_privileged
+        else "Verified strict rootless unprivileged user-space execution."
+    )
+    if is_privileged and raise_on_privileged:
+        raise PrivilegedExecutionError(f"Rootless execution policy violation: {' '.join(reasons)} {remediation}")
+
+    return {
+        "rootless": not is_privileged,
+        "privileged": is_privileged,
+        "os": os_key,
+        "reasons": reasons,
+        "remediation": remediation,
+    }
+
+
+# ==============================================================================
+# 3. Optional Runtime Zero-Sudo User-Space Setup Guide (`CareKit --guide`)
+# ==============================================================================
+
+OPTIONAL_RUNTIMES: Tuple[str, ...] = ("pdflatex", "biber", "python3", "Rscript", "ollama")
+
+_OPTIONAL_RUNTIME_METADATA: Dict[str, Dict[str, Any]] = {
+    "pdflatex": {
+        "purpose": "Offline LaTeX (.tex) PDF compilation in Typeset Studio.",
+        "install_dir": {
+            "linux": "~/.TinyTeX/bin",
+            "darwin": "~/Library/TinyTeX/bin",
+            "windows": "%APPDATA%\\TinyTeX\\bin\\windows",
+        },
+        "commands": {
+            "linux": [
+                "curl -fsSL https://yihui.org/tinytex/install-bin-unix.sh | sh",
+                "export PATH=\"$HOME/.TinyTeX/bin/x86_64-linux:$PATH\"",
+            ],
+            "darwin": [
+                "curl -fsSL https://yihui.org/tinytex/install-bin-unix.sh | sh",
+                "export PATH=\"$HOME/Library/TinyTeX/bin/universal-darwin:$PATH\"",
+            ],
+            "windows": [
+                "winget install --scope user --id MiKTeX.MiKTeX",
+                "# Or install TinyTeX user-space into %APPDATA%\\TinyTeX (zero Administrator rights)",
+            ],
+        },
+        "verify_command": "pdflatex --version",
+    },
+    "biber": {
+        "purpose": "BibLaTeX bibliography & citation sorting engine paired with Typeset Studio.",
+        "install_dir": {
+            "linux": "~/.TinyTeX/bin",
+            "darwin": "~/Library/TinyTeX/bin",
+            "windows": "%APPDATA%\\TinyTeX\\bin\\windows",
+        },
+        "commands": {
+            "linux": [
+                "tlmgr install biber biblatex",
+                "# Runs strictly inside user-space ~/.TinyTeX (zero root/admin privileges)",
+            ],
+            "darwin": [
+                "tlmgr install biber biblatex",
+                "# Runs strictly inside user-space ~/Library/TinyTeX (zero root/admin privileges)",
+            ],
+            "windows": [
+                "tlmgr install biber biblatex",
+                "# Or enable auto-install in per-user MiKTeX Console (zero Administrator rights)",
+            ],
+        },
+        "verify_command": "biber --version",
+    },
+    "python3": {
+        "purpose": "Offline Python execution in LabBench notebooks & automation scripts.",
+        "install_dir": {
+            "linux": "~/.local/share/uv/python",
+            "darwin": "~/.local/share/uv/python",
+            "windows": "%LOCALAPPDATA%\\Programs\\Python",
+        },
+        "commands": {
+            "linux": [
+                "curl -LsSf https://astral.sh/uv/install.sh | sh",
+                "uv python install 3.12",
+            ],
+            "darwin": [
+                "curl -LsSf https://astral.sh/uv/install.sh | sh",
+                "uv python install 3.12",
+            ],
+            "windows": [
+                "winget install --scope user --id Python.Python.3.12",
+                "# Per-user install into %LOCALAPPDATA%\\Programs\\Python (no UAC/Admin prompt)",
+            ],
+        },
+        "verify_command": "python3 --version",
+    },
+    "Rscript": {
+        "purpose": "Offline R statistical computing & ggplot2 rendering in LabBench notebooks.",
+        "install_dir": {
+            "linux": "~/.local/share/mamba/envs/mw-r",
+            "darwin": "~/.local/share/mamba/envs/mw-r",
+            "windows": "%USERPROFILE%\\micromamba\\envs\\mw-r",
+        },
+        "commands": {
+            "linux": [
+                "curl -L micro.mamba.pm/install.sh | bash",
+                "micromamba create -y -n mw-r -c conda-forge r-base r-ggplot2",
+            ],
+            "darwin": [
+                "curl -L micro.mamba.pm/install.sh | bash",
+                "micromamba create -y -n mw-r -c conda-forge r-base r-ggplot2",
+            ],
+            "windows": [
+                "winget install --scope user --id Mamba.Micromamba",
+                "micromamba create -y -n mw-r -c conda-forge r-base r-ggplot2",
+            ],
+        },
+        "verify_command": "Rscript --version",
+    },
+    "ollama": {
+        "purpose": "Optional loopback-only (127.0.0.1:11434) local LLM inference for LocalMuse.",
+        "install_dir": {
+            "linux": "~/.local/share/multi-writer/ollama_bundle/bin",
+            "darwin": "~/Applications/Multi-Writer/ollama_bundle/bin",
+            "windows": "%LOCALAPPDATA%\\Multi-Writer\\ollama_bundle\\bin",
+        },
+        "commands": {
+            "linux": [
+                "python -m scripts.bundle_offline_ollama --target \"$HOME/.local/share/multi-writer/ollama_bundle\"",
+                "OLLAMA_HOST=127.0.0.1:11434 \"$HOME/.local/share/multi-writer/ollama_bundle/bin/ollama\" serve",
+            ],
+            "darwin": [
+                "python -m scripts.bundle_offline_ollama --target \"$HOME/Applications/Multi-Writer/ollama_bundle\"",
+                "OLLAMA_HOST=127.0.0.1:11434 \"$HOME/Applications/Multi-Writer/ollama_bundle/bin/ollama\" serve",
+            ],
+            "windows": [
+                "python scripts\\bundle_offline_ollama.py --target \"%LOCALAPPDATA%\\Multi-Writer\\ollama_bundle\"",
+                "$env:OLLAMA_HOST='127.0.0.1:11434'; & \"$env:LOCALAPPDATA\\Multi-Writer\\ollama_bundle\\bin\\ollama.exe\" serve",
+            ],
+        },
+        "verify_command": "ollama --version",
+    },
+}
+
+
+def _normalize_guide_os(system_name: Optional[str]) -> str:
+    raw = str(system_name or platform.system() or "Linux").strip().lower()
+    if raw.startswith("win"):
+        return "windows"
+    if raw in ("darwin", "macos", "osx"):
+        return "darwin"
+    return "linux"
+
+
+def build_optional_runtime_guide(
+    system_name: Optional[str] = None,
+    *,
+    which_fn: Optional[Callable[[str], Optional[str]]] = None,
+) -> Dict[str, Any]:
+    """
+    Inspect optional external runtimes (`pdflatex`, `biber`, `python3`, `Rscript`, `ollama`)
+    and emit clear, strictly user-space (zero-sudo / zero-admin) installation guidance
+    ONLY for runtimes that are currently missing.
+    """
+    os_key = _normalize_guide_os(system_name)
+    probe = which_fn if callable(which_fn) else shutil.which
+
+    runtimes: Dict[str, Dict[str, Any]] = {}
+    available_runtimes: List[str] = []
+    missing_runtimes: List[str] = []
+    install_guides: Dict[str, Dict[str, Any]] = {}
+
+    for rt in OPTIONAL_RUNTIMES:
+        resolved = probe(rt)
+        if not resolved and rt == "python3" and os_key == "windows":
+            resolved = probe("python")
+        is_present = bool(resolved)
+        meta = _OPTIONAL_RUNTIME_METADATA[rt]
+        runtimes[rt] = {
+            "name": rt,
+            "available": is_present,
+            "path": _scrub_string_privacy(str(resolved)) if resolved else None,
+            "purpose": meta["purpose"],
+            "optional": True,
+        }
+        if is_present:
+            available_runtimes.append(rt)
+        else:
+            missing_runtimes.append(rt)
+            install_guides[rt] = {
+                "runtime": rt,
+                "purpose": meta["purpose"],
+                "os": os_key,
+                "rootless": True,
+                "requires_sudo": False,
+                "install_dir": meta["install_dir"][os_key],
+                "commands": list(meta["commands"][os_key]),
+                "verify_command": meta["verify_command"],
+            }
+
+    return {
+        "ok": True,
+        "os": os_key,
+        "rootless_only": True,
+        "checked_runtimes": list(OPTIONAL_RUNTIMES),
+        "available_runtimes": available_runtimes,
+        "missing_runtimes": missing_runtimes,
+        "all_optional_present": len(missing_runtimes) == 0,
+        "runtimes": runtimes,
+        "install_guides": install_guides,
+    }
+
+
+def format_optional_runtime_guide(guide: Dict[str, Any]) -> str:
+    """Render a concise plain-English user-space setup guide for missing optional runtimes."""
+    lines = [
+        f"CareKit Optional Runtime Setup Guide (OS: {guide.get('os', 'unknown')} · Strictly User-Space / Zero-Sudo)",
+        f"Available ({len(guide.get('available_runtimes', []))}/{len(guide.get('checked_runtimes', []))}): "
+        + (", ".join(guide.get("available_runtimes", [])) or "none"),
+    ]
+    missing = guide.get("missing_runtimes") or []
+    if not missing:
+        lines.append("All optional runtimes (pdflatex, biber, python3, Rscript, ollama) are already available.")
+        return "\n".join(lines)
+
+    lines.append(f"Missing optional runtimes ({len(missing)}): {', '.join(missing)}")
+    lines.append("Note: Multi-Writer core editing, vaults, and deterministic audits work 100% without these runtimes.")
+    guides_map = guide.get("install_guides") or {}
+    for rt in missing:
+        g = guides_map.get(rt) or {}
+        lines.append("")
+        lines.append(f"[{rt}] {g.get('purpose', '')}")
+        lines.append(f"  User-space directory: {g.get('install_dir', '')} (zero sudo / zero admin)")
+        for cmd in g.get("commands") or []:
+            lines.append(f"  $ {cmd}")
+        lines.append(f"  Verify: {g.get('verify_command', '')}")
+    return "\n".join(lines)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """CLI entrypoint for CareKit Doctor (`python -m multi_writer.core.doctor [--guide] [--json]`)."""
+    parser = argparse.ArgumentParser(
+        prog="multi_writer.core.doctor",
+        description="Multi-Writer CareKit Offline System Doctor & Optional Runtime Guide.",
+    )
+    parser.add_argument(
+        "--guide",
+        action="store_true",
+        help="Inspect optional runtimes (pdflatex, biber, python3, Rscript, ollama) and print zero-sudo user-space install guidance for missing ones.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output.",
+    )
+    parser.add_argument(
+        "--project-dir",
+        default=None,
+        help="Optional project directory to inspect read-only.",
+    )
+    parser.add_argument(
+        "--no-ollama",
+        action="store_true",
+        help="Skip local Ollama loopback probe during environment check.",
+    )
+    args = parser.parse_args(argv)
+
+    if args.guide:
+        guide = build_optional_runtime_guide()
+        if args.json:
+            print(json.dumps(guide, indent=2, sort_keys=True))
+        else:
+            print(format_optional_runtime_guide(guide))
+        return 0
+
+    doctor = MultiWriterDoctor()
+    env_report = doctor.run_environment_checks(
+        project_dir=args.project_dir,
+        check_ollama=not args.no_ollama,
+    )
+    payload: Dict[str, Any] = {"environment": env_report}
+    if args.project_dir:
+        payload["project_inspection"] = doctor.inspect_project(args.project_dir)
+
+    if args.json:
+        print(json.dumps(_scrub_recursive(payload), indent=2, sort_keys=True))
+    else:
+        print(f"CareKit Doctor Overall Status: {env_report['overall_status']}")
+        for chk in env_report["checks"]:
+            print(f"  [{chk['status']}] {chk['name']}: {chk['summary']}")
+    return 0 if env_report["fail_count"] == 0 else 1
+
 
 __all__ = [
     "StructuredErrorCode",
+    "PrivilegedExecutionError",
     "ERROR_CATALOG",
+    "OPTIONAL_RUNTIMES",
     "get_error_info",
     "format_error",
+    "enforce_rootless_unprivileged",
     "MultiWriterDoctor",
+    "build_optional_runtime_guide",
+    "format_optional_runtime_guide",
+    "main",
 ]
+
+if __name__ == "__main__":
+    sys.exit(main())
