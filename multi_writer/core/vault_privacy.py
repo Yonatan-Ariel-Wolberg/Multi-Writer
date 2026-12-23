@@ -22,8 +22,8 @@ Purpose:
          on wrong passphrases or any 1-bit header/tag/ciphertext tamper.
       2. `PrivacyPreflightScanner`: Strictly read-only pre-export scanner that
          detects Luhn-valid South African 13-digit ID numbers (YYMMDD + Luhn),
-         clinical/genomics sample & participant IDs (`EGAF`, `EGAN`, `D3S`,
-         `PAT`), personal filesystem paths (`/home/`, `/Users/`, `C:\\Users\\`,
+         clinical/research participant & sample IDs (`PAT`, `SUBJ`, `MRN`,
+         `SAMPLE`, `CASE`), personal filesystem paths (`/home/`, `/Users/`, `C:\\Users\\`,
          `/spaces/`), leaked secrets/API keys/private key blocks, and
          unredacted emails/phones — ALWAYS redacting every finding so raw
          secrets/IDs NEVER appear verbatim in logs or reports.
@@ -664,7 +664,7 @@ class PrivacyPreflightScanner:
 
     Detects:
       1. Luhn-valid South African 13-digit ID numbers (YYMMDD + Luhn checksum)
-      2. Clinical/genomics sample & participant IDs (`EGAF`, `EGAN`, `D3S`, `PAT`)
+      2. Clinical/research participant & sample IDs (`PAT`, `SUBJ`, `MRN`, `SAMPLE`, `CASE`)
       3. Personal filesystem paths (`/home/<user>/`, `/Users/<user>/`, `C:\\Users\\<user>\\`, `/spaces/<user>/`)
       4. Leaked secrets, API tokens, and private key blocks
          (`-----BEGIN ... PRIVATE KEY-----`, `ghp_`, `github_pat_`, `AKIA`, `AIza`, `sk-`, `xox[baprs]-`)
@@ -676,7 +676,7 @@ class PrivacyPreflightScanner:
     """
 
     _SA_ID_RE = re.compile(r"(?<!\d)(\d{13})(?!\d)")
-    _CLINICAL_ID_RE = re.compile(r"\b(EGAF\d+|EGAN\d+|D3S[_-]?\d+|PAT[_-]?\d+)\b")
+    _CLINICAL_ID_RE = re.compile(r"\b((?:PAT|SUBJ|MRN|SAMPLE|CASE)[_-]?\d{3,14})\b")
     _PERSONAL_PATH_RE = re.compile(
         r"(?:"
         r"(?<![A-Za-z0-9_])/(?:home|Users|spaces)/([A-Za-z0-9._-]+)(?:/[^\s\"'<>|`()\[\]]*)?"
@@ -794,14 +794,14 @@ class PrivacyPreflightScanner:
         if category == "sa_id_number":
             redacted = f"{val[:2]}****...**{val[-2:]}" if len(val) >= 6 else "****...****"
         elif category == "clinical_id":
-            m_pref = re.match(r"^[A-Za-z0-9]+?[_-]?(?=\d)", val)
-            if val.startswith(("EGAF", "EGAN")):
-                prefix = val[:4]
-            elif val.startswith("D3S"):
-                prefix = "D3S"
-            elif val.startswith("PAT"):
-                prefix = "PAT"
-            else:
+            m_pref = re.match(r"^[A-Za-z]+[_-]?(?=\d)", val)
+            known_clinical_prefixes = ("SAMPLE", "SUBJ", "CASE", "PAT", "MRN")
+            prefix = ""
+            for p in known_clinical_prefixes:
+                if val.startswith(p):
+                    prefix = p
+                    break
+            if not prefix:
                 prefix = m_pref.group(0) if m_pref else ""
             redacted = f"{prefix}****...****"
         elif category == "personal_path":
@@ -887,7 +887,7 @@ class PrivacyPreflightScanner:
                     "source": src_label,
                     "line": line_no,
                     "redacted_match": self.redact_match(tok, "clinical_id"),
-                    "message": "Clinical/genomics accession or participant identifier detected; pseudonymise before export.",
+                    "message": "Clinical/research participant or sample identifier detected; pseudonymise before export.",
                 })
 
             # 3. Personal filesystem paths

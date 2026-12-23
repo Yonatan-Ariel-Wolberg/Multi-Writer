@@ -4108,7 +4108,7 @@ class TestWebDiskIO(unittest.TestCase):
            highlight row, footnotes -> clean LaTeX, Markdown, and XSS-safe HTML).
         4. Interactive Offline SVG Figure Annotator Modal (chart/Mermaid/blank load, callout arrows, text,
            panel badges A/B/C/D, highlight boxes, 4 MIT scientific stencils -> strict XML .svg parsed by ET).
-        5. Offline Pre-Export Privacy & Secret Pre-Flight Scanner (Luhn SA ID, EGAF/EGAN/D3S, /home/ paths,
+        5. Offline Pre-Export Privacy & Secret Pre-Flight Scanner (Luhn SA ID, PAT/SUBJ/MRN/SAMPLE/CASE, /home/ paths,
            dynamically constructed API keys with 100% redaction) + Local Read-Aloud TTS (speechSynthesis +
            graceful unsupported fallback).
         """
@@ -4408,7 +4408,7 @@ class TestWebDiskIO(unittest.TestCase):
             elements['live-markdown-input'].value = [
                 '# Clinical Draft',
                 `Patient SA ID: ${validSaId} (non-Luhn noise: ${invalidSaId})`,
-                'EGA accessions: EGAF00001234567 and EGAN00007654321; Cohort ID: D3S-0194',
+                'Participant/Sample IDs: PAT-00012345, SUBJ-00042, and SAMPLE_0194',
                 'Local server path: /home/clinician/projects/cohort/calls.vcf',
                 `Accidentally pasted secrets: ${synthOpenAi} ${synthAws} ${synthGoogle}`
             ].join('\n');
@@ -4420,7 +4420,7 @@ class TestWebDiskIO(unittest.TestCase):
             assert.strictEqual(privReport.countsByCategory.personal_path, 1);
             assert.strictEqual(privReport.countsByCategory.api_key_secret, 3);
             const renderedFindingsHtml = elements['priv-findings-container'].innerHTML;
-            for (const rawSecret of [validSaId, 'EGAF00001234567', 'EGAN00007654321', 'D3S-0194', '/home/clinician/', synthOpenAi, synthAws, synthGoogle]) {
+            for (const rawSecret of [validSaId, 'PAT-00012345', 'SUBJ-00042', 'SAMPLE_0194', '/home/clinician/', synthOpenAi, synthAws, synthGoogle]) {
                 assert.ok(!renderedFindingsHtml.includes(rawSecret), `Raw secret leaked into modal HTML: ${rawSecret}`);
                 assert.ok(!privReport.redactedText.includes(rawSecret), `Raw secret leaked into redactedText: ${rawSecret}`);
             }

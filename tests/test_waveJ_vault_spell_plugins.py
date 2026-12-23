@@ -10,8 +10,8 @@ Verifies every deliverable with zero skips and full Qt/headless compatibility:
      tag, and ciphertext, Zip-Slip & Zip-Bomb protection, and AES-GCM + stdlib
      Encrypt-then-MAC cipher paths.
   2. `PrivacyPreflightScanner`: Luhn-valid SA 13-digit ID detection (and zero
-     false positives on invalid Luhn or invalid YYMMDD), `EGAF`/`EGAN`/`D3S`/
-     `PAT` clinical IDs, personal `/home/`/`/Users/`/`C:\\Users\\`/`/spaces/`
+     false positives on invalid Luhn or invalid YYMMDD), `PAT`/`SUBJ`/`MRN`/
+     `SAMPLE`/`CASE` clinical/research IDs, personal `/home/`/`/Users/`/`C:\\Users\\`/`/spaces/`
      paths, leaked secrets/keys, warn-level emails/phones, AND strict redaction
      invariant asserting raw secrets/IDs NEVER appear unredacted in reports.
   3. `OfflineSpellChecker`, `SpellCheckHighlighter`, & `OfflineTtsReader`:
@@ -223,7 +223,7 @@ class TestProjectVault(unittest.TestCase):
 class TestPrivacyPreflightScanner(unittest.TestCase):
     """Verify read-only Privacy/PHI/Secret detection and 100% redaction invariants."""
 
-    def test_detects_sa_luhn_egaf_paths_secrets_and_never_echoes_raw_values(self):
+    def test_detects_sa_luhn_clinical_ids_paths_secrets_and_never_echoes_raw_values(self):
         scanner = PrivacyPreflightScanner()
 
         valid_sa_id = _make_luhn_sa_id("900115", "500908")
@@ -241,8 +241,8 @@ class TestPrivacyPreflightScanner(unittest.TestCase):
         synth_ghp = "ghp_" + "AbCdEf0123456789XyZ12345"
         synth_aws = "AKIA" + "IOSFODNN7EXAMPLE"
         synth_sk = "sk-" + "proj-99887766554433221100aabbcc"
-        raw_egaf = "EGAF00001234567"
-        raw_d3s = "D3S_0042"
+        raw_pat = "PAT-00012345"
+        raw_subj = "SUBJ-00042"
         raw_path = "/home/alice/secret/cohort.tsv"
         raw_win_path = r"C:\Users\bob\Documents\private.tex"
         raw_email = "patient.contact@clinic.org"
@@ -250,7 +250,7 @@ class TestPrivacyPreflightScanner(unittest.TestCase):
 
         sample = "\n".join([
             f"Participant ID: {valid_sa_id} (control invalid Luhn: {invalid_luhn_id}, bad date: {invalid_date_id})",
-            f"Accession: {raw_egaf} and cohort code {raw_d3s}",
+            f"Participant ID: {raw_pat} and subject code {raw_subj}",
             f"File paths: {raw_path} and {raw_win_path}",
             f"Keys: {synth_ghp} {synth_aws} {synth_sk}",
             "-----BEGIN RSA PRIVATE KEY-----",
@@ -276,8 +276,8 @@ class TestPrivacyPreflightScanner(unittest.TestCase):
         formatted = PrivacyPreflightScanner.format_report(report)
         for sensitive in (
             valid_sa_id,
-            raw_egaf,
-            raw_d3s,
+            raw_pat,
+            raw_subj,
             raw_path,
             "alice",
             raw_win_path,
@@ -309,8 +309,8 @@ class TestPrivacyPreflightScanner(unittest.TestCase):
             p_leak = os.path.join(tmp, "notes.tex")
             p_bin = os.path.join(tmp, "image.png")
             pathlib.Path(p_clean).write_text("# Clean Chapter\nNo secrets here.\n", encoding="utf-8")
-            pathlib.Path(p_leak).write_text("Dataset accession EGAN00007654321\n", encoding="utf-8")
-            pathlib.Path(p_bin).write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00EGAF00009999999")
+            pathlib.Path(p_leak).write_text("Clinical subject MRN-987654\n", encoding="utf-8")
+            pathlib.Path(p_bin).write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00SAMPLE_0194")
 
             before_stat = os.stat(p_leak)
             proj_report = scanner.scan_project(tmp)
@@ -322,7 +322,7 @@ class TestPrivacyPreflightScanner(unittest.TestCase):
             self.assertEqual(proj_report["files_scanned"], 2)
             self.assertEqual(proj_report["finding_count"], 1)
             self.assertEqual(proj_report["findings"][0]["source"], "notes.tex")
-            self.assertNotIn("EGAN00007654321", json.dumps(proj_report))
+            self.assertNotIn("MRN-987654", json.dumps(proj_report))
 
 
 class TestSpellcheckVariantsHighlighterAndTts(unittest.TestCase):
@@ -754,11 +754,11 @@ class TestWaveJShellWiringAndAstHygiene(unittest.TestCase):
                 self.assertTrue(unlock_res["ok"])
 
                 scan_res = win.run_privacy_preflight_scan(
-                    text="Sample EGAF00001234567 from /home/alice/secret",
+                    text="Sample SAMPLE_0194 from /home/alice/secret",
                     show_dialog=False,
                 )
                 self.assertEqual(scan_res["status"], "BLOCKED")
-                self.assertNotIn("EGAF00001234567", json.dumps(scan_res))
+                self.assertNotIn("SAMPLE_0194", json.dumps(scan_res))
 
                 # 6. Offline TTS graceful invocation (never crashes even without engine)
                 with mock.patch("multi_writer.editors.spellcheck.shutil.which", return_value=None):

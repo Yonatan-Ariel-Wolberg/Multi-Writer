@@ -285,7 +285,7 @@
             Object.freeze({ id: "sc_save_project", category: "file_io", keys: ["Ctrl", "Shift", "S"], action: "Export Full Workspace (.mwproj.json)", desc: "Save all tabs, Data Studio tables, and settings in one JSON file" }),
             Object.freeze({ id: "sc_export_docx", category: "file_io", keys: ["Ctrl", "Shift", "E"], action: "Export Genuine Microsoft Word (.docx)", desc: "Generate client-side OpenXML .docx with styles and numbering" }),
             Object.freeze({ id: "sc_idb_snapshot", category: "file_io", keys: ["Ctrl", "Alt", "I"], action: "Save Snapshot to IndexedDB", desc: "Persist large offline workspace snapshots locally in browser DB" }),
-            Object.freeze({ id: "sc_privacy_scan", category: "file_io", keys: ["Ctrl", "Shift", "P"], action: "Run Offline Privacy & Secret Scan", desc: "Detect SA IDs, EGAF/D3S accessions, local paths, and API keys" }),
+            Object.freeze({ id: "sc_privacy_scan", category: "file_io", keys: ["Ctrl", "Shift", "P"], action: "Run Offline Privacy & Secret Scan", desc: "Detect SA IDs, PAT/SUBJ/MRN/SAMPLE/CASE IDs, local paths, and API keys" }),
 
             // 3. Writing & Formatting (6)
             Object.freeze({ id: "sc_bold", category: "editing", keys: ["Ctrl", "B"], action: "Bold Selection", desc: "Wrap selected prose in bold markup across active editor" }),

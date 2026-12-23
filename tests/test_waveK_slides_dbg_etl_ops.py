@@ -581,11 +581,11 @@ class TestCommercialOpsZeroGplSbomAndSuiteWiring(unittest.TestCase):
     """Tests sanitized diagnostics ZIP, OfflineLicenseVerifier, CycloneDX 1.5 SBOM, and SuiteTabsMixin."""
 
     def test_export_sanitized_diagnostics_zip_redacts_all_sensitive_tokens(self):
-        # Construct realistic synthetic sensitive tokens (Luhn-valid SA ID, EGAF, /home/ywolberg, ghp_ token)
+        # Construct realistic synthetic sensitive tokens (Luhn-valid SA ID, PAT ID, /home/ywolberg, ghp_ token)
         from multi_writer.core.vault_privacy import PrivacyPreflightScanner
 
         raw_home = "/home/ywolberg/clinical_project/cohort.tsv"
-        raw_egaf = "EGAF00009876543"
+        raw_pat = "PAT-00012345"
         raw_sa_id = "9001015009086"  # valid YYMMDD + Luhn check digit (sum=40)
         self.assertTrue(PrivacyPreflightScanner.is_valid_sa_id(raw_sa_id))
         raw_ghp = "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz123456"
@@ -597,12 +597,12 @@ class TestCommercialOpsZeroGplSbomAndSuiteWiring(unittest.TestCase):
                 out_zip,
                 log_lines=[
                     f"Loaded cohort from {raw_home}",
-                    f"Sample {raw_egaf} patient ID {raw_sa_id}",
+                    f"Sample {raw_pat} patient ID {raw_sa_id}",
                     f"Auth header token={raw_ghp} contact {raw_email}",
                 ],
                 extra_info={
                     "project_path": raw_home,
-                    "sample_accession": raw_egaf,
+                    "sample_accession": raw_pat,
                     "national_id": raw_sa_id,
                     "token": raw_ghp,
                 },
@@ -625,7 +625,7 @@ class TestCommercialOpsZeroGplSbomAndSuiteWiring(unittest.TestCase):
                     blob = zf.read(rel_member)
                     self.assertEqual(hashlib.sha256(blob).hexdigest(), meta["sha256"])
                     text = blob.decode("utf-8", errors="replace")
-                    for forbidden in (raw_home, "/home/ywolberg", raw_egaf, raw_sa_id, raw_ghp, raw_email):
+                    for forbidden in (raw_home, "/home/ywolberg", raw_pat, raw_sa_id, raw_ghp, raw_email):
                         self.assertNotIn(
                             forbidden,
                             text,

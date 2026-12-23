@@ -1893,7 +1893,7 @@ class SuiteTabsMixin:
                 "category": "Security",
                 "label": "Privacy & Secret Pre-Flight Scan",
                 "shortcut": "",
-                "keywords": "privacy phi popia secret scan redaction luhn egaf api key preflight",
+                "keywords": "privacy phi popia secret scan redaction luhn mrn patient subject sample case api key preflight",
                 "callback": lambda: self.run_privacy_preflight_scan(),
             },
             {

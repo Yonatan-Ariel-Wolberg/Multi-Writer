@@ -3529,7 +3529,7 @@
                     <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk" data-i18n="open_file">📂 Open File</button>
                     <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk" data-i18n="save_file">💾 Save File</button>
                     <button type="button" class="studio-io-btn" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save large offline project snapshot to browser IndexedDB (with localStorage fallback)" aria-label="Save snapshot to IndexedDB">🗄️ IndexedDB Save</button>
-                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, EGAF/EGAN/D3S, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
+                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, PAT/SUBJ/MRN/SAMPLE/CASE IDs, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
                     <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
                     <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
                     <button type="button" class="studio-io-btn" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" title="Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
@@ -5054,7 +5054,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
             <div class="web-mm-header">
                 <div>
                     <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">🛡️ Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner</h3>
-                    <div style="font-size:0.78rem; color:var(--text-muted);">Scans locally in-browser for Luhn-valid South African ID numbers, <code>EGAF</code>/<code>EGAN</code>/<code>D3S</code> clinical accessions, personal <code>/home/</code> paths, and leaked API keys — displaying only redacted previews.</div>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Scans locally in-browser for Luhn-valid South African ID numbers, <code>PAT</code>/<code>SUBJ</code>/<code>MRN</code>/<code>SAMPLE</code>/<code>CASE</code> participant/sample IDs, personal <code>/home/</code> paths, and leaked API keys — displaying only redacted previews.</div>
                 </div>
                 <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closePrivacyScannerModal()">✕ Close</button>
             </div>
@@ -5397,7 +5397,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                     <span class="test-status-badge status-pending" id="badge-47">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-48">
-                    <span>test_waveJ_privacy_preflight_scanner_redaction_and_tts (SA Luhn ID, EGAF/EGAN/D3S, /home/ paths, API key redaction &amp; offline speechSynthesis TTS guard)</span>
+                    <span>test_waveJ_privacy_preflight_scanner_redaction_and_tts (SA Luhn ID, PAT/SUBJ/MRN/SAMPLE/CASE IDs, /home/ paths, API key redaction &amp; offline speechSynthesis TTS guard)</span>
                     <span class="test-status-badge status-pending" id="badge-48">PENDING</span>
                 </div>
 <!-- {{WAVE_K_TEST_ROWS}} -->
@@ -14861,7 +14861,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     const synthGhp = "ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
                     const sample = [
                         `Participant SA ID: ${synthSaId} (invalid check: ${synthBadSaId})`,
-                        "Accession: EGAF00001234567, EGAN00007654321, and D3S-0421",
+                        "Participant/Sample IDs: PAT-00012345, SUBJ-00042, and MRN-987654",
                         "Local path: /home/researcher/private/cohort_calls.vcf",
                         `Leaked token: ${synthKey} and ${synthGhp}`
                     ].join("\n");
@@ -14879,7 +14879,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         !allRedactedStr.includes(synthSaId) &&
                         !allRedactedStr.includes(synthKey) &&
                         !allRedactedStr.includes(synthGhp) &&
-                        !allRedactedStr.includes("EGAF00001234567") &&
+                        !allRedactedStr.includes("PAT-00012345") &&
+                        !allRedactedStr.includes("SUBJ-00042") &&
+                        !allRedactedStr.includes("MRN-987654") &&
                         !report.redactedText.includes(synthKey) &&
                         !report.redactedText.includes(synthSaId) &&
                         typeof ttsRes === "object" && typeof ttsRes.supported === "boolean";
@@ -21214,8 +21216,8 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 {
                     category: "genomic_accession",
                     severity: "HIGH",
-                    label: "Clinical / EGA Accession (EGAF/EGAN/D3S)",
-                    rx: /\b(?:EGA[FNSD]\d{6,14}|D3S[-_]?\d{3,8})\b/g
+                    label: "Clinical / Research Participant ID (PAT/SUBJ/MRN/SAMPLE/CASE)",
+                    rx: /\b(?:PAT|SUBJ|MRN|SAMPLE|CASE)[-_]?\d{3,14}\b/g
                 },
                 {
                     category: "personal_path",
@@ -21304,7 +21306,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const cont = document.getElementById("priv-findings-container");
             if (cont) {
                 if (report.clean) {
-                    cont.innerHTML = '<div style="padding:14px; border-radius:8px; background:var(--bg-canvas); border:1px solid var(--emerald); color:var(--emerald-text); font-size:0.84rem;">✓ Zero South African Luhn IDs, EGAF/EGAN/D3S accessions, personal filesystem paths, or API keys detected in the scanned document.</div>';
+                    cont.innerHTML = '<div style="padding:14px; border-radius:8px; background:var(--bg-canvas); border:1px solid var(--emerald); color:var(--emerald-text); font-size:0.84rem;">✓ Zero South African Luhn IDs, PAT/SUBJ/MRN/SAMPLE/CASE participant IDs, personal filesystem paths, or API keys detected in the scanned document.</div>';
                 } else {
                     const rows = report.findings.map((f) => {
                         const sevCls = f.severity === "CRITICAL" ? "priv-sev-critical" : "priv-sev-high";

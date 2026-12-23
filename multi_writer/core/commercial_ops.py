@@ -16,7 +16,7 @@ Purpose:
          RAM/CPU summary, Qt binding info, recent logs), sanitizes EVERY text
          and JSON payload through ``PrivacyPreflightScanner`` to guarantee 0 PHI,
          0 ``/home/`` / ``/Users/`` / ``C:\\Users\\`` paths, 0 Luhn-valid South
-         African IDs, 0 ``EGAF``/``EGAN``/``D3S``/``PAT`` accessions, 0 API
+         African IDs, 0 ``PAT``/``SUBJ``/``MRN``/``SAMPLE``/``CASE`` IDs, 0 API
          tokens, and 0 unredacted emails/phones, and writes an atomic ZIP
          archive containing a SHA-256 ``MANIFEST.json``.
       2. ``OfflineLicenseVerifier`` — Pure-MIT offline HMAC-SHA256 cryptographic
@@ -169,7 +169,7 @@ def sanitize_text_for_diagnostics(text: str) -> Tuple[str, int]:
     # 2. Personal filesystem paths (/home/, /Users/, /spaces/, C:\Users\, C:/Users/)
     out = scanner._PERSONAL_PATH_RE.sub(_replace_with("personal_path"), out)
 
-    # 3. Clinical & genomics accessions (EGAF, EGAN, D3S, PAT)
+    # 3. Clinical & research participant/sample IDs (PAT, SUBJ, MRN, SAMPLE, CASE)
     out = scanner._CLINICAL_ID_RE.sub(_replace_with("clinical_id"), out)
 
     # 4. Luhn-valid South African 13-digit ID numbers
