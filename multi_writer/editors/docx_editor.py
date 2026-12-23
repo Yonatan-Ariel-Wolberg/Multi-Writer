@@ -267,8 +267,25 @@ else:
     QTextEdit = _DummyWidget
     QSplitter = _DummyWidget
     QComboBox = _DummyWidget
-    QFileDialog = _DummyWidget
-    QMessageBox = _DummyWidget
+    class QFileDialog(_DummyWidget):
+        @staticmethod
+        def getOpenFileName(*a, **k): return "", ""
+
+        @staticmethod
+        def getSaveFileName(*a, **k): return "", ""
+
+    class QMessageBox(_DummyWidget):
+        @staticmethod
+        def information(*a, **k): return None
+
+        @staticmethod
+        def warning(*a, **k): return None
+
+        @staticmethod
+        def critical(*a, **k): return None
+
+        @staticmethod
+        def question(*a, **k): return None
     QToolBar = _DummyWidget
     QFontComboBox = _DummyWidget
     QSpinBox = _DummyWidget
@@ -395,6 +412,7 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
         self._blocks: List[str] = []
         self._cur: List[str] = []
         self._in_pre = False
+        self._pre_lang = ""
         self._list_stack: List[str] = []
         self._ol_counters: List[int] = []
         self._in_blockquote = False
@@ -404,10 +422,14 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
         self._cur_cell: List[str] = []
         self._in_cell = False
         self._inline_close_stack: List[str] = []
-        self._href_stack: List[str] = []
+        self._span_stack: List[Tuple[str, str, List[str]]] = []
+        self._href_stack: List[Optional[str]] = []
         self._heading_prefix = ""
 
     def _emit(self, txt: str):
+        if self._span_stack and self._span_stack[-1][0] in ("comment", "bookmark"):
+            self._span_stack[-1][2].append(txt)
+            return
         if self._in_cell:
             self._cur_cell.append(txt)
         else:
@@ -470,7 +492,14 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
         elif t == "pre":
             self._flush_block()
             self._in_pre = True
+            self._pre_lang = attr_map.get("data-lang", "").strip()
             self._cur = []
+        elif t == "code" and self._in_pre:
+            if not self._pre_lang:
+                for tok in cls_name.split():
+                    if tok.startswith("language-"):
+                        self._pre_lang = tok[len("language-"):].strip()
+                        break
         elif t == "ul":
             self._flush_block()
             self._list_stack.append("ul")
@@ -525,26 +554,52 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
             self._emit("^")
             self._inline_close_stack.append("^")
         elif t == "a":
-            self._href_stack.append(attr_map.get("href", ""))
-            self._emit("[")
+            href = attr_map.get("href", "").strip()
+            if href:
+                self._href_stack.append(href)
+                self._emit("[")
+            else:
+                self._href_stack.append(None)
         elif t == "span":
-            # Parse Qt QTextEdit inline CSS formatting on <span>
+            # Parse review comment / bookmark spans cleanly before Qt inline CSS formatting
             compact_style = style.replace(" ", "")
+            is_comment_span = (
+                "mw-comment" in cls_name
+                or "data-mw-comment" in attr_map
+                or ("#fef3c7" in compact_style and "#92400e" in compact_style)
+                or "rgb(254,243,199)" in compact_style
+            )
+            is_bookmark_span = (
+                "mw-bookmark" in cls_name
+                or "data-mw-bookmark" in attr_map
+                or "#6366f1" in compact_style
+                or "rgb(99,102,241)" in compact_style
+            )
+            if is_comment_span:
+                self._span_stack.append(("comment", "", []))
+                return
+            if is_bookmark_span:
+                self._span_stack.append(("bookmark", attr_map.get("id", "").strip(), []))
+                return
+            # Parse Qt QTextEdit inline CSS formatting on regular <span>
             markers = []
             if not self._heading_prefix:
-                if "font-weight:700" in compact_style or "font-weight:600" in compact_style or "font-weight:bold" in compact_style:
-                    markers.append("**")
-                if "font-style:italic" in compact_style:
-                    markers.append("*")
-                if "text-decoration:underline" in compact_style:
-                    markers.append("__")
-                if "text-decoration:line-through" in compact_style:
-                    markers.append("~~")
+                is_mono = any(f in compact_style for f in ("consolas", "courier", "monospace"))
+                if is_mono and not self._in_pre:
+                    markers.append("`")
+                else:
+                    if "font-weight:700" in compact_style or "font-weight:600" in compact_style or "font-weight:bold" in compact_style:
+                        markers.append("**")
+                    if "font-style:italic" in compact_style:
+                        markers.append("*")
+                    if "text-decoration:underline" in compact_style:
+                        markers.append("__")
+                    if "text-decoration:line-through" in compact_style:
+                        markers.append("~~")
+            closer = "".join(reversed(markers)) if markers else ""
             if markers:
                 self._emit("".join(markers))
-                self._inline_close_stack.append("".join(reversed(markers)))
-            else:
-                self._inline_close_stack.append("")
+            self._span_stack.append(("normal", closer, []))
 
     def handle_endtag(self, tag: str):
         t = tag.lower()
@@ -561,9 +616,11 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
             self._in_blockquote = False
         elif t == "pre":
             code_txt = "".join(self._cur).strip("\n")
+            lang_tag = self._pre_lang
             self._cur = []
             self._in_pre = False
-            self._blocks.append(f"```\n{code_txt}\n```")
+            self._pre_lang = ""
+            self._blocks.append(f"```{lang_tag}\n{code_txt}\n```")
         elif t == "ul":
             if self._list_stack:
                 self._list_stack.pop()
@@ -592,7 +649,24 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
                         lines.append("| " + " | ".join(["---"] * ncols) + " |")
                 self._blocks.append("\n".join(lines))
             self._table_rows = []
-        elif t in ("b", "strong", "i", "em", "u", "s", "strike", "ins", "del", "mark", "sub", "sup", "span"):
+        elif t == "span":
+            if self._span_stack:
+                kind, meta_val, buf = self._span_stack.pop()
+                if kind == "comment":
+                    inner = "".join(buf).strip()
+                    inner = re.sub(r"^💬\s*", "", inner).strip()
+                    if inner:
+                        self._emit(f"[^comment: {inner}]")
+                elif kind == "bookmark":
+                    inner = "".join(buf).strip()
+                    inner = re.sub(r"^🔖\s*", "", inner).strip()
+                    anchor_id = meta_val or inner
+                    if anchor_id:
+                        self._emit(f"{{#{anchor_id}}}")
+                else:
+                    if meta_val:
+                        self._emit(meta_val)
+        elif t in ("b", "strong", "i", "em", "u", "s", "strike", "ins", "del", "mark", "sub", "sup"):
             if self._inline_close_stack:
                 closer = self._inline_close_stack.pop()
                 if closer:
@@ -601,8 +675,9 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
             if self._inline_close_stack:
                 self._emit(self._inline_close_stack.pop())
         elif t == "a":
-            href = self._href_stack.pop() if self._href_stack else ""
-            self._emit(f"]({href})" if href else "]")
+            href = self._href_stack.pop() if self._href_stack else None
+            if href is not None:
+                self._emit(f"]({href})" if href else "]")
 
     def handle_data(self, data: str):
         if self._skip_depth > 0:
@@ -623,7 +698,23 @@ class _WysiwygHtmlToMarkdownParser(HTMLParser):
         md = "\n\n".join(b for b in self._blocks if b.strip())
         # Normalize footnote superscripts ^[1]^ -> [^1]
         md = re.sub(r"\^\[(\d+)\]\^", r"[^\1]", md)
-        return md.strip()
+        return _clean_wysiwyg_visual_markers(md).strip()
+
+
+def _clean_wysiwyg_visual_markers(md_text: str) -> str:
+    """
+    Ensures preview-only comment/bookmark marker prefixes (💬 / 🔖) are never
+    irreversibly baked into Markdown/Binder prose if Qt strips span metadata.
+    """
+    if not md_text:
+        return ""
+    cleaned = md_text
+    # Restore bold-wrapped or bare visual bookmark badge '🔖 sec-id' -> '{#sec-id}'
+    cleaned = re.sub(r"\*\*🔖\s*([a-zA-Z0-9_-]+)\*\*", r"{#\1}", cleaned)
+    cleaned = re.sub(r"🔖\s*([a-zA-Z0-9_-]+)", r"{#\1}", cleaned)
+    # Strip leaked visual-only comment icon prefix if a comment span lost its attributes
+    cleaned = re.sub(r"(^|[\s(>])💬\s+", r"\1", cleaned)
+    return cleaned
 
 
 def markdown_to_wysiwyg_html(markdown_text: str) -> str:
@@ -848,6 +939,15 @@ class WordPreviewRenderer:
         in_ol = False
         in_code = False
         code_buf = []
+        code_lang = ""
+
+        def _render_code_html(buf: List[str], lang: str) -> str:
+            escaped_code = html.escape("\n".join(buf))
+            clean_lang = (lang or "").strip()
+            if clean_lang:
+                esc_lang = html.escape(clean_lang)
+                return f'<pre data-lang="{esc_lang}"><code class="language-{esc_lang}">{escaped_code}</code></pre>'
+            return f"<pre><code>{escaped_code}</code></pre>"
 
         for line in lines:
             s = line.strip()
@@ -856,11 +956,13 @@ class WordPreviewRenderer:
             if s.startswith("```"):
                 if in_code:
                     in_code = False
-                    out.append(f"<pre><code>{html.escape(chr(10).join(code_buf))}</code></pre>")
+                    out.append(_render_code_html(code_buf, code_lang))
                     code_buf = []
+                    code_lang = ""
                 else:
                     in_code = True
                     code_buf = []
+                    code_lang = s[3:].strip()
                 continue
             if in_code:
                 code_buf.append(line)
@@ -927,6 +1029,8 @@ class WordPreviewRenderer:
             elif s:
                 out.append(f"<p>{cls._format_inline(s)}</p>")
 
+        if in_code:
+            out.append(_render_code_html(code_buf, code_lang))
         if in_table and table_rows:
             out.append(cls._render_html_table(table_rows))
         if in_ul:
@@ -956,16 +1060,48 @@ class WordPreviewRenderer:
     @classmethod
     def _format_inline(cls, text: str) -> str:
         s = html.escape(text)
+        # Protect inline code, math, comments, and bookmarks BEFORE inline Markdown regexes
+        protected: List[str] = []
+
+        def _stash(html_fragment: str) -> str:
+            idx = len(protected)
+            protected.append(html_fragment)
+            return f"\uE000MWWPINL{idx}\uE001"
+
+        # Inline code `code` first so *, _, ~, ^ inside code are never formatted
+        s = re.sub(r'`([^`\n]+?)`', lambda m: _stash(f"<code>{m.group(1)}</code>"), s)
+        # Inline math ($...$ and \(...\)) so *, _, ^ inside math stay untouched
+        s = re.sub(r'(?<![\\\$])\$[^\$\n]+?(?<!\\)\$(?!\$)', lambda m: _stash(m.group(0)), s)
+        s = re.sub(r'\\\(.*?\\\)', lambda m: _stash(m.group(0)), s)
+        # Review comments [^comment: text] with machine-readable class/data attrs for lossless WYSIWYG round-trip
+        s = re.sub(
+            r'\[\^comment:\s*(.*?)\]',
+            lambda m: _stash(
+                '<span class="mw-comment" data-mw-comment="1" '
+                'style="background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a; '
+                f'padding: 1px 6px; border-radius: 4px; font-size: 8.5pt;">💬 {m.group(1)}</span>'
+            ),
+            s,
+        )
+        # Bookmarks {#anchor} with machine-readable class/data attrs for lossless WYSIWYG round-trip
+        s = re.sub(
+            r'\{#([a-zA-Z0-9_-]+)\}',
+            lambda m: _stash(
+                f'<span class="mw-bookmark" data-mw-bookmark="1" id="{m.group(1)}" '
+                f'style="color: #6366f1; font-weight: bold; font-size: 8.5pt;">🔖 {m.group(1)}</span>'
+            ),
+            s,
+        )
         # Bold **text**
-        s = re.sub(r'\*\*(.*?)\*\*', r'<b>\1</b>', s)
+        s = re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', s)
         # Italic *text*
-        s = re.sub(r'\*(.*?)\*', r'<i>\1</i>', s)
+        s = re.sub(r'(?<!\*)\*([^*]+?)\*(?!\*)', r'<i>\1</i>', s)
         # Underline <u>text</u> or __text__
-        s = re.sub(r'__(.*?)__', r'<u>\1</u>', s)
+        s = re.sub(r'__(.+?)__', r'<u>\1</u>', s)
         # Strikethrough ~~text~~
-        s = re.sub(r'~~(.*?)~~', r'<s>\1</s>', s)
+        s = re.sub(r'~~(.+?)~~', r'<s>\1</s>', s)
         # Highlight ==text==
-        s = re.sub(r'==(.*?)==', r'<mark style="background-color: #fef08a; padding: 1px 3px; border-radius: 2px;">\1</mark>', s)
+        s = re.sub(r'==(.+?)==', r'<mark style="background-color: #fef08a; padding: 1px 3px; border-radius: 2px;">\1</mark>', s)
         # Subscript ~text~
         s = re.sub(r'~([a-zA-Z0-9]+)~', r'<sub>\1</sub>', s)
         # Superscript ^text^
@@ -976,12 +1112,9 @@ class WordPreviewRenderer:
         s = re.sub(r'\{\+\+(.*?)\+\+\}', r'<ins style="background-color: #dcfce7; color: #166534; text-decoration: underline; padding: 1px 3px; border-radius: 2px;">\1</ins>', s)
         # Track changes deletions {--text--}
         s = re.sub(r'\{--(.*?)--\}', r'<del style="background-color: #fee2e2; color: #991b1b; text-decoration: line-through; padding: 1px 3px; border-radius: 2px;">\1</del>', s)
-        # Review comments [^comment: text]
-        s = re.sub(r'\[\^comment:\s*(.*?)\]', r'<span style="background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a; padding: 1px 6px; border-radius: 4px; font-size: 8.5pt;">💬 \1</span>', s)
-        # Bookmarks {#anchor}
-        s = re.sub(r'\{#([a-zA-Z0-9_-]+)\}', r'<span id="\1" style="color: #6366f1; font-weight: bold; font-size: 8.5pt;">🔖 \1</span>', s)
-        # Inline code `code`
-        s = re.sub(r'`(.*?)`', r'<code>\1</code>', s)
+
+        for idx, frag in enumerate(protected):
+            s = s.replace(f"\uE000MWWPINL{idx}\uE001", frag)
         return s
 
 
@@ -1919,11 +2052,16 @@ class DocxEditorTab(QWidget):
         self._update_preview()
         self._update_stats()
 
+    @staticmethod
+    def _extract_clean_markdown(text: str) -> str:
+        """Strips leaked visual-only preview marker prefixes (💬/🔖) while preserving Markdown syntax."""
+        return _clean_wysiwyg_visual_markers(text or "")
+
     def get_text(self) -> str:
         if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
             raw_html = self.editor.toHtml() if hasattr(self.editor, "toHtml") else ""
             if raw_html and raw_html.strip():
-                return wysiwyg_html_to_markdown(raw_html)
+                return self._extract_clean_markdown(wysiwyg_html_to_markdown(raw_html))
         return self.editor.toPlainText()
 
     def _on_text_modified(self):
@@ -1933,8 +2071,9 @@ class DocxEditorTab(QWidget):
         self.preview_timer.start(250)
         self._update_stats()
         bound_id = getattr(self, "_bound_binder_item_id", None)
-        if bound_id:
-            self.document_edited.emit(bound_id, self.get_text())
+        # Never emit Binder sync updates when editing an external standalone .docx file
+        if bound_id and not getattr(self, "current_filepath", None):
+            self.document_edited.emit(bound_id, self._extract_clean_markdown(self.get_text()))
 
     def _update_stats(self):
         if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text":
@@ -2125,6 +2264,9 @@ class DocxEditorTab(QWidget):
                 footer_text=self.get_footer_text() or None,
             )
             self.current_filepath = saved
+            # Detach from any previously bound Binder chapter so edits to this external standalone .docx
+            # never emit document_edited back into the Binder.
+            self._bound_binder_item_id = None
             self.current_filename = os.path.basename(saved)
             self.lbl_title.setText(f"<b>DOCX: {html.escape(self.current_filename)}</b>")
             self._is_dirty = False

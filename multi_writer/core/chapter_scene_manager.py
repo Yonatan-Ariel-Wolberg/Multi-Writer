@@ -317,9 +317,7 @@ class ChapterSceneManager:
         if not parts:
             parts = [full_text.strip()]
 
-        chapter_item.type = "folder"
-        project.save_text(chapter_item_id, "")
-
+        # Create and save all child scenes BEFORE clearing chapter_item text so failures never lose prose
         created_scene_ids = []
         for idx, part in enumerate(parts, 1):
             sc_title = f"Scene {idx}"
@@ -343,6 +341,9 @@ class ChapterSceneManager:
             project.save_text(scene_item.id, part)
             created_scene_ids.append(scene_item.id)
 
+        chapter_item.type = "folder"
+        project.save_text(chapter_item_id, "")
+
         project.save()
         return created_scene_ids
 
@@ -355,20 +356,25 @@ class ChapterSceneManager:
         divider: str = "\n\n* * *\n\n"
     ) -> BinderItem:
         """
-        Recombines child scenes in a chapter folder.
-        - If ALL child scenes are merged (or scene_ids is None), converts the chapter folder
-          into a single text item containing the merged prose.
-        - If only a SUBSET of child scenes is passed in scene_ids, keeps the chapter as a folder,
-          merges the selected scenes into the first selected scene, and preserves all unselected
-          children untouched (zero orphaned scenes!).
+        Recombines child text scenes in a chapter folder.
+        - Filters candidates strictly to `type == "text"` items so nested chapter/part
+          sub-folders are NEVER deleted!
+        - If ALL children of the folder are merged text scenes (no sub-folders or unselected
+          siblings remain), converts the chapter folder into a single text item.
+        - If only a SUBSET of children are merged (or nested sub-folders remain), keeps the
+          chapter as a folder, merges the selected text scenes into the first selected scene,
+          and preserves all unselected children and nested sub-folders untouched.
         """
         if chapter_folder_id not in project.items:
             raise KeyError(f"Folder not found: {chapter_folder_id}")
 
         folder_item = project.items[chapter_folder_id]
+        raw_candidates = scene_ids if scene_ids is not None else list(folder_item.children)
         target_scenes = [
-            sid for sid in (scene_ids if scene_ids is not None else list(folder_item.children))
+            sid for sid in dict.fromkeys(raw_candidates)
             if sid in project.items
+            and sid != folder_item.id
+            and project.items[sid].type == "text"
         ]
         if not target_scenes:
             return folder_item

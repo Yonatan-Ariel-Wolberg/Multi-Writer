@@ -888,22 +888,30 @@ class BinderTreeWidget(QTreeWidget):
         hydrate_project_metadata(self.project)
         origins = getattr(self.project, "trash_previous_parents", {})
         dest_parent: Optional[str] = None
+        resolved_dest = False
 
         # Priority order: explicit target -> remembered non-trashed origin -> Manuscript/Draft root -> project root
         if target_parent_id and target_parent_id in self.project.items and not self.project.is_in_trash(target_parent_id):
             dest_parent = target_parent_id
+            resolved_dest = True
         elif item_id in origins:
             saved_parent = origins.get(item_id)
             if saved_parent is None:
                 dest_parent = None
+                resolved_dest = True
             elif saved_parent in self.project.items and not self.project.is_in_trash(saved_parent):
                 dest_parent = saved_parent
-        else:
-            # Fallback to Manuscript / Draft root folder when available
+                resolved_dest = True
+
+        if not resolved_dest:
+            # Fallback to Manuscript / Draft root folder when saved origin is missing or itself in Trash
             for rid in self.project.root_item_ids:
                 cand = self.project.items.get(rid)
-                if cand and cand.type == "folder" and cand.title.strip().lower() in (
-                    "manuscript", "draft", "paper draft"
+                if (
+                    cand
+                    and cand.type == "folder"
+                    and not self.project.is_in_trash(rid)
+                    and cand.title.strip().lower() in ("manuscript", "draft", "paper draft")
                 ):
                     dest_parent = cand.id
                     break
@@ -1031,7 +1039,7 @@ class BinderTreeWidget(QTreeWidget):
         return False
 
     def prompt_delete_selected(self, target_item: Optional[QTreeWidgetItem] = None) -> bool:
-        """Move the currently selected binder item to Trash (or permanently delete if inside Trash)."""
+        """Move the currently selected binder item to Trash (or permanently delete with confirmation)."""
         if not self.project:
             return False
         if isinstance(target_item, bool):
@@ -1042,8 +1050,30 @@ class BinderTreeWidget(QTreeWidget):
         item_id = curr.data(0, Qt.ItemDataRole.UserRole)
         if not item_id or item_id not in self.project.items:
             return False
-        if self.project.items[item_id].type == "trash":
+        item = self.project.items[item_id]
+        if item.type == "trash":
             return False
+
+        trash_id = self.project.get_trash_folder_id()
+        will_permanently_delete = (trash_id is None) or bool(
+            hasattr(self.project, "is_in_trash") and self.project.is_in_trash(item_id)
+        )
+        if will_permanently_delete:
+            reason = (
+                "This project does not have a Trash folder."
+                if trash_id is None
+                else "This item is already inside the Trash."
+            )
+            confirm = QMessageBox.question(
+                self,
+                "Confirm Permanent Deletion",
+                f"{reason}\n\nPermanently delete '{item.title}' (and any child items)? This cannot be undone.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if confirm != QMessageBox.StandardButton.Yes:
+                return False
+
         self._record_trash_origin(item_id)
         self.project.delete_item(item_id)
         self.project.save()

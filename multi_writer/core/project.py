@@ -394,50 +394,49 @@ class MultiWriterProject:
         self.root_item_ids: List[str] = []
         self._dirty: bool = True
         self._dirty_docs: set = set()
+        self._deleted_item_ids: set = set()
         self._text_hash_cache: Dict[str, str] = {}
         self._lock_acquired: bool = False
         self._lock_owner_id: str = str(uuid.uuid4())
         self.last_conflicts: List[Dict[str, Any]] = []
 
+    def _write_lock_fd(self, fd: int, payload: Dict[str, Any]) -> None:
+        raw = json.dumps(payload, indent=2).encode("utf-8")
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+                fh.flush()
+                try:
+                    os.fsync(fh.fileno())
+                except OSError as exc:
+                    log_suppressed(_logger, f"fsync unsupported on lockfile {self.lock_file}", exc)
+        except Exception:
+            try:
+                os.unlink(self.lock_file)
+            except OSError as exc:
+                log_suppressed(_logger, f"Failed to clean up partial lockfile {self.lock_file}", exc)
+            raise
+
+    def _try_open_exclusive_lock(self) -> Optional[int]:
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        try:
+            return os.open(self.lock_file, flags, 0o600)
+        except FileExistsError:
+            return None
+
     def acquire_lock(self, *, force: bool = False, strict_same_process: bool = False) -> Dict[str, Any]:
         """
-        Acquire an advisory `.multiwriter.lock` in `self.root_dir`.
-        Automatically reclaims stale locks left by dead PIDs; raises `ProjectLockError`
-        if another live process (or another instance when `strict_same_process=True`) holds it.
+        Acquire an advisory `.multiwriter.lock` in `self.root_dir` atomically via
+        `os.open(..., O_CREAT | O_EXCL | O_WRONLY)`.
+        Automatically reclaims stale locks left by dead PIDs using an atomic reclaim guard;
+        raises `ProjectLockError` if another live process (or another instance when
+        `strict_same_process=True`) holds it, or if the existing lockfile is corrupt/unreadable.
         """
         os.makedirs(self.root_dir, exist_ok=True)
         my_pid = os.getpid()
         my_host = socket.gethostname()
-
-        if os.path.exists(self.lock_file) and not force:
-            try:
-                with open(self.lock_file, "r", encoding="utf-8") as fh:
-                    existing = json.load(fh)
-            except Exception:
-                existing = {}
-
-            if isinstance(existing, dict) and existing:
-                lock_pid = existing.get("pid")
-                lock_host = existing.get("hostname", "")
-                lock_owner = existing.get("owner_id", "")
-                same_owner = bool(lock_owner and lock_owner == self._lock_owner_id)
-                same_proc = (lock_pid == my_pid and lock_host == my_host)
-                if not same_owner:
-                    if same_proc and not strict_same_process:
-                        self._lock_acquired = True
-                        return existing
-                    is_live = (
-                        (lock_host != my_host)
-                        or (isinstance(lock_pid, int) and _is_pid_alive(lock_pid))
-                    )
-                    if is_live:
-                        raise ProjectLockError(
-                            f"Project '{self.root_dir}' is currently open in another Multi-Writer session "
-                            f"(PID {lock_pid} on {lock_host or 'unknown host'}). "
-                            "Close the other session or pass force=True to take over.",
-                            lock_info=existing,
-                        )
-
         payload = {
             "pid": my_pid,
             "hostname": my_host,
@@ -445,29 +444,163 @@ class MultiWriterProject:
             "acquired_at": time.time(),
             "app": "Multi-Writer",
         }
-        atomic_write(self.lock_file, json.dumps(payload, indent=2))
-        self._lock_acquired = True
-        return payload
+
+        if force:
+            atomic_write(self.lock_file, json.dumps(payload, indent=2))
+            self._lock_acquired = True
+            return payload
+
+        reclaim_lock_path = self.lock_file + ".reclaim"
+        for attempt in range(8):
+            fd = self._try_open_exclusive_lock()
+            if fd is not None:
+                self._write_lock_fd(fd, payload)
+                self._lock_acquired = True
+                return payload
+
+            # Lockfile already exists; inspect atomically without treating corrupt files as unlocked
+            try:
+                with open(self.lock_file, "r", encoding="utf-8") as fh:
+                    raw_text = fh.read()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise ProjectLockError(
+                    f"Project '{self.root_dir}' has an unreadable lockfile ({exc}). "
+                    "Close other sessions or pass force=True to take over.",
+                    lock_info={},
+                ) from exc
+
+            existing: Optional[Dict[str, Any]] = None
+            try:
+                parsed = json.loads(raw_text) if raw_text.strip() else None
+                if isinstance(parsed, dict) and parsed:
+                    existing = parsed
+            except (ValueError, TypeError):
+                existing = None
+
+            if existing is None:
+                # Could be a concurrent creator mid-write right after O_CREAT|O_EXCL; retry briefly
+                try:
+                    age = time.time() - os.path.getmtime(self.lock_file)
+                except OSError:
+                    continue
+                if age < 2.0 and attempt < 5:
+                    time.sleep(0.02)
+                    continue
+                raise ProjectLockError(
+                    f"Project '{self.root_dir}' has a corrupt or incomplete `.multiwriter.lock` file. "
+                    "Verify no other Multi-Writer session is open and pass force=True to take over.",
+                    lock_info={},
+                )
+
+            lock_pid = existing.get("pid")
+            lock_host = existing.get("hostname", "")
+            lock_owner = existing.get("owner_id", "")
+            same_owner = bool(lock_owner and lock_owner == self._lock_owner_id)
+            same_proc = (lock_pid == my_pid and lock_host == my_host)
+
+            if same_owner:
+                self._lock_acquired = True
+                return existing
+
+            if same_proc and not strict_same_process:
+                # Transfer ownership in-process so previous instance's release_lock() won't delete our lock
+                atomic_write(self.lock_file, json.dumps(payload, indent=2))
+                self._lock_acquired = True
+                return payload
+
+            valid_pid = isinstance(lock_pid, int) and not isinstance(lock_pid, bool) and lock_pid > 0
+            is_live = (
+                (not valid_pid)
+                or (lock_host != my_host)
+                or _is_pid_alive(lock_pid)
+                or (same_proc and strict_same_process)
+            )
+            if is_live:
+                raise ProjectLockError(
+                    f"Project '{self.root_dir}' is currently open in another Multi-Writer session "
+                    f"(PID {lock_pid} on {lock_host or 'unknown host'}). "
+                    "Close the other session or pass force=True to take over.",
+                    lock_info=existing,
+                )
+
+            # Dead local PID: coordinate atomic stale-lock reclamation so concurrent reclaimers never race
+            reclaim_flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+            if hasattr(os, "O_NOFOLLOW"):
+                reclaim_flags |= os.O_NOFOLLOW
+            try:
+                rfd = os.open(reclaim_lock_path, reclaim_flags, 0o600)
+                os.close(rfd)
+            except FileExistsError:
+                try:
+                    if time.time() - os.path.getmtime(reclaim_lock_path) > 10.0:
+                        os.unlink(reclaim_lock_path)
+                except OSError as exc:
+                    log_suppressed(_logger, f"Stale reclaim lock probe failed for {reclaim_lock_path}", exc)
+                time.sleep(0.02)
+                continue
+
+            try:
+                # Re-verify lockfile still belongs to the same dead PID under the reclaim guard
+                still_dead = False
+                try:
+                    with open(self.lock_file, "r", encoding="utf-8") as fh:
+                        recheck = json.load(fh)
+                    if (
+                        isinstance(recheck, dict)
+                        and recheck.get("pid") == lock_pid
+                        and recheck.get("hostname", "") == my_host
+                        and isinstance(lock_pid, int)
+                        and not _is_pid_alive(lock_pid)
+                    ):
+                        still_dead = True
+                except FileNotFoundError:
+                    still_dead = False
+                except (OSError, ValueError):
+                    still_dead = False
+
+                if still_dead:
+                    try:
+                        os.unlink(self.lock_file)
+                    except FileNotFoundError as exc:
+                        log_suppressed(_logger, f"Stale lockfile already removed: {self.lock_file}", exc)
+                    fd2 = self._try_open_exclusive_lock()
+                    if fd2 is not None:
+                        self._write_lock_fd(fd2, payload)
+                        self._lock_acquired = True
+                        return payload
+            finally:
+                try:
+                    os.unlink(reclaim_lock_path)
+                except OSError as exc:
+                    log_suppressed(_logger, f"Failed to unlink reclaim lock {reclaim_lock_path}", exc)
+
+        raise ProjectLockError(
+            f"Unable to acquire advisory lock for '{self.root_dir}' after contention retries.",
+            lock_info=self.inspect_lock() or {},
+        )
 
     def release_lock(self) -> bool:
-        """Release `.multiwriter.lock` if held by this instance."""
+        """Release `.multiwriter.lock` ONLY if currently owned by this instance."""
         if not os.path.exists(self.lock_file):
             self._lock_acquired = False
             return False
         try:
             with open(self.lock_file, "r", encoding="utf-8") as fh:
                 existing = json.load(fh)
-            if (
-                isinstance(existing, dict)
-                and existing.get("owner_id")
-                and existing.get("owner_id") != self._lock_owner_id
-                and existing.get("pid") != os.getpid()
-            ):
-                return False
+            if isinstance(existing, dict):
+                lock_owner = existing.get("owner_id")
+                if lock_owner and lock_owner != self._lock_owner_id:
+                    self._lock_acquired = False
+                    return False
+                if not lock_owner and existing.get("pid") != os.getpid():
+                    self._lock_acquired = False
+                    return False
             os.unlink(self.lock_file)
             self._lock_acquired = False
             return True
-        except OSError:
+        except (OSError, ValueError):
             self._lock_acquired = False
             return False
 
@@ -499,17 +632,34 @@ class MultiWriterProject:
             proj = cls(target_dir)
             proj.initialize_new(title=title, template=template)
             return proj
+        except FileExistsError:
+            raise
         except (PermissionError, OSError):
             safe_dir = os.path.join(get_default_user_projects_dir(), "My_Manuscript")
             proj = cls(safe_dir)
-            if not os.path.exists(proj.meta_file):
+            if not os.path.lexists(proj.meta_file) and not os.path.lexists(proj.lock_file):
                 proj.initialize_new(title=title, template=template)
             else:
                 proj.load()
             return proj
 
-    def initialize_new(self, title: str = "New Manuscript", template: str = "novel"):
-        """Initializes a new project directory structure with templates."""
+    def initialize_new(
+        self,
+        title: str = "New Manuscript",
+        template: str = "novel",
+        force_overwrite: bool = False,
+    ):
+        """
+        Initializes a new project directory structure with templates.
+        Refuses to overwrite an existing `project.json` or `.multiwriter.lock`
+        unless `force_overwrite=True`, and cleanly acquires the advisory lock.
+        """
+        if not force_overwrite and (os.path.lexists(self.meta_file) or os.path.lexists(self.lock_file)):
+            raise FileExistsError(
+                f"Refusing to overwrite existing project or active lockfile in '{self.root_dir}'. "
+                "Pass force_overwrite=True to overwrite explicitly."
+            )
+
         os.makedirs(self.docs_dir, exist_ok=True)
         os.makedirs(self.snapshots_dir, exist_ok=True)
         os.makedirs(self.assets_dir, exist_ok=True)
@@ -517,6 +667,9 @@ class MultiWriterProject:
         self.title = title
         self.items = {}
         self.root_item_ids = []
+        self._deleted_item_ids.clear()
+        self._text_hash_cache.clear()
+        self._dirty_docs.clear()
         self._dirty = True
 
         if template == "novel":
@@ -529,6 +682,7 @@ class MultiWriterProject:
             self._setup_blank_template()
 
         self.save(force=True)
+        self.acquire_lock(force=force_overwrite)
 
     def _setup_novel_template(self):
         # 1. Manuscript Root
@@ -562,7 +716,7 @@ class MultiWriterProject:
         manuscript = self.add_item("Paper Draft", item_type="folder")
         intro = self.add_item("1. Introduction", item_type="text", parent_id=manuscript.id,
                               synopsis="Background, problem statement, research questions.")
-        self.save_text(intro.id, "# 1. Introduction\n\nUnderstanding large-scale systems requires rigorous empirical evaluation [@smith2023].\n\n$$\\lim_{n \\to \\infty} \\frac{1}{n} \\sum_{i=1}^n X_i = \\mu$$\n")
+        self.save_text(intro.id, "# 1. Introduction\n\nUnderstanding large-scale systems requires rigorous empirical evaluation.\n\n$$\\lim_{n \\to \\infty} \\frac{1}{n} \\sum_{i=1}^n X_i = \\mu$$\n")
 
         lit = self.add_item("2. Related Work", item_type="text", parent_id=manuscript.id)
         self.save_text(lit.id, "# 2. Related Work\n\nPrior studies have demonstrated...")
@@ -616,6 +770,7 @@ class MultiWriterProject:
             tension_rating=tension_rating,
             is_unused=is_unused
         )
+        self._deleted_item_ids.discard(item_id)
         self.items[item_id] = item
 
         if parent_id and parent_id in self.items:
@@ -637,9 +792,13 @@ class MultiWriterProject:
             return
 
         item = self.items[item_id]
+        if item.type == "trash" and not permanent:
+            _logger.warning("Refusing non-permanent deletion of Trash folder '%s'", item_id)
+            return
+
         trash_id = self.get_trash_folder_id()
 
-        if not permanent and trash_id and item.parent_id != trash_id and item.type != "trash":
+        if not permanent and trash_id and not self.is_in_trash(item_id):
             # Move to trash (marks _dirty = True)
             self.move_item(item_id, trash_id)
             return
@@ -667,6 +826,7 @@ class MultiWriterProject:
 
         self._text_hash_cache.pop(item_id, None)
         self._dirty_docs.discard(item_id)
+        self._deleted_item_ids.add(item_id)
         del self.items[item_id]
         self._dirty = True
 
@@ -730,17 +890,20 @@ class MultiWriterProject:
         """
         Splits text item at split_index into two consecutive sibling items.
         Part 1 remains in the original item; Part 2 is saved into a new item.
+        Rejects negative split indices and structural container items (folder/trash).
         """
         if item_id not in self.items:
             raise KeyError(f"Item not found: {item_id}")
         orig_item = self.items[item_id]
+        if orig_item.type in ("folder", "trash"):
+            raise ValueError(f"Cannot split non-text container item '{item_id}' of type '{orig_item.type}'")
+        if isinstance(split_index, bool) or not isinstance(split_index, int) or split_index < 0:
+            raise ValueError(f"split_index must be a non-negative integer, got {split_index!r}")
+
         full_text = self.get_text(item_id)
 
         part1 = full_text[:split_index].rstrip()
         part2 = full_text[split_index:].lstrip()
-
-        self.save_text(item_id, part1)
-        orig_item.updated_at = time.time()
 
         parent_id = orig_item.parent_id
         sibling_idx = None
@@ -751,6 +914,7 @@ class MultiWriterProject:
         elif item_id in self.root_item_ids:
             sibling_idx = self.root_item_ids.index(item_id) + 1
 
+        # Create and persist part 2 first so orig_item is never truncated if creation fails
         new_item = self.add_item(
             title=new_title,
             item_type=orig_item.type,
@@ -760,10 +924,21 @@ class MultiWriterProject:
             self.move_item(new_item.id, parent_id, index=sibling_idx)
 
         new_item.pov_character = orig_item.pov_character
+        new_item.characters_present = list(orig_item.characters_present)
         new_item.location = orig_item.location
+        new_item.items = list(orig_item.items)
+        new_item.label = orig_item.label
         new_item.in_universe_day = orig_item.in_universe_day
+        new_item.in_universe_time = orig_item.in_universe_time
         new_item.status = orig_item.status
+        new_item.author = orig_item.author
+        new_item.last_edited_by = orig_item.last_edited_by
+        if hasattr(orig_item, "custom_metadata") and isinstance(orig_item.custom_metadata, dict):
+            new_item.custom_metadata = dict(orig_item.custom_metadata)
         self.save_text(new_item.id, part2)
+
+        self.save_text(item_id, part1)
+        orig_item.updated_at = time.time()
 
         self._dirty = True
         return orig_item, new_item
@@ -772,15 +947,16 @@ class MultiWriterProject:
                     divider: str = "\n\n***\n\n") -> BinderItem:
         """
         Merges multiple sibling items into a single combined item.
-        The first item is retained and updated with concatenated text.
-        Subsequent items are removed.
+        Deduplicates item IDs preserving order so duplicate IDs never delete the primary item.
+        The first item is retained and updated with concatenated text; subsequent items are removed.
         """
-        if not item_ids or len(item_ids) < 2:
-            raise ValueError("Merging requires at least two item IDs")
+        dedup_ids = list(dict.fromkeys(item_ids or []))
+        if len(dedup_ids) < 2:
+            raise ValueError("Merging requires at least two distinct item IDs")
 
-        valid_items = [self.items[iid] for iid in item_ids if iid in self.items]
+        valid_items = [self.items[iid] for iid in dedup_ids if iid in self.items]
         if len(valid_items) < 2:
-            raise ValueError("Not enough valid items to merge")
+            raise ValueError("Not enough valid distinct items to merge")
 
         primary_item = valid_items[0]
         texts = [self.get_text(it.id).strip() for it in valid_items]
@@ -793,21 +969,38 @@ class MultiWriterProject:
         primary_item.updated_at = time.time()
 
         for other in valid_items[1:]:
+            if other.id == primary_item.id:
+                continue
+            # Preserve any nested children by re-parenting them before removing secondary item
+            for child_id in list(other.children):
+                if child_id in self.items and child_id != primary_item.id:
+                    self.move_item(child_id, primary_item.parent_id)
             self.delete_item(other.id, permanent=True)
 
         self._dirty = True
         return primary_item
 
-    def get_text(self, item_id: str) -> str:
+    def get_text(self, item_id: str, *, update_cache: bool = True) -> str:
         safe_id = PathSecurity.sanitize_filename(item_id)
         doc_path = PathSecurity.safe_join(self.docs_dir, f"{safe_id}.md")
         if os.path.exists(doc_path):
             try:
                 with open(doc_path, "r", encoding="utf-8") as f:
                     content = f.read()
-                self._text_hash_cache[item_id] = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                if update_cache:
+                    self._text_hash_cache[item_id] = hashlib.sha256(content.encode("utf-8")).hexdigest()
                 return content
-            except Exception:
+            except UnicodeDecodeError as exc:
+                # Log decode error without clearing or overwriting _text_hash_cache
+                log_suppressed(_logger, f"UTF-8 decode error reading '{item_id}' from {doc_path}", exc)
+                try:
+                    with open(doc_path, "r", encoding="utf-8", errors="replace") as f:
+                        return f.read()
+                except OSError as io_exc:
+                    log_suppressed(_logger, f"Fallback read failed for '{item_id}' from {doc_path}", io_exc)
+                    return ""
+            except Exception as exc:
+                log_suppressed(_logger, f"I/O error reading '{item_id}' from {doc_path}", exc)
                 return ""
         return ""
 
@@ -819,6 +1012,11 @@ class MultiWriterProject:
         *,
         raise_on_conflict: bool = False,
     ):
+        if item_id in self._deleted_item_ids:
+            raise ValueError(f"Refusing to save text for permanently deleted item '{item_id}'")
+        if item_id not in self.items:
+            raise ValueError(f"Item '{item_id}' not found in project binder")
+
         os.makedirs(self.docs_dir, exist_ok=True)
         safe_id = PathSecurity.sanitize_filename(item_id)
         doc_path = PathSecurity.safe_join(self.docs_dir, f"{safe_id}.md")
@@ -842,7 +1040,12 @@ class MultiWriterProject:
             if expected_hash is not None and disk_hash is not None and disk_hash != expected_hash and disk_hash != h:
                 backup_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
                 os.makedirs(backup_dir, exist_ok=True)
-                conflict_id = f"external_conflict_{int(time.time() * 1000)}"
+                base_ts = int(time.time() * 1000)
+                conflict_id = f"external_conflict_{base_ts}"
+                suffix = 0
+                while os.path.exists(PathSecurity.safe_join(backup_dir, f"{conflict_id}.json")):
+                    suffix += 1
+                    conflict_id = f"external_conflict_{base_ts}_{suffix}"
                 backup_path = PathSecurity.safe_join(backup_dir, f"{conflict_id}.txt")
                 atomic_write(backup_path, disk_text or "")
                 conflict_meta = {
@@ -851,6 +1054,9 @@ class MultiWriterProject:
                     "note": "External disk version preserved automatically before overwrite",
                     "author": "External Editor",
                     "timestamp": time.time(),
+                    "date_str": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "words": len((disk_text or "").split()),
+                    "hash": disk_hash,
                     "disk_sha256": disk_hash,
                     "expected_sha256": expected_hash,
                     "backup_path": backup_path,
@@ -881,7 +1087,7 @@ class MultiWriterProject:
             self._dirty = True
 
     def get_word_count(self, item_id: str) -> int:
-        text = self.get_text(item_id)
+        text = self.get_text(item_id, update_cache=False)
         return len(text.split())
 
     def get_composite_text(self, item_ids: List[str], include_unused: bool = False) -> str:
@@ -891,7 +1097,7 @@ class MultiWriterProject:
             if i_id in self.items and self.items[i_id].type != "folder":
                 if not include_unused and getattr(self.items[i_id], "is_unused", False):
                     continue
-                text = self.get_text(i_id).strip()
+                text = self.get_text(i_id, update_cache=False).strip()
                 if text:
                     chunks.append(text)
         return "\n\n---\n\n".join(chunks)
@@ -905,7 +1111,7 @@ class MultiWriterProject:
                 if not include_unused and getattr(self.items[i_id], "is_unused", False):
                     continue
                 title = self.items[i_id].title
-                content = self.get_text(i_id)
+                content = self.get_text(i_id, update_cache=False)
                 items_data.append((i_id, title, content))
         return ScriveningsEngine.compose(items_data)
 
@@ -924,14 +1130,18 @@ class MultiWriterProject:
             "success": decomp.get("success", True)
         }
 
-    def get_all_descendant_ids(self, parent_id: str) -> List[str]:
-        """Gets all descendants of a binder item in depth-first order."""
-        res = []
+    def get_all_descendant_ids(self, parent_id: str, _visited: Optional[set] = None) -> List[str]:
+        """Gets all descendants of a binder item in depth-first order (cycle-safe)."""
+        res: List[str] = []
         if parent_id not in self.items:
             return res
+        visited = _visited if _visited is not None else {parent_id}
         for child_id in self.items[parent_id].children:
+            if child_id in visited or child_id not in self.items:
+                continue
+            visited.add(child_id)
             res.append(child_id)
-            res.extend(self.get_all_descendant_ids(child_id))
+            res.extend(self.get_all_descendant_ids(child_id, _visited=visited))
         return res
 
     def is_in_trash(self, item_id: str) -> bool:
@@ -962,7 +1172,32 @@ class MultiWriterProject:
     get_total_word_count = get_manuscript_total_words
 
     # --- Snapshots System ---
-    def take_snapshot(self, item_id: str, note: str = "", author: Optional[str] = None) -> str:
+    @staticmethod
+    def _snapshot_sort_key(meta: Dict[str, Any], fallback_name: str = "") -> Tuple[float, int, int, str]:
+        try:
+            ts = float(meta.get("timestamp", 0.0))
+        except (TypeError, ValueError):
+            ts = 0.0
+        sid = str(meta.get("id", "") or fallback_name)
+        ms_val = 0
+        seq_val = 0
+        parts = sid.rsplit("_", 2)
+        if len(parts) >= 2 and parts[-1].isdigit():
+            if len(parts) == 3 and parts[-2].isdigit():
+                ms_val = int(parts[-2])
+                seq_val = int(parts[-1])
+            else:
+                ms_val = int(parts[-1])
+        return (ts, ms_val, seq_val, sid)
+
+    def take_snapshot(
+        self,
+        item_id: str,
+        note: str = "",
+        author: Optional[str] = None,
+        *,
+        protect_snapshot_ids: Optional[set] = None,
+    ) -> str:
         """Captures an atomic snapshot version of the document with content deduplication and author attribution."""
         if item_id not in self.items:
             raise ValueError(f"Item {item_id} not found")
@@ -970,13 +1205,14 @@ class MultiWriterProject:
         item_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
         os.makedirs(item_dir, exist_ok=True)
 
-        content = self.get_text(item_id)
+        content = self.get_text(item_id, update_cache=False)
         h = hashlib.sha256(content.encode("utf-8")).hexdigest()
 
-        # Check latest snapshot to prevent redundant duplicates
+        # Check latest regular snap_* snapshot to prevent redundant duplicates
         snaps = self.list_snapshots(item_id)
-        if snaps:
-            latest = snaps[0]
+        regular_snaps = [s for s in snaps if str(s.get("id", "")).startswith("snap_")]
+        if regular_snaps:
+            latest = regular_snaps[0]
             latest_id = latest.get("id", "")
             latest_text = self.get_snapshot_text(item_id, latest_id)
             if latest_text is not None and hashlib.sha256(latest_text.encode("utf-8")).hexdigest() == h:
@@ -1010,22 +1246,37 @@ class MultiWriterProject:
 
         atomic_write(PathSecurity.safe_join(item_dir, f"{snapshot_id}.txt"), content)
         atomic_write(PathSecurity.safe_join(item_dir, f"{snapshot_id}.json"), json.dumps(snap_meta, indent=2))
-        self.prune_snapshots(item_id, max_keep=30)
+        self.prune_snapshots(item_id, max_keep=30, protect_ids=protect_snapshot_ids)
 
         return snapshot_id
 
-    def prune_snapshots(self, item_id: str, max_keep: int = 30) -> int:
-        """Prunes older snapshots exceeding max_keep retention threshold."""
+    def prune_snapshots(
+        self,
+        item_id: str,
+        max_keep: int = 30,
+        *,
+        protect_ids: Optional[set] = None,
+    ) -> int:
+        """
+        Prunes older regular `snap_*` snapshots exceeding `max_keep` retention threshold.
+        NEVER deletes `external_conflict_*` backups or explicitly protected snapshot IDs.
+        """
         snaps = self.list_snapshots(item_id)
-        if len(snaps) <= max_keep:
+        regular_snaps = [
+            s for s in snaps
+            if str(s.get("id", "")).startswith("snap_")
+            and not str(s.get("id", "")).startswith("external_conflict_")
+        ]
+        if len(regular_snaps) <= max_keep:
             return 0
         safe_id = PathSecurity.sanitize_filename(item_id)
         item_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
-        to_delete = snaps[max_keep:]
+        protected = set(protect_ids or ())
+        to_delete = regular_snaps[max_keep:]
         removed = 0
         for s in to_delete:
             sid = s.get("id")
-            if sid:
+            if sid and sid not in protected:
                 safe_sid = PathSecurity.sanitize_filename(sid)
                 txt_p = PathSecurity.safe_join(item_dir, f"{safe_sid}.txt")
                 json_p = PathSecurity.safe_join(item_dir, f"{safe_sid}.json")
@@ -1041,18 +1292,19 @@ class MultiWriterProject:
         item_dir = PathSecurity.safe_join(self.snapshots_dir, safe_id)
         if not os.path.exists(item_dir):
             return []
-        snaps = []
-        for fname in sorted(os.listdir(item_dir), reverse=True):
+        entries: List[Tuple[Tuple[float, int, int, str], Dict[str, Any]]] = []
+        for fname in os.listdir(item_dir):
             if fname.endswith(".json"):
                 try:
                     with open(os.path.join(item_dir, fname), "r", encoding="utf-8") as f:
                         meta = json.load(f)
                         if isinstance(meta, dict):
                             meta.setdefault("author", self.author or "Author")
-                        snaps.append(meta)
+                            entries.append((self._snapshot_sort_key(meta, fname[:-5]), meta))
                 except Exception as exc:
                     log_suppressed(_logger, f"Skipping corrupt snapshot metadata {fname}", exc)
-        return snaps
+        entries.sort(key=lambda pair: pair[0], reverse=True)
+        return [meta for _, meta in entries]
 
     def get_snapshot_text(self, item_id: str, snapshot_id: str) -> str:
         safe_id = PathSecurity.sanitize_filename(item_id)
@@ -1065,9 +1317,9 @@ class MultiWriterProject:
 
     def restore_snapshot(self, item_id: str, snapshot_id: str, author: Optional[str] = None) -> bool:
         """
-        Safely restores a snapshot. Verifies the snapshot file exists and matches its
-        recorded SHA-256 hash (if metadata is present). Returns False WITHOUT modifying
-        the live document if the snapshot is missing or corrupt.
+        Safely restores a snapshot. Verifies the snapshot file and metadata JSON exist
+        and match their recorded SHA-256 hash (`hash` or `disk_sha256`). Returns False
+        WITHOUT modifying the live document if the snapshot is missing or corrupt.
         """
         if item_id not in self.items or not snapshot_id:
             return False
@@ -1078,7 +1330,7 @@ class MultiWriterProject:
         snap_txt = PathSecurity.safe_join(item_dir, f"{safe_snap}.txt")
         snap_json = PathSecurity.safe_join(item_dir, f"{safe_snap}.json")
 
-        if not os.path.isfile(snap_txt):
+        if not os.path.isfile(snap_txt) or not os.path.isfile(snap_json):
             return False
 
         try:
@@ -1087,22 +1339,29 @@ class MultiWriterProject:
         except OSError:
             return False
 
-        # Verify integrity against metadata JSON if present
-        if os.path.exists(snap_json):
-            try:
-                with open(snap_json, "r", encoding="utf-8") as mf:
-                    meta = json.load(mf)
-                expected_hash = meta.get("hash")
-                if expected_hash:
-                    actual_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
-                    if actual_hash != expected_hash:
-                        return False
-            except Exception:
-                # Corrupt snapshot metadata -> refuse to overwrite live document
+        # Verify integrity against metadata JSON (supports both regular `hash` and conflict `disk_sha256`)
+        try:
+            with open(snap_json, "r", encoding="utf-8") as mf:
+                meta = json.load(mf)
+            if not isinstance(meta, dict):
                 return False
+            expected_hash = meta.get("hash") or meta.get("disk_sha256")
+            if not expected_hash:
+                return False
+            actual_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            if actual_hash != expected_hash:
+                return False
+        except Exception:
+            # Corrupt snapshot metadata -> refuse to overwrite live document
+            return False
 
-        # Snapshot current live text first so any restore remains safely undoable
-        self.take_snapshot(item_id, note="Auto-snapshot before restore", author=author)
+        # Snapshot current live text first while protecting the target snapshot from pruning
+        self.take_snapshot(
+            item_id,
+            note="Auto-snapshot before restore",
+            author=author,
+            protect_snapshot_ids={snapshot_id},
+        )
         self.save_text(item_id, text, author=author)
         return True
 
@@ -1112,12 +1371,23 @@ class MultiWriterProject:
         repaired_dangling = 0
         orphans_recovered = 0
 
-        # 1. Break circular parent references
+        # 1. Break circular parent references and detach from old parent's .children
         for i_id, item in list(self.items.items()):
+            if item.parent_id and item.parent_id not in self.items:
+                item.parent_id = None
+                if i_id not in self.root_item_ids:
+                    self.root_item_ids.append(i_id)
+                repaired_dangling += 1
+                self._dirty = True
+                continue
+
             curr = item.parent_id
             chain = {i_id}
             while curr and curr in self.items:
                 if curr in chain:
+                    old_parent = item.parent_id
+                    if old_parent and old_parent in self.items and i_id in self.items[old_parent].children:
+                        self.items[old_parent].children.remove(i_id)
                     item.parent_id = None
                     if i_id not in self.root_item_ids:
                         self.root_item_ids.append(i_id)
@@ -1127,18 +1397,34 @@ class MultiWriterProject:
                 chain.add(curr)
                 curr = self.items[curr].parent_id
 
-        # 2. Repair dangling child IDs
+        # 2. Repair dangling, duplicate, self-referential, or mismatched child IDs (prevents .children cycles)
         for i_id, item in self.items.items():
-            valid_children = [c for c in item.children if c in self.items]
-            if len(valid_children) != len(item.children):
-                repaired_dangling += (len(item.children) - len(valid_children))
+            seen_children = set()
+            valid_children = []
+            for c in item.children:
+                if c not in self.items:
+                    repaired_dangling += 1
+                    self._dirty = True
+                    continue
+                if c == i_id or c in seen_children:
+                    repaired_cycles += 1
+                    self._dirty = True
+                    continue
+                if self.items[c].parent_id != i_id:
+                    # Child was detached to root or belongs to another parent -> drop stale edge
+                    repaired_cycles += 1
+                    self._dirty = True
+                    continue
+                seen_children.add(c)
+                valid_children.append(c)
+            if valid_children != item.children:
                 item.children = valid_children
                 self._dirty = True
 
-        # 3. Clean root item IDs
-        valid_roots = [r for r in self.root_item_ids if r in self.items]
+        # 3. Clean & deduplicate root item IDs
+        valid_roots = list(dict.fromkeys(r for r in self.root_item_ids if r in self.items))
         if len(valid_roots) != len(self.root_item_ids):
-            repaired_dangling += (len(self.root_item_ids) - len(valid_roots))
+            repaired_dangling += abs(len(self.root_item_ids) - len(valid_roots))
             self.root_item_ids = valid_roots
             self._dirty = True
 
@@ -1172,6 +1458,7 @@ class MultiWriterProject:
                             parent_id=None,
                             synopsis="Recovered orphaned document from disk."
                         )
+                        self._deleted_item_ids.discard(doc_id)
                         self.items[doc_id] = recovered_item
                         if doc_id not in self.root_item_ids:
                             self.root_item_ids.append(doc_id)
@@ -1235,4 +1522,5 @@ class MultiWriterProject:
                     k: BinderItem.from_dict(v)
                     for k, v in binder_data.get("items", {}).items()
                 }
+        self._deleted_item_ids.clear()
         self._dirty = False

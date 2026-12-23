@@ -28,12 +28,13 @@ Key Invariants & Design Notes:
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import tempfile
 import zipfile
 import subprocess
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any, Tuple, FrozenSet
 from .docx_export import DocxEngine
 from ..utils.syntax_highlighter import (
     build_latex_lstset_preamble,
@@ -47,6 +48,221 @@ class ManuscriptExporter:
     ALLOWED_QUARTO_FORMATS = frozenset({"pdf", "docx", "html", "epub", "odt", "rtf"})
     MAX_ZIP_MEMBER_BYTES = 50 * 1024 * 1024  # 50 MB per member
     MAX_ZIP_TOTAL_BYTES = 250 * 1024 * 1024  # 250 MB total
+    MAX_ZIP_MEMBERS = 10000
+
+    # Protected LaTeX commands whose brace arguments are identifiers, paths, keys, or URLs
+    _PROTECTED_LATEX_CMD_NAMES = frozenset({
+        "label", "ref", "eqref", "cref", "Cref", "autoref", "pageref", "nameref",
+        "url", "input", "include", "bibliography", "bibliographystyle",
+        "addbibresource", "begin", "end",
+    })
+
+    @staticmethod
+    def _find_matching_brace(text: str, open_idx: int) -> int:
+        """Finds matching '}' for '{' at open_idx respecting nested braces and backslash escapes."""
+        if open_idx < 0 or open_idx >= len(text) or text[open_idx] != "{":
+            return -1
+        depth = 0
+        i = open_idx
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return i
+            i += 1
+        return -1
+
+    @classmethod
+    def _extract_cmd_1arg(cls, text: str, cmd: str) -> Optional[str]:
+        """Extracts balanced brace content of the first \\<cmd>{...} occurrence."""
+        pat = re.compile(rf"\\{re.escape(cmd)}\s*\{{")
+        m = pat.search(text)
+        if not m:
+            return None
+        open_idx = m.end() - 1
+        close_idx = cls._find_matching_brace(text, open_idx)
+        if close_idx == -1:
+            return None
+        return text[open_idx + 1 : close_idx]
+
+    @classmethod
+    def _replace_cmd_1arg(cls, text: str, cmds: Tuple[str, ...], repl_fn, allow_star: bool = False) -> str:
+        """Replaces \\<cmd>*?{balanced} occurrences across text respecting nested braces."""
+        star_part = r"\*?" if allow_star else ""
+        cmd_alt = "|".join(re.escape(c) for c in cmds)
+        pat = re.compile(rf"\\({cmd_alt}){star_part}\s*\{{")
+        out: List[str] = []
+        pos = 0
+        n = len(text)
+        while pos < n:
+            m = pat.search(text, pos)
+            if not m:
+                out.append(text[pos:])
+                break
+            open_idx = m.end() - 1
+            close_idx = cls._find_matching_brace(text, open_idx)
+            if close_idx == -1:
+                out.append(text[pos : m.end()])
+                pos = m.end()
+                continue
+            out.append(text[pos : m.start()])
+            inner = text[open_idx + 1 : close_idx]
+            out.append(repl_fn(m.group(1), inner))
+            pos = close_idx + 1
+        return "".join(out)
+
+    @classmethod
+    def _replace_href(cls, text: str) -> str:
+        """Converts \\href{url}{label} to Markdown [label](url) respecting nested braces."""
+        pat = re.compile(r"\\href\s*\{")
+        out: List[str] = []
+        pos = 0
+        n = len(text)
+        while pos < n:
+            m = pat.search(text, pos)
+            if not m:
+                out.append(text[pos:])
+                break
+            open1 = m.end() - 1
+            close1 = cls._find_matching_brace(text, open1)
+            if close1 == -1:
+                out.append(text[pos : m.end()])
+                pos = m.end()
+                continue
+            j = close1 + 1
+            while j < n and text[j] in " \t\n":
+                j += 1
+            if j >= n or text[j] != "{":
+                out.append(text[pos : close1 + 1])
+                pos = close1 + 1
+                continue
+            close2 = cls._find_matching_brace(text, j)
+            if close2 == -1:
+                out.append(text[pos : j + 1])
+                pos = j + 1
+                continue
+            out.append(text[pos : m.start()])
+            url = text[open1 + 1 : close1]
+            label = text[j + 1 : close2]
+            out.append(f"[{label}]({url})")
+            pos = close2 + 1
+        return "".join(out)
+
+    @staticmethod
+    def _unescape_latex_inline_code(code: str) -> str:
+        """Inverse of escape_latex_inline_code for lossless \\texttt{...} -> `...` round-tripping."""
+        if not code:
+            return ""
+        token_map = {
+            r"\textbackslash{}": "\\",
+            r"\textbackslash ": "\\",
+            r"\textasciicircum{}": "^",
+            r"\textasciitilde{}": "~",
+            r"\_": "_",
+            r"\%": "%",
+            r"\#": "#",
+            r"\&": "&",
+            r"\$": "$",
+            r"\{": "{",
+            r"\}": "}",
+        }
+        pat = re.compile(
+            r"\\textbackslash\{\}|\\textbackslash |\\textasciicircum\{\}|\\textasciitilde\{\}|\\[_%#&${}]"
+        )
+        return pat.sub(lambda m: token_map.get(m.group(0), m.group(0)), code)
+
+    @staticmethod
+    def _split_latex_table_row(row: str) -> List[str]:
+        """Splits a LaTeX table row strictly on unescaped '&' (even preceding backslashes)."""
+        cells: List[str] = []
+        buf: List[str] = []
+        i = 0
+        n = len(row)
+        while i < n:
+            if row[i] == "&":
+                bs = 0
+                k = i - 1
+                while k >= 0 and row[k] == "\\":
+                    bs += 1
+                    k -= 1
+                if bs % 2 == 0:
+                    cells.append("".join(buf).strip())
+                    buf = []
+                    i += 1
+                    continue
+            buf.append(row[i])
+            i += 1
+        cells.append("".join(buf).strip())
+        # Unescape \& -> & inside Markdown pipe cells so re-exporting escapes cleanly without duplication
+        return [re.sub(r"(?<!\\)\\&", "&", c) for c in cells]
+
+    @classmethod
+    def _escape_latex_prose(cls, text: str) -> str:
+        """
+        Escapes bare %, &, #, _ in prose/headings/captions outside protected math, code,
+        placeholders, already-escaped tokens, and identifier/path/URL LaTeX commands.
+        """
+        if not text:
+            return text
+
+        protected: List[str] = []
+
+        def _stash(val: str) -> str:
+            idx = len(protected)
+            protected.append(val)
+            return f"\uE000MWESC{idx}\uE001"
+
+        work = text
+
+        # 1. Protect \verb*?<delim>...<delim>
+        work = re.sub(r"\\verb\*?([^a-zA-Z\s]).*?\1", lambda m: _stash(m.group(0)), work)
+
+        # 2. Protect \includegraphics[opts]{path}
+        work = re.sub(
+            r"\\includegraphics(?:\[[^\]]*\])?\s*\{[^}]*\}",
+            lambda m: _stash(m.group(0)),
+            work,
+        )
+
+        # 3. Protect citation commands (including underscores in citekeys!)
+        work = re.sub(
+            r"\\(?:paren|text|auto)?cites?\*?(?:\s*\([^)]*\)){0,2}(?:(?:\s*\[[^\]]*\]){0,2}\s*\{[^}]*\})+",
+            lambda m: _stash(m.group(0)),
+            work,
+        )
+
+        # 4. Protect \href{URL} prefix (keep URL raw; allow display-text second arg to be escaped)
+        work = re.sub(r"\\href\s*\{[^}]*\}", lambda m: _stash(m.group(0)), work)
+
+        # 5. Protect identifier/path/env commands (\label, \ref, \url, \input, \begin, \end, etc.)
+        id_cmds = "|".join(sorted(cls._PROTECTED_LATEX_CMD_NAMES))
+        work = re.sub(
+            rf"\\(?:{id_cmds})\*?\s*\{{[^}}]*\}}",
+            lambda m: _stash(m.group(0)),
+            work,
+        )
+
+        # 6. Escape bare %, &, #, _ when preceded by an EVEN number of backslashes (never double-escape)
+        def _esc_special(m: re.Match) -> str:
+            bs = m.group(1)
+            ch = m.group(2)
+            if len(bs) % 2 == 1:
+                return m.group(0)
+            return f"{bs}\\{ch}"
+
+        work = re.sub(r"(\\*)(%|&|#|_)", _esc_special, work)
+
+        # Restore stashed commands (in reverse in case any nested)
+        for idx in range(len(protected) - 1, -1, -1):
+            work = work.replace(f"\uE000MWESC{idx}\uE001", protected[idx])
+        return work
 
     @staticmethod
     def export_markdown(content: str, output_path: str):
@@ -64,11 +280,19 @@ class ManuscriptExporter:
         raw_body = m_doc.group(1)
         has_maketitle = bool(re.search(r'\\maketitle\b', raw_body))
         uses_chapters = bool(re.search(r'\\chapter\*?\{', raw_body))
-        bib_lines = re.findall(
+        bib_lines_raw = re.findall(
             r'^[ \t]*\\(?:bibliographystyle|bibliography|printbibliography|addbibresource)(?:\[[^\]]*\])?(?:\{[^}]*\})?[ \t]*$',
             raw_body,
             flags=re.MULTILINE,
         )
+        # Deduplicate identical bibliography directives preserving order
+        seen_bib = set()
+        bib_lines: List[str] = []
+        for bl in bib_lines_raw:
+            norm_bl = bl.strip()
+            if norm_bl and norm_bl not in seen_bib:
+                seen_bib.add(norm_bl)
+                bib_lines.append(norm_bl)
         return {
             "preamble": preamble,
             "has_maketitle": has_maketitle,
@@ -96,8 +320,8 @@ class ManuscriptExporter:
         uses_chapters = bool(envelope.get("uses_chapters", False))
 
         # 1. Protect fenced code blocks FIRST (before math or inline Markdown regexes!)
-        # Ordered placeholder shielding (fenced code -> inline code -> math) prevents
-        # Markdown bold/italic/citation/image regexes from corrupting literal syntax.
+        # Use Unicode PUA sentinels (\uE000...\uE001) so placeholders contain ZERO %, _, *, &, #
+        # and can never be corrupted by LaTeX escaping or Markdown regexes.
         code_placeholders: List[Tuple[str, str, str]] = []
 
         def _parse_fence_info(info: str) -> Tuple[str, str]:
@@ -118,7 +342,7 @@ class ManuscriptExporter:
             if code_body.endswith("\n"):
                 code_body = code_body[:-1]
             code_placeholders.append((raw_lang, caption, code_body))
-            return f"\n%%MW_CODE_EXP_{idx}%%\n"
+            return f"\n\uE000MWCODEEXP{idx}\uE001\n"
 
         normalized_input = content.replace("\r\n", "\n")
         content_safe = re.sub(
@@ -128,22 +352,38 @@ class ManuscriptExporter:
             flags=re.MULTILINE | re.DOTALL,
         )
 
+        # 1b. Protect raw preserved LaTeX float/table environments (e.g. complex array/\input tables or subfigures)
+        raw_latex_placeholders: List[str] = []
+
+        def save_raw_latex(match):
+            idx = len(raw_latex_placeholders)
+            raw_latex_placeholders.append(match.group(0))
+            return f"\n\uE000MWRAWLATEX{idx}\uE001\n"
+
+        content_safe = re.sub(
+            r'\\begin\{(table\*?|figure\*?|longtable|sidewaystable)\}(?:\[[^\]]*\])?.*?\\end\{\1\}',
+            save_raw_latex,
+            content_safe,
+            flags=re.DOTALL,
+        )
+
         # 2. Protect inline `code` BEFORE math and Markdown bold/italic regexes so $ / * / _ stay intact
         inline_code_placeholders: List[str] = []
 
         def save_inline_code(match):
             idx = len(inline_code_placeholders)
             inline_code_placeholders.append(match.group(1))
-            return f"%%MW_INLCODE_EXP_{idx}%%"
+            return f"\uE000MWINLCODEEXP{idx}\uE001"
 
         content_safe = re.sub(r'`([^`\n]+)`', save_inline_code, content_safe)
 
         # 3. Protect math blocks from markdown alterations
-        math_placeholders = []
+        math_placeholders: List[str] = []
+
         def save_math(match):
             idx = len(math_placeholders)
             math_placeholders.append(match.group(0))
-            return f"%%MW_MATH_EXP_{idx}%%"
+            return f"\uE000MWMATHEXP{idx}\uE001"
 
         # Protect environments, $$, \[, \(, $
         env_pat = r'\\begin\{(equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}.*?\\end\{\1\}'
@@ -154,7 +394,7 @@ class ManuscriptExporter:
         content_safe = re.sub(r'(?<![\\\$])\$[^\$\n]+?(?<!\\)\$(?!\$)', save_math, content_safe)
 
         # 4. Protect lossless table metadata comments (<!-- mw-table: {...} -->)
-        table_meta_placeholders: List[Dict[str, str]] = []
+        table_meta_placeholders: List[Dict[str, Any]] = []
 
         def _save_table_meta(match):
             idx = len(table_meta_placeholders)
@@ -166,7 +406,7 @@ class ManuscriptExporter:
             except Exception:
                 parsed_meta = {}
             table_meta_placeholders.append(parsed_meta)
-            return f"%%MW_TABMETA_{idx}%%"
+            return f"\uE000MWTABMETA{idx}\uE001"
 
         content_safe = re.sub(
             r'<!--\s*mw-table:\s*(\{.*?\})\s*-->',
@@ -175,14 +415,22 @@ class ManuscriptExporter:
             flags=re.DOTALL,
         )
 
-        # 5. Convert rich Pandoc/BibLaTeX citations with optional pre/post notes first,
-        # then plain [@key1; @key2] -> \cite{key1, key2}
+        # 5. Per-line / per-cell inline Markdown -> LaTeX helper.
+        # Runs AFTER block-level parsing (so '* First item\n* Second item' bullet lists are NEVER
+        # misparsed as *italic* across lines!), and escapes bare %, &, #, _ outside protected spans.
+        inline_protected_blocks: List[str] = []
+
+        def _stash_inline_block(tex_frag: str) -> str:
+            idx = len(inline_protected_blocks)
+            inline_protected_blocks.append(tex_frag)
+            return f"\uE000MWINLBLK{idx}\uE001"
+
         def _convert_rich_citations(match):
             inner = match.group(1).strip()
             # Plain [@key] or [@key1; @key2] handled by simple converter for 100% backward compatibility
             if re.fullmatch(r'@[a-zA-Z0-9_\-]+(?:\s*[;,]\s*@?[a-zA-Z0-9_\-]+)*', inner):
                 keys = [k.strip().lstrip('@') for k in re.split(r'[;,]', inner) if k.strip()]
-                return f"\\cite{{{', '.join(keys)}}}"
+                return _stash_inline_block(f"\\cite{{{', '.join(keys)}}}")
             segments = [s.strip() for s in inner.split(';') if s.strip()]
             parsed_segs: List[Tuple[str, str, str]] = []
             for seg in segments:
@@ -198,12 +446,12 @@ class ManuscriptExporter:
             if len(parsed_segs) == 1:
                 pre, key, post = parsed_segs[0]
                 if pre and post:
-                    return f"\\parencite[{pre}][{post}]{{{key}}}"
+                    return _stash_inline_block(f"\\parencite[{pre}][{post}]{{{key}}}")
                 if post:
-                    return f"\\parencite[{post}]{{{key}}}"
+                    return _stash_inline_block(f"\\parencite[{post}]{{{key}}}")
                 if pre:
-                    return f"\\parencite[{pre}][]{{{key}}}"
-                return f"\\cite{{{key}}}"
+                    return _stash_inline_block(f"\\parencite[{pre}][]{{{key}}}")
+                return _stash_inline_block(f"\\cite{{{key}}}")
             parts = []
             for pre, key, post in parsed_segs:
                 if pre and post:
@@ -214,16 +462,13 @@ class ManuscriptExporter:
                     parts.append(f"[{pre}][]{{{key}}}")
                 else:
                     parts.append(f"{{{key}}}")
-            return "\\parencites" + "".join(parts)
+            return _stash_inline_block("\\parencites" + "".join(parts))
 
-        content_safe = re.sub(r'\[([^\[\]]*@[a-zA-Z0-9_\-]+[^\[\]]*)\]', _convert_rich_citations, content_safe)
-
-        # Convert markdown images BEFORE hyperlinks (preserving optional {#fig:label width=...} attributes)
         def md_img_to_latex(match):
             alt = match.group(1).strip()
             path = match.group(2).strip()
             attrs = (match.group(3) or "").strip()
-            cap = alt if alt else "Figure"
+            cap = cls._escape_latex_prose(alt) if alt else "Figure"
             stem = os.path.splitext(os.path.basename(path))[0]
             clean_lbl = f"fig:{re.sub(r'[^a-zA-Z0-9_]', '', stem.lower()) or 'fig'}"
             img_opts = "width=0.8\\linewidth"
@@ -234,7 +479,7 @@ class ManuscriptExporter:
                     attrs = (attrs[:m_id.start()] + " " + attrs[m_id.end():]).strip()
                 if attrs:
                     img_opts = attrs
-            return (
+            return _stash_inline_block(
                 f"\n\\begin{{figure}}[htbp]\n"
                 f"  \\centering\n"
                 f"  \\includegraphics[{img_opts}]{{{path}}}\n"
@@ -243,12 +488,23 @@ class ManuscriptExporter:
                 f"\\end{{figure}}\n"
             )
 
-        content_safe = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)(?:\{([^}]+)\})?', md_img_to_latex, content_safe)
-
-        # Convert markdown inline styling
-        content_safe = re.sub(r'\*\*(.+?)\*\*', r'\\textbf{\1}', content_safe)
-        content_safe = re.sub(r'(?<!\*)\*([^*]+?)\*(?!\*)', r'\\textit{\1}', content_safe)
-        content_safe = re.sub(r'(?<!\!)\[([^\]]+)\]\(([^)]+)\)', r'\\href{\2}{\1}', content_safe)
+        def _convert_inline_md(fragment: str) -> str:
+            if not fragment:
+                return ""
+            s = re.sub(r'\[([^\[\]]*@[a-zA-Z0-9_\-]+[^\[\]]*)\]', _convert_rich_citations, fragment)
+            s = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)(?:\{([^}]+)\})?', md_img_to_latex, s)
+            # Hyperlinks: keep URL raw, escape bare TeX specials inside link label
+            s = re.sub(
+                r'(?<!\!)\[([^\]]+)\]\(([^)]+)\)',
+                lambda m: _stash_inline_block(f"\\href{{{m.group(2)}}}{{{cls._escape_latex_prose(m.group(1))}}}"),
+                s,
+            )
+            # Bold & italic strictly within the current line/cell (never spanning across bullet-list lines)
+            s = re.sub(r'\*\*(.+?)\*\*', r'\\textbf{\1}', s)
+            s = re.sub(r'(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)', r'\\textit{\1}', s)
+            # Escape bare %, &, #, _ outside protected commands/math/code
+            s = cls._escape_latex_prose(s)
+            return s
 
         # Build body lines BEFORE assembling the preamble so \usepackage{listings}/\usepackage{xcolor}
         # and the \lstset theme block are emitted only when at least one code fence is present.
@@ -258,7 +514,7 @@ class ManuscriptExporter:
         in_code_env = "verbatim"
         in_itemize = False
         in_enumerate = False
-        pending_table_meta: Optional[Dict[str, str]] = None
+        pending_table_meta: Optional[Dict[str, Any]] = None
 
         raw_lines = content_safe.split("\n")
         line_idx = 0
@@ -267,9 +523,20 @@ class ManuscriptExporter:
             stripped = line.strip()
             line_idx += 1
 
-            m_tmeta = re.fullmatch(r'%%MW_TABMETA_(\d+)%%', stripped)
+            m_tmeta = re.fullmatch(r'\uE000MWTABMETA(\d+)\uE001', stripped)
             if m_tmeta:
                 pending_table_meta = table_meta_placeholders[int(m_tmeta.group(1))]
+                continue
+
+            m_raw = re.fullmatch(r'\uE000MWRAWLATEX(\d+)\uE001', stripped)
+            if m_raw:
+                if in_itemize:
+                    body_lines.append("\\end{itemize}")
+                    in_itemize = False
+                if in_enumerate:
+                    body_lines.append("\\end{enumerate}")
+                    in_enumerate = False
+                body_lines.append(raw_latex_placeholders[int(m_raw.group(1))])
                 continue
 
             # Detect Markdown pipe tables (header row + separator row + optional data rows)
@@ -289,7 +556,12 @@ class ManuscriptExporter:
                     in_enumerate = False
 
                 def _split_md_row(row_s: str) -> List[str]:
-                    return [c.strip() for c in row_s.strip().strip("|").split("|")]
+                    inner_row = row_s.strip()
+                    if inner_row.startswith("|"):
+                        inner_row = inner_row[1:]
+                    if inner_row.endswith("|"):
+                        inner_row = inner_row[:-1]
+                    return [c.strip().replace(r"\|", "|") for c in re.split(r'(?<!\\)\|', inner_row)]
 
                 header_cells = _split_md_row(stripped)
                 sep_cells = _split_md_row(raw_lines[line_idx].strip())
@@ -321,26 +593,36 @@ class ManuscriptExporter:
 
                 def _pad_row(cells: List[str]) -> str:
                     padded = list(cells) + [""] * max(0, ncols - len(cells))
-                    return " & ".join(padded[:ncols]) + " \\\\"
+                    converted = [_convert_inline_md(c) for c in padded[:ncols]]
+                    return " & ".join(converted) + " \\\\"
 
-                body_lines.append("\\begin{table}[htbp]")
+                tab_outer = "table*" if meta.get("starred") else "table"
+                tab_inner = str(meta.get("env") or "tabular").strip()
+                tab_width = str(meta.get("width") or "").strip()
+                if tab_inner not in ("tabular", "tabularx", "tabulary", "tabular*"):
+                    tab_inner = "tabular"
+
+                body_lines.append(f"\\begin{{{tab_outer}}}[htbp]")
                 body_lines.append("  \\centering")
                 if meta.get("caption"):
-                    body_lines.append(f"  \\caption{{{meta['caption']}}}")
+                    body_lines.append(f"  \\caption{{{cls._escape_latex_prose(str(meta['caption']))}}}")
                 if meta.get("label"):
                     body_lines.append(f"  \\label{{{meta['label']}}}")
-                body_lines.append(f"  \\begin{{tabular}}{{{col_spec}}}")
+                if tab_inner in ("tabularx", "tabulary", "tabular*") and tab_width:
+                    body_lines.append(f"  \\begin{{{tab_inner}}}{{{tab_width}}}{{{col_spec}}}")
+                else:
+                    body_lines.append(f"  \\begin{{{tab_inner}}}{{{col_spec}}}")
                 body_lines.append("    \\toprule")
                 body_lines.append(f"    {_pad_row(header_cells)}")
                 body_lines.append("    \\midrule")
                 for dr in data_rows:
                     body_lines.append(f"    {_pad_row(dr)}")
                 body_lines.append("    \\bottomrule")
-                body_lines.append("  \\end{tabular}")
-                body_lines.append("\\end{table}")
+                body_lines.append(f"  \\end{{{tab_inner}}}")
+                body_lines.append(f"\\end{{{tab_outer}}}")
                 continue
 
-            m_code = re.fullmatch(r'%%MW_CODE_EXP_(\d+)%%', stripped)
+            m_code = re.fullmatch(r'\uE000MWCODEEXP(\d+)\uE001', stripped)
             if m_code:
                 if in_itemize:
                     body_lines.append("\\end{itemize}")
@@ -391,6 +673,7 @@ class ManuscriptExporter:
                 body_lines.append(line)
                 continue
 
+            # Parse unordered bullet lists ('- ' or '* ') BEFORE inline italic conversion!
             if stripped.startswith("- ") or stripped.startswith("* "):
                 if not in_itemize:
                     if in_enumerate:
@@ -398,7 +681,7 @@ class ManuscriptExporter:
                         in_enumerate = False
                     body_lines.append("\\begin{itemize}")
                     in_itemize = True
-                body_lines.append(f"  \\item {stripped[2:]}")
+                body_lines.append(f"  \\item {_convert_inline_md(stripped[2:])}")
                 continue
             elif in_itemize and not stripped.startswith("- ") and not stripped.startswith("* ") and stripped:
                 body_lines.append("\\end{itemize}")
@@ -412,7 +695,7 @@ class ManuscriptExporter:
                     body_lines.append("\\begin{enumerate}")
                     in_enumerate = True
                 item_text = re.sub(r'^\d+\.\s+', '', stripped)
-                body_lines.append(f"  \\item {item_text}")
+                body_lines.append(f"  \\item {_convert_inline_md(item_text)}")
                 continue
             elif in_enumerate and stripped:
                 body_lines.append("\\end{enumerate}")
@@ -420,32 +703,36 @@ class ManuscriptExporter:
 
             if uses_chapters:
                 if stripped.startswith("##### "):
-                    body_lines.append(f"\\paragraph{{{stripped[6:]}}}")
+                    body_lines.append(f"\\paragraph{{{_convert_inline_md(stripped[6:])}}}")
                 elif stripped.startswith("#### "):
-                    body_lines.append(f"\\subsubsection{{{stripped[5:]}}}")
+                    body_lines.append(f"\\subsubsection{{{_convert_inline_md(stripped[5:])}}}")
                 elif stripped.startswith("### "):
-                    body_lines.append(f"\\subsection{{{stripped[4:]}}}")
+                    body_lines.append(f"\\subsection{{{_convert_inline_md(stripped[4:])}}}")
                 elif stripped.startswith("## "):
-                    body_lines.append(f"\\section{{{stripped[3:]}}}")
+                    body_lines.append(f"\\section{{{_convert_inline_md(stripped[3:])}}}")
                 elif stripped.startswith("# "):
-                    body_lines.append(f"\\chapter{{{stripped[2:]}}}")
+                    body_lines.append(f"\\chapter{{{_convert_inline_md(stripped[2:])}}}")
                 elif stripped.startswith("> "):
-                    body_lines.append(f"\\begin{{quote}}\n{stripped[2:]}\n\\end{{quote}}")
-                else:
+                    body_lines.append(f"\\begin{{quote}}\n{_convert_inline_md(stripped[2:])}\n\\end{{quote}}")
+                elif stripped.startswith("%") and envelope:
                     body_lines.append(stripped)
+                else:
+                    body_lines.append(_convert_inline_md(stripped))
             else:
                 if stripped.startswith("#### "):
-                    body_lines.append(f"\\paragraph{{{stripped[5:]}}}")
+                    body_lines.append(f"\\paragraph{{{_convert_inline_md(stripped[5:])}}}")
                 elif stripped.startswith("### "):
-                    body_lines.append(f"\\subsubsection{{{stripped[4:]}}}")
+                    body_lines.append(f"\\subsubsection{{{_convert_inline_md(stripped[4:])}}}")
                 elif stripped.startswith("## "):
-                    body_lines.append(f"\\subsection{{{stripped[3:]}}}")
+                    body_lines.append(f"\\subsection{{{_convert_inline_md(stripped[3:])}}}")
                 elif stripped.startswith("# "):
-                    body_lines.append(f"\\section{{{stripped[2:]}}}")
+                    body_lines.append(f"\\section{{{_convert_inline_md(stripped[2:])}}}")
                 elif stripped.startswith("> "):
-                    body_lines.append(f"\\begin{{quote}}\n{stripped[2:]}\n\\end{{quote}}")
-                else:
+                    body_lines.append(f"\\begin{{quote}}\n{_convert_inline_md(stripped[2:])}\n\\end{{quote}}")
+                elif stripped.startswith("%") and envelope:
                     body_lines.append(stripped)
+                else:
+                    body_lines.append(_convert_inline_md(stripped))
 
         if in_itemize:
             body_lines.append("\\end{itemize}")
@@ -481,8 +768,8 @@ class ManuscriptExporter:
                 tex_lines.append("\\usepackage{xcolor}")
                 tex_lines.append(build_latex_lstset_preamble())
             tex_lines.extend([
-                f"\\title{{{title}}}",
-                f"\\author{{{author}}}",
+                f"\\title{{{cls._escape_latex_prose(title)}}}",
+                f"\\author{{{cls._escape_latex_prose(author)}}}",
                 "\\date{\\today}",
                 "\\begin{document}",
                 "\\maketitle",
@@ -490,28 +777,41 @@ class ManuscriptExporter:
             ])
         tex_lines.extend(body_lines)
 
-        # Bibliography support
+        # Bibliography support (deduplicated against body so \printbibliography never multiplies!)
         body_joined = "\n".join(body_lines)
+        for idx, frag in enumerate(inline_protected_blocks):
+            body_joined = body_joined.replace(f"\uE000MWINLBLK{idx}\uE001", frag)
         has_citations = bool(re.search(r'\\(?:paren|text|auto)?cites?\b', body_joined))
         preserved_bib = str(envelope.get("bib_block") or "").strip()
         if preserved_bib:
-            tex_lines.append("")
-            tex_lines.append(preserved_bib)
+            dedup_bib = [
+                bl.strip()
+                for bl in preserved_bib.splitlines()
+                if bl.strip() and bl.strip() not in body_joined
+            ]
+            if dedup_bib:
+                tex_lines.append("")
+                tex_lines.extend(dedup_bib)
         elif has_citations or ref_manager is not None:
-            bib_basename = os.path.splitext(os.path.basename(bib_filename))[0]
-            tex_lines.append("")
-            tex_lines.append("\\bibliographystyle{plain}")
-            tex_lines.append(f"\\bibliography{{{bib_basename}}}")
+            if "\\bibliography{" not in body_joined and "\\printbibliography" not in body_joined:
+                bib_basename = os.path.splitext(os.path.basename(bib_filename))[0]
+                tex_lines.append("")
+                tex_lines.append("\\bibliographystyle{plain}")
+                tex_lines.append(f"\\bibliography{{{bib_basename}}}")
 
         tex_lines.append("")
         tex_lines.append("\\end{document}")
 
         raw_tex = "\n".join(tex_lines)
 
+        # Restore protected inline blocks (citations, figures, hrefs)
+        for idx in range(len(inline_protected_blocks) - 1, -1, -1):
+            raw_tex = raw_tex.replace(f"\uE000MWINLBLK{idx}\uE001", inline_protected_blocks[idx])
+
         # Restore preserved inline code with single-pass LaTeX escaping (avoids double-escaping braces/backslashes)
         for i, code_span in enumerate(inline_code_placeholders):
             escaped_code = escape_latex_inline_code(code_span)
-            raw_tex = raw_tex.replace(f"%%MW_INLCODE_EXP_{i}%%", f"\\texttt{{{escaped_code}}}")
+            raw_tex = raw_tex.replace(f"\uE000MWINLCODEEXP{i}\uE001", f"\\texttt{{{escaped_code}}}")
 
         # Restore preserved math blocks
         for i, math_code in enumerate(math_placeholders):
@@ -520,7 +820,11 @@ class ManuscriptExporter:
             if normalized_math.startswith("$$") and normalized_math.endswith("$$"):
                 inner = normalized_math[2:-2].strip()
                 normalized_math = f"\\[\n{inner}\n\\]"
-            raw_tex = raw_tex.replace(f"%%MW_MATH_EXP_{i}%%", normalized_math)
+            raw_tex = raw_tex.replace(f"\uE000MWMATHEXP{i}\uE001", normalized_math)
+
+        # Restore any raw LaTeX blocks that appeared inline
+        for i, raw_blk in enumerate(raw_latex_placeholders):
+            raw_tex = raw_tex.replace(f"\uE000MWRAWLATEX{i}\uE001", raw_blk)
 
         if output_path:
             with open(output_path, "w", encoding="utf-8") as f:
@@ -572,14 +876,15 @@ class ManuscriptExporter:
     def import_latex(cls, latex_content: str) -> Dict[str, Any]:
         """
         Parses an Overleaf or standard LaTeX document into Multi-Writer format.
-        Preserves all LaTeX equations, environments, sections, citations, and formatting.
+        Preserves all LaTeX code listings, equations, tables (tabular/tabularx/tabulary/tabular*/raw),
+        figures/subfigures, sections, citations, and formatting without silent deletion.
         """
-        # Title and author extraction
-        m_title = re.search(r'\\title\{([^}]+)\}', latex_content)
-        title = m_title.group(1).strip() if m_title else "Imported Manuscript"
+        # Title and author extraction (respecting nested braces)
+        raw_title = cls._extract_cmd_1arg(latex_content, "title")
+        title = raw_title.strip() if raw_title is not None else "Imported Manuscript"
 
-        m_author = re.search(r'\\author\{([^}]+)\}', latex_content)
-        author = m_author.group(1).strip() if m_author else ""
+        raw_author = cls._extract_cmd_1arg(latex_content, "author")
+        author = raw_author.strip() if raw_author is not None else ""
 
         # Extract lossless envelope (preamble, chapter hierarchy, bibliography block)
         envelope = cls.extract_latex_envelope(latex_content)
@@ -592,19 +897,78 @@ class ManuscriptExporter:
         # Strip maketitle
         body = re.sub(r'\\maketitle\s*', '', body)
 
-        # Protect math equations from markdown conversion
-        math_blocks = []
+        # STEP 1: Protect fenced/verbatim/lstlisting/minted blocks and \verb|...| FIRST
+        # BEFORE math, citations, figures, tables, sections, or formatting regexes run!
+        code_blocks: List[str] = []
+        inl_code_blocks: List[str] = []
+        raw_blocks: List[str] = []
+
+        def _stash_code(md_fence: str) -> str:
+            idx = len(code_blocks)
+            code_blocks.append(md_fence)
+            return f"\n\uE000MWLATEXCODE{idx}\uE001\n"
+
+        def _stash_inl_code(md_code: str) -> str:
+            idx = len(inl_code_blocks)
+            inl_code_blocks.append(md_code)
+            return f"\uE000MWLATEXINL{idx}\uE001"
+
+        def _stash_raw(raw_tex: str) -> str:
+            idx = len(raw_blocks)
+            raw_blocks.append(raw_tex)
+            return f"\n\uE000MWLATEXRAW{idx}\uE001\n"
+
+        def _lst_to_md(m):
+            opts = m.group(1) or ""
+            code_body = m.group(2).strip("\n")
+            lm = re.search(r"language\s*=\s*\{?([^},\]]+)\}?", opts, re.IGNORECASE)
+            lang = normalize_language(lm.group(1)) if lm else ""
+            fence_tag = "" if lang in ("", "plain") else lang
+            return _stash_code(f"```{fence_tag}\n{code_body}\n```")
+
+        body = re.sub(
+            r'\\begin\{lstlisting\}(?:\[([^\]]*)\])?(.*?)\\end\{lstlisting\}',
+            _lst_to_md,
+            body,
+            flags=re.DOTALL,
+        )
+        body = re.sub(
+            r'\\begin\{minted\}(?:\[[^\]]*\])?\{([^}]+)\}(.*?)\\end\{minted\}',
+            lambda m: _stash_code(
+                f"```{'' if normalize_language(m.group(1)) == 'plain' else normalize_language(m.group(1))}\n"
+                f"{m.group(2).strip(chr(10))}\n```"
+            ),
+            body,
+            flags=re.DOTALL,
+        )
+        body = re.sub(
+            r'\\begin\{(verbatim\*?|Verbatim)\}(?:\[[^\]]*\])?(.*?)\\end\{\1\}',
+            lambda m: _stash_code(f"```\n{m.group(2).strip(chr(10))}\n```"),
+            body,
+            flags=re.DOTALL,
+        )
+
+        # Protect inline \verb|...| BEFORE math/formatting regexes
+        def _verb_to_md(m):
+            val = m.group(2)
+            return _stash_inl_code(f"`` {val} ``" if "`" in val else f"`{val}`")
+
+        body = re.sub(r'\\verb\*?([^a-zA-Z\s])(.*?)\1', _verb_to_md, body)
+
+        # STEP 2: Protect math equations from markdown conversion
+        math_blocks: List[str] = []
+
         def save_latex_math(match):
             idx = len(math_blocks)
             math_blocks.append(match.group(0))
-            return f"%%MW_LATEX_MATH_{idx}%%"
+            return f"\uE000MWLATEXMATH{idx}\uE001"
 
         env_pat = r'\\begin\{(equation\*?|align\*?|aligned\*?|gather\*?|gathered\*?|multline\*?|matrix|pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|cases|split)\}.*?\\end\{\1\}'
         body = re.sub(env_pat, save_latex_math, body, flags=re.DOTALL)
         body = re.sub(r'\$\$.*?\$\$', save_latex_math, body, flags=re.DOTALL)
         body = re.sub(r'\\\[.*?\\\]', save_latex_math, body, flags=re.DOTALL)
         body = re.sub(r'\\\(.*?\\\)', save_latex_math, body, flags=re.DOTALL)
-        body = re.sub(r'(?<!\$)\$[^\$\n]+?\$(?!\$)', save_latex_math, body)
+        body = re.sub(r'(?<![\\\$])\$[^\$\n]+?(?<!\\)\$(?!\$)', save_latex_math, body)
 
         # Abstract
         body = re.sub(r'\\begin\{abstract\}(.*?)\\end\{abstract\}', r'> **Abstract:** \1\n\n', body, flags=re.DOTALL)
@@ -677,16 +1041,21 @@ class ManuscriptExporter:
             flags=re.IGNORECASE,
         )
 
-        # Figures: \begin{figure}...\includegraphics[opts]{fn}...\caption{cap}...\label{lbl}...\end{figure}
+        # Figures: handle figure and figure*; preserve multi-image / subfigure floats verbatim (never drop!)
         def fig_to_markdown(m):
-            fig_text = m.group(1)
-            m_img = re.search(r'\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}', fig_text)
-            m_cap = re.search(r'\\caption\{([^}]+)\}', fig_text)
-            m_lbl = re.search(r'\\label\{([^}]+)\}', fig_text)
-            opts = m_img.group(1).strip() if (m_img and m_img.group(1)) else ""
-            fn = m_img.group(2).strip() if m_img else "image.png"
-            cap = m_cap.group(1).strip() if m_cap else ""
-            lbl = m_lbl.group(1).strip() if m_lbl else ""
+            fig_env = m.group(1)
+            fig_text = m.group(2)
+            imgs = list(re.finditer(r'\\includegraphics(?:\[([^\]]*)\])?\{([^}]+)\}', fig_text))
+            has_subfig = bool(re.search(r'\\begin\{subfigure\}|\\subfloat|\\subcaption|\\begin\{minipage\}', fig_text))
+            if fig_env == "figure*" or has_subfig or len(imgs) != 1:
+                return _stash_raw(m.group(0))
+            m_img = imgs[0]
+            raw_cap = cls._extract_cmd_1arg(fig_text, "caption")
+            raw_lbl = cls._extract_cmd_1arg(fig_text, "label")
+            opts = m_img.group(1).strip() if m_img.group(1) else ""
+            fn = m_img.group(2).strip()
+            cap = raw_cap.strip() if raw_cap is not None else ""
+            lbl = raw_lbl.strip() if raw_lbl is not None else ""
             attr_parts = []
             if lbl:
                 attr_parts.append(f"#{lbl}")
@@ -695,34 +1064,96 @@ class ManuscriptExporter:
             attr_str = f"{{{ ' '.join(attr_parts) }}}" if attr_parts else ""
             return f"\n![{cap}]({fn}){attr_str}\n"
 
-        body = re.sub(r'\\begin\{figure\}(?:\[[^\]]*\])?(.*?)\\end\{figure\}', fig_to_markdown, body, flags=re.DOTALL)
+        body = re.sub(r'\\begin\{(figure\*?)\}(?:\[[^\]]*\])?(.*?)\\end\{\1\}', fig_to_markdown, body, flags=re.DOTALL)
         body = re.sub(r'\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}', r'![](\1)', body)
 
-        # Tables: \begin{table}...\caption{...}...\label{...}...\begin{tabular}{cols}...\end{table}
-        def table_to_markdown(m):
-            tab_block = m.group(1)
-            m_tab = re.search(r'\\begin\{tabular\}\s*\{([^}]+)\}(.*?)\\end\{tabular\}', tab_block, flags=re.DOTALL)
-            if not m_tab:
-                return ""
-            col_spec = m_tab.group(1).strip()
-            m_cap = re.search(r'\\caption\{([^}]+)\}', tab_block)
-            m_lbl = re.search(r'\\label\{([^}]+)\}', tab_block)
-            cleaned = re.sub(r'\\(toprule|midrule|bottomrule|hline)\s*', '', m_tab.group(2))
-            rows = [r.strip() for r in re.split(r'\\\\', cleaned) if r.strip()]
-            if not rows:
-                return ""
-            parsed_rows = [[c.strip() for c in r.split('&')] for r in rows]
+        # Tables: parse tabular, tabularx, tabulary, tabular* (handling balanced braces and escaped \&).
+        # NEVER silently return "" for array, \input{...}, or complex tables — preserve raw TeX verbatim!
+        def _parse_inner_tabular(tab_block: str) -> Optional[Tuple[str, str, str, str]]:
+            """Returns (env_name, width_arg, col_spec, inner_body) or None if unparseable."""
+            m_start = re.search(r'\\begin\{(tabularx|tabulary|tabular\*|tabular)\}', tab_block)
+            if not m_start:
+                return None
+            env_name = m_start.group(1)
+            end_tag = f"\\end{{{env_name}}}"
+            end_idx = tab_block.find(end_tag, m_start.end())
+            if end_idx == -1:
+                return None
+            # Abort conversion (preserve raw TeX) if nested tabular or multiple tabulars exist inside the float
+            cursor = m_start.end()
+            n_b = len(tab_block)
+
+            def _skip_ws(idx: int) -> int:
+                while idx < n_b and tab_block[idx] in " \t\n\r":
+                    idx += 1
+                return idx
+
+            def _skip_opt_bracket(idx: int) -> int:
+                idx = _skip_ws(idx)
+                if idx < n_b and tab_block[idx] == "[":
+                    close_b = tab_block.find("]", idx + 1)
+                    if close_b != -1:
+                        return close_b + 1
+                return idx
+
+            cursor = _skip_opt_bracket(cursor)
+            width_arg = ""
+            if env_name in ("tabularx", "tabulary", "tabular*"):
+                cursor = _skip_ws(cursor)
+                if cursor >= n_b or tab_block[cursor] != "{":
+                    return None
+                close_w = cls._find_matching_brace(tab_block, cursor)
+                if close_w == -1:
+                    return None
+                width_arg = tab_block[cursor + 1 : close_w].strip()
+                cursor = close_w + 1
+                cursor = _skip_opt_bracket(cursor)
+
+            cursor = _skip_ws(cursor)
+            if cursor >= n_b or tab_block[cursor] != "{":
+                return None
+            close_c = cls._find_matching_brace(tab_block, cursor)
+            if close_c == -1 or close_c >= end_idx:
+                return None
+            col_spec = tab_block[cursor + 1 : close_c].strip()
+            inner_body = tab_block[close_c + 1 : end_idx]
+
+            # If inner body contains nested tabular, array, \input, or spanning macros, preserve raw TeX
+            if re.search(r'\\begin\{(?:tabular|array)|\\(?:input|include|multicolumn|multirow)\b', inner_body):
+                return None
+            return env_name, width_arg, col_spec, inner_body
+
+        def _tabular_body_to_md(env_name: str, width_arg: str, col_spec: str, inner_body: str,
+                                caption: Optional[str], label: Optional[str], starred: bool) -> Optional[str]:
+            # Strip rule directives cleanly (including \cmidrule(...){...} and \cline{...})
+            cleaned = re.sub(r'\\(?:toprule|midrule|bottomrule|hline)\b(?:\[[^\]]*\])?\s*', '', inner_body)
+            cleaned = re.sub(r'\\(?:cmidrule(?:\([^)]*\))?|cline)\{[^}]*\}\s*', '', cleaned)
+            # Split rows on LaTeX row break '\\' (with optional vertical spacing like '\\[4pt]')
+            raw_rows = [r.strip() for r in re.split(r'\\\\(?:\s*\[[^\]]*\])?', cleaned) if r.strip()]
+            if not raw_rows:
+                return None
+            parsed_rows = [cls._split_latex_table_row(r) for r in raw_rows]
             max_c = max(len(r) for r in parsed_rows)
+            if max_c == 0:
+                return None
             for r in parsed_rows:
                 while len(r) < max_c:
                     r.append("")
-            meta: Dict[str, str] = {}
-            if m_cap:
-                meta["caption"] = m_cap.group(1).strip()
-            if m_lbl:
-                meta["label"] = m_lbl.group(1).strip()
+
+            meta: Dict[str, Any] = {}
+            if caption:
+                meta["caption"] = caption.strip()
+            if label:
+                meta["label"] = label.strip()
             if col_spec:
                 meta["cols"] = col_spec
+            if env_name != "tabular":
+                meta["env"] = env_name
+            if width_arg:
+                meta["width"] = width_arg
+            if starred:
+                meta["starred"] = True
+
             res: List[str] = []
             if meta:
                 res.append(f"<!-- mw-table: {json.dumps(meta, ensure_ascii=False)} -->")
@@ -732,70 +1163,117 @@ class ManuscriptExporter:
                 res.append("| " + " | ".join(r) + " |")
             return "\n" + "\n".join(res) + "\n"
 
-        body = re.sub(r'\\begin\{table\}(?:\[[^\]]*\])?(.*?)\\end\{table\}', table_to_markdown, body, flags=re.DOTALL)
+        def table_to_markdown(m):
+            outer_env = m.group(1)
+            tab_block = m.group(2)
+            # Preserve tables referencing external \input / \include files or array verbatim
+            if re.search(r'\\(?:input|include)\s*\{|\\begin\{array\}', tab_block):
+                return _stash_raw(m.group(0))
+            parsed_tab = _parse_inner_tabular(tab_block)
+            if parsed_tab is None:
+                return _stash_raw(m.group(0))
+            env_name, width_arg, col_spec, inner_body = parsed_tab
+            raw_cap = cls._extract_cmd_1arg(tab_block, "caption")
+            raw_lbl = cls._extract_cmd_1arg(tab_block, "label")
+            md_tbl = _tabular_body_to_md(
+                env_name, width_arg, col_spec, inner_body,
+                caption=raw_cap, label=raw_lbl, starred=(outer_env == "table*"),
+            )
+            if md_tbl is None:
+                return _stash_raw(m.group(0))
+            return md_tbl
 
-        # Sections & chapters (preserve hierarchy when \chapter is present)
+        body = re.sub(r'\\begin\{(table\*?)\}(?:\[[^\]]*\])?(.*?)\\end\{\1\}', table_to_markdown, body, flags=re.DOTALL)
+        # Preserve standalone array / longtable / sidewaystable blocks verbatim (never drop!)
+        body = re.sub(
+            r'\\begin\{(longtable|sidewaystable)\}(?:\[[^\]]*\])?.*?\\end\{\1\}',
+            lambda m: _stash_raw(m.group(0)),
+            body,
+            flags=re.DOTALL,
+        )
+
+        # Handle standalone tabularx/tabulary/tabular*/tabular outside \begin{table}
+        def _standalone_tab_to_md(m):
+            parsed_tab = _parse_inner_tabular(m.group(0))
+            if parsed_tab is None:
+                return _stash_raw(m.group(0))
+            env_name, width_arg, col_spec, inner_body = parsed_tab
+            md_tbl = _tabular_body_to_md(
+                env_name, width_arg, col_spec, inner_body,
+                caption=None, label=None, starred=False,
+            )
+            return md_tbl if md_tbl is not None else _stash_raw(m.group(0))
+
+        body = re.sub(
+            r'\\begin\{(tabularx|tabulary|tabular\*|tabular)\}.*?\\end\{\1\}',
+            _standalone_tab_to_md,
+            body,
+            flags=re.DOTALL,
+        )
+
+        # Sections & chapters (respecting nested braces and preserving hierarchy when \chapter is present)
         if uses_chapters:
-            body = re.sub(r'\\paragraph\*?\{([^}]+)\}', r'##### \1', body)
-            body = re.sub(r'\\subsubsection\*?\{([^}]+)\}', r'#### \1', body)
-            body = re.sub(r'\\subsection\*?\{([^}]+)\}', r'### \1', body)
-            body = re.sub(r'\\section\*?\{([^}]+)\}', r'## \1', body)
-            body = re.sub(r'\\chapter\*?\{([^}]+)\}', r'# \1', body)
+            body = cls._replace_cmd_1arg(body, ("paragraph",), lambda _, x: f"##### {x}", allow_star=True)
+            body = cls._replace_cmd_1arg(body, ("subsubsection",), lambda _, x: f"#### {x}", allow_star=True)
+            body = cls._replace_cmd_1arg(body, ("subsection",), lambda _, x: f"### {x}", allow_star=True)
+            body = cls._replace_cmd_1arg(body, ("section",), lambda _, x: f"## {x}", allow_star=True)
+            body = cls._replace_cmd_1arg(body, ("chapter",), lambda _, x: f"# {x}", allow_star=True)
         else:
-            body = re.sub(r'\\chapter\*?\{([^}]+)\}', r'# \1', body)
-            body = re.sub(r'\\section\*?\{([^}]+)\}', r'# \1', body)
-            body = re.sub(r'\\subsection\*?\{([^}]+)\}', r'## \1', body)
-            body = re.sub(r'\\subsubsection\*?\{([^}]+)\}', r'### \1', body)
-            body = re.sub(r'\\paragraph\*?\{([^}]+)\}', r'#### \1', body)
+            body = cls._replace_cmd_1arg(body, ("chapter", "section"), lambda _, x: f"# {x}", allow_star=True)
+            body = cls._replace_cmd_1arg(body, ("subsection",), lambda _, x: f"## {x}", allow_star=True)
+            body = cls._replace_cmd_1arg(body, ("subsubsection",), lambda _, x: f"### {x}", allow_star=True)
+            body = cls._replace_cmd_1arg(body, ("paragraph",), lambda _, x: f"#### {x}", allow_star=True)
 
-        # Text formatting
-        body = re.sub(r'\\textbf\{([^}]+)\}', r'**\1**', body)
-        body = re.sub(r'\\(?:textit|emph)\{([^}]+)\}', r'*\1*', body)
-        body = re.sub(r'\\texttt\{([^}]+)\}', r'`\1`', body)
-        body = re.sub(r'\\href\{([^}]+)\}\{([^}]+)\}', r'[\2](\1)', body)
+        # Text formatting (balanced braces; unescape \texttt{...} and protect as inline code FIRST)
+        def _texttt_to_md(_, inner: str) -> str:
+            unesc = cls._unescape_latex_inline_code(inner)
+            return _stash_inl_code(f"`` {unesc} ``" if "`" in unesc else f"`{unesc}`")
 
-        # Map lstlisting, minted, and verbatim blocks back to language-normalized Markdown code fences
-        def _lst_to_md(m):
-            opts = m.group(1) or ""
-            code_body = m.group(2).strip("\n")
-            lm = re.search(r"language\s*=\s*\{?([^},\]]+)\}?", opts, re.IGNORECASE)
-            lang = normalize_language(lm.group(1)) if lm else ""
-            fence_tag = "" if lang in ("", "plain") else lang
-            return f"```{fence_tag}\n{code_body}\n```"
-
-        body = re.sub(
-            r'\\begin\{lstlisting\}(?:\[([^\]]*)\])?(.*?)\\end\{lstlisting\}',
-            _lst_to_md,
-            body,
-            flags=re.DOTALL,
-        )
-        body = re.sub(
-            r'\\begin\{minted\}(?:\[[^\]]*\])?\{([^}]+)\}(.*?)\\end\{minted\}',
-            lambda m: f"```{normalize_language(m.group(1))}\n{m.group(2).strip(chr(10))}\n```",
-            body,
-            flags=re.DOTALL,
-        )
-        body = re.sub(r'\\begin\{verbatim\}(.*?)\\end\{verbatim\}', r'```\n\1\n```', body, flags=re.DOTALL)
+        body = cls._replace_cmd_1arg(body, ("texttt",), _texttt_to_md)
+        body = cls._replace_cmd_1arg(body, ("textbf",), lambda _, x: f"**{x}**")
+        body = cls._replace_cmd_1arg(body, ("textit", "emph"), lambda _, x: f"*{x}*")
+        body = cls._replace_href(body)
 
         # Quotes
         body = re.sub(r'\\begin\{quote\}(.*?)\\end\{quote\}', r'> \1', body, flags=re.DOTALL)
 
-        # Lists
-        body = re.sub(r'\\item\s+', r'- ', body)
-        body = re.sub(r'\\begin\{(?:itemize|enumerate)\}\s*', '', body)
+        # Lists: preserve numbered enumerate items as '1. ', '2. ', ... and itemize as '- '
+        def _enum_to_md(m):
+            inner = m.group(1)
+            counter = [0]
+
+            def _num_item(_im):
+                counter[0] += 1
+                return f"{counter[0]}. "
+
+            return re.sub(r'\\item(?:\[[^\]]*\])?\s+', _num_item, inner)
+
+        body = re.sub(r'\\begin\{enumerate\}(?:\[[^\]]*\])?(.*?)\\end\{enumerate\}', _enum_to_md, body, flags=re.DOTALL)
+        body = re.sub(r'\\item(?:\[[^\]]*\])?\s+', r'- ', body)
+        body = re.sub(r'\\begin\{(?:itemize|enumerate)\}(?:\[[^\]]*\])?\s*', '', body)
         body = re.sub(r'\\end\{(?:itemize|enumerate)\}\s*', '', body)
 
-        # Clean bibliography commands
+        # Clean bibliography commands (already captured cleanly in envelope["bib_block"],
+        # preventing \printbibliography / \bibliography duplication across round-trips!)
         body = re.sub(r'\\bibliographystyle\{[^}]+\}', '', body)
         body = re.sub(r'\\bibliography\{[^}]+\}', '', body)
+        body = re.sub(r'\\printbibliography(?:\[[^\]]*\])?', '', body)
+        body = re.sub(r'\\addbibresource(?:\[[^\]]*\])?\{[^}]+\}', '', body)
 
         # Clean common LaTeX commands
         body = re.sub(r'\\date\{[^}]+\}', '', body)
         body = re.sub(r'\\clearpage|\\newpage|\\noindent', '', body)
 
-        # Restore protected math equations
+        # Restore protected blocks in strict reverse order of extraction:
+        # raw_blocks first (may contain stashed math/inline-code sentinels), then inline code, math, and fenced code
+        for i, rb in enumerate(raw_blocks):
+            body = body.replace(f"\uE000MWLATEXRAW{i}\uE001", rb)
+        for i, inl in enumerate(inl_code_blocks):
+            body = body.replace(f"\uE000MWLATEXINL{i}\uE001", inl)
         for i, eq in enumerate(math_blocks):
-            body = body.replace(f"%%MW_LATEX_MATH_{i}%%", eq)
+            body = body.replace(f"\uE000MWLATEXMATH{i}\uE001", eq)
+        for i, cb in enumerate(code_blocks):
+            body = body.replace(f"\uE000MWLATEXCODE{i}\uE001", cb)
 
         # Normalize extra blank lines
         body = re.sub(r'\n{3,}', '\n\n', body).strip()
@@ -808,65 +1286,201 @@ class ManuscriptExporter:
         }
 
     @classmethod
+    def _read_zip_member_streaming(
+        cls,
+        zf: zipfile.ZipFile,
+        info: zipfile.ZipInfo,
+        max_member_bytes: int,
+        remaining_total_bytes: int,
+        *,
+        keep_bytes: bool = True,
+    ) -> Tuple[bytes, int]:
+        """
+        Stream-decompresses a ZIP member in 64 KiB chunks enforcing hard per-member and
+        aggregate decompressed byte caps so spoofed ZIP file_size headers cannot cause zip-bomb OOM.
+        """
+        if info.file_size > max_member_bytes:
+            raise ValueError(f"Archive member exceeds size limit: {info.filename}")
+        if info.file_size > remaining_total_bytes:
+            raise ValueError("Archive uncompressed size exceeds safety limit.")
+        chunks: List[bytes] = []
+        read_total = 0
+        limit = min(max_member_bytes, remaining_total_bytes)
+        with zf.open(info, "r") as stream:
+            while True:
+                to_read = min(65536, max(1, (limit - read_total) + 1))
+                buf = stream.read(to_read)
+                if not buf:
+                    break
+                read_total += len(buf)
+                if read_total > max_member_bytes:
+                    raise ValueError(f"Archive member exceeded streaming size limit: {info.filename}")
+                if read_total > remaining_total_bytes:
+                    raise ValueError("Archive streaming uncompressed size exceeds safety limit.")
+                if keep_bytes:
+                    chunks.append(buf)
+        return (b"".join(chunks) if keep_bytes else b""), read_total
+
+    @staticmethod
+    def _normalize_zip_member_path(raw_name: str) -> str:
+        """Normalizes a ZIP member path using POSIX rules and rejects Zip-Slip traversal or absolute paths."""
+        cleaned = raw_name.replace("\\", "/")
+        if cleaned.startswith("/") or re.match(r"^[A-Za-z]:", cleaned):
+            raise ValueError(f"Unsafe absolute archive path: {raw_name!r}")
+        parts = [p for p in cleaned.split("/") if p not in ("", ".")]
+        if any(p == ".." for p in parts):
+            raise ValueError(f"Unsafe Zip-Slip path traversal in archive: {raw_name!r}")
+        return "/".join(parts)
+
+    @classmethod
     def import_overleaf_package(cls, zip_path: str, ref_manager=None) -> Dict[str, Any]:
         """
         Imports an Overleaf project archive (.zip).
-        Extracts primary .tex file, parses manuscript, and loads companion .bib bibliography.
+        Enforces streaming zip-bomb byte caps and Zip-Slip containment, resolves
+        \\input{...} / \\include{...} relative to the .tex project root (including
+        subdirectories), parses the manuscript, and loads companion .bib references.
         """
         if not os.path.isfile(zip_path):
             raise FileNotFoundError(f"Project zip not found: {zip_path}")
 
-        tex_files = {}
-        bib_files = {}
+        tex_files: Dict[str, str] = {}
+        bib_files: Dict[str, str] = {}
 
-        # Enforce per-member (50 MB) and aggregate (250 MB) uncompressed ceilings against zip bombs
+        # Enforce member-count, symlink, Zip-Slip, and streaming byte-cap decompression ceilings
         total_bytes = 0
         with zipfile.ZipFile(zip_path, "r") as zf:
-            for info in zf.infolist():
-                name = info.filename
-                if name.startswith("__MACOSX") or name.endswith("/"):
+            infos = zf.infolist()
+            if len(infos) > cls.MAX_ZIP_MEMBERS:
+                raise ValueError(f"Archive contains too many entries ({len(infos)} > {cls.MAX_ZIP_MEMBERS}).")
+            for info in infos:
+                raw_name = info.filename
+                if raw_name.startswith("__MACOSX") or raw_name.endswith("/"):
                     continue
-                if info.file_size > cls.MAX_ZIP_MEMBER_BYTES:
-                    raise ValueError(f"Archive member exceeds size limit: {name}")
-                total_bytes += info.file_size
-                if total_bytes > cls.MAX_ZIP_TOTAL_BYTES:
-                    raise ValueError("Archive uncompressed size exceeds safety limit.")
-                lower = name.lower()
+                # Reject POSIX symlink entries inside ZIP archives
+                unix_mode = (info.external_attr >> 16) & 0o170000
+                if unix_mode == 0o120000:
+                    raise ValueError(f"Symlink member forbidden in Overleaf archive: {raw_name!r}")
+                norm_name = cls._normalize_zip_member_path(raw_name)
+                if not norm_name:
+                    continue
+
+                lower = norm_name.lower()
+                need_content = lower.endswith(".tex") or lower.endswith(".bib")
+                remaining = cls.MAX_ZIP_TOTAL_BYTES - total_bytes
+                raw_bytes, actual_len = cls._read_zip_member_streaming(
+                    zf,
+                    info,
+                    cls.MAX_ZIP_MEMBER_BYTES,
+                    remaining,
+                    keep_bytes=need_content,
+                )
+                total_bytes += actual_len
+
                 if lower.endswith(".tex"):
-                    tex_files[name] = zf.read(name).decode("utf-8", errors="replace")
+                    tex_files[norm_name] = raw_bytes.decode("utf-8", errors="replace")
                 elif lower.endswith(".bib"):
-                    bib_files[name] = zf.read(name).decode("utf-8", errors="replace")
+                    bib_files[norm_name] = raw_bytes.decode("utf-8", errors="replace")
 
         if not tex_files:
             raise ValueError("No .tex files found inside Overleaf zip archive.")
 
-        # Determine main .tex file (ignore .texmf internals)
-        user_tex_files = {k: v for k, v in tex_files.items() if not k.startswith(".texmf/")} or tex_files
+        # Determine main .tex file (ignore .texmf internals; prefer root or subdir main.tex with \begin{document})
+        user_tex_files = {
+            k: v for k, v in tex_files.items() if not k.startswith(".texmf/") and "/.texmf/" not in k
+        } or tex_files
         chosen_tex = None
         if "main.tex" in user_tex_files:
             chosen_tex = "main.tex"
         else:
             for name, content in user_tex_files.items():
-                if r"\begin{document}" in content:
+                if posixpath.basename(name).lower() == "main.tex" and r"\begin{document}" in content:
                     chosen_tex = name
                     break
             if not chosen_tex:
+                for name, content in user_tex_files.items():
+                    if r"\begin{document}" in content:
+                        chosen_tex = name
+                        break
+            if not chosen_tex:
                 chosen_tex = next(iter(user_tex_files.keys()))
 
-        # Recursively expand \input{...} and \include{...} across bundled .tex files (depth<=10 blocks cyclic includes)
-        def _expand_zip_inputs(tex_str: str, depth: int = 0) -> str:
+        project_root = posixpath.dirname(chosen_tex)
+
+        def _resolve_contained(base_dir: str, rel_raw: str) -> Optional[str]:
+            rel = rel_raw.strip().replace("\\", "/")
+            if not rel or rel.startswith("/") or re.match(r"^[A-Za-z]:", rel):
+                return None
+            joined = posixpath.join(base_dir, rel) if base_dir else rel
+            normalized = posixpath.normpath(joined)
+            if normalized in (".", "..") or normalized.startswith("../") or normalized.startswith("/"):
+                return None
+            # Enforce strict containment inside project_root when main.tex lives in a subdirectory
+            if project_root and not (normalized == project_root or normalized.startswith(project_root + "/")):
+                return None
+            return normalized
+
+        def _is_traversal_attempt(rel_raw: str) -> bool:
+            rel = rel_raw.strip().replace("\\", "/")
+            if not rel:
+                return False
+            if rel.startswith("/") or re.match(r"^[A-Za-z]:", rel):
+                return True
+            if _resolve_contained(project_root, rel) is None:
+                return True
+            return False
+
+        # Recursively expand \input{...} and \include{...} relative to project_root (and current file dir)
+        # with Zip-Slip containment and cycle protection (depth <= 10 + ancestor set)
+        def _expand_zip_inputs(
+            tex_str: str,
+            current_file: str,
+            depth: int = 0,
+            ancestors: FrozenSet[str] = frozenset(),
+        ) -> str:
             if depth > 10:
                 return tex_str
-            def _sub(match):
-                rel = match.group(2).strip()
-                cands = [rel, f"{rel}.tex"]
-                for c in cands:
-                    if c in user_tex_files:
-                        return "\n" + _expand_zip_inputs(user_tex_files[c], depth + 1) + "\n"
-                return ""
-            return re.sub(r"\\(input|include)\s*\{([^}]+)\}", _sub, tex_str)
+            cur_dir = posixpath.dirname(current_file)
+            out_lines: List[str] = []
+            for ln in tex_str.splitlines(keepends=True):
+                # Do not expand commented-out \input / \include directives
+                if ln.lstrip().startswith("%"):
+                    out_lines.append(ln)
+                    continue
 
-        expanded_tex = _expand_zip_inputs(user_tex_files[chosen_tex])
+                def _sub(match):
+                    rel = match.group(2).strip()
+                    if _is_traversal_attempt(rel):
+                        return ""
+                    # Standard TeX resolves relative to project root first, then current file directory
+                    search_bases = [project_root] if cur_dir == project_root else [project_root, cur_dir]
+                    for base in search_bases:
+                        for cand_rel in (rel, f"{rel}.tex"):
+                            resolved = _resolve_contained(base, cand_rel)
+                            if resolved and resolved in user_tex_files:
+                                if resolved in ancestors:
+                                    return ""
+                                return (
+                                    "\n"
+                                    + _expand_zip_inputs(
+                                        user_tex_files[resolved],
+                                        resolved,
+                                        depth + 1,
+                                        ancestors | {resolved},
+                                    )
+                                    + "\n"
+                                )
+                    # Preserve non-traversal unresolved \input{...} instead of silently deleting it
+                    return match.group(0)
+
+                out_lines.append(re.sub(r"\\(input|include)\s*\{([^}]+)\}", _sub, ln))
+            return "".join(out_lines)
+
+        expanded_tex = _expand_zip_inputs(
+            user_tex_files[chosen_tex],
+            chosen_tex,
+            depth=0,
+            ancestors=frozenset({chosen_tex}),
+        )
         parsed = cls.import_latex(expanded_tex)
 
         # Import references if manager provided

@@ -234,6 +234,9 @@ class InspectorPanel(QDockWidget):
         self.project: Optional[MultiWriterProject] = None
         self.current_item_id: Optional[str] = None
         self._is_dark_theme: bool = True
+        self._host_window: Optional[Any] = parent
+        self._pre_snapshot_flush_cb: Optional[Any] = None
+        self._author_provider: Optional[Any] = None
 
         container = QWidget()
         layout = QVBoxLayout(container)
@@ -954,6 +957,44 @@ class InspectorPanel(QDockWidget):
 
     # --- Snapshots ---
 
+    def set_snapshot_hooks(
+        self,
+        *,
+        pre_flush: Optional[Any] = None,
+        author_provider: Optional[Any] = None,
+    ) -> None:
+        """Register host callbacks to flush pending debounced writes and resolve active author."""
+        self._pre_snapshot_flush_cb = pre_flush
+        self._author_provider = author_provider
+
+    def _flush_host_pending_writes(self) -> None:
+        if callable(self._pre_snapshot_flush_cb):
+            self._pre_snapshot_flush_cb()
+            return
+        host = getattr(self, "_host_window", None)
+        if host is None and hasattr(self, "parent"):
+            try:
+                host = self.parent()
+            except Exception:
+                host = None
+        if host is not None and hasattr(host, "_flush_pending_doc_write"):
+            host._flush_pending_doc_write()
+
+    def _resolve_active_author(self) -> Optional[str]:
+        if callable(self._author_provider):
+            return self._author_provider()
+        host = getattr(self, "_host_window", None)
+        if host is None and hasattr(self, "parent"):
+            try:
+                host = self.parent()
+            except Exception:
+                host = None
+        if host is not None and hasattr(host, "get_active_author"):
+            return host.get_active_author()
+        if self.project is not None:
+            return getattr(self.project, "author", None) or "Author"
+        return None
+
     def _refresh_snapshots(self):
         self.list_snapshots.clear()
         if not self.project or not self.current_item_id:
@@ -970,7 +1011,12 @@ class InspectorPanel(QDockWidget):
             return
         note, ok = QInputDialog.getText(self, "New Snapshot", "Snapshot description / version note:")
         if ok:
-            self.project.take_snapshot(self.current_item_id, note=note)
+            self._flush_host_pending_writes()
+            author = self._resolve_active_author()
+            try:
+                self.project.take_snapshot(self.current_item_id, note=note, author=author)
+            except TypeError:
+                self.project.take_snapshot(self.current_item_id, note=note)
             self._refresh_snapshots()
 
     def _restore_snapshot(self):
@@ -985,8 +1031,14 @@ class InspectorPanel(QDockWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if confirm == QMessageBox.StandardButton.Yes:
+            # Flush any pending debounced edits BEFORE restore so the automatic pre-restore backup captures them
+            self._flush_host_pending_writes()
+            author = self._resolve_active_author()
             # Verify snapshot restore succeeded before emitting document_modified so corrupt snapshots leave draft intact
-            restored = self.project.restore_snapshot(self.current_item_id, snap_id)
+            try:
+                restored = self.project.restore_snapshot(self.current_item_id, snap_id, author=author)
+            except TypeError:
+                restored = self.project.restore_snapshot(self.current_item_id, snap_id)
             if restored:
                 self.document_modified.emit(self.current_item_id)
                 self._refresh_snapshots()
@@ -1003,5 +1055,8 @@ class InspectorPanel(QDockWidget):
             return
         snap_id = curr.data(Qt.ItemDataRole.UserRole)
         snap_text = self.project.get_snapshot_text(self.current_item_id, snap_id)
-        current_text = self.project.get_text(self.current_item_id)
+        try:
+            current_text = self.project.get_text(self.current_item_id, update_cache=False)
+        except TypeError:
+            current_text = self.project.get_text(self.current_item_id)
         self.compare_snapshot_requested.emit(self.current_item_id, snap_text, current_text)

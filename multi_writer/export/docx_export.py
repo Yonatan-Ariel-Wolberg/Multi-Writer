@@ -53,29 +53,240 @@ class DocxEngine:
         except ImportError:
             return False
 
+    _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    _MONO_FONTS = frozenset({
+        "consolas", "courier", "courier new", "menlo", "monaco",
+        "dejavu sans mono", "liberation mono", "fira code", "source code pro",
+    })
+
+    @staticmethod
+    def _read_zip_member_bounded(zf: zipfile.ZipFile, member: str, max_bytes: int = 50 * 1024 * 1024) -> bytes:
+        """Stream-reads a ZIP member with a hard decompressed byte ceiling (defeats spoofed ZIP headers)."""
+        info = zf.getinfo(member)
+        if info.file_size > max_bytes:
+            raise ValueError(f"Archive member {member} exceeds safe size limit.")
+        chunks: List[bytes] = []
+        total = 0
+        with zf.open(info, "r") as stream:
+            while True:
+                buf = stream.read(65536)
+                if not buf:
+                    break
+                total += len(buf)
+                if total > max_bytes:
+                    raise ValueError(f"Archive member {member} exceeded streaming size limit ({max_bytes} bytes).")
+                chunks.append(buf)
+        return b"".join(chunks)
+
+    @classmethod
+    def _ooxml_flag_enabled(cls, rpr, tag_local: str) -> bool:
+        if rpr is None:
+            return False
+        el = rpr.find(f"{cls._W_NS}{tag_local}")
+        if el is None:
+            return False
+        val = (el.get(f"{cls._W_NS}val") or "").strip().lower()
+        return val not in ("0", "false", "off")
+
+    @classmethod
+    def _ooxml_run_is_code(cls, rpr) -> bool:
+        if rpr is None:
+            return False
+        shd = rpr.find(f"{cls._W_NS}shd")
+        if shd is not None and (shd.get(f"{cls._W_NS}fill") or "").strip().upper() == "F1F5F9":
+            return True
+        rfonts = rpr.find(f"{cls._W_NS}rFonts")
+        if rfonts is not None:
+            for attr in ("ascii", "hAnsi", "cs"):
+                fname = (rfonts.get(f"{cls._W_NS}{attr}") or "").strip().lower()
+                if fname in cls._MONO_FONTS:
+                    return True
+        return False
+
+    @classmethod
+    def _extract_run_raw_text(cls, r_elem) -> str:
+        w = cls._W_NS
+        parts: List[str] = []
+        for sub in r_elem:
+            if sub.tag == f"{w}t" and sub.text:
+                parts.append(sub.text)
+            elif sub.tag in (f"{w}br", f"{w}cr"):
+                parts.append("\n")
+            elif sub.tag == f"{w}tab":
+                parts.append("\t")
+        return "".join(parts)
+
+    @classmethod
+    def _iter_paragraph_runs(cls, p_elem):
+        """Yields active <w:r> elements inside <w:p> (including <w:ins>/<w:hyperlink>, skipping <w:del>)."""
+        w = cls._W_NS
+        for sub in p_elem:
+            if sub.tag == f"{w}r":
+                yield sub
+            elif sub.tag in (f"{w}ins", f"{w}hyperlink", f"{w}smartTag", f"{w}sdt"):
+                for r in sub.iter(f"{w}r"):
+                    yield r
+
+    @classmethod
+    def _extract_markdown_from_ooxml_paragraph(cls, p_elem, *, is_heading: bool = False) -> str:
+        """Extracts Markdown preserving bold (**), italic (*), bold+italic (***), strike (~~), and inline `code`."""
+        w = cls._W_NS
+        segments: List[Tuple[Tuple[bool, bool, bool, bool], str]] = []
+        for r in cls._iter_paragraph_runs(p_elem):
+            txt = cls._extract_run_raw_text(r)
+            if not txt:
+                continue
+            rpr = r.find(f"{w}rPr")
+            is_code = cls._ooxml_run_is_code(rpr)
+            if is_heading or is_code:
+                is_bold = False
+                is_italic = False
+                is_strike = False
+            else:
+                is_bold = cls._ooxml_flag_enabled(rpr, "b")
+                is_italic = cls._ooxml_flag_enabled(rpr, "i")
+                is_strike = cls._ooxml_flag_enabled(rpr, "strike")
+            style_key = (is_code, is_bold, is_italic, is_strike)
+            if segments and segments[-1][0] == style_key:
+                segments[-1] = (style_key, segments[-1][1] + txt)
+            else:
+                segments.append((style_key, txt))
+
+        out: List[str] = []
+        for (is_code, is_bold, is_italic, is_strike), seg in segments:
+            if is_code:
+                if "`" in seg:
+                    out.append(f"`` {seg} ``")
+                else:
+                    out.append(f"`{seg}`")
+                continue
+            if not (is_bold or is_italic or is_strike):
+                out.append(seg)
+                continue
+            # Preserve leading/trailing whitespace outside emphasis delimiters for valid Markdown
+            lead = len(seg) - len(seg.lstrip(" \t"))
+            trail = len(seg) - len(seg.rstrip(" \t"))
+            core = seg[lead : len(seg) - trail if trail else len(seg)]
+            if not core:
+                out.append(seg)
+                continue
+            prefix = seg[:lead]
+            suffix = seg[len(seg) - trail :] if trail else ""
+            formatted = core
+            if is_bold and is_italic:
+                formatted = f"***{formatted}***"
+            elif is_bold:
+                formatted = f"**{formatted}**"
+            elif is_italic:
+                formatted = f"*{formatted}*"
+            if is_strike:
+                formatted = f"~~{formatted}~~"
+            out.append(f"{prefix}{formatted}{suffix}")
+
+        return "".join(out).strip()
+
+    @classmethod
+    def _extract_code_block_from_ooxml_table(cls, tbl_elem) -> Optional[str]:
+        """
+        Detects Multi-Writer's 1x1 shaded syntax-highlighted code box tables and
+        restores them as fenced Markdown code blocks instead of flattened 1-cell pipe tables.
+        """
+        w = cls._W_NS
+        rows = tbl_elem.findall(f"./{w}tr")
+        if len(rows) != 1:
+            return None
+        cells = rows[0].findall(f"./{w}tc")
+        if len(cells) != 1:
+            return None
+        tc = cells[0]
+        tc_pr = tc.find(f"{w}tcPr")
+        if tc_pr is None:
+            return None
+
+        shd = tc_pr.find(f"{w}shd")
+        fill = (shd.get(f"{w}fill") or "").strip().upper() if shd is not None else ""
+        left_b = tc_pr.find(f"{w}tcBorders/{w}left")
+        left_col = (left_b.get(f"{w}color") or "").strip().upper() if left_b is not None else ""
+
+        paras = tc.findall(f"./{w}p")
+        if not paras:
+            return None
+
+        # Check whether all non-empty text runs inside the cell are monospace
+        non_empty_runs = 0
+        mono_runs = 0
+        for p_el in paras:
+            for r in cls._iter_paragraph_runs(p_el):
+                if cls._extract_run_raw_text(r):
+                    non_empty_runs += 1
+                    rpr = r.find(f"{w}rPr")
+                    if cls._ooxml_run_is_code(rpr):
+                        mono_runs += 1
+
+        is_code_box = (fill == "F1F5F9" and left_col == "0284C7") or (
+            fill == "F1F5F9" and non_empty_runs > 0 and mono_runs == non_empty_runs
+        )
+        if not is_code_box:
+            return None
+
+        para_texts: List[str] = []
+        for p_el in paras:
+            para_texts.append("".join(cls._extract_run_raw_text(r) for r in cls._iter_paragraph_runs(p_el)))
+
+        lang = ""
+        code_paras = para_texts
+        if len(paras) >= 2:
+            first_txt = para_texts[0].strip()
+            first_runs = list(cls._iter_paragraph_runs(paras[0]))
+            is_badge_style = False
+            for r in first_runs:
+                rpr = r.find(f"{w}rPr")
+                if rpr is not None:
+                    col_el = rpr.find(f"{w}color")
+                    sz_el = rpr.find(f"{w}sz")
+                    col_val = (col_el.get(f"{w}val") or "").strip().upper() if col_el is not None else ""
+                    sz_val = int(sz_el.get(f"{w}val") or "99") if (sz_el is not None and (sz_el.get(f"{w}val") or "").isdigit()) else 99
+                    if col_val == "0284C7" or sz_val <= 16:
+                        is_badge_style = True
+                        break
+            if first_txt and "\n" not in first_txt and len(first_txt) <= 24 and is_badge_style:
+                norm = normalize_language(first_txt)
+                lang = "" if norm == "plain" else norm
+                if not lang and first_txt.lower() not in ("plain", "text", "txt", "none"):
+                    lang = first_txt.lower()
+                code_paras = para_texts[1:]
+
+        code_body = "\n".join(code_paras)
+        return f"\n```{lang}\n{code_body}\n```\n"
+
     # -------------------------------------------------------------------------
     # 1. Document Import (.docx & .odt)
     # -------------------------------------------------------------------------
     @classmethod
     def import_docx(cls, filepath: str) -> str:
-        """Reads a .docx file and returns formatted Markdown text."""
+        """Reads a .docx file and returns formatted Markdown text preserving inline runs and code blocks."""
         if cls.is_available():
             try:
                 import docx
                 from docx.text.paragraph import Paragraph
-                from docx.table import Table
                 doc = docx.Document(filepath)
                 md_lines = []
-                w_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+                w_ns = cls._W_NS
                 for child in doc.element.body:
                     if child.tag == f"{w_ns}p":
                         p = Paragraph(child, doc)
-                        text = p.text.strip()
+                        style_name = (p.style.name or "").lower() if p.style else ""
+                        is_heading = (
+                            "heading 1" in style_name
+                            or "heading 2" in style_name
+                            or "heading 3" in style_name
+                            or "title" in style_name
+                        )
+                        text = cls._extract_markdown_from_ooxml_paragraph(child, is_heading=is_heading)
                         if not text:
                             md_lines.append("")
                             continue
 
-                        style_name = (p.style.name or "").lower() if p.style else ""
                         if "heading 1" in style_name or "title" in style_name:
                             md_lines.append(f"# {text}\n")
                         elif "heading 2" in style_name:
@@ -86,16 +297,30 @@ class DocxEngine:
                             md_lines.append(f"- {text}")
                         elif "list number" in style_name:
                             md_lines.append(f"1. {text}")
+                        elif text.startswith("• "):
+                            md_lines.append(f"- {text[2:]}")
                         else:
                             md_lines.append(f"{text}\n")
                     elif child.tag == f"{w_ns}tbl":
-                        table = Table(child, doc)
+                        code_fence = cls._extract_code_block_from_ooxml_table(child)
+                        if code_fence is not None:
+                            md_lines.append(code_fence)
+                            continue
                         table_md = []
-                        for i, row in enumerate(table.rows):
-                            row_cells = [c.text.strip().replace("\n", " ") for c in row.cells]
-                            table_md.append("| " + " | ".join(row_cells) + " |")
-                            if i == 0:
-                                table_md.append("| " + " | ".join(["---"] * len(row_cells)) + " |")
+                        rows = child.findall(f"./{w_ns}tr")
+                        for i, tr in enumerate(rows):
+                            row_cells = []
+                            for tc in tr.findall(f"./{w_ns}tc"):
+                                cell_paras = [
+                                    cls._extract_markdown_from_ooxml_paragraph(cp, is_heading=(i == 0))
+                                    for cp in tc.findall(f"./{w_ns}p")
+                                ]
+                                cell_text = " ".join(cp for cp in cell_paras if cp).replace("\n", " ").strip()
+                                row_cells.append(cell_text)
+                            if row_cells:
+                                table_md.append("| " + " | ".join(row_cells) + " |")
+                                if i == 0:
+                                    table_md.append("| " + " | ".join(["---"] * len(row_cells)) + " |")
                         if table_md:
                             md_lines.append("\n" + "\n".join(table_md) + "\n")
 
@@ -108,22 +333,19 @@ class DocxEngine:
 
     @classmethod
     def _import_via_xml(cls, filepath: str) -> str:
-        """Extracts text, headings, and tables from .docx via standard zipfile & XML without duplicating table cells."""
+        """Extracts text, inline styles, headings, code blocks, and tables from .docx via zipfile & XML."""
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"DOCX file not found: {filepath}")
 
         with zipfile.ZipFile(filepath, "r") as z:
             if "word/document.xml" not in z.namelist():
                 raise ValueError("Invalid DOCX format: word/document.xml missing")
-            # Guard against zip-bomb XML expansion before loading into ElementTree
-            info = z.getinfo("word/document.xml")
-            if info.file_size > 50 * 1024 * 1024:
-                raise ValueError("DOCX document.xml exceeds safe size limit.")
-            xml_bytes = z.read("word/document.xml")
+            # Streaming guard against zip-bomb XML expansion before loading into ElementTree
+            xml_bytes = cls._read_zip_member_bounded(z, "word/document.xml")
 
         root = ET.fromstring(xml_bytes)
         ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-        w_ns = f"{{{ns['w']}}}"
+        w_ns = cls._W_NS
 
         body = root.find("w:body", ns)
         if body is None:
@@ -143,23 +365,7 @@ class DocxEngine:
                     or "title" in style_val
                 )
 
-                runs = []
-                for r in p.findall(".//w:r", ns):
-                    t_elem = r.find("w:t", ns)
-                    if t_elem is not None and t_elem.text:
-                        t_text = t_elem.text
-                        if not is_heading:
-                            is_bold = r.find("w:rPr/w:b", ns) is not None or r.find("w:b", ns) is not None
-                            is_italic = r.find("w:rPr/w:i", ns) is not None or r.find("w:i", ns) is not None
-                            if is_bold and is_italic:
-                                t_text = f"***{t_text}***"
-                            elif is_bold:
-                                t_text = f"**{t_text}**"
-                            elif is_italic:
-                                t_text = f"*{t_text}*"
-                        runs.append(t_text)
-
-                p_text = "".join(runs).strip()
+                p_text = cls._extract_markdown_from_ooxml_paragraph(p, is_heading=is_heading)
                 if not p_text:
                     continue
 
@@ -169,16 +375,30 @@ class DocxEngine:
                     md_lines.append(f"## {p_text}\n")
                 elif "heading3" in style_val:
                     md_lines.append(f"### {p_text}\n")
+                elif "listbullet" in style_val:
+                    md_lines.append(f"- {p_text}")
+                elif "listnumber" in style_val:
+                    md_lines.append(f"1. {p_text}")
+                elif p_text.startswith("• "):
+                    md_lines.append(f"- {p_text[2:]}")
                 else:
                     md_lines.append(f"{p_text}\n")
             elif child.tag == f"{w_ns}tbl":
+                code_fence = cls._extract_code_block_from_ooxml_table(child)
+                if code_fence is not None:
+                    md_lines.append(code_fence)
+                    continue
                 table_md = []
                 rows = child.findall("./w:tr", ns)
                 for i, tr in enumerate(rows):
                     cells = []
                     for tc in tr.findall("./w:tc", ns):
-                        c_texts = [t.text for t in tc.findall(".//w:t", ns) if t.text]
-                        cells.append(" ".join(c_texts).strip())
+                        cell_paras = [
+                            cls._extract_markdown_from_ooxml_paragraph(cp, is_heading=(i == 0))
+                            for cp in tc.findall("./w:p", ns)
+                        ]
+                        cell_text = " ".join(cp for cp in cell_paras if cp).replace("\n", " ").strip()
+                        cells.append(cell_text)
                     if cells:
                         table_md.append("| " + " | ".join(cells) + " |")
                         if i == 0:
@@ -197,9 +417,7 @@ class DocxEngine:
         with zipfile.ZipFile(filepath, "r") as z:
             if "content.xml" not in z.namelist():
                 raise ValueError("Invalid ODT format: content.xml missing")
-            if z.getinfo("content.xml").file_size > 50 * 1024 * 1024:
-                raise ValueError("ODT content.xml exceeds safe size limit.")
-            xml_bytes = z.read("content.xml")
+            xml_bytes = cls._read_zip_member_bounded(z, "content.xml")
 
         root = ET.fromstring(xml_bytes)
         ns = {
@@ -275,10 +493,7 @@ class DocxEngine:
                 raise ValueError("Invalid DOCX format: word/document.xml missing")
 
             def _read_xml(member: str) -> ET.Element:
-                info = z.getinfo(member)
-                if info.file_size > 50 * 1024 * 1024:
-                    raise ValueError(f"DOCX member {member} exceeds safe size limit.")
-                return ET.fromstring(z.read(member))
+                return ET.fromstring(cls._read_zip_member_bounded(z, member))
 
             doc_root = _read_xml("word/document.xml")
 
@@ -570,16 +785,13 @@ class DocxEngine:
 
             if stripped.startswith("### "):
                 p = doc.add_heading(level=3)
-                r = p.add_run(stripped[4:])
-                r.font.name = "Georgia"
+                cls._add_styled_runs(p, stripped[4:], is_heading=True)
             elif stripped.startswith("## "):
                 p = doc.add_heading(level=2)
-                r = p.add_run(stripped[3:])
-                r.font.name = "Georgia"
+                cls._add_styled_runs(p, stripped[3:], is_heading=True)
             elif stripped.startswith("# "):
                 p = doc.add_heading(level=1)
-                r = p.add_run(stripped[2:])
-                r.font.name = "Georgia"
+                cls._add_styled_runs(p, stripped[2:], is_heading=True)
             elif stripped.startswith("> "):
                 p = doc.add_paragraph()
                 p.paragraph_format.left_indent = Inches(0.5)
@@ -701,37 +913,61 @@ class DocxEngine:
                     p_code.add_run().add_break()
 
     @classmethod
-    def _add_styled_runs(cls, paragraph, text: str):
+    def _add_styled_runs(cls, paragraph, text: str, *, is_heading: bool = False):
         from docx.shared import Pt, RGBColor
         from docx.oxml import parse_xml
         from docx.oxml.ns import nsdecls
-        token_pattern = r"(\*\*[^*]+?\*\*|\*[^*]+?\*|`[^`]+?`)"
+        # Match inline `code` FIRST so *, _, ~ inside code spans are never split into emphasis runs
+        token_pattern = r"(`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
         tokens = re.split(token_pattern, text)
         for token in tokens:
             if not token:
                 continue
-            if token.startswith("**") and token.endswith("**") and len(token) > 4:
-                r = paragraph.add_run(token[2:-2])
-                r.font.name = "Georgia"
-                r.font.size = Pt(11)
-                r.bold = True
-            elif token.startswith("*") and token.endswith("*") and len(token) > 2:
-                r = paragraph.add_run(token[1:-1])
-                r.font.name = "Georgia"
-                r.font.size = Pt(11)
-                r.italic = True
-            elif token.startswith("`") and token.endswith("`") and len(token) > 2:
+            if token.startswith("`") and token.endswith("`") and len(token) > 2:
                 r = paragraph.add_run(token[1:-1])
                 r.font.name = "Consolas"
-                r.font.size = Pt(9.5)
+                if not is_heading:
+                    r.font.size = Pt(9.5)
                 r.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
                 r._r.get_or_add_rPr().append(
                     parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="F1F5F9"/>')
                 )
+            elif token.startswith("***") and token.endswith("***") and len(token) > 6:
+                r = paragraph.add_run(token[3:-3])
+                r.font.name = "Georgia"
+                if not is_heading:
+                    r.font.size = Pt(11)
+                r.bold = True
+                r.italic = True
+            elif token.startswith("**") and token.endswith("**") and len(token) > 4:
+                r = paragraph.add_run(token[2:-2])
+                r.font.name = "Georgia"
+                if not is_heading:
+                    r.font.size = Pt(11)
+                r.bold = True
+            elif token.startswith("*") and token.endswith("*") and len(token) > 2:
+                r = paragraph.add_run(token[1:-1])
+                r.font.name = "Georgia"
+                if not is_heading:
+                    r.font.size = Pt(11)
+                r.italic = True
+            elif token.startswith("__") and token.endswith("__") and len(token) > 4:
+                r = paragraph.add_run(token[2:-2])
+                r.font.name = "Georgia"
+                if not is_heading:
+                    r.font.size = Pt(11)
+                r.underline = True
+            elif token.startswith("~~") and token.endswith("~~") and len(token) > 4:
+                r = paragraph.add_run(token[2:-2])
+                r.font.name = "Georgia"
+                if not is_heading:
+                    r.font.size = Pt(11)
+                r.font.strike = True
             else:
                 r = paragraph.add_run(token)
                 r.font.name = "Georgia"
-                r.font.size = Pt(11)
+                if not is_heading:
+                    r.font.size = Pt(11)
 
     @classmethod
     def _normalize_margins_twips(cls, page_margins_in: Optional[Any]) -> Dict[str, int]:
@@ -1061,7 +1297,7 @@ class DocxEngine:
 
         inline_token_re = re.compile(
             r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\[\^comment:\s*[^\]]+\]|\[\^[a-zA-Z0-9_\-]+\]|"
-            r"\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~|`[^`]+?`)"
+            r"`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
         )
 
         def _build_inline_xml(text: str, base_bold=False, base_italic=False, size_pt=11, font="Georgia") -> str:
@@ -1177,14 +1413,6 @@ class DocxEngine:
                         xml_runs.append(_footnote_ref_run(fn_label_to_id[fn_lbl]))
                     else:
                         _emit_plain_with_anchors(tok)
-                elif tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
-                    xml_runs.append(_run_xml(tok[2:-2], bold=True, italic=base_italic, size_pt=size_pt, font=font))
-                elif tok.startswith("*") and tok.endswith("*") and len(tok) > 2:
-                    xml_runs.append(_run_xml(tok[1:-1], bold=base_bold, italic=True, size_pt=size_pt, font=font))
-                elif tok.startswith("__") and tok.endswith("__") and len(tok) > 4:
-                    xml_runs.append(_run_xml(tok[2:-2], bold=base_bold, italic=base_italic, underline=True, size_pt=size_pt, font=font))
-                elif tok.startswith("~~") and tok.endswith("~~") and len(tok) > 4:
-                    xml_runs.append(_run_xml(tok[2:-2], bold=base_bold, italic=base_italic, strike=True, size_pt=size_pt, font=font))
                 elif tok.startswith("`") and tok.endswith("`") and len(tok) > 2:
                     xml_runs.append(
                         _run_xml(
@@ -1195,6 +1423,16 @@ class DocxEngine:
                             shading="F1F5F9",
                         )
                     )
+                elif tok.startswith("***") and tok.endswith("***") and len(tok) > 6:
+                    xml_runs.append(_run_xml(tok[3:-3], bold=True, italic=True, size_pt=size_pt, font=font))
+                elif tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
+                    xml_runs.append(_run_xml(tok[2:-2], bold=True, italic=base_italic, size_pt=size_pt, font=font))
+                elif tok.startswith("*") and tok.endswith("*") and len(tok) > 2:
+                    xml_runs.append(_run_xml(tok[1:-1], bold=base_bold, italic=True, size_pt=size_pt, font=font))
+                elif tok.startswith("__") and tok.endswith("__") and len(tok) > 4:
+                    xml_runs.append(_run_xml(tok[2:-2], bold=base_bold, italic=base_italic, underline=True, size_pt=size_pt, font=font))
+                elif tok.startswith("~~") and tok.endswith("~~") and len(tok) > 4:
+                    xml_runs.append(_run_xml(tok[2:-2], bold=base_bold, italic=base_italic, strike=True, size_pt=size_pt, font=font))
                 else:
                     _emit_plain_with_anchors(tok)
 
@@ -1505,7 +1743,7 @@ class DocxEngine:
 
     @classmethod
     def _build_ooxml_table(cls, rows: List[str]) -> str:
-        """Converts markdown table lines into native WordprocessingML table."""
+        """Converts markdown table lines into native WordprocessingML table preserving inline styling."""
         tbl_parts = [
             '<w:tbl>',
             '<w:tblPr><w:tblBorders>'
@@ -1518,6 +1756,58 @@ class DocxEngine:
             '</w:tblBorders></w:tblPr>'
         ]
 
+        cell_token_re = re.compile(
+            r"(`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
+        )
+
+        def _cell_runs_xml(text: str, is_header_cell: bool) -> str:
+            parts: List[str] = []
+            for tok in cell_token_re.split(text):
+                if not tok:
+                    continue
+                if tok.startswith("`") and tok.endswith("`") and len(tok) > 2:
+                    b_tag = "<w:b/>" if is_header_cell else ""
+                    parts.append(
+                        f'<w:r><w:rPr>{b_tag}<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>'
+                        '<w:sz w:val="18"/><w:color w:val="1E293B"/><w:shd w:val="clear" w:fill="F1F5F9"/></w:rPr>'
+                        f'<w:t xml:space="preserve">{html.escape(tok[1:-1])}</w:t></w:r>'
+                    )
+                elif tok.startswith("***") and tok.endswith("***") and len(tok) > 6:
+                    parts.append(
+                        '<w:r><w:rPr><w:b/><w:i/><w:sz w:val="20"/></w:rPr>'
+                        f'<w:t xml:space="preserve">{html.escape(tok[3:-3])}</w:t></w:r>'
+                    )
+                elif tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
+                    parts.append(
+                        '<w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr>'
+                        f'<w:t xml:space="preserve">{html.escape(tok[2:-2])}</w:t></w:r>'
+                    )
+                elif tok.startswith("*") and tok.endswith("*") and len(tok) > 2:
+                    b_tag = "<w:b/>" if is_header_cell else ""
+                    parts.append(
+                        f'<w:r><w:rPr>{b_tag}<w:i/><w:sz w:val="20"/></w:rPr>'
+                        f'<w:t xml:space="preserve">{html.escape(tok[1:-1])}</w:t></w:r>'
+                    )
+                elif tok.startswith("__") and tok.endswith("__") and len(tok) > 4:
+                    b_tag = "<w:b/>" if is_header_cell else ""
+                    parts.append(
+                        f'<w:r><w:rPr>{b_tag}<w:u w:val="single"/><w:sz w:val="20"/></w:rPr>'
+                        f'<w:t xml:space="preserve">{html.escape(tok[2:-2])}</w:t></w:r>'
+                    )
+                elif tok.startswith("~~") and tok.endswith("~~") and len(tok) > 4:
+                    b_tag = "<w:b/>" if is_header_cell else ""
+                    parts.append(
+                        f'<w:r><w:rPr>{b_tag}<w:strike/><w:sz w:val="20"/></w:rPr>'
+                        f'<w:t xml:space="preserve">{html.escape(tok[2:-2])}</w:t></w:r>'
+                    )
+                else:
+                    b_tag = "<w:b/>" if is_header_cell else ""
+                    parts.append(
+                        f'<w:r><w:rPr>{b_tag}<w:sz w:val="20"/></w:rPr>'
+                        f'<w:t xml:space="preserve">{html.escape(tok)}</w:t></w:r>'
+                    )
+            return "".join(parts)
+
         is_header = True
         for r in rows:
             cells = [c.strip() for c in r.split("|")[1:-1]]
@@ -1525,12 +1815,10 @@ class DocxEngine:
                 continue
             tbl_parts.append('<w:tr>')
             for cell_txt in cells:
-                bold_tag = "<w:b/>" if is_header else ""
                 bg_color = '<w:shd w:fill="F8FAFC"/>' if is_header else ""
                 tbl_parts.append(
                     '<w:tc><w:tcPr>' + bg_color + '</w:tcPr>'
-                    '<w:p><w:r><w:rPr>' + bold_tag + '<w:sz w:val="20"/></w:rPr>'
-                    f'<w:t>{html.escape(cell_txt)}</w:t></w:r></w:p></w:tc>'
+                    f'<w:p>{_cell_runs_xml(cell_txt, is_header)}</w:p></w:tc>'
                 )
             tbl_parts.append('</w:tr>')
             is_header = False

@@ -71,12 +71,12 @@ def atomic_write(filepath: str, content: str, encoding: str = "utf-8") -> None:
     except OSError:
         existing_mode = None
 
-    # Create temporary file in the same directory to ensure same filesystem for os.replace
+    # Create temporary file in binary mode to prevent Windows CRLF translation hazards
     prefix = f".{os.path.basename(abs_path)}.tmp_"
-    fd, temp_path = tempfile.mkstemp(prefix=prefix, dir=dir_name, text=True)
+    fd, temp_path = tempfile.mkstemp(prefix=prefix, dir=dir_name, text=False)
 
     try:
-        with os.fdopen(fd, "w", encoding=encoding) as f:
+        with os.fdopen(fd, "w", encoding=encoding, newline="") as f:
             f.write(content)
             # Flush Python userspace buffers before asking the OS kernel to fsync dirty pages
             f.flush()
@@ -107,6 +107,15 @@ def atomic_write_bytes(filepath: str, content: bytes, mode: Optional[int] = None
     dir_name = os.path.dirname(abs_path)
     os.makedirs(dir_name, exist_ok=True)
 
+    existing_mode: Optional[int] = None
+    if mode is None:
+        try:
+            if os.path.exists(abs_path):
+                existing_mode = os.stat(abs_path).st_mode & 0o777
+        except OSError:
+            existing_mode = None
+    effective_mode = mode if mode is not None else existing_mode
+
     prefix = f".{os.path.basename(abs_path)}.tmp_"
     fd, temp_path = tempfile.mkstemp(prefix=prefix, dir=dir_name, text=False)
 
@@ -116,9 +125,9 @@ def atomic_write_bytes(filepath: str, content: bytes, mode: Optional[int] = None
             f.flush()
             os.fsync(f.fileno())
 
-        if mode is not None:
+        if effective_mode is not None:
             try:
-                os.chmod(temp_path, mode)
+                os.chmod(temp_path, effective_mode)
             except OSError as exc:
                 log_suppressed(logger, f"Could not set POSIX mode on {temp_path}", exc)
 
@@ -201,15 +210,19 @@ class CrashRecoveryJournal:
         _fsync_directory(self.project_dir)
         return archive_path
 
-    def has_pending_recovery(self) -> bool:
-        """Checks if an uncommitted crash recovery journal exists with at least one draft."""
+    def has_pending_recovery(self, mutate: bool = True) -> bool:
+        """
+        Checks if an uncommitted crash recovery journal exists with at least one draft.
+        When `mutate=False`, corrupt journals are inspected read-only without renaming or
+        quarantining files on disk.
+        """
         if not os.path.exists(self.journal_path):
             return False
-        journal = self._read_journal()
+        journal = self._read_journal(mutate=mutate)
         return len(journal.get("drafts", {})) > 0
 
-    def get_recoverable_drafts(self) -> Dict[str, Dict[str, Any]]:
-        journal = self._read_journal()
+    def get_recoverable_drafts(self, mutate: bool = True) -> Dict[str, Dict[str, Any]]:
+        journal = self._read_journal(mutate=mutate)
         drafts = journal.get("drafts", {})
         return drafts if isinstance(drafts, dict) else {}
 
@@ -229,19 +242,22 @@ class CrashRecoveryJournal:
             logger.error("Failed to quarantine corrupt journal %s: %s", self.journal_path, exc)
             raise
 
-    def _read_journal(self) -> Dict[str, Any]:
+    def _read_journal(self, mutate: bool = True) -> Dict[str, Any]:
         if not os.path.exists(self.journal_path):
+            self.last_error = None
             return {"drafts": {}, "last_updated": 0}
         try:
             with open(self.journal_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             if not isinstance(data, dict) or not isinstance(data.get("drafts"), dict):
                 raise ValueError("Invalid recovery journal schema")
+            self.last_error = None
             return data
         except (json.JSONDecodeError, ValueError) as exc:
             # Quarantine malformed JSON instead of truncating so raw draft text remains recoverable
             self.last_error = exc
-            self._quarantine_corrupt_journal()
+            if mutate:
+                self._quarantine_corrupt_journal()
             return {"drafts": {}, "last_updated": 0}
         except OSError as exc:
             # Propagate transient/permission I/O failures so callers never treat unreadable storage as empty

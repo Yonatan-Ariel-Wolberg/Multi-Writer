@@ -2318,6 +2318,7 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexTag('\\textit{', '}')"><i>I</i> Italic</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{equation}\n  T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n\\label{eq:hawking}\n\\end{equation}\n')">∑ Equation</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{diagram.png}\n  \\caption{Simulation Results}\n  \\label{fig:sim}\n\\end{figure}\n')">🖼️ Figure</button>
+                        <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSubfiguresSnippet()">⊞ Subfigures</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--emerald); color:#ffffff; border-color:var(--emerald);" onclick="autoCorrectLatexTable()">⚡ Auto-Correct Table</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary-light);" onclick="transferLatexToMarkdown()">📝 Send to Markdown</button>
                         <span style="font-size:0.78rem; color:var(--emerald); margin-left:auto; font-weight:600;">✓ Diagnostics: 0 Errors (40+ Packages)</span>
@@ -4153,7 +4154,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
         }
 
         const WEB_COMMAND_PALETTE_ITEMS = [
-            { id: "ai-terminology", cat: "Review", label: "Audit UK/US Spelling & Acronyms (Live)", run: () => { togglePreviewInspector(true); selectInspectorTab("ai"); runPreviewOfflineAi("terminology"); } },
+            { id: "ai-terminology", cat: "Review", label: "Audit UK/US Spelling & Acronyms (Live)", run: () => { togglePreviewInspector(true); showInspectorPane("ai", document.querySelector(".inspector-tab-btn[onclick*=\"'ai'\"]")); runPreviewOfflineAi("terminology"); } },
             { id: "ws-editor", cat: "Write", label: "Markdown Editor & Live Viewer", run: () => showStudioTab("editor") },
             { id: "ws-latex", cat: "Write", label: "LaTeX / Overleaf Studio & KaTeX Viewer", run: () => showStudioTab("latex") },
             { id: "ws-docx", cat: "Write", label: "Microsoft Word (.docx) Paginated Studio", run: () => showStudioTab("docx") },
@@ -4294,29 +4295,8 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
         }
 
         // Live Markdown Previewer (XSS-safe: escape raw user HTML BEFORE Markdown/HTML rendering)
-        function updateLivePreview() {
-            const elInput = document.getElementById("live-markdown-input");
-            const preview = document.getElementById("live-rendered-preview");
-            if (!elInput || !preview) return;
-
-            const input = elInput.value;
-            safeStorageSet(PLAYGROUND_STORAGE_KEYS.markdown, input);
-
-            // Word & char counts
-            const words = input.trim() ? input.trim().split(/\s+/).length : 0;
-            const chars = input.length;
-            const statsEl = document.getElementById("editor-stats");
-            if (statsEl) statsEl.textContent = `${words} words • ${chars} chars`;
-            const sbWords = document.getElementById("studio-status-words");
-            const readMin = words > 0 ? Math.max(1, Math.round(words / 230)) : 0;
-            const speakMin = words > 0 ? Math.max(1, Math.round(words / 130)) : 0;
-            if (sbWords) sbWords.textContent = words > 0
-                ? `${words} words · ${chars} chars · ~${readMin}m read · ~${speakMin}m talk`
-                : `0 words · 0 chars`;
-            const inspWords = document.getElementById("insp-word-summary");
-            if (inspWords) inspWords.textContent = words > 0
-                ? `${words} words · ~${readMin} min read · ~${speakMin} min talk`
-                : `0 words`;
+        function renderMarkdownPreviewHtml(rawInput) {
+            const input = String(rawInput || "");
 
             // 1. Extract math blocks before escaping so KaTeX receives clean LaTeX (and always escapes fallback)
             const mathTokens = [];
@@ -4350,24 +4330,39 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 html = html.split(`@@MWMATH${idx}@@`).join(frag);
             });
 
-            preview.innerHTML = html;
+            return html;
         }
 
-        // Live Overleaf LaTeX Previewer (XSS-safe: escape raw user HTML BEFORE rendering)
-        function updateLiveLatexPreview() {
-            const elInput = document.getElementById("live-latex-input");
-            const preview = document.getElementById("live-latex-preview");
+        function updateLivePreview() {
+            const elInput = document.getElementById("live-markdown-input");
+            const preview = document.getElementById("live-rendered-preview");
             if (!elInput || !preview) return;
 
             const input = elInput.value;
-            safeStorageSet(PLAYGROUND_STORAGE_KEYS.latex, input);
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.markdown, input);
 
-            const lines = input.trim() ? input.split("\n").length : 0;
-            const hasKatex = !!window.katex;
-            const statsEl = document.getElementById("latex-stats");
-            if (statsEl) {
-                statsEl.textContent = `Overleaf Mode • ${lines} lines • ${hasKatex ? "KaTeX Active" : "KaTeX Fallback"}`;
-            }
+            // Word & char counts
+            const words = input.trim() ? input.trim().split(/\s+/).length : 0;
+            const chars = input.length;
+            const statsEl = document.getElementById("editor-stats");
+            if (statsEl) statsEl.textContent = `${words} words • ${chars} chars`;
+            const sbWords = document.getElementById("studio-status-words");
+            const readMin = words > 0 ? Math.max(1, Math.round(words / 230)) : 0;
+            const speakMin = words > 0 ? Math.max(1, Math.round(words / 130)) : 0;
+            if (sbWords) sbWords.textContent = words > 0
+                ? `${words} words · ${chars} chars · ~${readMin}m read · ~${speakMin}m talk`
+                : `0 words · 0 chars`;
+            const inspWords = document.getElementById("insp-word-summary");
+            if (inspWords) inspWords.textContent = words > 0
+                ? `${words} words · ~${readMin} min read · ~${speakMin} min talk`
+                : `0 words`;
+
+            preview.innerHTML = renderMarkdownPreviewHtml(input);
+        }
+
+        // Live Overleaf LaTeX Previewer (XSS-safe: escape raw user HTML BEFORE rendering)
+        function renderLatexPreviewHtml(rawInput) {
+            const input = String(rawInput || "");
 
             // Extract body between \begin{document} and \end{document}
             const bodyMatch = input.match(/\\begin\{document\}([\s\S]*?)\\end\{document\}/);
@@ -4401,11 +4396,19 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 return token;
             };
 
-            body = body.replace(/\\begin\{table\}[\s\S]*?\\caption\{([^}]+)\}[\s\S]*?\\begin\{tabular\}\s*\{([^}]+)\}([\s\S]*?)\\end\{tabular\}[\s\S]*?\\end\{table\}/g, (match, caption, colspec, tabbody) => {
+            body = body.replace(/\\begin\{table\*?\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{table\*?\}/g, (match, inner) => {
+                const tabMatch = inner.match(/\\begin\{tabular\}\s*\{([^}]+)\}([\s\S]*?)\\end\{tabular\}/);
+                if (!tabMatch) return match;
+                const capMatch = inner.match(/\\caption(?:\[[^\]]*\])?\{([^}]+)\}/);
+                const caption = capMatch ? capMatch[1] : "";
+                const tabbody = tabMatch[2];
                 const cleanBody = tabbody.replace(/\\(toprule|midrule|bottomrule|hline)/g, '').trim();
                 const rows = cleanBody.split('\\\\').filter(r => r.trim().length > 0);
                 if (rows.length === 0) return '';
-                let tableHtml = `<div style="margin:16px 0; overflow-x:auto;"><p style="font-size:0.85rem; font-weight:700; color:var(--text-strong); margin-bottom:6px; text-align:center;">Table: ${escapeHtml(caption)}</p><table style="width:100%; border-collapse:collapse; font-size:0.88rem; text-align:center; border-top:2px solid var(--border-highlight); border-bottom:2px solid var(--border-highlight);">`;
+                const capHtml = caption
+                    ? `<p style="font-size:0.85rem; font-weight:700; color:var(--text-strong); margin-bottom:6px; text-align:center;">Table: ${escapeHtml(caption)}</p>`
+                    : '';
+                let tableHtml = `<div style="margin:16px 0; overflow-x:auto;">${capHtml}<table style="width:100%; border-collapse:collapse; font-size:0.88rem; text-align:center; border-top:2px solid var(--border-highlight); border-bottom:2px solid var(--border-highlight);">`;
                 const headerCells = rows[0].split('&').map(c => `<th style="padding:8px 12px; border-bottom:1px solid var(--border-highlight); color:var(--text-strong);">${escapeHtml(c.trim())}</th>`).join('');
                 tableHtml += `<thead><tr>${headerCells}</tr></thead><tbody>`;
                 for (let i = 1; i < rows.length; i++) {
@@ -4416,8 +4419,70 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 return stashTable(tableHtml);
             });
 
+            // 2b. Stash Overleaf figure & subcaption composite subfigure environments (XSS-safe + parent/child caption isolation)
+            const figureTokens = [];
+            const stashFigure = (figHtml) => {
+                const token = `@@MWLXFIG${figureTokens.length}@@`;
+                figureTokens.push(figHtml);
+                return token;
+            };
+
+            body = body.replace(/\\begin\{figure\*?\}(?:\[[^\]]*\])?([\s\S]*?)\\end\{figure\*?\}/g, (match, figBody) => {
+                const subfigs = [];
+                const subfigRegex = /\\begin\{subfigure\*?\}(?:\[[^\]]*\])?\{([^}]+)\}([\s\S]*?)\\end\{subfigure\*?\}/g;
+                let subMatch;
+                while ((subMatch = subfigRegex.exec(figBody)) !== null) {
+                    const widthSpec = subMatch[1].trim();
+                    const subBody = subMatch[2];
+                    const imgM = subBody.match(/\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}/);
+                    const capM = subBody.match(/\\caption(?:\[[^\]]*\])?\{([^}]+)\}/);
+                    const lblM = subBody.match(/\\label\{([^}]+)\}/);
+                    subfigs.push({
+                        width: widthSpec,
+                        file: imgM ? imgM[1].trim() : "subfigure.png",
+                        caption: capM ? capM[1].trim() : "",
+                        label: lblM ? lblM[1].trim() : ""
+                    });
+                }
+
+                const parentOnly = figBody.replace(/\\begin\{subfigure\*?\}[\s\S]*?\\end\{subfigure\*?\}/g, '');
+                const parentCapM = parentOnly.match(/\\caption(?:\[[^\]]*\])?\{([^}]+)\}/);
+                const parentLblM = parentOnly.match(/\\label\{([^}]+)\}/);
+                const parentCaption = parentCapM ? parentCapM[1].trim() : "";
+                const parentLabel = parentLblM ? parentLblM[1].trim() : "";
+
+                if (subfigs.length > 0) {
+                    const cardsHtml = subfigs.map((sf, idx) => {
+                        const letter = String.fromCharCode(97 + (idx % 26));
+                        const widthNum = parseFloat(sf.width);
+                        const pct = Number.isFinite(widthNum) && widthNum > 0 && widthNum <= 1 ? Math.max(22, Math.min(100, Math.round(widthNum * 100))) : Math.floor(96 / subfigs.length);
+                        const lblBadge = sf.label ? ` <code style="font-size:0.72rem; color:var(--text-subtle);">[${escapeHtml(sf.label)}]</code>` : '';
+                        return `<figure class="latex-subfigure" data-width="${escapeHtml(sf.width)}" style="flex:1 1 ${pct - 4}%; min-width:130px; margin:0; padding:10px; border:1px dashed var(--border-highlight); border-radius:6px; background:var(--bg-surface); text-align:center;">` +
+                            `<div style="padding:18px 8px; background:var(--bg-canvas); border:1px solid var(--border); border-radius:4px; font-family:'Consolas',monospace; font-size:0.78rem; color:var(--primary-light);">🖼️ ${escapeHtml(sf.file)}</div>` +
+                            `<figcaption style="margin-top:6px; font-size:0.8rem; color:var(--text-main);"><b>(${letter})</b> ${escapeHtml(sf.caption || sf.file)}${lblBadge}</figcaption>` +
+                            `</figure>`;
+                    }).join('');
+                    const parentLblBadge = parentLabel ? ` <code style="font-size:0.74rem; color:var(--text-subtle);">[${escapeHtml(parentLabel)}]</code>` : '';
+                    const figHtml = `<figure class="latex-figure latex-subfigure-grid" style="margin:16px 0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--bg-surface-alt);">` +
+                        `<div class="latex-subfigures-row" style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center; align-items:stretch;">${cardsHtml}</div>` +
+                        `<figcaption style="margin-top:10px; font-size:0.85rem; font-weight:700; color:var(--text-strong); text-align:center;">Figure: ${escapeHtml(parentCaption || "Composite Subfigure")}${parentLblBadge}</figcaption>` +
+                        `</figure>`;
+                    return stashFigure(figHtml);
+                }
+
+                const imgM = parentOnly.match(/\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}/);
+                const imgFile = imgM ? imgM[1].trim() : "figure.png";
+                const parentLblBadge = parentLabel ? ` <code style="font-size:0.74rem; color:var(--text-subtle);">[${escapeHtml(parentLabel)}]</code>` : '';
+                const figHtml = `<figure class="latex-figure" style="margin:16px 0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--bg-surface-alt); text-align:center;">` +
+                    `<div style="padding:20px 10px; background:var(--bg-canvas); border:1px dashed var(--border-highlight); border-radius:6px; font-family:'Consolas',monospace; font-size:0.82rem; color:var(--primary-light);">🖼️ ${escapeHtml(imgFile)}</div>` +
+                    `<figcaption style="margin-top:8px; font-size:0.85rem; font-weight:700; color:var(--text-strong);">Figure: ${escapeHtml(parentCaption || imgFile)}${parentLblBadge}</figcaption>` +
+                    `</figure>`;
+                return stashFigure(figHtml);
+            });
+
             // 3. Escape ALL remaining user-supplied raw HTML
             let html = escapeHtml(body)
+                .replace(/\\chapter\*?\{([^}]+)\}/g, '<h1 style="color:var(--text-strong); border-bottom:2px solid var(--border-highlight); padding-bottom:6px; margin:18px 0 12px;">$1</h1>')
                 .replace(/\\section\*?\{([^}]+)\}/g, '<h2 style="color:var(--text-strong); border-bottom:1px solid var(--border); padding-bottom:6px; margin:16px 0 10px;">$1</h2>')
                 .replace(/\\subsection\*?\{([^}]+)\}/g, '<h3 style="color:var(--primary-light); margin:14px 0 8px;">$1</h3>')
                 .replace(/\\textbf\{([^}]+)\}/g, '<b>$1</b>')
@@ -4425,15 +4490,95 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                 .replace(/\\cite\{([^}]+)\}/g, '<span class="citation-badge">[$1]</span>')
                 .replace(/\n\n/g, '<p style="margin-bottom:12px;"></p>');
 
-            // 4. Restore safe tables & math tokens
+            // 4. Restore safe tables, figures & math tokens
             tableTokens.forEach((frag, idx) => {
                 html = html.split(`@@MWLXTAB${idx}@@`).join(frag);
+            });
+            figureTokens.forEach((frag, idx) => {
+                html = html.split(`@@MWLXFIG${idx}@@`).join(frag);
             });
             mathTokens.forEach((frag, idx) => {
                 html = html.split(`@@MWLXMATH${idx}@@`).join(frag);
             });
 
-            preview.innerHTML = html;
+            return html;
+        }
+
+        function updateLiveLatexPreview() {
+            const elInput = document.getElementById("live-latex-input");
+            const preview = document.getElementById("live-latex-preview");
+            if (!elInput || !preview) return;
+
+            const input = elInput.value;
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.latex, input);
+
+            const lines = input.trim() ? input.split("\n").length : 0;
+            const hasKatex = !!window.katex;
+            const statsEl = document.getElementById("latex-stats");
+            if (statsEl) {
+                statsEl.textContent = `Overleaf Mode • ${lines} lines • ${hasKatex ? "KaTeX Active" : "KaTeX Fallback"}`;
+            }
+
+            preview.innerHTML = renderLatexPreviewHtml(input);
+        }
+
+        function latexBasename(filepath) {
+            return String(filepath || "image.png").replace(/^.*[\\/]/, "") || "image.png";
+        }
+
+        function generateLatexFigure(options = {}) {
+            const filename = latexBasename(options.file || "diagram.png");
+            const caption = options.caption !== undefined ? String(options.caption) : "Figure description";
+            const label = options.label !== undefined ? String(options.label) : "fig:example";
+            const width = options.width !== undefined ? String(options.width) : "0.8\\linewidth";
+            const placement = options.placement !== undefined ? String(options.placement) : "htbp";
+            const centering = options.centering !== false;
+            const lines = [`\\begin{figure}[${placement}]`];
+            if (centering) lines.push("  \\centering");
+            lines.push(`  \\includegraphics[width=${width}]{${filename}}`);
+            lines.push(`  \\caption{${caption}}`);
+            lines.push(`  \\label{${label}}`);
+            lines.push("\\end{figure}");
+            return lines.join("\n");
+        }
+
+        function generateLatexSubfigures(subfigures, mainCaption = "Composite Figure", mainLabel = "fig:composite", placement = "htbp") {
+            const items = Array.isArray(subfigures) && subfigures.length > 0 ? subfigures : [
+                { file: "figures/left.png", caption: "Left camera", label: "fig:left", width: "0.48\\linewidth" },
+                { file: "figures/right.png", caption: "Right camera", label: "fig:right", width: "0.48\\linewidth" }
+            ];
+            const lines = [
+                `\\begin{figure}[${placement}]`,
+                "  \\centering"
+            ];
+            items.forEach((sub, idx) => {
+                const w = (sub && sub.width) ? String(sub.width) : "0.48\\linewidth";
+                const fn = latexBasename(sub && sub.file ? sub.file : `panel_${idx + 1}.png`);
+                const cap = (sub && sub.caption !== undefined) ? String(sub.caption) : `Subfigure ${idx + 1}`;
+                const lbl = (sub && sub.label !== undefined) ? String(sub.label) : `fig:sub${idx + 1}`;
+                lines.push(`  \\begin{subfigure}{${w}}`);
+                lines.push("    \\centering");
+                lines.push(`    \\includegraphics[width=\\linewidth]{${fn}}`);
+                lines.push(`    \\caption{${cap}}`);
+                lines.push(`    \\label{${lbl}}`);
+                lines.push(idx < items.length - 1 ? "  \\end{subfigure}\\hfill" : "  \\end{subfigure}");
+            });
+            lines.push(`  \\caption{${mainCaption}}`);
+            lines.push(`  \\label{${mainLabel}}`);
+            lines.push("\\end{figure}");
+            return lines.join("\n");
+        }
+
+        function insertLatexSubfiguresSnippet() {
+            const snippet = "\n" + generateLatexSubfigures(
+                [
+                    { file: "figures/left.png", caption: "Left camera", label: "fig:left", width: "0.48\\linewidth" },
+                    { file: "figures/right.png", caption: "Right camera", label: "fig:right", width: "0.48\\linewidth" }
+                ],
+                "Stereo Vision Setup",
+                "fig:stereo"
+            ) + "\n";
+            insertLatexSnippet(snippet);
         }
 
         function insertLatexTag(before, after) {
@@ -4453,20 +4598,15 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
         }
 
         // Functional Table Auto-Corrector
-        function autoCorrectLatexTable() {
-            const ta = document.getElementById("live-latex-input");
-            let text = ta.value;
-
+        function autoCorrectLatexTableText(rawText) {
+            const text = String(rawText || "");
             const tabMatch = text.match(/(\\begin\{tabular\}\s*\{([^}]+)\})([\s\S]*?)(\\end\{tabular\})/);
-            if (!tabMatch) {
-                showStudioToast("LaTeX Table Auto-Correct", "No \\begin{tabular} block found in the active LaTeX editor.");
-                return;
-            }
+            if (!tabMatch) return null;
 
-            const [fullMatch, beginTag, colSpec, body, endTag] = tabMatch;
+            const [fullMatch, , , body] = tabMatch;
             const cleanBody = body.replace(/\\(toprule|midrule|bottomrule|hline)/g, '').trim();
             const rawRows = cleanBody.split('\\\\').map(r => r.trim()).filter(r => r.length > 0);
-            if (rawRows.length === 0) return;
+            if (rawRows.length === 0) return null;
 
             const parsedRows = rawRows.map(r => r.split('&').map(c => c.trim()));
             const maxCols = Math.max(...parsedRows.map(r => r.length));
@@ -4485,7 +4625,17 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
             }
             newTabular += `  \\bottomrule\n\\end{tabular}`;
 
-            ta.value = text.replace(fullMatch, newTabular);
+            return text.replace(fullMatch, newTabular);
+        }
+
+        function autoCorrectLatexTable() {
+            const ta = document.getElementById("live-latex-input");
+            const corrected = autoCorrectLatexTableText(ta.value);
+            if (corrected === null) {
+                showStudioToast("LaTeX Table Auto-Correct", "No \\begin{tabular} block found in the active LaTeX editor.");
+                return;
+            }
+            ta.value = corrected;
             updateLiveLatexPreview();
         }
 
@@ -4495,6 +4645,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
 \\usepackage{amsmath,amssymb}
 \\usepackage{booktabs}
 \\usepackage{graphicx}
+\\usepackage{subcaption}
 \\usepackage{cite}
 
 \\title{Thermodynamics of Quantum Singularities}
@@ -4649,21 +4800,8 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
         }
 
         // 2. Word (.docx) Live Studio Functions (XSS-safe: escape raw user HTML BEFORE formatting)
-        function updateLiveDocxPreview() {
-            const elInput = document.getElementById("live-docx-input");
-            const preview = document.getElementById("live-docx-preview");
-            if (!elInput || !preview) return;
-
-            const input = elInput.value;
-            safeStorageSet(PLAYGROUND_STORAGE_KEYS.docx, input);
-
-            const words = input.trim() ? input.trim().split(/\s+/).length : 0;
-            const chars = input.length;
-            const pages = Math.max(1, (words / 250).toFixed(1));
-            const elStats = document.getElementById("docx-stats");
-            if (elStats) {
-                elStats.textContent = `Words: ${words.toLocaleString()} • Chars: ${chars.toLocaleString()} • Pages: ~${pages} pages (Word standard)`;
-            }
+        function renderDocxPreviewHtml(rawInput) {
+            const input = String(rawInput || "");
 
             // Escape ALL raw user HTML FIRST
             let html = escapeHtml(input)
@@ -4697,7 +4835,26 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 .replace(/^\d+\. (.*$)/gim, '<li>$1</li>')
                 .replace(/\n\n/g, '<p></p>');
 
-            preview.innerHTML = html;
+            return html;
+        }
+
+        function updateLiveDocxPreview() {
+            const elInput = document.getElementById("live-docx-input");
+            const preview = document.getElementById("live-docx-preview");
+            if (!elInput || !preview) return;
+
+            const input = elInput.value;
+            safeStorageSet(PLAYGROUND_STORAGE_KEYS.docx, input);
+
+            const words = input.trim() ? input.trim().split(/\s+/).length : 0;
+            const chars = input.length;
+            const pages = Math.max(1, (words / 250).toFixed(1));
+            const elStats = document.getElementById("docx-stats");
+            if (elStats) {
+                elStats.textContent = `Words: ${words.toLocaleString()} • Chars: ${chars.toLocaleString()} • Pages: ~${pages} pages (Word standard)`;
+            }
+
+            preview.innerHTML = renderDocxPreviewHtml(input);
         }
 
         function applyDocxStyle(style) {
@@ -5737,18 +5894,20 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 { id: 3, run: () => {
                     const prev = document.getElementById("live-docx-preview");
                     updateLiveDocxPreview();
-                    return !!prev && prev.innerHTML.length > 0 && !prev.innerHTML.includes("<script");
+                    const probe = renderDocxPreviewHtml(`# Executive Summary\n\nSafe body ${xssPayload}`);
+                    return !!prev && !prev.innerHTML.includes("<script") && probe.includes("<h1>Executive Summary</h1>") && !probe.includes("<script") && !probe.includes("<img");
                 }},
                 { id: 4, run: () => datasets.financials && datasets.financials.headers.length === 4 && datasets.financials.rows.length === 5 },
                 { id: 5, run: () => {
-                    const nums = datasets.financials.rows.map(r => parseFloat(r[2]));
+                    const baseline = (PLAYGROUND_DEFAULTS.datastudio && PLAYGROUND_DEFAULTS.datastudio.financials) || datasets.financials;
+                    const nums = baseline.rows.map(r => parseFloat(r[2]));
                     const sum = nums.reduce((a, b) => a + b, 0);
                     return sum === 3750000;
                 }},
                 { id: 6, run: () => {
                     renderTableauChart();
                     const svg = document.getElementById("tableau-plot-container");
-                    return !!svg && svg.innerHTML.includes("<svg") && svg.innerHTML.includes("<rect");
+                    return !!svg && svg.innerHTML.includes("<svg") && (svg.innerHTML.includes("<rect") || svg.innerHTML.includes("<path") || svg.innerHTML.includes("<circle"));
                 }},
                 { id: 7, run: () => document.querySelectorAll(".cork-card").length >= 3 },
                 { id: 8, run: () => {
@@ -5761,7 +5920,8 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 { id: 9, run: () => {
                     const md = document.getElementById("live-rendered-preview");
                     updateLivePreview();
-                    return !!md && md.innerHTML.includes("citation-badge");
+                    const citeHtml = renderMarkdownPreviewHtml("Relativity [@einstein1905] and channel coding [@shannon1948].");
+                    return !!md && !md.innerHTML.includes("<script") && citeHtml.includes("citation-badge") && !citeHtml.includes("<script");
                 }},
                 { id: 10, run: () => document.querySelectorAll(".ref-item").length >= 3 },
                 { id: 11, run: () => document.querySelectorAll(".matrix-cell").length >= 4 },
@@ -5777,11 +5937,52 @@ We introduce Multi-Writer, an air-gapped writing studio unifying Overleaf LaTeX,
                 }},
                 { id: 15, run: () => latexTemplates.article.includes("\\usepackage{booktabs}") && latexTemplates.article.includes("\\usepackage{amsmath,amssymb}") },
                 { id: 16, run: () => Object.keys(latexTemplates).length >= 6 && !!latexTemplates.ieee && !!latexTemplates.dissertation },
-                { id: 17, run: () => typeof autoCorrectLatexTable === "function" && document.getElementById("live-latex-input").value.length > 0 },
+                { id: 17, run: () => {
+                    const fixed = autoCorrectLatexTableText("\\begin{tabular}{c c}\nA & B & C \\\\\n1 & 2 \\\\\n\\end{tabular}");
+                    const renderedTab = renderLatexPreviewHtml(latexTemplates.article);
+                    return typeof autoCorrectLatexTable === "function" &&
+                        !!fixed &&
+                        fixed.includes("\\begin{tabular}{c c c}") &&
+                        fixed.includes("\\toprule") &&
+                        fixed.includes("1 & 2 & -") &&
+                        fixed.includes("\\bottomrule") &&
+                        renderedTab.includes("<table") &&
+                        !renderedTab.includes("<script");
+                }},
                 { id: 18, run: () => {
+                    const singleFig = generateLatexFigure({
+                        file: "figures/loss_curve.png",
+                        caption: "Training and Validation Loss",
+                        label: "fig:loss",
+                        width: "0.75\\textwidth"
+                    });
+                    const composite = generateLatexSubfigures(
+                        [
+                            { file: "figures/left.png", caption: "Left camera", label: "fig:left", width: "0.48\\linewidth" },
+                            { file: "figures/right.png", caption: "Right camera", label: "fig:right", width: "0.48\\linewidth" }
+                        ],
+                        "Stereo Vision Setup",
+                        "fig:stereo"
+                    );
+                    const rendered = renderLatexPreviewHtml(`\\begin{document}\n${composite}\n${xssPayload}\n\\end{document}`);
                     updateLiveLatexPreview();
                     const lp = document.getElementById("live-latex-preview");
-                    return !!lp && lp.innerHTML.includes("<table") && !lp.innerHTML.includes("<script");
+                    return singleFig.includes("\\begin{figure}[htbp]") &&
+                        singleFig.includes("\\includegraphics[width=0.75\\textwidth]{loss_curve.png}") &&
+                        composite.includes("\\begin{subfigure}{0.48\\linewidth}") &&
+                        composite.includes("\\includegraphics[width=\\linewidth]{left.png}") &&
+                        composite.includes("\\caption{Left camera}") &&
+                        composite.includes("\\caption{Right camera}") &&
+                        composite.includes("\\caption{Stereo Vision Setup}") &&
+                        composite.includes("\\label{fig:stereo}") &&
+                        rendered.includes("latex-subfigure-grid") &&
+                        rendered.includes("latex-subfigures-row") &&
+                        rendered.includes("Left camera") &&
+                        rendered.includes("Right camera") &&
+                        rendered.includes("Stereo Vision Setup") &&
+                        !rendered.includes("<script") &&
+                        !rendered.includes("<img") &&
+                        !!lp && !lp.innerHTML.includes("<script");
                 }},
                 { id: 19, run: () => typeof transferLatexToMarkdown === "function" && typeof sendDocxToMarkdown === "function" },
                 { id: 20, run: () => "serviceWorker" in navigator && !!document.querySelector('link[rel="manifest"]') },

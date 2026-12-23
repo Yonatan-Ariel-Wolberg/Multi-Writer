@@ -27,6 +27,7 @@ Key Invariants & Design Notes:
 """
 
 import hashlib
+import json
 import os
 import re
 import sys
@@ -204,6 +205,7 @@ def _coerce_int(value: Any, default: int = 0) -> int:
 
 
 from .command_palette import CommandPaletteDialog
+from .document_sync_mixin import DocumentSyncMixin
 from .studio_dialogs import (
     _FallbackScriveningsWidget,
     SnowflakeWizardDialog,
@@ -219,7 +221,7 @@ from .studio_dialogs import (
 )
 
 
-class MultiWriterApp(QMainWindow):
+class MultiWriterApp(DocumentSyncMixin, QMainWindow):
     WORKSPACES: List[Tuple[str, str, str, str]] = [
         ("write", "Write", "✎", "Write & Edit — Markdown, LaTeX, Word, Scrivenings (Ctrl+1)"),
         ("plan", "Plan", "⊞", "Plan & Organize — Corkboard, Outliner, Timeline, Characters (Ctrl+2)"),
@@ -269,6 +271,10 @@ class MultiWriterApp(QMainWindow):
         self._syncing_document_views: bool = False
         self._doc_sync_hashes: Dict[str, str] = {}
         self._doc_latex_envelopes: Dict[str, Dict[str, Any]] = {}
+        self._scrivenings_scene_baselines: Dict[str, str] = {}
+        self._pending_scrivenings_edits: Dict[str, str] = {}
+        self._last_reported_conflict_count: int = 0
+        self.last_conflict_warning: str = ""
         self._settings = self._create_settings()
 
         # Core project & data managers
@@ -278,6 +284,9 @@ class MultiWriterApp(QMainWindow):
         self._doc_editor_modes: Dict[str, str] = {}
         self._pending_save_doc_id: Optional[str] = None
         self._pending_save_text: Optional[str] = None
+        self._pending_save_from_scrivenings: bool = False
+        self._pending_split_save_doc_id: Optional[str] = None
+        self._pending_split_save_text: Optional[str] = None
         self.grammar_checker = OfflineGrammarChecker()
 
         # Build UI & Menus
@@ -294,7 +303,9 @@ class MultiWriterApp(QMainWindow):
                     os.path.join(resolved_project_path, "project.json")
                 ):
                     project_loaded = bool(self.open_project(resolved_project_path))
-                elif os.path.isdir(resolved_project_path):
+                elif os.path.isdir(resolved_project_path) and not self._dir_has_existing_project_or_lock(
+                    resolved_project_path
+                ):
                     project_loaded = bool(
                         self.create_new_project(
                             resolved_project_path,
@@ -302,23 +313,52 @@ class MultiWriterApp(QMainWindow):
                             template="novel",
                         )
                     )
-            except (PermissionError, OSError):
+            except (PermissionError, OSError, ValueError, KeyError, json.JSONDecodeError):
                 project_loaded = False
 
         if not project_loaded:
             # Default working project in user Documents or home (never C:\Program Files)
             projects_root = get_default_user_projects_dir()
             default_dir = os.path.join(projects_root, "My_Manuscript")
-            if os.path.exists(os.path.join(default_dir, "project.json")):
+            default_has_json = os.path.exists(os.path.join(default_dir, "project.json"))
+            default_has_lock = os.path.exists(os.path.join(default_dir, ".multiwriter.lock"))
+            if default_has_json:
                 try:
                     project_loaded = bool(self.open_project(default_dir))
-                except Exception:
+                except Exception as exc:
+                    log_suppressed(_logger, f"Failed opening default project '{default_dir}'", exc)
                     project_loaded = False
 
             if not project_loaded:
-                project_loaded = bool(
-                    self.create_new_project(default_dir, title="My New Manuscript", template="novel")
-                )
+                if (
+                    default_has_json
+                    or default_has_lock
+                    or self._dir_has_existing_project_or_lock(default_dir)
+                ):
+                    # NEVER overwrite an existing or locked default project — isolate into a fresh session dir
+                    fallback_dir = self._allocate_non_conflicting_session_dir(projects_root)
+                    _logger.warning(
+                        "Default project '%s' already contains project.json or .multiwriter.lock and "
+                        "could not be opened; starting isolated session in '%s' to protect live data.",
+                        default_dir,
+                        fallback_dir,
+                    )
+                    if not default_has_json and default_has_lock:
+                        QMessageBox.warning(
+                            self,
+                            "Default Project Locked",
+                            f"Default project directory is currently locked:\n{default_dir}\n\n"
+                            f"Opening a separate session workspace in:\n{fallback_dir}",
+                        )
+                    project_loaded = bool(
+                        self.create_new_project(
+                            fallback_dir, title="My New Manuscript", template="novel"
+                        )
+                    )
+                else:
+                    project_loaded = bool(
+                        self.create_new_project(default_dir, title="My New Manuscript", template="novel")
+                    )
 
         self.project_loaded = project_loaded
         if self.theme_mode == "sepia":
@@ -638,6 +678,11 @@ class MultiWriterApp(QMainWindow):
 
         # 3. Right Docks: Inspector, Context Engine, Assistant, Figures & Tables Shelf
         self.inspector = InspectorPanel(self)
+        if hasattr(self.inspector, "set_snapshot_hooks"):
+            self.inspector.set_snapshot_hooks(
+                pre_flush=self._flush_pending_doc_write,
+                author_provider=self.get_active_author,
+            )
         self.inspector.document_modified.connect(self._on_snapshot_restored)
         self.inspector.compare_snapshot_requested.connect(self._compare_snapshot_with_current)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.inspector)
@@ -683,6 +728,10 @@ class MultiWriterApp(QMainWindow):
         self.save_debounce_timer = QTimer(self)
         self.save_debounce_timer.setSingleShot(True)
         self.save_debounce_timer.timeout.connect(self._flush_pending_doc_write)
+
+        self.split_save_debounce_timer = QTimer(self)
+        self.split_save_debounce_timer.setSingleShot(True)
+        self.split_save_debounce_timer.timeout.connect(self._flush_pending_split_doc_write)
 
         self._save_status_timer = QTimer(self)
         self._save_status_timer.setSingleShot(True)
@@ -1235,11 +1284,15 @@ class MultiWriterApp(QMainWindow):
         if (
             scriv is not None
             and dest is not scriv
-            and getattr(scriv, "_is_dirty", False)
+            and self._is_flag_true(scriv, "_is_dirty")
             and hasattr(scriv, "save_changes")
         ):
-            scriv.save_changes()
-            if self.active_doc_id and self.active_doc_id in self.project.items:
+            modified_ids = self._save_dirty_scrivenings(scriv)
+            if (
+                self.active_doc_id
+                and self.active_doc_id in self.project.items
+                and self.active_doc_id in modified_ids
+            ):
                 fresh = self.project.get_text(self.active_doc_id)
                 self._doc_editor_modes[self.active_doc_id] = (
                     "latex" if self._is_latex_document(fresh) else "markdown"
@@ -1271,6 +1324,12 @@ class MultiWriterApp(QMainWindow):
                 live_md = self._document_to_markdown(self._get_active_document_text(self.active_doc_id))
                 if hasattr(scriv, "update_scene_content"):
                     scriv.update_scene_content(self.active_doc_id, live_md)
+                    self._scrivenings_scene_baselines[self.active_doc_id] = (live_md or "").strip()
+                    if hasattr(scriv, "mark_clean") and not self._is_flag_true(scriv, "_is_dirty"):
+                        try:
+                            scriv.mark_clean()
+                        except Exception as exc:
+                            log_suppressed(_logger, "Failed marking Scrivenings clean after programmatic sync", exc)
         elif dest in (getattr(self, "editor_tab", None), getattr(self, "latex_editor_tab", None)):
             self._refresh_active_editor_from_disk_if_synced(dest)
 
@@ -1321,279 +1380,6 @@ class MultiWriterApp(QMainWindow):
 
         self._planning_folder_id = target_folder
         return target_folder
-
-    @staticmethod
-    def _is_latex_document(text: str) -> bool:
-        s = (text or "").strip()
-        return s.startswith("\\documentclass") or ("\\begin{document}" in s and "\\end{document}" in s)
-
-    @classmethod
-    def _document_to_markdown(cls, raw_text: str, *, envelope_out: Optional[Dict[str, Any]] = None) -> str:
-        if not raw_text:
-            return ""
-        if cls._is_latex_document(raw_text):
-            try:
-                parsed = ManuscriptExporter.import_latex(raw_text)
-                if isinstance(envelope_out, dict) and isinstance(parsed.get("envelope"), dict):
-                    envelope_out.clear()
-                    envelope_out.update(parsed["envelope"])
-                return parsed.get("content", raw_text)
-            except Exception:
-                return raw_text
-        return raw_text
-
-    def _document_to_latex(
-        self,
-        raw_text: str,
-        title: Optional[str] = None,
-        doc_id: Optional[str] = None,
-    ) -> str:
-        if not raw_text:
-            return ""
-        if self._is_latex_document(raw_text):
-            envelopes = getattr(self, "_doc_latex_envelopes", None)
-            target_id = doc_id or getattr(self, "active_doc_id", None)
-            if isinstance(envelopes, dict) and target_id:
-                env = ManuscriptExporter.extract_latex_envelope(raw_text)
-                if env:
-                    envelopes[target_id] = env
-            return raw_text
-        proj = getattr(self, "project", None)
-        doc_title = (
-            title
-            or (proj.title if proj else "Manuscript")
-            or "Manuscript"
-        ).strip()
-        doc_author = (
-            self.get_active_author()
-            if hasattr(self, "get_active_author")
-            else (proj.author if proj else "Author")
-        )
-        envelopes = getattr(self, "_doc_latex_envelopes", None)
-        target_id = doc_id or getattr(self, "active_doc_id", None)
-        cached_env = envelopes.get(target_id) if (isinstance(envelopes, dict) and target_id) else None
-        return ManuscriptExporter.export_latex(
-            content=raw_text,
-            title=doc_title,
-            author=doc_author or "Author",
-            ref_manager=getattr(self, "ref_manager", None),
-            latex_envelope=cached_env,
-        )
-
-    def _get_folder_for_document(self, doc_id: Optional[str]) -> Optional[str]:
-        """Return the Binder folder containing `doc_id`, or the default Manuscript folder."""
-        if self.project and doc_id and doc_id in self.project.items:
-            item = self.project.items[doc_id]
-            parent_id = getattr(item, "parent_id", None)
-            if parent_id and parent_id in self.project.items:
-                parent = self.project.items[parent_id]
-                if parent.type == "folder":
-                    if not (hasattr(self.project, "is_in_trash") and self.project.is_in_trash(parent_id)):
-                        return parent_id
-        return self._get_default_manuscript_folder_id()
-
-    def sync_all_document_views(
-        self,
-        source: str,
-        text: str,
-        doc_id: Optional[str] = None,
-        *,
-        sync_scrivenings: bool = True,
-        force: bool = False,
-    ) -> None:
-        """
-        Unified 5-Way Real-Time Document Synchronization Hub.
-        Keeps Markdown Editor + Viewer, LaTeX Editor + Viewer, Word (DOCX) Editor + Viewer,
-        Scrivener (Scrivenings) Editor + Viewer, and Dual Split Viewer continuously aligned
-        for the active document with strict re-entrancy protection.
-        """
-        if self._syncing_document_views:
-            return
-        target_id = doc_id or self.active_doc_id
-        if not target_id:
-            return
-        if self.project and target_id not in self.project.items:
-            return
-
-        sig = hashlib.sha256(f"{target_id}|{source}|{text}".encode("utf-8", errors="replace")).hexdigest()
-        if not force and self._doc_sync_hashes.get(target_id) == sig:
-            return
-
-        doc_title = (
-            self.project.items[target_id].title
-            if (self.project and target_id in self.project.items)
-            else "Active Document"
-        )
-        extracted_env: Dict[str, Any] = {}
-        md_text = self._document_to_markdown(text, envelope_out=extracted_env)
-        if extracted_env:
-            self._doc_latex_envelopes[target_id] = extracted_env
-        tex_text = self._document_to_latex(text, title=doc_title, doc_id=target_id)
-
-        self._syncing_document_views = True
-        try:
-            # 1. Markdown Editor + Live Preview Viewer (preserve Undo stack on cross-view sync)
-            editor_tab = getattr(self, "editor_tab", None)
-            if source != "markdown" and editor_tab is not None and hasattr(editor_tab, "set_text"):
-                try:
-                    editor_tab.set_text(md_text, preserve_undo=(source != "disk"))
-                except TypeError:
-                    editor_tab.set_text(md_text)
-
-            # 2. LaTeX Editor + Live Preview Viewer
-            latex_tab = getattr(self, "latex_editor_tab", None)
-            if source != "latex" and latex_tab is not None and hasattr(latex_tab, "set_text"):
-                try:
-                    latex_tab.set_text(tex_text, preserve_undo=(source != "disk"))
-                except TypeError:
-                    latex_tab.set_text(tex_text)
-
-            # 3. Word (DOCX) Editor + Paginated Paper Viewer (preserve external standalone .docx files)
-            docx_tab = getattr(self, "docx_tab", None)
-            if (
-                source != "docx"
-                and docx_tab is not None
-                and not getattr(docx_tab, "current_filepath", None)
-            ):
-                if hasattr(docx_tab, "set_document_text"):
-                    try:
-                        docx_tab.set_document_text(md_text, title=doc_title, binder_item_id=target_id)
-                    except TypeError:
-                        docx_tab.set_document_text(md_text, title=doc_title)
-                elif hasattr(docx_tab, "load_markdown_content"):
-                    try:
-                        docx_tab.load_markdown_content(md_text, title=doc_title, binder_item_id=target_id)
-                    except TypeError:
-                        docx_tab.load_markdown_content(md_text, title=doc_title)
-
-            # 4. Scrivener (Scrivenings) Composite Editor + Live Viewer
-            scriv = getattr(self, "scrivenings_tab", None)
-            if sync_scrivenings and source != "scrivenings" and scriv is not None:
-                updated_in_place = False
-                if hasattr(scriv, "update_scene_content"):
-                    updated_in_place = bool(scriv.update_scene_content(target_id, md_text))
-                if not updated_in_place and self.project and force:
-                    target_folder = self._get_folder_for_document(target_id)
-                    self._refresh_scrivenings(folder_id=target_folder)
-                    if hasattr(scriv, "update_scene_content"):
-                        scriv.update_scene_content(target_id, md_text)
-
-            # 5. Dual Split Viewer / Secondary Pane
-            if source != "split" and self.is_split_editor_enabled:
-                split_text = tex_text if self._get_doc_editor_mode(target_id) == "latex" else md_text
-                self._sync_primary_to_split(split_text)
-
-            if hasattr(self, "document_outline") and self.document_outline is not None:
-                self.document_outline.set_document_text(text)
-
-            self._doc_sync_hashes[target_id] = sig
-        finally:
-            self._syncing_document_views = False
-
-    def _refresh_scrivenings(self, folder_id: Optional[str] = None) -> None:
-        """Load the active/default manuscript folder into the Scrivenings composite editor."""
-        scriv = getattr(self, "scrivenings_tab", None)
-        if scriv is None or not self.project:
-            return
-        target = folder_id or self._scrivenings_folder_id or self._get_default_manuscript_folder_id()
-        self._scrivenings_folder_id = target
-        if hasattr(scriv, "load_folder"):
-            scriv.load_folder(self.project, folder_id=target)
-        elif hasattr(scriv, "set_project"):
-            scriv.set_project(self.project, folder_id=target)
-
-    def _on_scrivenings_modified(self) -> None:
-        if self._syncing_document_views:
-            return
-        scriv = getattr(self, "scrivenings_tab", None)
-        if self.project and self.active_doc_id and scriv is not None and hasattr(scriv, "get_scene_content"):
-            scene_txt = scriv.get_scene_content(self.active_doc_id)
-            if scene_txt is not None:
-                self._doc_editor_modes[self.active_doc_id] = "markdown"
-                if self._docx_dirty_doc_id == self.active_doc_id:
-                    self._docx_dirty_doc_id = None
-                self._docx_latest_text.pop(self.active_doc_id, None)
-                self._pending_save_doc_id = self.active_doc_id
-                self._pending_save_text = scene_txt
-                if hasattr(self, "save_debounce_timer") and self.save_debounce_timer is not None:
-                    self.save_debounce_timer.start(800)
-                self.sync_all_document_views(
-                    source="scrivenings",
-                    text=scene_txt,
-                    doc_id=self.active_doc_id,
-                    sync_scrivenings=False,
-                )
-                self._update_document_stats_chip(scene_txt)
-        self._mark_modified()
-        self.update_session_goal_chip()
-
-    def _sync_active_doc_to_docx(self) -> None:
-        """Auto-sync the active Binder document into Word (DOCX) Studio when no external file is open."""
-        docx_tab = getattr(self, "docx_tab", None)
-        if docx_tab is None or not self.project or not self.active_doc_id:
-            return
-        if self.active_doc_id not in self.project.items:
-            return
-        # Respect an externally opened .docx file so we never clobber user work
-        if getattr(docx_tab, "current_filepath", None):
-            return
-
-        item = self.project.items[self.active_doc_id]
-        text = self._document_to_markdown(self._get_active_document_text(self.active_doc_id))
-
-        if hasattr(docx_tab, "set_document_text"):
-            try:
-                docx_tab.set_document_text(text, title=item.title, binder_item_id=self.active_doc_id)
-            except TypeError:
-                docx_tab.set_document_text(text, title=item.title)
-        elif hasattr(docx_tab, "load_markdown_content"):
-            try:
-                docx_tab.load_markdown_content(text, title=item.title, binder_item_id=self.active_doc_id)
-            except TypeError:
-                docx_tab.load_markdown_content(text, title=item.title)
-
-    def _on_docx_document_edited(self, item_id: str, text: str) -> None:
-        """Receive live edits from Word (DOCX) Studio and sync across Binder, Markdown, LaTeX, Scrivenings & Viewers."""
-        if self._syncing_document_views:
-            return
-        if not self.project or not item_id or item_id not in self.project.items:
-            return
-        self._doc_editor_modes[item_id] = "markdown"
-        self._docx_dirty_doc_id = item_id
-        self._docx_latest_text[item_id] = text
-        self._pending_save_doc_id = item_id
-        self._pending_save_text = text
-        if hasattr(self, "save_debounce_timer") and self.save_debounce_timer is not None:
-            self.save_debounce_timer.start(800)
-        self.sync_all_document_views(source="docx", text=text, doc_id=item_id)
-        self._mark_modified()
-
-        self._update_document_stats_chip(text)
-        self.update_session_goal_chip()
-
-    def _refresh_active_editor_from_disk_if_synced(self, target_widget: Any) -> None:
-        """Refresh Markdown or LaTeX editor + its Viewer cleanly when switching tabs."""
-        if not self.project or not self.active_doc_id or self.active_doc_id not in self.project.items:
-            return
-        if self._pending_save_doc_id == self.active_doc_id:
-            self._flush_pending_doc_write()
-
-        canonical = self._get_active_document_text(self.active_doc_id)
-        doc_title = self.project.items[self.active_doc_id].title
-        self._syncing_document_views = True
-        try:
-            if target_widget is getattr(self, "editor_tab", None):
-                desired_md = self._document_to_markdown(canonical)
-                if self.editor_tab.get_text() != desired_md:
-                    self.editor_tab.set_text(desired_md)
-            elif target_widget is getattr(self, "latex_editor_tab", None):
-                desired_tex = self._document_to_latex(canonical, title=doc_title)
-                if self.latex_editor_tab.get_text() != desired_tex:
-                    self.latex_editor_tab.set_text(desired_tex)
-            self._docx_dirty_doc_id = None
-            self._docx_latest_text.pop(self.active_doc_id, None)
-        finally:
-            self._syncing_document_views = False
 
     def _on_plottr_create_linked_scene(self, title: str, synopsis: str = "") -> Optional[str]:
         """Create a Binder document from a Plottr card, refresh views, and bind back to Plottr."""
@@ -1708,159 +1494,12 @@ class MultiWriterApp(QMainWindow):
         if hasattr(self, "binder") and hasattr(self.binder, "filter_items"):
             self.binder.filter_items(query)
 
-    def _on_binder_structure_changed(self) -> None:
-        self._update_breadcrumb()
-        self.refresh_binder_collections()
-        self._refresh_split_editor_docs()
-        if self.project:
-            self.setWindowTitle(f"Multi-Writer — {self.project.title}")
-        self._refresh_assistant_project_index()
-
     # ------------------------------------------------------------------
-    # v1.3.0 Parity Features: Dual Split Editor, Smart Collections,
-    # Knowledge Graph, Chronology, Word Frequency, Review Comments,
-    # Readability Linter, Deadline Scheduler & Rolling Auto-Versioning
+    # v1.3.0 Parity Features: Smart Collections, Knowledge Graph,
+    # Chronology, Word Frequency, Review Comments, Readability Linter,
+    # Deadline Scheduler & Rolling Auto-Versioning
+    # (Dual Split Editor & Binder sync live in DocumentSyncMixin)
     # ------------------------------------------------------------------
-
-    def toggle_split_editor(
-        self,
-        enabled: Optional[bool] = None,
-        doc_id: Optional[str] = None,
-        *,
-        persist: bool = True,
-    ) -> bool:
-        """Toggle side-by-side Dual Split Editor pane cleanly (headless & Qt6 safe)."""
-        target_state = (not self.is_split_editor_enabled) if enabled is None else bool(enabled)
-        self.is_split_editor_enabled = target_state
-        pane = getattr(self, "split_editor_pane", None)
-        if pane is not None:
-            pane.setVisible(self.is_split_editor_enabled)
-            if self.is_split_editor_enabled:
-                self._refresh_split_editor_docs(selected_id=doc_id)
-                self._load_split_editor_content()
-                splitter = getattr(self, "editor_split_splitter", None)
-                if splitter is not None and hasattr(splitter, "setSizes"):
-                    splitter.setSizes([600, 500])
-        if hasattr(self, "act_split_editor") and self.act_split_editor is not None:
-            self.act_split_editor.setChecked(self.is_split_editor_enabled)
-        if hasattr(self, "act_tb_split") and self.act_tb_split is not None:
-            self.act_tb_split.setChecked(self.is_split_editor_enabled)
-        if persist:
-            self._save_preferences()
-        return self.is_split_editor_enabled
-
-    def _refresh_split_editor_docs(self, selected_id: Optional[str] = None) -> None:
-        pane = getattr(self, "split_editor_pane", None)
-        if pane is None:
-            return
-        pane.populate_documents(self.project, selected_id=selected_id or self.split_doc_id)
-
-    def _load_split_editor_content(self) -> None:
-        pane = getattr(self, "split_editor_pane", None)
-        if pane is None or not self.project:
-            return
-        sel = pane.selected_doc_id()
-        self.split_doc_id = sel
-        self._split_syncing = True
-        try:
-            if sel == DualSplitEditorPane.SYNC_ACTIVE_SENTINEL or sel == self.active_doc_id:
-                pane.set_text(self._get_active_document_text(self.active_doc_id))
-            elif sel in self.project.items:
-                pane.set_text(self.project.get_text(sel) or "")
-            else:
-                pane.set_text("")
-        finally:
-            self._split_syncing = False
-
-    def set_split_editor_document(self, doc_id: Optional[str]) -> bool:
-        """Select a Binder document (or None for active-doc sync) in the Dual Split pane."""
-        pane = getattr(self, "split_editor_pane", None)
-        if pane is None:
-            return False
-        target = doc_id or DualSplitEditorPane.SYNC_ACTIVE_SENTINEL
-        self._refresh_split_editor_docs(selected_id=target)
-        idx = pane.cb_doc.findData(target)
-        if idx < 0:
-            return False
-        pane.cb_doc.setCurrentIndex(idx)
-        self._load_split_editor_content()
-        return True
-
-    def _on_split_doc_selected(self, doc_id: str) -> None:
-        self.split_doc_id = doc_id
-        self._load_split_editor_content()
-
-    def _sync_primary_to_split(self, text: str) -> None:
-        if not self.is_split_editor_enabled or self._split_syncing:
-            return
-        pane = getattr(self, "split_editor_pane", None)
-        if pane is None:
-            return
-        sel = pane.selected_doc_id()
-        if sel == DualSplitEditorPane.SYNC_ACTIVE_SENTINEL or sel == self.active_doc_id:
-            self._split_syncing = True
-            try:
-                pane.set_text(text)
-            finally:
-                self._split_syncing = False
-
-    def _on_split_editor_text_changed(self) -> None:
-        if self._split_syncing or self._syncing_document_views or not self.project:
-            return
-        pane = getattr(self, "split_editor_pane", None)
-        if pane is None:
-            return
-        new_text = pane.get_text()
-        sel = pane.selected_doc_id()
-        self._split_syncing = True
-        try:
-            if sel == DualSplitEditorPane.SYNC_ACTIVE_SENTINEL or sel == self.active_doc_id:
-                if self.active_doc_id:
-                    self._doc_editor_modes[self.active_doc_id] = (
-                        "latex" if self._is_latex_document(new_text) else "markdown"
-                    )
-                    self.sync_all_document_views(source="split", text=new_text, doc_id=self.active_doc_id)
-                    self._pending_save_doc_id = self.active_doc_id
-                    self._pending_save_text = new_text
-                    if hasattr(self, "save_debounce_timer") and self.save_debounce_timer is not None:
-                        self.save_debounce_timer.start(800)
-                    self._mark_modified()
-            elif sel in self.project.items:
-                self.project.save_text(sel, new_text, author=self.get_active_author())
-                scriv = getattr(self, "scrivenings_tab", None)
-                if scriv is not None and hasattr(scriv, "update_scene_content"):
-                    scriv.update_scene_content(sel, self._document_to_markdown(new_text))
-                self._mark_modified()
-        finally:
-            self._split_syncing = False
-
-    def _save_split_editor_pane(self) -> bool:
-        pane = getattr(self, "split_editor_pane", None)
-        if pane is None or not self.project:
-            return False
-        sel = pane.selected_doc_id()
-        text = pane.get_text()
-        if sel == DualSplitEditorPane.SYNC_ACTIVE_SENTINEL or sel == self.active_doc_id:
-            if self.active_doc_id:
-                self.project.save_text(self.active_doc_id, text, author=self.get_active_author())
-                self.save_project()
-                return True
-            return False
-        if sel in self.project.items:
-            self.project.save_text(sel, text, author=self.get_active_author())
-            self.project.save()
-            self.update_session_goal_chip()
-            return True
-        return False
-
-    def get_split_editor_text(self) -> str:
-        pane = getattr(self, "split_editor_pane", None)
-        return pane.get_text() if pane is not None else ""
-
-    def set_split_editor_text(self, text: str) -> None:
-        pane = getattr(self, "split_editor_pane", None)
-        if pane is not None:
-            pane.editor.setPlainText(str(text or ""))
 
     def refresh_binder_collections(self) -> Dict[str, Dict[str, Any]]:
         """Populate Binder Smart/Static Collections combo box from `BinderTreeWidget.list_collections()`."""
@@ -2872,7 +2511,16 @@ class MultiWriterApp(QMainWindow):
             and self._pending_save_doc_id in self.project.items
             and self.project.items[self._pending_save_doc_id].type == "text"
         ):
-            disk_words = len((self.project.get_text(self._pending_save_doc_id) or "").split())
+            # Read disk text without updating _text_hash_cache so external-edit conflict detection stays intact
+            try:
+                disk_text = self.project.get_text(self._pending_save_doc_id, update_cache=False) or ""
+            except TypeError:
+                hash_cache = getattr(self.project, "_text_hash_cache", None)
+                prev_hash = hash_cache.get(self._pending_save_doc_id) if isinstance(hash_cache, dict) else None
+                disk_text = self.project.get_text(self._pending_save_doc_id) or ""
+                if prev_hash is not None and isinstance(hash_cache, dict):
+                    hash_cache[self._pending_save_doc_id] = prev_hash
+            disk_words = len(disk_text.split())
             live_words = len(self._pending_save_text.split())
             total = max(0, total - disk_words + live_words)
         return total
@@ -2917,6 +2565,59 @@ class MultiWriterApp(QMainWindow):
             self.binder.load_project(self.project)
             self._open_document_by_id(doc.id)
 
+    @staticmethod
+    def _dir_has_existing_project_or_lock(directory: str) -> bool:
+        if not directory:
+            return False
+        return (
+            os.path.exists(os.path.join(directory, "project.json"))
+            or os.path.exists(os.path.join(directory, ".multiwriter.lock"))
+        )
+
+    @classmethod
+    def _allocate_non_conflicting_session_dir(cls, projects_root: str) -> str:
+        ts = time.strftime("%Y%m%d_%H%M%S")
+        candidate = os.path.join(projects_root, f"My_Manuscript_Session_{ts}")
+        suffix = 1
+        while os.path.exists(candidate):
+            candidate = os.path.join(projects_root, f"My_Manuscript_Session_{ts}_{suffix}")
+            suffix += 1
+        return candidate
+
+    @staticmethod
+    def _is_same_directory(path_a: Optional[str], path_b: Optional[str]) -> bool:
+        if not path_a or not path_b:
+            return False
+        try:
+            return os.path.realpath(path_a) == os.path.realpath(path_b)
+        except OSError:
+            return os.path.normcase(os.path.abspath(path_a)) == os.path.normcase(os.path.abspath(path_b))
+
+    def _reset_project_session_state(self) -> None:
+        """Clear all per-project caches and cancel pending timers on project switch."""
+        for timer_attr in ("save_debounce_timer", "split_save_debounce_timer"):
+            tmr = getattr(self, timer_attr, None)
+            if tmr is not None and hasattr(tmr, "stop"):
+                tmr.stop()
+        self._doc_editor_modes.clear()
+        self._doc_sync_hashes.clear()
+        self._doc_latex_envelopes.clear()
+        self._scrivenings_scene_baselines.clear()
+        self._pending_scrivenings_edits.clear()
+        self._pending_save_doc_id = None
+        self._pending_save_text = None
+        self._pending_save_from_scrivenings = False
+        self._pending_split_save_doc_id = None
+        self._pending_split_save_text = None
+        self._planning_folder_id = None
+        self._scrivenings_folder_id = None
+        self._docx_dirty_doc_id = None
+        self._docx_latest_text.clear()
+        self.active_doc_id = None
+        self._last_reported_conflict_count = len(getattr(self.project, "last_conflicts", []) or [])
+        if hasattr(self, "binder_search") and self.binder_search is not None:
+            self.binder_search.setText("")
+
     def create_new_project(
         self,
         directory: str,
@@ -2941,10 +2642,42 @@ class MultiWriterApp(QMainWindow):
             return bool(self.open_project(safe_dir))
 
         prev_project = self.project
+        if self._dir_has_existing_project_or_lock(resolved_dir):
+            _logger.warning(
+                "Refusing create_new_project in '%s': existing project.json or .multiwriter.lock detected.",
+                resolved_dir,
+            )
+            QMessageBox.warning(
+                self,
+                "Existing Project Detected",
+                f"Cannot overwrite an existing or locked project in:\n{resolved_dir}\n\n"
+                "Please open the existing project or choose an empty folder.",
+            )
+            self.project = prev_project
+            return False
+
         try:
             candidate = MultiWriterProject(resolved_dir)
             candidate.initialize_new(title=title, template=template)
+            if hasattr(candidate, "acquire_lock") and not getattr(candidate, "_lock_acquired", False):
+                candidate.acquire_lock()
+            if (
+                prev_project is not None
+                and prev_project is not candidate
+                and not self._is_same_directory(getattr(prev_project, "root_dir", None), candidate.root_dir)
+                and hasattr(prev_project, "release_lock")
+            ):
+                prev_project.release_lock()
             self.project = candidate
+        except FileExistsError as err:
+            self.project = prev_project
+            _logger.warning("Refused to overwrite existing project in '%s': %s", resolved_dir, err)
+            QMessageBox.warning(
+                self,
+                "Existing Project Detected",
+                f"Cannot overwrite an existing or locked project in:\n{resolved_dir}\n\n{err}",
+            )
+            return False
         except (PermissionError, OSError) as err:
             self.project = prev_project
             QMessageBox.critical(
@@ -2962,6 +2695,18 @@ class MultiWriterApp(QMainWindow):
                 if norm_safe != norm_resolved:
                     if os.path.exists(os.path.join(safe_dir, "project.json")):
                         return bool(self.open_project(safe_dir))
+                    if self._dir_has_existing_project_or_lock(safe_dir):
+                        fallback_session = self._allocate_non_conflicting_session_dir(
+                            get_default_user_projects_dir()
+                        )
+                        return bool(
+                            self.create_new_project(
+                                fallback_session,
+                                title=title,
+                                template=template,
+                                _fallback_attempted=True,
+                            )
+                        )
                     return bool(
                         self.create_new_project(
                             safe_dir,
@@ -2972,17 +2717,7 @@ class MultiWriterApp(QMainWindow):
                     )
             return False
 
-        self._doc_editor_modes.clear()
-        self._doc_latex_envelopes.clear()
-        self._pending_save_doc_id = None
-        self._pending_save_text = None
-        self._planning_folder_id = None
-        self._scrivenings_folder_id = None
-        self._docx_dirty_doc_id = None
-        self._docx_latest_text.clear()
-        self.active_doc_id = None
-        if hasattr(self, "binder_search") and self.binder_search is not None:
-            self.binder_search.setText("")
+        self._reset_project_session_state()
 
         self.ref_manager = ReferenceManager(self.project.references_file)
         self.ref_tab.manager = self.ref_manager
@@ -3032,34 +2767,34 @@ class MultiWriterApp(QMainWindow):
                 QMessageBox.warning(
                     self,
                     "Project Locked by Another Session",
-                    f"{lock_err}\n\nOpening in read-safe takeover mode only if you confirm; refusing silent overwrite.",
+                    f"{lock_err}\n\nRefusing silent overwrite to protect the active session.",
                 )
                 self.project = prev_project
                 return False
-            if prev_project is not None and prev_project is not candidate and hasattr(prev_project, "release_lock"):
+            # Guard re-opening the SAME directory so prev_project.release_lock() NEVER deletes our active lock!
+            same_dir = self._is_same_directory(
+                getattr(prev_project, "root_dir", None), candidate.root_dir
+            )
+            if (
+                prev_project is not None
+                and prev_project is not candidate
+                and not same_dir
+                and hasattr(prev_project, "release_lock")
+            ):
                 prev_project.release_lock()
             self.project = candidate
-        except (PermissionError, OSError) as err:
+        except (PermissionError, OSError, ValueError, KeyError, json.JSONDecodeError) as err:
             self.project = prev_project
+            _logger.error("Failed opening project '%s': %s", directory, err)
             QMessageBox.critical(
                 self,
                 "Cannot Open Project",
                 f"Cannot open project in:\n{directory}\n\n"
-                f"Access is denied or insufficient read permissions: {err}",
+                f"The project could not be read or has corrupt metadata: {err}",
             )
             return False
 
-        self._doc_editor_modes.clear()
-        self._doc_latex_envelopes.clear()
-        self._pending_save_doc_id = None
-        self._pending_save_text = None
-        self._planning_folder_id = None
-        self._scrivenings_folder_id = None
-        self._docx_dirty_doc_id = None
-        self._docx_latest_text.clear()
-        self.active_doc_id = None
-        if hasattr(self, "binder_search") and self.binder_search is not None:
-            self.binder_search.setText("")
+        self._reset_project_session_state()
 
         self.ref_manager = ReferenceManager(self.project.references_file)
         self.ref_manager.load()
@@ -3120,23 +2855,6 @@ class MultiWriterApp(QMainWindow):
             return self.latex_editor_tab.get_text()
         return self.editor_tab.get_text()
 
-    def _flush_pending_doc_write(self):
-        """Persist any debounced document edit to disk."""
-        if hasattr(self, "save_debounce_timer") and self.save_debounce_timer:
-            self.save_debounce_timer.stop()
-        if self.project and self._pending_save_doc_id and self._pending_save_text is not None:
-            self.project.save_text(
-                self._pending_save_doc_id,
-                self._pending_save_text,
-                author=self.get_active_author(),
-            )
-            self._pending_save_doc_id = None
-            self._pending_save_text = None
-            if hasattr(self, "inspector") and self.inspector and hasattr(self.inspector, "update_progress"):
-                self.inspector.update_progress()
-            self.update_session_goal_chip()
-            self._refresh_assistant_project_index()
-
     def _restore_ready_status(self) -> None:
         if not hasattr(self, "status_lbl") or self.status_lbl is None:
             return
@@ -3151,14 +2869,25 @@ class MultiWriterApp(QMainWindow):
         if not self.project:
             return
         scriv = getattr(self, "scrivenings_tab", None)
-        scriv_saved = False
-        if scriv is not None and hasattr(scriv, "save_changes"):
-            curr_w = self.tabs.currentWidget() if hasattr(self.tabs, "currentWidget") else None
-            if curr_w is scriv or getattr(scriv, "_is_dirty", False):
-                scriv.save_changes()
-                scriv_saved = True
+        scriv_modified_ids: List[str] = []
+        if scriv is not None and self._is_flag_true(scriv, "_is_dirty"):
+            scriv_modified_ids = self._save_dirty_scrivenings(scriv)
+        self._flush_pending_split_doc_write()
         self._flush_pending_doc_write()
-        if scriv_saved and self.active_doc_id and self.active_doc_id in self.project.items:
+
+        # Persist dirty Character/World dossier form cleanly if edited
+        chars_tab = getattr(self, "chars_tab", None)
+        if self._is_flag_true(chars_tab, "_dirty_form") and hasattr(chars_tab, "_save_sheet"):
+            try:
+                chars_tab._save_sheet(show_popup=False, reload_list=False)
+            except TypeError:
+                chars_tab._save_sheet()
+
+        if (
+            self.active_doc_id
+            and self.active_doc_id in self.project.items
+            and self.active_doc_id in scriv_modified_ids
+        ):
             fresh_text = self.project.get_text(self.active_doc_id)
             self._doc_editor_modes[self.active_doc_id] = (
                 "latex" if self._is_latex_document(fresh_text) else "markdown"
@@ -3172,9 +2901,18 @@ class MultiWriterApp(QMainWindow):
             )
             self._docx_dirty_doc_id = None
             self._docx_latest_text.pop(self.active_doc_id, None)
-        elif self.active_doc_id:
+        elif self.active_doc_id and self.active_doc_id in self.project.items:
             active_text = self._get_active_document_text(self.active_doc_id)
-            self.project.save_text(self.active_doc_id, active_text, author=self.get_active_author())
+            self._save_project_text(self.active_doc_id, active_text)
+
+        docx_tab = getattr(self, "docx_tab", None)
+        if docx_tab is not None and not self._has_external_docx_filepath(docx_tab):
+            if hasattr(docx_tab, "_is_dirty"):
+                docx_tab._is_dirty = False
+            self._docx_dirty_doc_id = None
+            if self.active_doc_id:
+                self._docx_latest_text.pop(self.active_doc_id, None)
+
         # Capture content-deduplicated rolling auto-version snapshot after flushing active doc
         self._capture_auto_version(reason="Auto-version (save)")
         if hasattr(self, "plottr_tab") and hasattr(self.plottr_tab, "save_to_project"):
@@ -3219,12 +2957,14 @@ class MultiWriterApp(QMainWindow):
         if not self.project or item_id not in self.project.items:
             return
         scriv = getattr(self, "scrivenings_tab", None)
-        if scriv is not None and getattr(scriv, "_is_dirty", False) and hasattr(scriv, "save_changes"):
-            scriv.save_changes()
+        if scriv is not None and self._is_flag_true(scriv, "_is_dirty"):
+            self._save_dirty_scrivenings(scriv)
+        if getattr(self, "_pending_split_save_doc_id", None) == item_id:
+            self._flush_pending_split_doc_write()
         self._flush_pending_doc_write()
-        if self.active_doc_id and self.active_doc_id != item_id:
+        if self.active_doc_id and self.active_doc_id != item_id and self.active_doc_id in self.project.items:
             prev_text = self._get_active_document_text(self.active_doc_id)
-            self.project.save_text(self.active_doc_id, prev_text, author=self.get_active_author())
+            self._save_project_text(self.active_doc_id, prev_text)
 
         self.active_doc_id = item_id
         text = self.project.get_text(item_id)
@@ -3294,6 +3034,7 @@ class MultiWriterApp(QMainWindow):
             self._docx_latest_text.pop(self.active_doc_id, None)
             self._pending_save_doc_id = self.active_doc_id
             self._pending_save_text = txt
+            self._pending_save_from_scrivenings = False
             self.save_debounce_timer.start(800)
             self.nlp_timer.start(1500)
             self.sync_all_document_views(source="markdown", text=txt, doc_id=self.active_doc_id)
@@ -3318,12 +3059,6 @@ class MultiWriterApp(QMainWindow):
     def _trigger_nlp_analysis(self):
         if self.active_doc_id and self.project:
             self.context_dock.analyze_text(self._get_active_document_text(self.active_doc_id))
-
-    def _on_snapshot_restored(self, item_id: str):
-        if item_id == self.active_doc_id and self.project:
-            restored = self.project.get_text(item_id)
-            self._doc_editor_modes[item_id] = "latex" if self._is_latex_document(restored) else "markdown"
-            self.sync_all_document_views(source="disk", text=restored, doc_id=item_id, force=True)
 
     def _compare_snapshot_with_current(self, item_id: str, snap_text: str, current_text: str):
         self.diff_tab.set_diff(
@@ -3466,6 +3201,7 @@ class MultiWriterApp(QMainWindow):
             self._docx_latest_text.pop(self.active_doc_id, None)
             self._pending_save_doc_id = self.active_doc_id
             self._pending_save_text = txt
+            self._pending_save_from_scrivenings = False
             self.save_debounce_timer.start(800)
             self.sync_all_document_views(source="latex", text=txt, doc_id=self.active_doc_id)
             self._mark_modified()
@@ -3477,17 +3213,20 @@ class MultiWriterApp(QMainWindow):
         """Converts Markdown manuscript into Overleaf LaTeX and syncs all editors & viewers."""
         title = self.project.title if self.project else "Manuscript"
         author = self.project.author if self.project else "Author"
+        cached_env = self._doc_latex_envelopes.get(self.active_doc_id) if self.active_doc_id else None
         tex_content = ManuscriptExporter.export_latex(
             content=md_text,
             title=title,
             author=author,
             ref_manager=self.ref_manager,
+            latex_envelope=cached_env,
         )
         if self.active_doc_id:
             self._doc_editor_modes[self.active_doc_id] = "latex"
         self.latex_editor_tab.set_text(tex_content)
         if self.active_doc_id:
             self.sync_all_document_views(source="latex", text=tex_content, doc_id=self.active_doc_id, force=True)
+        self._mark_modified()
         self.set_workspace("write", target_widget=self.latex_editor_tab)
         if hasattr(self, "status_lbl") and self.status_lbl is not None:
             t = get_theme_tokens(self.is_dark_theme, mode=self.theme_mode)
@@ -3569,6 +3308,11 @@ class MultiWriterApp(QMainWindow):
         if not self.project:
             QMessageBox.warning(self, "yWriter Export", "No active manuscript project loaded to export.")
             return
+        scriv = getattr(self, "scrivenings_tab", None)
+        if scriv is not None and self._is_flag_true(scriv, "_is_dirty"):
+            self._save_dirty_scrivenings(scriv)
+        self._flush_pending_split_doc_write()
+        self._flush_pending_doc_write()
         file_path, _ = QFileDialog.getSaveFileName(
             self,
             "Export to yWriter 7/8",
@@ -3725,6 +3469,11 @@ class MultiWriterApp(QMainWindow):
                     self.binder.load_project(self.project)
                 self.editor_tab.set_text(res["content"])
                 if self.active_doc_id:
+                    env = res.get("envelope")
+                    if isinstance(env, dict) and env:
+                        self._doc_latex_envelopes[self.active_doc_id] = dict(env)
+                    else:
+                        self._doc_latex_envelopes.pop(self.active_doc_id, None)
                     self._doc_editor_modes[self.active_doc_id] = "markdown"
                     self.sync_all_document_views(source="markdown", text=res["content"], doc_id=self.active_doc_id, force=True)
                 self.ref_tab._refresh_table()
@@ -3759,6 +3508,11 @@ class MultiWriterApp(QMainWindow):
                     self.binder.load_project(self.project)
                 self.editor_tab.set_text(res["content"])
                 if self.active_doc_id:
+                    env = res.get("envelope")
+                    if isinstance(env, dict) and env:
+                        self._doc_latex_envelopes[self.active_doc_id] = dict(env)
+                    else:
+                        self._doc_latex_envelopes.pop(self.active_doc_id, None)
                     self._doc_editor_modes[self.active_doc_id] = "markdown"
                     self.sync_all_document_views(source="markdown", text=res["content"], doc_id=self.active_doc_id, force=True)
                 self._mark_modified()
@@ -4231,47 +3985,8 @@ class MultiWriterApp(QMainWindow):
                     widget.apply_theme(self.is_dark_theme)
 
     # ------------------------------------------------------------------
-    # Auto-Save Recovery, Encrypted Vault & Clean Shutdown
+    # Encrypted Vault & Clean Shutdown (Recovery lives in DocumentSyncMixin)
     # ------------------------------------------------------------------
-
-    def _on_auto_save_timer(self):
-        if self.project and self.active_doc_id:
-            journal = CrashRecoveryJournal(self.project.root_dir)
-            active_item = self.project.items.get(self.active_doc_id)
-            title = active_item.title if active_item else "Document"
-            current_text = self._get_active_document_text(self.active_doc_id)
-            journal.record_dirty_draft(self.active_doc_id, title, current_text)
-
-    def _check_recovery(self):
-        if not self.project:
-            return
-        journal = CrashRecoveryJournal(self.project.root_dir)
-        if journal.has_pending_recovery():
-            drafts = journal.get_recoverable_drafts()
-            msg = (
-                f"Multi-Writer detected {len(drafts)} unsaved document(s) from a previous session.\n"
-                f"Would you like to recover your unsaved drafts?"
-            )
-            resp = QMessageBox.question(
-                self,
-                "Crash Recovery Available",
-                msg,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if resp == QMessageBox.StandardButton.Yes:
-                for doc_id, data in drafts.items():
-                    if doc_id in self.project.items:
-                        self.project.save_text(doc_id, data["content"], author=self.get_active_author())
-                journal.clear_all(committed=True)
-                if self.active_doc_id in drafts:
-                    recovered_text = drafts[self.active_doc_id]["content"]
-                    if self._get_doc_editor_mode(self.active_doc_id) == "latex":
-                        self.latex_editor_tab.set_text(recovered_text)
-                    else:
-                        self.editor_tab.set_text(recovered_text)
-                QMessageBox.information(self, "Recovered", "Drafts successfully restored!")
-            else:
-                journal.clear_all(committed=True)
 
     def _export_encrypted_vault(self):
         if not self.project:
@@ -4317,11 +4032,11 @@ class MultiWriterApp(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to open vault:\n{e}")
 
-    def closeEvent(self, event):
-        # Stop all timers first so no deferred callback fires while the project/runtime tears down
+    def _stop_all_background_timers(self) -> None:
         for timer_attr in (
             "recovery_timer",
             "save_debounce_timer",
+            "split_save_debounce_timer",
             "_save_status_timer",
             "nlp_timer",
             "auto_version_timer",
@@ -4329,25 +4044,90 @@ class MultiWriterApp(QMainWindow):
             tmr = getattr(self, timer_attr, None)
             if tmr is not None and hasattr(tmr, "stop"):
                 tmr.stop()
-        if self.project:
-            self._flush_pending_doc_write()
-            has_unsaved = getattr(self.project, "_dirty", False) or getattr(
-                getattr(self, "data_studio_tab", None), "_is_dirty", False
+
+    def closeEvent(self, event):
+        # 1. Inspect ALL dirty sources BEFORE stopping any timers or flushing any writes!
+        ds_tab = getattr(self, "data_studio_tab", None)
+        docx_tab = getattr(self, "docx_tab", None)
+        scriv_tab = getattr(self, "scrivenings_tab", None)
+        chars_tab = getattr(self, "chars_tab", None)
+
+        project_dirty = self._is_flag_true(self.project, "_dirty")
+        pending_doc_dirty = self._pending_save_text is not None
+        pending_split_dirty = getattr(self, "_pending_split_save_text", None) is not None
+        pending_scriv_dirty = bool(getattr(self, "_pending_scrivenings_edits", None))
+        ds_dirty = self._is_flag_true(ds_tab, "_is_dirty")
+        docx_dirty = self._is_flag_true(docx_tab, "_is_dirty")
+        scriv_dirty = self._is_flag_true(scriv_tab, "_is_dirty")
+        chars_dirty = self._is_flag_true(chars_tab, "_dirty_form")
+
+        has_unsaved = bool(
+            project_dirty
+            or pending_doc_dirty
+            or pending_split_dirty
+            or pending_scriv_dirty
+            or ds_dirty
+            or docx_dirty
+            or scriv_dirty
+            or chars_dirty
+        )
+
+        # 2. Prompt Save / Discard / Cancel FIRST so Cancel keeps all timers running with zero disk writes
+        if has_unsaved:
+            reply = QMessageBox.question(
+                self,
+                "Unsaved Changes",
+                "You have unsaved changes in your manuscript, documents, or dataset. Do you want to save before closing?",
+                QMessageBox.StandardButton.Save
+                | QMessageBox.StandardButton.Discard
+                | QMessageBox.StandardButton.Cancel,
             )
-            if has_unsaved:
-                reply = QMessageBox.question(
-                    self,
-                    "Unsaved Changes",
-                    "You have unsaved changes in your manuscript or dataset. Do you want to save before closing?",
-                    QMessageBox.StandardButton.Save
-                    | QMessageBox.StandardButton.Discard
-                    | QMessageBox.StandardButton.Cancel,
-                )
-                if reply == QMessageBox.StandardButton.Save:
+            if reply == QMessageBox.StandardButton.Save:
+                if self.project:
                     self.save_project()
-                elif reply == QMessageBox.StandardButton.Cancel:
+                if docx_dirty and docx_tab is not None:
+                    if self._has_external_docx_filepath(docx_tab):
+                        if hasattr(docx_tab, "_save_docx"):
+                            docx_tab._save_docx()
+                        elif hasattr(docx_tab, "_write_docx"):
+                            docx_tab._write_docx(str(docx_tab.current_filepath))
+                    elif self.project:
+                        bound_id = getattr(docx_tab, "_bound_binder_item_id", None)
+                        if (
+                            isinstance(bound_id, str)
+                            and bound_id in self.project.items
+                            and (bound_id == self.active_doc_id or bound_id == self._docx_dirty_doc_id)
+                            and hasattr(docx_tab, "get_text")
+                        ):
+                            self._save_project_text(bound_id, docx_tab.get_text())
+                            self.project.save()
+                            if hasattr(docx_tab, "_is_dirty"):
+                                docx_tab._is_dirty = False
+                    elif hasattr(docx_tab, "_save_docx"):
+                        docx_tab._save_docx()
+            elif reply == QMessageBox.StandardButton.Discard:
+                # Discard MUST NEVER flush pending writes — cancel debounce timers and drop buffers first
+                for deb_attr in ("save_debounce_timer", "split_save_debounce_timer"):
+                    tmr = getattr(self, deb_attr, None)
+                    if tmr is not None and hasattr(tmr, "stop"):
+                        tmr.stop()
+                self._pending_save_doc_id = None
+                self._pending_save_text = None
+                self._pending_save_from_scrivenings = False
+                self._pending_split_save_doc_id = None
+                self._pending_split_save_text = None
+                self._pending_scrivenings_edits.clear()
+                self._docx_dirty_doc_id = None
+                self._docx_latest_text.clear()
+            else:
+                # Cancel (or dialog dismissed) -> abort shutdown; keep all timers active with zero disk writes
+                if hasattr(event, "ignore"):
                     event.ignore()
-                    return
+                return
+
+        # 3. Proceed with clean shutdown (Save, Discard, or clean close)
+        self._stop_all_background_timers()
+        if self.project:
             journal = CrashRecoveryJournal(self.project.root_dir)
             journal.clear_all(committed=True)
             if hasattr(self.project, "release_lock"):
@@ -4356,6 +4136,8 @@ class MultiWriterApp(QMainWindow):
         if hasattr(self, "assistant_dock") and hasattr(self.assistant_dock, "shutdown_runtime"):
             self.assistant_dock.shutdown_runtime()
         super().closeEvent(event)
+        if hasattr(event, "accept"):
+            event.accept()
 
 
 MainWindow = MultiWriterApp

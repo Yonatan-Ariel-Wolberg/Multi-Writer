@@ -44,6 +44,24 @@ from .chronology import (
 )
 
 
+_ILLEGAL_XML_1_0_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def _sanitize_xml_text(value: Any) -> str:
+    """Strip characters forbidden by the XML 1.0 grammar so exported XML is always parseable."""
+    if value is None:
+        return ""
+    return _ILLEGAL_XML_1_0_RE.sub("", str(value))
+
+
+def _read_project_text_readonly(project: MultiWriterProject, item_id: str) -> str:
+    """Read document text without mutating project._text_hash_cache."""
+    try:
+        return project.get_text(item_id, update_cache=False)
+    except TypeError:
+        return project.get_text(item_id)
+
+
 def _safe_int(value: Any, default: int = 0) -> int:
     if isinstance(value, bool) or value is None:
         return default
@@ -106,15 +124,35 @@ class YWriterIO:
         return _stdlib_ET.fromstring(raw_xml)
 
     @classmethod
-    def import_from_xml(cls, xml_source: str, target_project_dir: str) -> MultiWriterProject:
+    def import_from_xml(
+        cls,
+        xml_source: str,
+        target_project_dir: str,
+        overwrite: bool = False,
+    ) -> MultiWriterProject:
         """
         Imports a yWriter 7/8 XML file (or raw XML string) into a newly initialized MultiWriterProject.
+        Refuses to overwrite an existing Multi-Writer project (`project.json` or `.multiwriter.lock`)
+        unless `overwrite=True`, and guarantees a Trash folder is created in the imported project.
         """
+        abs_target = os.path.abspath(target_project_dir)
+        meta_path = os.path.join(abs_target, "project.json")
+        lock_path = os.path.join(abs_target, ".multiwriter.lock")
+        if not overwrite and (os.path.lexists(meta_path) or os.path.lexists(lock_path)):
+            raise FileExistsError(
+                f"Refusing to overwrite existing Multi-Writer project in '{abs_target}'. "
+                "Choose an empty target directory or pass overwrite=True."
+            )
+
         root = cls._parse_xml_safe(xml_source)
 
-        os.makedirs(target_project_dir, exist_ok=True)
-        project = MultiWriterProject(target_project_dir)
-        project.initialize_new(title="Imported yWriter Project", template="empty")
+        os.makedirs(abs_target, exist_ok=True)
+        project = MultiWriterProject(abs_target)
+        project.initialize_new(
+            title="Imported yWriter Project",
+            template="empty",
+            force_overwrite=overwrite,
+        )
 
         # 1. Project Metadata
         proj_elem = root.find("PROJECT")
@@ -358,6 +396,48 @@ class YWriterIO:
 
         # 5. Extract Chapters and Organize Manuscript
         manuscript_folder = project.add_item("Manuscript", item_type="folder")
+        referenced_scene_ids = set()
+
+        def _attach_scene(parent_id: str, sc_info: Dict[str, Any]) -> None:
+            scene_item = project.add_item(
+                title=sc_info["title"],
+                item_type="text",
+                parent_id=parent_id,
+                synopsis=sc_info["synopsis"],
+                goal=sc_info["goal"],
+                conflict=sc_info["conflict"],
+                outcome=sc_info["outcome"],
+                pov_character=sc_info["pov_character"],
+                characters_present=sc_info["characters"],
+                location=sc_info["location"],
+                items=sc_info["items"],
+                in_universe_day=sc_info["day"],
+                in_universe_time=sc_info["time"],
+                duration_minutes=sc_info["duration"],
+                tension_rating=sc_info["tension"],
+                is_unused=sc_info["is_unused"]
+            )
+            scene_item.status = sc_info["status"]
+            scene_item.custom_metadata = {
+                "locations": list(sc_info["locations"]),
+                "story_date": sc_info["story_date"],
+                "story_hour": sc_info["story_hour"],
+                "story_minute": sc_info["story_minute"],
+                "lasts_days": sc_info["lasts_days"],
+                "lasts_hours": sc_info["lasts_hours"],
+                "lasts_minutes": sc_info["lasts_minutes"],
+                "action_reaction": sc_info["action_reaction"],
+                "relevance_rating": sc_info["relevance"],
+                "humor_rating": sc_info["humor"],
+                "quality_rating": sc_info["quality"],
+                "bookmarks": [],
+                "summary_one_sentence": "",
+                "summary_one_paragraph": "",
+                "summary_one_page": "",
+                "summary_full": "",
+            }
+            project.save_text(scene_item.id, sc_info["content"])
+
         chapters_elem = root.find("CHAPTERS")
         if chapters_elem is not None:
             for ch_node in chapters_elem.findall("CHAPTER"):
@@ -376,45 +456,24 @@ class YWriterIO:
                 for sc_ref in ch_node.findall("Scenes/ScID"):
                     sc_id = sc_ref.text
                     if sc_id and sc_id in scene_lookup:
-                        sc_info = scene_lookup[sc_id]
-                        scene_item = project.add_item(
-                            title=sc_info["title"],
-                            item_type="text",
-                            parent_id=ch_item.id,
-                            synopsis=sc_info["synopsis"],
-                            goal=sc_info["goal"],
-                            conflict=sc_info["conflict"],
-                            outcome=sc_info["outcome"],
-                            pov_character=sc_info["pov_character"],
-                            characters_present=sc_info["characters"],
-                            location=sc_info["location"],
-                            items=sc_info["items"],
-                            in_universe_day=sc_info["day"],
-                            in_universe_time=sc_info["time"],
-                            duration_minutes=sc_info["duration"],
-                            tension_rating=sc_info["tension"],
-                            is_unused=sc_info["is_unused"]
-                        )
-                        scene_item.status = sc_info["status"]
-                        scene_item.custom_metadata = {
-                            "locations": list(sc_info["locations"]),
-                            "story_date": sc_info["story_date"],
-                            "story_hour": sc_info["story_hour"],
-                            "story_minute": sc_info["story_minute"],
-                            "lasts_days": sc_info["lasts_days"],
-                            "lasts_hours": sc_info["lasts_hours"],
-                            "lasts_minutes": sc_info["lasts_minutes"],
-                            "action_reaction": sc_info["action_reaction"],
-                            "relevance_rating": sc_info["relevance"],
-                            "humor_rating": sc_info["humor"],
-                            "quality_rating": sc_info["quality"],
-                            "bookmarks": [],
-                            "summary_one_sentence": "",
-                            "summary_one_paragraph": "",
-                            "summary_one_page": "",
-                            "summary_full": "",
-                        }
-                        project.save_text(scene_item.id, sc_info["content"])
+                        referenced_scene_ids.add(sc_id)
+                        _attach_scene(ch_item.id, scene_lookup[sc_id])
+
+        # Preserve any unreferenced <SCENE> entries so no prose is silently dropped on import
+        unassigned_ids = [sid for sid in scene_lookup if sid not in referenced_scene_ids]
+        if unassigned_ids:
+            unassigned_folder = project.add_item(
+                title="Unassigned Scenes",
+                item_type="folder",
+                parent_id=manuscript_folder.id,
+                synopsis="Scenes present in yWriter XML not assigned to a chapter.",
+            )
+            for sid in unassigned_ids:
+                _attach_scene(unassigned_folder.id, scene_lookup[sid])
+
+        # Ensure every imported project has a Trash folder so non-permanent deletes move to Trash safely
+        if project.get_trash_folder_id() is None:
+            project.add_item("Trash", item_type="trash")
 
         project.save(force=True)
         persist_project_metadata(project)
@@ -424,7 +483,7 @@ class YWriterIO:
     def _extract_character_bio_and_major(project: MultiWriterProject, char_item: BinderItem) -> Tuple[str, str, bool]:
         """Extracts (desc, bio, is_major) from a character binder item and its markdown dossier."""
         desc = char_item.synopsis or ""
-        raw_text = project.get_text(char_item.id)
+        raw_text = _read_project_text_readonly(project, char_item.id)
         is_major = True
 
         m_role = re.search(r'(?:^|\n)\s*(?:-\s+)?\*\*Role\*\*:\s*([^\n]+)', raw_text, re.IGNORECASE)
@@ -458,7 +517,7 @@ class YWriterIO:
     def _extract_entity_desc(project: MultiWriterProject, item: BinderItem) -> str:
         if item.synopsis:
             return item.synopsis
-        raw_text = project.get_text(item.id)
+        raw_text = _read_project_text_readonly(project, item.id)
         cleaned = re.sub(r'^#\s+[^\n]+\n*', '', raw_text).strip()
         return cleaned
 
@@ -807,7 +866,7 @@ class YWriterIO:
                 _stdlib_ET.SubElement(sc_node, "LastsMinutes").text = str(lm)
 
                 # Content
-                raw_text = project.get_text(sc_item.id)
+                raw_text = _read_project_text_readonly(project, sc_item.id)
                 _stdlib_ET.SubElement(sc_node, "SceneContent").text = raw_text
 
                 # Entity Relations
@@ -838,6 +897,13 @@ class YWriterIO:
 
                 sc_counter += 1
             ch_counter += 1
+
+        # Strip illegal XML 1.0 control characters from all element text/tail before serialization
+        for elem in root.iter():
+            if elem.text is not None:
+                elem.text = _sanitize_xml_text(elem.text)
+            if elem.tail is not None:
+                elem.tail = _sanitize_xml_text(elem.tail)
 
         _stdlib_ET.indent(root, space="  ", level=0)
         xml_str = _stdlib_ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8")
@@ -1248,7 +1314,10 @@ class YWriterIO:
                                 # RTF encodes Unicode codepoints > 32767 as signed 16-bit negative integers
                                 if code_val < 0:
                                     code_val += 65536
-                                out.append(chr(code_val))
+                                if 0 <= code_val <= 0x10FFFF:
+                                    out.append(chr(code_val))
+                                else:
+                                    out.append("\ufffd")
                                 # Skip ANSI fallback replacement chars mandated by the active \ucN state
                                 skipped = 0
                                 while skipped < uc_count and i < n:
@@ -1275,6 +1344,30 @@ class YWriterIO:
 
         flush_hex()
         result = "".join(out)
+        # Recombine UTF-16 surrogate pairs (e.g. RTF emoji \u-10179?\u-8704?) and replace lone surrogates
+        # so downstream UTF-8 encoding / atomic_write never crashes with UnicodeEncodeError.
+        if any(0xD800 <= ord(c) <= 0xDFFF for c in result):
+            fixed_chars: List[str] = []
+            k = 0
+            m = len(result)
+            while k < m:
+                o = ord(result[k])
+                if 0xD800 <= o <= 0xDBFF and k + 1 < m:
+                    o2 = ord(result[k + 1])
+                    if 0xDC00 <= o2 <= 0xDFFF:
+                        cp = 0x10000 + ((o - 0xD800) << 10) + (o2 - 0xDC00)
+                        fixed_chars.append(chr(cp))
+                        k += 2
+                        continue
+                    fixed_chars.append("\ufffd")
+                    k += 1
+                elif 0xD800 <= o <= 0xDFFF:
+                    fixed_chars.append("\ufffd")
+                    k += 1
+                else:
+                    fixed_chars.append(result[k])
+                    k += 1
+            result = "".join(fixed_chars)
         # Normalize excessive spaces around newlines while preserving paragraphs
         result = re.sub(r'[ \t]+\n', '\n', result)
         result = re.sub(r'\n[ \t]+', '\n', result)

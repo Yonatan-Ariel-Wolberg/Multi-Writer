@@ -15,6 +15,7 @@ Purpose:
     availability, and Strict Air-Gap status.
 """
 
+import json
 import os
 import re
 from pathlib import Path
@@ -22,12 +23,40 @@ from typing import Any, Dict, List, Optional
 
 from .knowledge_graph import KnowledgeGraphEngine
 from .recovery import CrashRecoveryJournal
+from .security import PathSecurity
 from ..export.dual_engine import discover_tex_engines
 
 _CITE_KEY_RE = re.compile(
     r"\\(?:cite|parencite|textcite|autocite|footcite|citet|citep|parencites|textcites)"
     r"\*?(?:\[[^\]]*\])*\{([^}]+)\}"
 )
+_MD_CITE_BRACKET_RE = re.compile(r"\[([^\[\]\n]*@[A-Za-z0-9_][A-Za-z0-9_:.\-]*[^\[\]\n]*)\]")
+_MD_CITE_KEY_RE = re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_][A-Za-z0-9_:.\-]*)")
+_FENCED_CODE_RE = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~")
+_HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
+
+
+def _read_text_readonly(project: Any, item_id: str) -> str:
+    """Read document text without mutating project._text_hash_cache."""
+    if not hasattr(project, "get_text"):
+        return ""
+    try:
+        return project.get_text(item_id, update_cache=False) or ""
+    except TypeError:
+        return project.get_text(item_id) or ""
+
+
+class _ReadOnlyProjectProxy:
+    """Lightweight read-only proxy ensuring KnowledgeGraphEngine never mutates _text_hash_cache."""
+
+    def __init__(self, project: Any):
+        self._project = project
+
+    def get_text(self, item_id: str, *args: Any, **kwargs: Any) -> str:
+        return _read_text_readonly(self._project, item_id)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._project, name)
 
 
 def _compute_dir_size_bytes(root: Path) -> int:
@@ -74,37 +103,48 @@ def run_project_health_check(
         if getattr(it, "type", "") in ("character", "location", "organization")
     ]
 
-    # 1. Backing file integrity & orphan scan (docs/<id>.md)
+    # 1. Backing file integrity & orphan scan (docs/<sanitized_id>.md)
     missing_files: List[str] = []
     expected_doc_files = set()
+    docs_dir_exists = docs_dir.is_dir()
     for iid, item in items.items():
         if getattr(item, "type", "") in ("folder", "trash"):
             continue
-        fname_md = f"{iid}.md"
-        fname_txt = f"{iid}.txt"
+        safe_id = PathSecurity.sanitize_filename(str(iid))
+        fname_md = f"{safe_id}.md"
+        fname_txt = f"{safe_id}.txt"
         expected_doc_files.add(fname_md)
         expected_doc_files.add(fname_txt)
-        if docs_dir.is_dir() and not (docs_dir / fname_md).is_file() and not (docs_dir / fname_txt).is_file():
+        if safe_id != str(iid):
+            expected_doc_files.add(f"{iid}.md")
+            expected_doc_files.add(f"{iid}.txt")
+        if not docs_dir_exists:
+            missing_files.append(f"{getattr(item, 'title', iid)} ({fname_md})")
+        elif not (docs_dir / fname_md).is_file() and not (docs_dir / fname_txt).is_file():
             missing_files.append(f"{getattr(item, 'title', iid)} ({fname_md})")
 
     orphaned_files: List[str] = []
-    if docs_dir.is_dir():
+    if docs_dir_exists:
         for entry in sorted(docs_dir.iterdir()):
             if entry.is_file() and entry.suffix in (".md", ".txt") and entry.name not in expected_doc_files:
                 orphaned_files.append(entry.name)
 
+    if not docs_dir_exists and (text_items or research_items or bible_items or missing_files):
+        issues.append(f"Documents directory '{docs_dir.name}/' is missing on disk.")
     if missing_files:
         issues.append(f"{len(missing_files)} Binder document(s) missing backing .md files.")
     if orphaned_files:
         warnings.append(f"{len(orphaned_files)} orphaned document file(s) found inside {docs_dir.name}/.")
 
-    # 2. Recovery journal & lockfile check
+    # 2. Recovery journal & lockfile check (strictly read-only: mutate=False!)
     pending_recovery = 0
     try:
         journal = CrashRecoveryJournal(str(root_dir))
-        if journal.has_pending_recovery():
-            pending_recovery = len(journal.get_recoverable_drafts())
+        if journal.has_pending_recovery(mutate=False):
+            pending_recovery = len(journal.get_recoverable_drafts(mutate=False))
             warnings.append(f"{pending_recovery} unrecovered crash-recovery draft(s) present.")
+        elif isinstance(getattr(journal, "last_error", None), (json.JSONDecodeError, ValueError)):
+            warnings.append("Corrupt crash-recovery journal detected (.recovery_journal.json).")
     except Exception:
         pass
 
@@ -117,10 +157,10 @@ def run_project_health_check(
             snapshot_count += sum(1 for f in fns if f.endswith((".md", ".txt")))
     disk_bytes = _compute_dir_size_bytes(root_dir)
 
-    # 4. Wikilink & BibTeX citation integrity
+    # 4. Wikilink & BibTeX/Markdown citation integrity (strictly read-only on _text_hash_cache)
     unresolved_wikilinks: List[str] = []
     try:
-        kg = KnowledgeGraphEngine(project, ref_manager=ref_manager)
+        kg = KnowledgeGraphEngine(_ReadOnlyProjectProxy(project), ref_manager=ref_manager)
         kg.rebuild()
         unresolved_wikilinks = list(getattr(kg, "unresolved_links", []) or [])
         if unresolved_wikilinks:
@@ -134,10 +174,18 @@ def run_project_health_check(
         cited_keys = set()
         for iid, item in items.items():
             if getattr(item, "type", "") in ("text", "research"):
-                txt = project.get_text(iid) if hasattr(project, "get_text") else ""
-                for m in _CITE_KEY_RE.finditer(txt):
+                if hasattr(project, "is_in_trash") and project.is_in_trash(iid):
+                    continue
+                txt = _read_text_readonly(project, iid)
+                clean_txt = _HTML_COMMENT_RE.sub("", _FENCED_CODE_RE.sub("", txt))
+                for m in _CITE_KEY_RE.finditer(clean_txt):
                     for raw_k in m.group(1).split(","):
                         k = raw_k.strip()
+                        if k:
+                            cited_keys.add(k)
+                for bm in _MD_CITE_BRACKET_RE.finditer(clean_txt):
+                    for km in _MD_CITE_KEY_RE.finditer(bm.group(1)):
+                        k = km.group(1).strip().rstrip(".,;:")
                         if k:
                             cited_keys.add(k)
         missing_citekeys = sorted(cited_keys - known_keys)

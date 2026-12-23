@@ -4,6 +4,8 @@ Service Worker v3 network-first refresh, version badges, and mirror parity.
 """
 
 import hashlib
+import html as html_lib
+import json
 import os
 import re
 import shutil
@@ -626,6 +628,351 @@ class TestWebDiskIO(unittest.TestCase):
             self.assertIn("ALL_NODE_RUNTIME_CHECKS_PASSED", proc.stdout)
         finally:
             os.unlink(js_path)
+            os.unlink(runner_path)
+
+    def test_node_live_diagnostic_suite_all_30_checks_pass(self):
+        """Execute every live browser #test-suite diagnostic check inside Node.js
+        across fresh load and mutated/persisted workspace states."""
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        scripts = _extract_inline_scripts(self.html)
+        self.assertGreaterEqual(len(scripts), 1)
+        inline_js = "\n".join(scripts)
+
+        # Parse live DOM fixtures directly from docs/index.html so DOM regressions are caught too
+        textareas = {
+            m.group(1): html_lib.unescape(m.group(2))
+            for m in re.finditer(r'<textarea[^>]*id="([^"]+)"[^>]*>([\s\S]*?)</textarea>', self.html)
+        }
+        arch_match = re.search(r'<section[^>]*id="architecture"[^>]*>([\s\S]*?)</section>', self.html)
+        arch_text = html_lib.unescape(re.sub(r"<[^>]+>", " ", arch_match.group(1))) if arch_match else ""
+        meta_theme = re.search(r'<meta\s+name="theme-color"\s+content="([^"]+)"', self.html)
+        meta_ios = re.search(r'<meta\s+name="apple-mobile-web-app-capable"\s+content="([^"]+)"', self.html)
+        has_manifest = bool(re.search(r'<link\s+rel="manifest"', self.html))
+        class_counts = {
+            ".cork-card": len(re.findall(r'class="[^"]*\bcork-card\b[^"]*"', self.html)),
+            ".ref-item": len(re.findall(r'class="[^"]*\bref-item\b[^"]*"', self.html)),
+            ".matrix-cell": len(re.findall(r'class="[^"]*\bmatrix-cell\b[^"]*"', self.html)),
+            ".tree-scene-item": len(re.findall(r'class="[^"]*\btree-scene-item\b[^"]*"', self.html)),
+        }
+        test_rows = {}
+        for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html):
+            test_rows[int(m.group(1))] = html_lib.unescape(m.group(2).strip())
+
+        self.assertGreaterEqual(len(test_rows), 30, "Expected at least 30 diagnostic rows in #test-suite")
+        self.assertIn(18, test_rows)
+        self.assertIn("test_figure_generator_subfigures", test_rows[18])
+
+        fixture = {
+            "textareas": textareas,
+            "arch_text": arch_text,
+            "meta_theme": meta_theme.group(1) if meta_theme else None,
+            "meta_ios": meta_ios.group(1) if meta_ios else None,
+            "has_manifest": has_manifest,
+            "counts": class_counts,
+            "test_ids": sorted(test_rows.keys()),
+            "test_names": {str(k): v for k, v in test_rows.items()},
+        }
+
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const crypto = require('crypto');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+            const fixture = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+
+            function runDiagnosticScenario(label, mutateFn) {
+                function makeClassList(initial = []) {
+                    const set = new Set(initial);
+                    return {
+                        add: (...cls) => cls.forEach(c => set.add(c)),
+                        remove: (...cls) => cls.forEach(c => set.delete(c)),
+                        contains: (c) => set.has(c),
+                        toggle: (c, force) => {
+                            if (force === undefined) {
+                                if (set.has(c)) { set.delete(c); return false; }
+                                set.add(c); return true;
+                            }
+                            if (force) set.add(c); else set.delete(c);
+                            return !!force;
+                        }
+                    };
+                }
+
+                function makeEl(id, tag = 'div', extra = {}) {
+                    const el = {
+                        id,
+                        tagName: tag.toUpperCase(),
+                        value: extra.value !== undefined ? extra.value : '',
+                        textContent: extra.textContent !== undefined ? extra.textContent : '',
+                        innerHTML: extra.innerHTML !== undefined ? extra.innerHTML : '',
+                        className: (extra.classes || []).join(' '),
+                        style: {},
+                        disabled: false,
+                        selectionStart: 0,
+                        selectionEnd: 0,
+                        attrs: Object.assign({}, extra.attrs || {}),
+                        children: [],
+                        classList: makeClassList(extra.classes || []),
+                        setAttribute(k, v) {
+                            this.attrs[k] = String(v);
+                            if (k === 'content') this.content = String(v);
+                        },
+                        getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                        removeAttribute(k) { delete this.attrs[k]; },
+                        appendChild(c) { this.children.push(c); c.parentNode = this; return c; },
+                        removeChild(c) { this.children = this.children.filter(x => x !== c); return c; },
+                        remove() { if (this.parentNode) this.parentNode.removeChild(this); },
+                        querySelector() { return null; },
+                        click() {},
+                        blur() {},
+                        closest() { return null; }
+                    };
+                    if (el.attrs.content !== undefined) el.content = el.attrs.content;
+                    return el;
+                }
+
+                const elements = {
+                    'btn-run-suite': makeEl('btn-run-suite', 'button'),
+                    'test-progress': makeEl('test-progress', 'div'),
+                    'test-summary-text': makeEl('test-summary-text', 'p'),
+                    'autosave-status': makeEl('autosave-status', 'span'),
+                    'live-markdown-input': makeEl('live-markdown-input', 'textarea', { value: fixture.textareas['live-markdown-input'] || '' }),
+                    'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                    'editor-stats': makeEl('editor-stats', 'span'),
+                    'live-latex-input': makeEl('live-latex-input', 'textarea', { value: fixture.textareas['live-latex-input'] || '' }),
+                    'live-latex-preview': makeEl('live-latex-preview', 'div'),
+                    'latex-stats': makeEl('latex-stats', 'span'),
+                    'live-docx-input': makeEl('live-docx-input', 'textarea', { value: fixture.textareas['live-docx-input'] || '' }),
+                    'live-docx-preview': makeEl('live-docx-preview', 'div'),
+                    'docx-stats': makeEl('docx-stats', 'span'),
+                    'scene-editor-text': makeEl('scene-editor-text', 'textarea', { value: fixture.textareas['scene-editor-text'] || '' }),
+                    'snow-step-input': makeEl('snow-step-input', 'textarea', { value: fixture.textareas['snow-step-input'] || '' }),
+                    'spreadsheet-table': makeEl('spreadsheet-table', 'table'),
+                    'spreadsheet-summary-label': makeEl('spreadsheet-summary-label', 'span'),
+                    'formula-bar-input': makeEl('formula-bar-input', 'input', { value: '=SUM(C1:C5)' }),
+                    'formula-result-pill': makeEl('formula-result-pill', 'span'),
+                    'dataset-select': makeEl('dataset-select', 'select', { value: 'financials' }),
+                    'chart-type-select': makeEl('chart-type-select', 'select', { value: 'bar' }),
+                    'chart-palette-select': makeEl('chart-palette-select', 'select', { value: 'tableau10' }),
+                    'tableau-plot-container': makeEl('tableau-plot-container', 'div'),
+                    'detected-os-label': makeEl('detected-os-label', 'span'),
+                    'smart-btn-icon': makeEl('smart-btn-icon', 'span'),
+                    'smart-btn-text': makeEl('smart-btn-text', 'span'),
+                    'smart-btn-sub': makeEl('smart-btn-sub', 'div'),
+                    'smart-download-btn': makeEl('smart-download-btn', 'a'),
+                    'terminal-cmd': makeEl('terminal-cmd', 'div'),
+                    'copy-terminal-btn': makeEl('copy-terminal-btn', 'button'),
+                    'mode-install-btn': makeEl('mode-install-btn', 'button'),
+                    'mode-uninstall-btn': makeEl('mode-uninstall-btn', 'button'),
+                    'architecture': makeEl('architecture', 'section', { textContent: fixture.arch_text }),
+                    'desktop-studio-preview': makeEl('desktop-studio-preview', 'div', { classes: ['studio-preview', 'is-minimalist'] }),
+                    'desktop-binder-panel': makeEl('desktop-binder-panel', 'aside'),
+                    'desktop-inspector-panel': makeEl('desktop-inspector-panel', 'aside', { classes: ['collapsed'] }),
+                    'desktop-breadcrumb-path': makeEl('desktop-breadcrumb-path', 'span'),
+                    'studio-window-doc-title': makeEl('studio-window-doc-title', 'span'),
+                    'preview-ai-output': makeEl('preview-ai-output', 'div'),
+                    'insp-pane-ai': makeEl('insp-pane-ai', 'div', { classes: ['inspector-pane'] }),
+                    'tab-editor': makeEl('tab-editor', 'div', { classes: ['studio-tab-content', 'active'] }),
+                    'tab-latex': makeEl('tab-latex', 'div', { classes: ['studio-tab-content'] }),
+                    'tab-docx': makeEl('tab-docx', 'div', { classes: ['studio-tab-content'] }),
+                    'tab-datastudio': makeEl('tab-datastudio', 'div', { classes: ['studio-tab-content'] })
+                };
+
+                for (const id of fixture.test_ids) {
+                    elements[`badge-${id}`] = makeEl(`badge-${id}`, 'span', { textContent: 'PENDING' });
+                }
+
+                const metaTheme = fixture.meta_theme
+                    ? makeEl('', 'meta', { attrs: { name: 'theme-color', content: fixture.meta_theme } })
+                    : null;
+                const metaIos = fixture.meta_ios
+                    ? makeEl('', 'meta', { attrs: { name: 'apple-mobile-web-app-capable', content: fixture.meta_ios } })
+                    : null;
+                const linkManifest = fixture.has_manifest
+                    ? makeEl('', 'link', { attrs: { rel: 'manifest', href: 'manifest.json' } })
+                    : null;
+
+                const classNodes = {};
+                for (const [sel, cnt] of Object.entries(fixture.counts)) {
+                    classNodes[sel] = Array.from({ length: cnt }, (_, idx) => makeEl(`${sel}-${idx}`, 'div'));
+                }
+
+                const storageMap = new Map();
+                const localStorage = {
+                    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+                    setItem: (k, v) => storageMap.set(k, String(v)),
+                    removeItem: (k) => storageMap.delete(k)
+                };
+
+                const listeners = {};
+                const doc = {
+                    documentElement: makeEl('html', 'html'),
+                    body: makeEl('body', 'body'),
+                    getElementById: (id) => elements[id] || null,
+                    createElement: (tag) => makeEl('', tag),
+                    querySelector: (sel) => {
+                        if (sel === 'meta[name="theme-color"]') return metaTheme;
+                        if (sel === 'meta[name="apple-mobile-web-app-capable"]') return metaIos;
+                        if (sel === 'link[rel="manifest"]') return linkManifest;
+                        if (sel === '.studio-tab-content.active') {
+                            return Object.values(elements).find(e => e.id.startsWith('tab-') && e.classList.contains('active')) || null;
+                        }
+                        return null;
+                    },
+                    querySelectorAll: (sel) => {
+                        if (classNodes[sel]) return classNodes[sel];
+                        if (sel === '.studio-tab-content') return Object.values(elements).filter(e => e.id.startsWith('tab-'));
+                        if (sel === '.inspector-pane') return [elements['insp-pane-ai']];
+                        return [];
+                    },
+                    addEventListener: (evt, fn) => {
+                        listeners[evt] = listeners[evt] || [];
+                        listeners[evt].push(fn);
+                    }
+                };
+
+                const sandbox = {
+                    console,
+                    setTimeout: (fn) => { fn(); return 1; },
+                    document: doc,
+                    localStorage,
+                    crypto: crypto.webcrypto,
+                    navigator: {
+                        userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+                        platform: 'Linux',
+                        maxTouchPoints: 0,
+                        serviceWorker: { register: () => Promise.resolve() }
+                    },
+                    performance: { now: () => Date.now() }
+                };
+                sandbox.window = sandbox;
+                sandbox.window.addEventListener = (evt, fn) => {
+                    listeners['win:' + evt] = listeners['win:' + evt] || [];
+                    listeners['win:' + evt].push(fn);
+                };
+
+                vm.createContext(sandbox);
+                vm.runInContext(scriptSrc, sandbox);
+                (listeners['win:DOMContentLoaded'] || []).forEach(fn => fn());
+
+                if (mutateFn) mutateFn(sandbox, elements, storageMap);
+
+                sandbox.runTestSuite();
+
+                const failures = [];
+                for (const id of fixture.test_ids) {
+                    const badge = elements[`badge-${id}`];
+                    if (!badge || !badge.textContent.startsWith('PASS (')) {
+                        failures.push(`#${id} ${fixture.test_names[String(id)]}: ${badge ? badge.textContent : 'MISSING'}`);
+                    }
+                }
+                assert.strictEqual(
+                    failures.length,
+                    0,
+                    `Scenario "${label}" had ${failures.length} failing live diagnostic test(s):\n  ${failures.join('\n  ')}`
+                );
+                assert.ok(
+                    elements['test-summary-text'].innerHTML.includes(`${fixture.test_ids.length}/${fixture.test_ids.length} live browser checks passed`),
+                    `Scenario "${label}" summary did not report ${fixture.test_ids.length}/${fixture.test_ids.length} passed: ${elements['test-summary-text'].innerHTML}`
+                );
+                return { sandbox, elements };
+            }
+
+            // 1. Fresh default page load
+            const fresh = runDiagnosticScenario('fresh-default', null);
+
+            // 2. After clicking a Binder chapter (previously broke #18 test_figure_generator_subfigures)
+            runDiagnosticScenario('after-binder-switch', (sb) => sb.selectBinderPreviewDoc('ch2'));
+
+            // 3. After clicking Sync All Editors (previously broke #18)
+            runDiagnosticScenario('after-sync-all-editors', (sb) => sb.syncPreviewEditorsFromActive());
+
+            // 4. After switching LaTeX template to IEEE (previously broke #18)
+            runDiagnosticScenario('after-latex-template-ieee', (sb) => sb.loadLatexTemplate('ieee'));
+
+            // 5. After switching chart type to Line / Pie (previously broke #6)
+            runDiagnosticScenario('after-chart-line', (sb, els) => { els['chart-type-select'].value = 'line'; sb.renderTableauChart(); });
+            runDiagnosticScenario('after-chart-pie', (sb, els) => { els['chart-type-select'].value = 'pie'; sb.renderTableauChart(); });
+
+            // 6. After editing Data Studio budget cell (previously broke #5)
+            runDiagnosticScenario('after-datastudio-cell-edit', (sb) => sb.onCellEdited(0, 2, { textContent: '2000000' }));
+
+            // 7. After editing Markdown without citations and clearing Word editor (previously broke #9 and #3)
+            runDiagnosticScenario('after-custom-md-and-empty-docx', (sb, els) => {
+                els['live-markdown-input'].value = '# Plain Draft\nNo citations here.';
+                sb.updateLivePreview();
+                els['live-docx-input'].value = '';
+                sb.updateLiveDocxPreview();
+            });
+
+            // 8. Verify live composite subfigure insertion, parent/child caption isolation, XSS safety & command palette
+            runDiagnosticScenario('after-subfigure-insert-and-xss', (sb, els) => {
+                els['live-latex-input'].value = '\\begin{document}\n\\section{Figures}\n\\end{document}';
+                els['live-latex-input'].selectionStart = els['live-latex-input'].value.indexOf('\\end{document}');
+                sb.insertLatexSubfiguresSnippet();
+                assert.ok(els['live-latex-preview'].innerHTML.includes('latex-subfigure-grid'));
+                assert.ok(els['live-latex-preview'].innerHTML.includes('(a)'));
+                assert.ok(els['live-latex-preview'].innerHTML.includes('(b)'));
+                assert.ok(els['live-latex-preview'].innerHTML.includes('Figure: Stereo Vision Setup'));
+
+                const hostileSubfig = sb.generateLatexSubfigures(
+                    [
+                        { file: 'dir/<img src=x onerror=alert(1)>.png', caption: '<script>alert(1)<\/script>', label: 'fig:xss', width: '0.48\\linewidth' },
+                        { file: 'dir/clean.png', caption: 'Right Panel', label: 'fig:clean', width: '0.48\\linewidth' }
+                    ],
+                    'Parent Caption <b>Safe</b>',
+                    'fig:parent'
+                );
+                const rendered = sb.renderLatexPreviewHtml(`\\begin{document}\n${hostileSubfig}\n\\end{document}`);
+                assert.ok(!rendered.includes('<script'), 'Subfigure caption must escape raw <script>');
+                assert.ok(!rendered.includes('<img'), 'Subfigure filename must escape raw <img>');
+                assert.ok(rendered.includes('Figure: Parent Caption &lt;b&gt;Safe&lt;/b&gt;'), 'Parent caption must stay isolated from child captions and be escaped');
+
+                // Verify Ctrl+K ai-terminology command runs cleanly without ReferenceError
+                assert.strictEqual(sb.executeWebCommand('ai-terminology'), true);
+                assert.ok(els['preview-ai-output'].textContent.includes('[Terminology Audit]'));
+            });
+
+            console.log(`ALL_${fixture.test_ids.length}_LIVE_DIAGNOSTIC_CHECKS_PASSED_ACROSS_ALL_SCENARIOS`);
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8", delete=False) as fix_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            fix_tmp.write(json.dumps(fixture))
+            fix_path = fix_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path, fix_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Live #test-suite Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn(
+                f"ALL_{len(test_rows)}_LIVE_DIAGNOSTIC_CHECKS_PASSED_ACROSS_ALL_SCENARIOS",
+                proc.stdout,
+            )
+        finally:
+            os.unlink(js_path)
+            os.unlink(fix_path)
             os.unlink(runner_path)
 
 

@@ -238,6 +238,75 @@ class ScriveningsEngine:
             "success": True
         }
 
+    @classmethod
+    def merge_unattributed_into_scenes(cls, composite_text: str) -> Dict[str, Any]:
+        """
+        Decomposes a composite document while rescuing any prose outside scene markers
+        into the nearest valid scene so zero author prose is ever silently discarded:
+          - Preamble before the first start marker is prepended to the first scene.
+          - Inter-scene prose after a scene's end marker (or trailing prose after the
+            final end marker) is appended to that preceding scene.
+        Returns {'scenes', 'unattributed', 'rescued_scene_ids', 'success'}.
+        """
+        starts = list(re.finditer(cls.START_MARKER_PAT, composite_text))
+        if not starts:
+            clean_full = composite_text.strip()
+            return {
+                "scenes": {},
+                "unattributed": [clean_full] if clean_full else [],
+                "rescued_scene_ids": [],
+                "success": False,
+            }
+
+        results: Dict[str, str] = {}
+        raw_unattributed: List[str] = []
+        rescued_scene_ids: List[str] = []
+
+        preamble = composite_text[:starts[0].start()].strip()
+        if preamble:
+            raw_unattributed.append(preamble)
+
+        for i, m_start in enumerate(starts):
+            item_id = m_start.group(1)
+            content_start_idx = m_start.end()
+            next_start_idx = starts[i + 1].start() if (i + 1 < len(starts)) else len(composite_text)
+
+            scene_region = composite_text[content_start_idx:next_start_idx]
+            end_pat = rf'<!--\s*MW_SCENE_END\s+id="{re.escape(item_id)}"\s*-->'
+            m_end = re.search(end_pat, scene_region)
+
+            trailing = ""
+            if m_end:
+                scene_content = scene_region[:m_end.start()].strip()
+                trailing = scene_region[m_end.end():].strip()
+                if trailing:
+                    raw_unattributed.append(trailing)
+            else:
+                scene_content = scene_region.strip()
+
+            if i == 0 and preamble:
+                scene_content = f"{preamble}\n\n{scene_content}".strip() if scene_content else preamble
+                if item_id not in rescued_scene_ids:
+                    rescued_scene_ids.append(item_id)
+
+            if trailing:
+                scene_content = f"{scene_content}\n\n{trailing}".strip() if scene_content else trailing
+                if item_id not in rescued_scene_ids:
+                    rescued_scene_ids.append(item_id)
+
+            if item_id in results and results[item_id]:
+                if scene_content:
+                    results[item_id] = f"{results[item_id]}\n\n{scene_content}"
+            else:
+                results[item_id] = scene_content
+
+        return {
+            "scenes": results,
+            "unattributed": raw_unattributed,
+            "rescued_scene_ids": rescued_scene_ids,
+            "success": True,
+        }
+
 
 class ScriveningsEditor(QWidget):
     """
@@ -257,6 +326,8 @@ class ScriveningsEditor(QWidget):
         self._theme_mode: str = "dark"
         self._is_loading: bool = False
         self._is_dirty: bool = False
+        self._baseline_scenes: Dict[str, str] = {}
+        self.last_unattributed_text: List[str] = []
         self._last_preview_html: str = ""
         self.references_dict: Dict[str, str] = {}
 
@@ -352,6 +423,8 @@ class ScriveningsEditor(QWidget):
         if project is None:
             self.current_folder_id = None
             self.loaded_item_ids = []
+            self._baseline_scenes = {}
+            self.last_unattributed_text = []
             self._set_editor_text_silently("")
             self._is_dirty = False
             self.lbl_header.setText("<b>Scrivenings Composite View</b>")
@@ -388,6 +461,8 @@ class ScriveningsEditor(QWidget):
         self.loaded_item_ids = scene_ids
         composite = project.get_scrivenings_composite(scene_ids) if scene_ids else ""
         self._set_editor_text_silently(composite)
+        self._snapshot_baseline(composite)
+        self.last_unattributed_text = []
         self._is_dirty = False
 
         safe_title = html.escape(folder_title)
@@ -442,6 +517,8 @@ class ScriveningsEditor(QWidget):
         parsed = ScriveningsEngine.decompose(composite_text)
         if not parsed.get("success") or not parsed.get("scenes"):
             return composite_text
+        if parsed.get("unattributed"):
+            parsed = ScriveningsEngine.merge_unattributed_into_scenes(composite_text)
         # Preserve exact scene order in the composite buffer
         blocks: List[str] = []
         starts = list(re.finditer(ScriveningsEngine.START_MARKER_PAT, composite_text))
@@ -478,11 +555,26 @@ class ScriveningsEditor(QWidget):
         if vbar is not None:
             vbar.setValue(old_scroll)
 
+    def _decompose_effective_scenes(self, composite_text: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Decomposes the composite buffer consistently across get_scene_content(),
+        get_modified_scene_ids(), _snapshot_baseline(), and mark_clean(), merging
+        any unattributed prose into the first/nearest valid scene whenever present
+        so debounced sync writes never drop prose typed outside scene markers.
+        """
+        src = self.editor.toPlainText() if composite_text is None else composite_text
+        parsed = ScriveningsEngine.decompose(src)
+        if not parsed.get("success"):
+            return parsed
+        if parsed.get("unattributed"):
+            return ScriveningsEngine.merge_unattributed_into_scenes(src)
+        return parsed
+
     def get_scene_content(self, item_id: str) -> Optional[str]:
-        """Extract the live text of a single scene by Binder UUID from the composite buffer."""
+        """Extract the live text of a single scene by Binder UUID (including any rescued unattributed prose)."""
         if not item_id:
             return None
-        parsed = ScriveningsEngine.decompose(self.editor.toPlainText())
+        parsed = self._decompose_effective_scenes()
         if not parsed.get("success"):
             return None
         scenes = parsed.get("scenes") or {}
@@ -515,7 +607,52 @@ class ScriveningsEditor(QWidget):
             self._set_editor_text_silently(updated_composite)
         else:
             self._update_preview()
+        self._baseline_scenes[item_id] = clean_body
         return True
+
+    def _snapshot_baseline(self, composite_text: Optional[str] = None) -> None:
+        """Records the per-scene baseline text so only genuinely edited scenes are flagged dirty."""
+        parsed = self._decompose_effective_scenes(composite_text)
+        if parsed.get("success"):
+            self._baseline_scenes = {
+                iid: (txt or "").strip() for iid, txt in (parsed.get("scenes") or {}).items()
+            }
+        else:
+            self._baseline_scenes = {}
+
+    def get_modified_scene_ids(self) -> List[str]:
+        """
+        Returns the ordered list of scene IDs whose current buffer text differs from
+        their loaded/last-saved baseline (including scenes receiving rescued unattributed
+        prose outside markers), so callers never clobber untouched scenes (such as LaTeX
+        chapters) and never skip saving unattributed prose.
+        """
+        parsed = self._decompose_effective_scenes()
+        if not parsed.get("success"):
+            return []
+        scenes = parsed.get("scenes") or {}
+        modified: List[str] = []
+        for iid, current_txt in scenes.items():
+            baseline_txt = self._baseline_scenes.get(iid)
+            if baseline_txt is None or (current_txt or "").strip() != baseline_txt.strip():
+                modified.append(iid)
+        return modified
+
+    def mark_clean(self, scene_ids: Optional[List[str]] = None) -> None:
+        """
+        Updates the loaded baseline to match the current composite buffer (for all scenes
+        when `scene_ids` is None, or only the specified `scene_ids`) and refreshes `_is_dirty`.
+        """
+        if scene_ids is None:
+            self._snapshot_baseline()
+            self._is_dirty = False
+            return
+        parsed = self._decompose_effective_scenes()
+        scenes = parsed.get("scenes") or {} if parsed.get("success") else {}
+        for iid in scene_ids:
+            if iid in scenes:
+                self._baseline_scenes[iid] = (scenes[iid] or "").strip()
+        self._is_dirty = bool(self.get_modified_scene_ids())
 
     def get_text(self) -> str:
         return self.editor.toPlainText()
@@ -532,34 +669,92 @@ class ScriveningsEditor(QWidget):
         self.content_modified.emit()
 
     def save_changes(self) -> Dict[str, Any]:
-        """Decomposes the composite buffer back into individual Binder scene files atomically."""
+        """
+        Decomposes the composite buffer and saves ONLY modified scenes back to disk.
+        Any prose typed outside scene markers (`unattributed`) is rescued into the
+        first/nearest valid scene (and recorded in `last_unattributed_text`) rather
+        than ever being silently discarded.
+        """
         if not self.project:
-            return {"updated_count": 0, "unattributed": [], "success": False}
+            return {"updated_count": 0, "modified_scene_ids": [], "unattributed": [], "success": False}
 
         composite = self.editor.toPlainText()
         if not composite.strip() and not self.loaded_item_ids:
-            self._is_dirty = False
-            return {"updated_count": 0, "unattributed": [], "success": True}
+            self.mark_clean()
+            return {"updated_count": 0, "modified_scene_ids": [], "unattributed": [], "success": True}
 
-        res = self.project.save_scrivenings_composite(composite)
-        updated = int(res.get("updated_count", 0))
-        unattributed = res.get("unattributed", [])
+        decomp = ScriveningsEngine.decompose(composite)
+        if not decomp.get("success"):
+            unattributed = list(decomp.get("unattributed") or [])
+            self.last_unattributed_text = list(unattributed)
+            self.lbl_status.setText(
+                "No scene markers matched — no files overwritten (text preserved in last_unattributed_text)."
+            )
+            return {
+                "updated_count": 0,
+                "modified_scene_ids": [],
+                "unattributed": unattributed,
+                "rescued_scene_ids": [],
+                "success": False,
+            }
 
-        # Only mark dirty/save when at least one scene marker matched so wiping markers never zeroes disk files
+        raw_unattributed = list(decomp.get("unattributed") or [])
+        self.last_unattributed_text = list(raw_unattributed)
+        rescued_ids: List[str] = []
+
+        if raw_unattributed:
+            merged = ScriveningsEngine.merge_unattributed_into_scenes(composite)
+            scenes_to_check = merged.get("scenes") or {}
+            rescued_ids = list(merged.get("rescued_scene_ids") or [])
+        else:
+            scenes_to_check = decomp.get("scenes") or {}
+
+        # Save ONLY scenes whose content actually changed vs baseline (or rescued unattributed prose)
+        saved_ids: List[str] = []
+        for iid, content in scenes_to_check.items():
+            if iid not in self.project.items:
+                continue
+            baseline_txt = self._baseline_scenes.get(iid)
+            if baseline_txt is None or (content or "").strip() != baseline_txt.strip():
+                self.project.save_text(iid, content)
+                saved_ids.append(iid)
+
+        updated = len(saved_ids)
+
+        # If unattributed prose was rescued into valid scenes, rebuild the composite buffer cleanly
+        # so the rescued prose lives inside scene markers and survives reload/tab switches.
+        if raw_unattributed and rescued_ids:
+            items_data: List[Tuple[str, str, str]] = []
+            for iid, content in scenes_to_check.items():
+                it = self.project.items.get(iid)
+                title = it.title if it is not None else iid
+                items_data.append((iid, title, content))
+            if items_data:
+                recomposed = ScriveningsEngine.compose(items_data)
+                self._set_editor_text_silently(recomposed)
+
         if updated > 0:
             self.project.mark_dirty()
             self.project.save()
-            self._is_dirty = False
 
-        if unattributed:
+        self.mark_clean()
+
+        if raw_unattributed:
             self.lbl_status.setText(
-                f"Saved {updated} scene(s) ({len(unattributed)} inter-scene fragment(s) outside markers preserved in result)."
+                f"Saved {updated} scene(s) and rescued {len(raw_unattributed)} inter-scene fragment(s) into nearest scene(s)."
             )
         elif updated > 0:
-            self.lbl_status.setText(f"✓ Saved edits across {updated} scene(s).")
+            self.lbl_status.setText(f"✓ Saved edits across {updated} modified scene(s).")
         else:
-            self.lbl_status.setText("No scene markers matched — no files overwritten.")
-        return res
+            self.lbl_status.setText("No scene changes detected — all scenes already up to date.")
+
+        return {
+            "updated_count": updated,
+            "modified_scene_ids": saved_ids,
+            "unattributed": raw_unattributed,
+            "rescued_scene_ids": rescued_ids,
+            "success": True,
+        }
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
         """Applies cohesive Dark, Light, or Sepia editorial styling to Scrivenings and its live viewer."""
