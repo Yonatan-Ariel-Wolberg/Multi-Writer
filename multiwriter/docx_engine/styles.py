@@ -47,6 +47,40 @@ def _get_or_add_style(doc: Document, name: str, base_name: str = "Normal"):
         return st
 
 
+def _get_or_add_char_style(doc: Document, name: str):
+    try:
+        return doc.styles[name]
+    except KeyError:
+        return doc.styles.add_style(name, WD_STYLE_TYPE.CHARACTER)
+
+
+def _enforce_mono_10pt_rpr(style_el, *, shading_fill: Optional[str] = None) -> None:
+    """Guarantee explicit 10 pt monospace (<w:sz w:val='20'/> and <w:szCs w:val='20'/>) on a style."""
+    rPr = style_el.get_or_add_rPr()
+    for tag_local in ("rFonts", "sz", "szCs"):
+        existing = rPr.find(qn(f"w:{tag_local}"))
+        if existing is not None:
+            rPr.remove(existing)
+    rFonts = OxmlElement("w:rFonts")
+    for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
+        rFonts.set(qn(f"w:{attr}"), "Consolas")
+    rPr.insert(0, rFonts)
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), "20")
+    rPr.append(sz)
+    szCs = OxmlElement("w:szCs")
+    szCs.set(qn("w:val"), "20")
+    rPr.append(szCs)
+    if shading_fill:
+        existing_shd = rPr.find(qn("w:shd"))
+        if existing_shd is not None:
+            rPr.remove(existing_shd)
+        shd = OxmlElement("w:shd")
+        shd.set(qn("w:val"), "clear")
+        shd.set(qn("w:fill"), shading_fill)
+        rPr.append(shd)
+
+
 def setup_document_styles(doc: Document) -> None:
     """Register and tune native OpenXML styles with outline levels and widow control."""
     styles = doc.styles
@@ -141,14 +175,25 @@ def setup_document_styles(doc: Document) -> None:
     toc_style.paragraph_format.line_spacing = 1.15
     toc_style.paragraph_format.space_after = Pt(2)
 
-    # CodeBlock style
+    # CodeBlock style — strict 10 pt monospace (w:sz w:val="20", w:szCs w:val="20"), 1.15 spacing, preserved indentation
     code_style = _get_or_add_style(doc, "CodeBlock")
     code_style.font.name = "Consolas"
-    code_style.font.size = Pt(8.5)
+    code_style.font.size = Pt(10.0)
     code_style.font.color.rgb = RGBColor(15, 23, 42)
-    code_style.paragraph_format.line_spacing = 1.12
+    code_style.paragraph_format.line_spacing = 1.15
     code_style.paragraph_format.space_before = Pt(2)
     code_style.paragraph_format.space_after = Pt(2)
+    code_style.paragraph_format.left_indent = Inches(0.0)
+    code_style.paragraph_format.first_line_indent = Inches(0.0)
+    code_style.paragraph_format.widow_control = True
+    _enforce_mono_10pt_rpr(code_style._element)
+
+    # CodeInline character style — strict 10 pt monospace (w:sz w:val="20", w:szCs w:val="20") with subtle shading
+    code_inline_style = _get_or_add_char_style(doc, "CodeInline")
+    code_inline_style.font.name = "Consolas"
+    code_inline_style.font.size = Pt(10.0)
+    code_inline_style.font.color.rgb = RGBColor(30, 41, 59)
+    _enforce_mono_10pt_rpr(code_inline_style._element, shading_fill="F1F5F9")
 
     # CalloutQuote style (for tcolorbox content)
     call_style = _get_or_add_style(doc, "CalloutQuote")
@@ -281,7 +326,7 @@ def append_styled_run_or_hyperlink(
     cr: Dict[str, Any],
     font_name: str = "Calibri",
     font_size_pt: float = 11.0,
-    mono_size_pt: float = 9.5,
+    mono_size_pt: float = 10.0,
     color_rgb: Tuple[int, int, int] = (31, 41, 55),
     inherit_heading: bool = False,
     force_bold: bool = False,

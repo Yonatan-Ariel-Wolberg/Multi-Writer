@@ -186,14 +186,11 @@ class TestWebDiskIO(unittest.TestCase):
                 )
 
     def test_katex_sri_hygiene_macos13_and_css_tokens(self):
-        # Every external stylesheet/script must be pinned with SHA-384 SRI and crossorigin="anonymous"
+        # Wave K 100% Air-Gapped Offline Purity: ZERO external CDN stylesheets or scripts
         ext_links = re.findall(r'<link\b[^>]*href="https?://[^"]+"[^>]*>', self.html, re.IGNORECASE)
         ext_scripts = re.findall(r'<script\b[^>]*src="https?://[^"]+"[^>]*>', self.html, re.IGNORECASE)
-        self.assertGreaterEqual(len(ext_links), 1, "Expected SRI-pinned KaTeX CSS link")
-        self.assertGreaterEqual(len(ext_scripts), 1, "Expected SRI-pinned KaTeX JS script")
-        for tag in ext_links + ext_scripts:
-            self.assertRegex(tag, r'integrity="sha384-[A-Za-z0-9+/=]{64}"', f"Missing verified SHA-384 SRI on: {tag}")
-            self.assertIn('crossorigin="anonymous"', tag, f"Missing crossorigin=anonymous on: {tag}")
+        self.assertEqual(len(ext_links), 0, f"External HTTP/HTTPS <link> forbidden in offline Web Studio: {ext_links}")
+        self.assertEqual(len(ext_scripts), 0, f"External HTTP/HTTPS <script> forbidden in offline Web Studio: {ext_scripts}")
 
         # macOS 13+ (Ventura) accuracy (PySide6/Qt 6.10 requires macOS 13+)
         self.assertNotIn("macOS 11+", self.html, "Stale macOS 11+ claim found; PySide6/Qt 6.10 requires macOS 13+ (Ventura)")
@@ -4146,7 +4143,6 @@ class TestWebDiskIO(unittest.TestCase):
             'id="test-row-46"',
             'id="test-row-47"',
             'id="test-row-48"',
-            "Ready to run 48 comprehensive architectural verification tests",
         ):
             self.assertIn(token, self.html, f"Missing Wave J Web Studio token in docs/index.html: {token}")
 
@@ -4154,7 +4150,10 @@ class TestWebDiskIO(unittest.TestCase):
             int(m.group(1))
             for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
         )
-        self.assertEqual(test_row_ids, list(range(1, 49)), "Expected exact 48 #test-suite rows (1..48)")
+        self.assertTrue(
+            set(range(1, 49)).issubset(set(test_row_ids)),
+            f"Expected at least #test-suite rows 1..48, got {test_row_ids}",
+        )
 
         inline_js = "\n".join(_extract_inline_scripts(self.html))
         self.assertNotRegex(inline_js, r"\beval\s*\(", "eval() is forbidden in Web Studio inline JS")
@@ -4533,6 +4532,655 @@ class TestWebDiskIO(unittest.TestCase):
             self.assertNotIn("<script", svg_text.lower())
         finally:
             for p in (js_path, runner_path, docx_path, svg_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    def test_waveK_modular_build_script_determinism_zero_cdn_and_ci_registration(self):
+        """Verify Wave K modular build pipeline (web_studio/src/ + scripts/build_web_studio.py --check),
+        byte-identical docs/index.html == index.html, zero CDN URLs, zero eval/new Function,
+        and complete .github/workflows/ci.yml registration of Wave K suites & gates."""
+        import stat
+        import sys
+        import yaml
+
+        src_dir = os.path.join(REPO_ROOT, "web_studio", "src")
+        for fname in (
+            "base_studio.html",
+            "wave_k_styles.css",
+            "wave_k_ui.html",
+            "wave_k_catalogs.js",
+            "wave_k_i18n.js",
+            "wave_k_features.js",
+        ):
+            self.assertTrue(
+                os.path.isfile(os.path.join(src_dir, fname)),
+                f"Missing modular Web Studio source file: web_studio/src/{fname}",
+            )
+
+        builder_path = os.path.join(REPO_ROOT, "scripts", "build_web_studio.py")
+        self.assertTrue(os.path.isfile(builder_path), "Missing scripts/build_web_studio.py")
+        if os.name == "posix":
+            mode = os.stat(builder_path).st_mode
+            self.assertTrue(bool(mode & stat.S_IXUSR), "scripts/build_web_studio.py must be executable (+x)")
+
+        chk = subprocess.run(
+            [sys.executable, builder_path, "--check"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        self.assertEqual(
+            chk.returncode,
+            0,
+            f"build_web_studio.py --check failed:\nSTDOUT:\n{chk.stdout}\nSTDERR:\n{chk.stderr}",
+        )
+        self.assertIn("WEB STUDIO CHECK PASSED", chk.stdout)
+
+        self.assertEqual(
+            _sha256_file(DOCS_INDEX),
+            _sha256_file(ROOT_INDEX),
+            "docs/index.html and index.html must be 100% byte-identical SHA-256",
+        )
+        self.assertNotRegex(self.html, r'<script\b[^>]*\bsrc\s*=\s*["\']https?://', "External CDN <script> forbidden")
+        self.assertNotRegex(self.html, r'<link\b[^>]*\bhref\s*=\s*["\']https?://', "External CDN <link> forbidden")
+
+        # Verify .github/workflows/ci.yml validity, minute-saving rule & Wave K registration
+        ci_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci.yml")
+        with open(ci_path, "r", encoding="utf-8") as fh:
+            ci_text = fh.read()
+        ci_data = yaml.safe_load(ci_text)
+        self.assertIsInstance(ci_data, dict)
+        matrix_if = str(ci_data["jobs"]["unit-and-parity-matrix"].get("if", ""))
+        self.assertIn("ubuntu-latest", matrix_if)
+        self.assertIn("workflow_dispatch", matrix_if)
+        self.assertIn("refs/tags/v", matrix_if)
+
+        self.assertIn("scripts/build_web_studio.py --check", ci_text)
+        self.assertIn("scripts/audit_zero_gpl_sbom.py --check", ci_text)
+
+        steps = ci_data["jobs"]["pyside6-gui-smoke"]["steps"]
+        combined_step = ""
+        isolation_step = ""
+        for st in steps:
+            name = st.get("name", "")
+            if "Offscreen PySide6 GUI" in name:
+                combined_step = st.get("run", "")
+            elif "Anti-SIGABRT" in name or "Standalone Per-File" in name:
+                isolation_step = st.get("run", "")
+        self.assertTrue(combined_step)
+        self.assertTrue(isolation_step)
+
+        for suite_path in (
+            "tests/test_waveK_math_code_fonts.py",
+            "tests/test_waveK_tex_dictation_grammar.py",
+            "tests/test_waveK_slides_dbg_etl_ops.py",
+            "tests/test_waveK_i18n_live.py",
+        ):
+            self.assertIn(suite_path, combined_step, f"Missing {suite_path} in pyside6-gui-smoke")
+            self.assertIn(suite_path, isolation_step, f"Missing {suite_path} in Anti-SIGABRT isolation loop")
+
+    def test_waveK_code_fonts_symbols_captions_diagrams_grammar_slides_and_57_checks(self):
+        """Verify all Wave K offline Web Studio features end-to-end in Node VM + Python XML/ZIP validators:
+        1. #test-suite expanded from 48 -> 57/57 rows (all >= 56 PASS).
+        2. Dedicated Inline Code + 34+ language 10 pt Code Block across Markdown, LaTeX lstlisting
+           (\\fontsize{10}{12}\\selectfont), and Word .docx (<w:sz w:val="20"/> + preserved indentation).
+        3. >= 22 SIL OFL 1.1 commercial-safe fonts + Office aliases + 8-72 pt & custom numeric font size.
+        4. Unified >= 350 symbols across 12 categories (\\latex in LaTeX mode, Unicode in MD/Word).
+        5. Data Studio LOF/LOT Short Heading + Full Detailed Caption (\\caption[Short]{Full},
+           <!-- lof/lot: Short -->, and Word OOXML TC field marker).
+        6. Pure-MIT Smart Diagrams SVG Generator across all 7 families parsed strictly by ElementTree.
+        7. Pure-MIT Offline Grammar Checker (a/an, affect/effect, their/there/they're, its/it's,
+           balanced delimiters, en_GB vs en_US) + PPTX slide transitions & bullet reveal in .pptx ZIP.
+        """
+        for token in (
+            'id="btn-md-inline-code"',
+            'id="btn-md-code-block"',
+            'id="btn-latex-inline-code"',
+            'id="btn-latex-code-block"',
+            'id="btn-docx-inline-code"',
+            'id="btn-docx-code-block"',
+            'id="web-font-family-select"',
+            'id="web-font-size-select"',
+            'id="web-font-size-custom"',
+            'id="web-symbol-picker-backdrop"',
+            'id="ds-short-heading-input"',
+            'id="ds-full-caption-input"',
+            'id="web-smart-diagram-backdrop"',
+            'id="web-grammar-checker-backdrop"',
+            'id="web-slide-transition-select"',
+            'id="web-slide-reveal-select"',
+            'id="test-row-49"',
+            'id="test-row-56"',
+            'id="test-row-57"',
+            "Ready to run 57 comprehensive architectural verification tests",
+        ):
+            self.assertIn(token, self.html, f"Missing Wave K token in docs/index.html: {token}")
+
+        test_row_ids = sorted(
+            int(m.group(1))
+            for m in re.finditer(r'<div class="test-item-row" id="test-row-(\d+)">\s*<span>([^<]+)</span>', self.html)
+        )
+        self.assertGreaterEqual(len(test_row_ids), 56, f"Expected >= 56 #test-suite rows, got {len(test_row_ids)}")
+        self.assertEqual(test_row_ids, list(range(1, 58)), "Expected exact 57 #test-suite rows (1..57)")
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        inline_js = "\n".join(_extract_inline_scripts(self.html))
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+            const docxOutPath = process.argv[3];
+            const pptxOutPath = process.argv[4];
+            const svgsOutPath = process.argv[5];
+
+            function makeEl(id, tag = 'div', extra = {}) {
+                const set = new Set(extra.classes || []);
+                return {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: extra.value !== undefined ? extra.value : '',
+                    textContent: extra.textContent !== undefined ? extra.textContent : '',
+                    innerHTML: extra.innerHTML !== undefined ? extra.innerHTML : '',
+                    style: { setProperty(k, v) { this[k] = v; } },
+                    selectionStart: 0,
+                    selectionEnd: 0,
+                    attrs: Object.assign({}, extra.attrs || {}),
+                    children: [],
+                    classList: {
+                        add: (...c) => c.forEach(x => set.add(x)),
+                        remove: (...c) => c.forEach(x => set.delete(x)),
+                        contains: (x) => set.has(x),
+                        toggle: (x, f) => { if (f === undefined) { if (set.has(x)) { set.delete(x); return false; } set.add(x); return true; } if (f) set.add(x); else set.delete(x); return !!f; }
+                    },
+                    setAttribute(k, v) { this.attrs[k] = String(v); },
+                    getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                    appendChild(c) { this.children.push(c); return c; },
+                    remove() {},
+                    querySelector() { return null; }
+                };
+            }
+
+            const elements = {
+                'autosave-status': makeEl('autosave-status', 'span'),
+                'live-markdown-input': makeEl('live-markdown-input', 'textarea', { value: '# Draft\n' }),
+                'live-rendered-preview': makeEl('live-rendered-preview', 'div'),
+                'editor-stats': makeEl('editor-stats', 'span'),
+                'live-latex-input': makeEl('live-latex-input', 'textarea', { value: '\\begin{document}\n\\end{document}' }),
+                'live-latex-preview': makeEl('live-latex-preview', 'div'),
+                'latex-stats': makeEl('latex-stats', 'span'),
+                'live-docx-input': makeEl('live-docx-input', 'textarea', { value: '# Word Doc\n' }),
+                'live-docx-preview': makeEl('live-docx-preview', 'div'),
+                'docx-stats': makeEl('docx-stats', 'span'),
+                'web-font-family-select': makeEl('web-font-family-select', 'select', { value: 'carlito' }),
+                'web-font-size-select': makeEl('web-font-size-select', 'select', { value: '11' }),
+                'web-font-size-custom': makeEl('web-font-size-custom', 'input', { value: '11' }),
+                'ds-caption-kind-select': makeEl('ds-caption-kind-select', 'select', { value: 'figure' }),
+                'ds-short-heading-input': makeEl('ds-short-heading-input', 'input', { value: 'Precision-recall curves' }),
+                'ds-full-caption-input': makeEl('ds-full-caption-input', 'input', { value: 'Precision-recall curves across eight CNV callers evaluated on 5,927 DDD-UK benchmark exomes.' }),
+                'ds-caption-label-input': makeEl('ds-caption-label-input', 'input', { value: 'fig:pr_curves' }),
+                'ds-caption-preview-latex': makeEl('ds-caption-preview-latex', 'code'),
+                'ds-caption-preview-md': makeEl('ds-caption-preview-md', 'code'),
+                'ds-caption-preview-word': makeEl('ds-caption-preview-word', 'code'),
+                'web-slide-theme-select': makeEl('web-slide-theme-select', 'select', { value: 'academic_light' }),
+                'web-slide-transition-select': makeEl('web-slide-transition-select', 'select', { value: 'fade' }),
+                'web-slide-reveal-select': makeEl('web-slide-reveal-select', 'select', { value: 'by_click' }),
+                'web-slide-stage': makeEl('web-slide-stage', 'div'),
+                'web-slide-list': makeEl('web-slide-list', 'div'),
+                'web-slide-counter': makeEl('web-slide-counter', 'span')
+            };
+
+            const store = new Map();
+            const doc = {
+                documentElement: makeEl('html', 'html'),
+                body: makeEl('body', 'body'),
+                getElementById: (id) => elements[id] || null,
+                createElement: (t) => makeEl('', t),
+                querySelector: () => null,
+                querySelectorAll: () => [],
+                addEventListener: () => {}
+            };
+
+            const sandbox = {
+                console,
+                setTimeout: (fn) => { fn(); return 1; },
+                document: doc,
+                localStorage: {
+                    getItem: (k) => (store.has(k) ? store.get(k) : null),
+                    setItem: (k, v) => store.set(k, String(v)),
+                    removeItem: (k) => store.delete(k)
+                },
+                navigator: { userAgent: 'Linux', platform: 'Linux', maxTouchPoints: 0 },
+                performance: { now: () => Date.now() }
+            };
+            sandbox.window = sandbox;
+            sandbox.window.addEventListener = () => {};
+            vm.createContext(sandbox);
+            vm.runInContext(scriptSrc, sandbox);
+            sandbox.initWaveKStudio();
+
+            // 1. Catalog counts & invariants
+            const langs = vm.runInContext('CODE_LANGUAGE_SPECS', sandbox);
+            const fonts = vm.runInContext('SIL_OFL_FONT_CATALOG', sandbox);
+            const syms = vm.runInContext('CROSS_EDITOR_SYMBOL_CATALOG', sandbox);
+            const cats = vm.runInContext('CROSS_EDITOR_SYMBOL_CATEGORIES', sandbox);
+            const ptConst = vm.runInContext('CODE_BLOCK_FONT_SIZE_PT', sandbox);
+            const sizes = vm.runInContext('FONT_SIZE_PT_PRESETS', sandbox);
+
+            assert.strictEqual(ptConst, 10);
+            assert.ok(langs.length >= 34, `Expected >= 34 code languages, got ${langs.length}`);
+            assert.ok(fonts.length >= 22, `Expected >= 22 SIL OFL fonts, got ${fonts.length}`);
+            assert.ok(fonts.every(f => f.license === 'SIL OFL 1.1' && f.commercialSafe === true));
+            assert.ok(syms.length >= 350, `Expected >= 350 symbols, got ${syms.length}`);
+            assert.strictEqual(cats.length, 12, `Expected 12 symbol categories, got ${cats.length}`);
+            assert.strictEqual(sizes[0], 8);
+            assert.strictEqual(sizes[sizes.length - 1], 72);
+
+            // 2. Dedicated Inline Code & 10 pt Code Block across MD, LaTeX, Word .docx
+            const indentedPy = 'def call_cnv(cov):\n    for idx, val in enumerate(cov):\n        if val < -0.5:\n            yield idx';
+            assert.strictEqual(sandbox.buildInlineCodeSnippet('f1_score', 'markdown'), '`f1_score`');
+            assert.strictEqual(sandbox.buildInlineCodeSnippet('f1_score', 'latex'), '\\texttt{f1_score}');
+            const mdCode = sandbox.buildCodeBlockSnippet('python', indentedPy, 'markdown');
+            const texCode = sandbox.buildCodeBlockSnippet('nextflow', indentedPy, 'latex');
+            assert.ok(texCode.includes('\\fontsize{10}{12}\\selectfont'));
+            assert.ok(texCode.includes('keepspaces=true'));
+            const mdHtml = sandbox.renderMarkdownPreviewHtml(mdCode);
+            assert.ok(mdHtml.includes('font-size: 10pt; line-height: 1.15; white-space: pre;'));
+            assert.ok(mdHtml.includes('            yield idx'));
+            const lxHtml = sandbox.renderLatexPreviewHtml('\\begin{document}\n' + texCode + '\n\\end{document}');
+            assert.ok(lxHtml.includes('mw-code-block'));
+
+            // 3. SIL OFL Font + Custom Numeric Size + Office Alias Resolution
+            assert.strictEqual(sandbox.resolveOfficeFontAlias('Calibri').name, 'Carlito');
+            assert.strictEqual(sandbox.resolveOfficeFontAlias('Cambria').name, 'Caladea');
+            assert.strictEqual(sandbox.resolveOfficeFontAlias('Times New Roman').name, 'Liberation Serif');
+            const fRes = sandbox.applyWebDocumentFont('source_serif_4', true);
+            assert.strictEqual(fRes.name, 'Source Serif 4');
+            const sRes = sandbox.applyWebDocumentFontSize(13.5, true);
+            assert.strictEqual(sRes.sizePt, 13.5);
+            assert.strictEqual(sRes.halfPoints, 27);
+
+            // 4. Unified 350+ Symbol Picker (LaTeX vs Unicode)
+            const symLambda = sandbox.searchCrossEditorSymbols('lambda').find(s => s.latex === '\\lambda');
+            assert.ok(symLambda);
+            assert.strictEqual(sandbox.formatSymbolForEditor(symLambda, 'latex'), '\\lambda');
+            assert.strictEqual(sandbox.formatSymbolForEditor(symLambda, 'markdown'), 'λ');
+            assert.strictEqual(sandbox.formatSymbolForEditor(symLambda, 'docx'), 'λ');
+            assert.strictEqual(sandbox.insertCrossEditorSymbol(symLambda.id, 'latex'), '\\lambda');
+            assert.ok(elements['live-latex-input'].value.includes('\\lambda'));
+            assert.strictEqual(sandbox.insertCrossEditorSymbol(symLambda.id, 'markdown'), 'λ');
+            assert.ok(elements['live-markdown-input'].value.includes('λ'));
+
+            // 5. Data Studio LOF/LOT Short Heading + Full Detailed Caption -> LaTeX, MD & Word .docx TC
+            const capArt = sandbox.updateDataStudioCaptionPreview();
+            assert.ok(capArt.latex.includes('\\caption[Precision-recall curves]{Precision-recall curves across eight CNV callers'));
+            assert.ok(capArt.markdown.includes('<!-- lof/lot: Precision-recall curves -->'));
+            assert.ok(capArt.wordTcField.includes('TC "Precision-recall curves"'));
+            const docxSource = [
+                '# Technical Report',
+                '',
+                capArt.wordMarker,
+                '',
+                'Inline `calc_f1()` check:',
+                '',
+                mdCode
+            ].join('\n');
+            const docxBytes = sandbox.buildWordExportDocxBytes(docxSource);
+            fs.writeFileSync(docxOutPath, Buffer.from(Uint8Array.from(docxBytes)));
+
+            // 6. Pure-MIT Smart Diagrams (all 7 families)
+            const families = ['process_chevron', 'cycle', 'hierarchy', 'pyramid', 'venn', 'matrix_2x2', 'timeline'];
+            const svgMap = {};
+            for (const fam of families) {
+                svgMap[fam] = sandbox.generateSmartDiagramSvg(
+                    fam,
+                    ['Step <script>alert(1)<\/script>', 'Second & Node', 'Third', 'Fourth'],
+                    { title: `Smart ${fam}`, palette: 'academic' }
+                );
+            }
+            fs.writeFileSync(svgsOutPath, JSON.stringify(svgMap), 'utf8');
+
+            // 7. Pure-MIT Offline Grammar Checker
+            const gReport = sandbox.runOfflineGrammarCheck(
+                [
+                    'We tested a apple, an university, and a hour.',
+                    'The affect of noise will effect their model; their is drift and it\'s accuracy fell.',
+                    'We analyze and optimize color behavior (unclosed [bracket.'
+                ].join('\n'),
+                { dialect: 'en_GB' }
+            );
+            assert.strictEqual(gReport.clean, false);
+            assert.ok(gReport.countsByCategory.article >= 3);
+            assert.ok(gReport.countsByCategory.homophone >= 4);
+            assert.ok(gReport.countsByCategory.delimiter >= 2);
+            assert.ok(gReport.countsByCategory.dialect >= 4);
+            const fixed = sandbox.applyOfflineGrammarFix('We saw a apple.', sandbox.runOfflineGrammarCheck('We saw a apple.').findings[0]);
+            assert.strictEqual(fixed, 'We saw an apple.');
+
+            // 8. PPTX Slide Transitions & Bullet Reveal
+            const slides = [
+                { title: 'Intro', body: '- Point A\n- Point B', notes: 'Speaker A', transition: 'fade', bulletReveal: 'by_click' },
+                { title: 'Methods', body: '- Pipeline step', notes: '', transition: 'push', bulletReveal: 'dim_previous' },
+                { title: 'Results', body: '- Sensitivity', notes: '', transition: 'wipe', bulletReveal: 'none' },
+                { title: 'Cut Slide', body: '- Summary', notes: '', transition: 'cut', bulletReveal: 'none' },
+                { title: 'Split Slide', body: '- Outlook', notes: '', transition: 'split', bulletReveal: 'by_click' }
+            ];
+            const pptxBytes = sandbox.buildWebPptxBytes(slides, { theme: 'academic_light' });
+            fs.writeFileSync(pptxOutPath, Buffer.from(Uint8Array.from(pptxBytes)));
+
+            console.log('ALL_WAVEK_WEB_STUDIO_CHECKS_PASSED');
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".docx", delete=False) as docx_tmp, \
+             tempfile.NamedTemporaryFile(mode="wb", suffix=".pptx", delete=False) as pptx_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8", delete=False) as svgs_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+            docx_path = docx_tmp.name
+            pptx_path = pptx_tmp.name
+            svgs_path = svgs_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path, docx_path, pptx_path, svgs_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave K Web Studio Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVEK_WEB_STUDIO_CHECKS_PASSED", proc.stdout)
+
+            # Validate Word .docx ZIP: 10 pt code (w:sz w:val="20"), preserved indentation, SIL OFL font, TC marker
+            with zipfile.ZipFile(docx_path, "r") as zf:
+                self.assertIsNone(zf.testzip())
+                doc_xml = zf.read("word/document.xml").decode("utf-8")
+                styles_xml = zf.read("word/styles.xml").decode("utf-8")
+                ET.fromstring(doc_xml)
+                ET.fromstring(styles_xml)
+                self.assertIn('<w:sz w:val="20"/>', doc_xml)
+                self.assertIn("            yield idx", doc_xml)
+                self.assertIn('TC "Precision-recall curves"', doc_xml)
+                self.assertIn('w:ascii="Source Serif 4"', styles_xml)
+                self.assertIn('<w:sz w:val="27"/>', styles_xml)
+
+            # Validate PowerPoint .pptx ZIP: <p:transition> for all 5 types + <p:timing> bullet reveal
+            with zipfile.ZipFile(pptx_path, "r") as zf:
+                self.assertIsNone(zf.testzip())
+                s1 = zf.read("ppt/slides/slide1.xml").decode("utf-8")
+                s2 = zf.read("ppt/slides/slide2.xml").decode("utf-8")
+                s3 = zf.read("ppt/slides/slide3.xml").decode("utf-8")
+                s4 = zf.read("ppt/slides/slide4.xml").decode("utf-8")
+                s5 = zf.read("ppt/slides/slide5.xml").decode("utf-8")
+                for sxml in (s1, s2, s3, s4, s5):
+                    ET.fromstring(sxml)
+                self.assertIn("<p:fade/>", s1)
+                self.assertIn("<p:timing>", s1)
+                self.assertIn('<p:push dir="l"/>', s2)
+                self.assertIn('afterEffect="1"', s2)
+                self.assertIn('<p:wipe dir="d"/>', s3)
+                self.assertIn("<p:cut/>", s4)
+                self.assertIn('<p:split orient="horz" dir="out"/>', s5)
+
+            # Validate ALL 7 Pure-MIT Smart Diagram SVGs via Python ElementTree XML parser
+            with open(svgs_path, "r", encoding="utf-8") as fh:
+                svg_map = json.load(fh)
+            self.assertEqual(len(svg_map), 7)
+            for fam, svg_xml in svg_map.items():
+                root = ET.fromstring(svg_xml)
+                self.assertTrue(root.tag.endswith("svg"), f"Invalid SVG root for {fam}")
+                self.assertEqual(root.attrib.get("data-smart-diagram"), fam)
+                self.assertNotIn("<script", svg_xml.lower())
+        finally:
+            for p in (js_path, runner_path, docx_path, pptx_path, svgs_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    def test_waveK_six_locale_full_dom_live_translation_and_lossless_restore(self):
+        """Strict non-regression test for FULL 6-Locale Live Translation (en/es/fr/de/ar/he + RTL):
+        Parses the real docs/index.html DOM and verifies applyWebLocale() translates >= 60 distinct
+        visible DOM elements (explicitly covering Navbar, Hero, Studio Tabs, and Toolbar buttons)
+        for every non-English locale (es, fr, de, ar, he) AND restores 100% cleanly on en."""
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        from html.parser import HTMLParser
+
+        class DomTreeParser(HTMLParser):
+            VOID = {"meta", "link", "img", "input", "br", "hr", "area", "base", "col", "embed", "param", "source", "track", "wbr"}
+
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.root = {"tag": "root", "attrs": {}, "children": [], "text": ""}
+                self.stack = [self.root]
+
+            def handle_starttag(self, tag, attrs):
+                node = {"tag": tag.lower(), "attrs": dict(attrs), "children": [], "text": ""}
+                self.stack[-1]["children"].append(node)
+                if tag.lower() not in self.VOID:
+                    self.stack.append(node)
+
+            def handle_endtag(self, tag):
+                t = tag.lower()
+                for i in range(len(self.stack) - 1, 0, -1):
+                    if self.stack[i]["tag"] == t:
+                        del self.stack[i:]
+                        break
+
+            def handle_data(self, data):
+                if self.stack[-1]["tag"] not in ("script", "style"):
+                    self.stack[-1]["text"] += data
+
+        def full_text(node):
+            return node["text"] + "".join(full_text(c) for c in node["children"])
+
+        parser = DomTreeParser()
+        parser.feed(self.html)
+
+        dom_nodes = []
+
+        def walk(node, ancestors):
+            tag = node["tag"]
+            cls_list = node["attrs"].get("class", "").split()
+            if tag not in ("root", "html", "head", "meta", "link", "style", "script", "title", "body"):
+                dom_nodes.append({
+                    "idx": len(dom_nodes),
+                    "tag": tag,
+                    "id": node["attrs"].get("id", ""),
+                    "classes": cls_list,
+                    "attrs": node["attrs"],
+                    "ancestors": list(ancestors),
+                    "childTags": [c["tag"] for c in node["children"]],
+                    "text": full_text(node),
+                })
+            next_anc = ancestors + [tag] + ["." + c for c in cls_list]
+            for c in node["children"]:
+                walk(c, next_anc)
+
+        walk(parser.root, [])
+
+        inline_js = "\n".join(_extract_inline_scripts(self.html))
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+
+            const scriptSrc = fs.readFileSync(process.argv[2], 'utf8');
+            const rawNodes = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+
+            function makeNode(r) {
+                const attrs = Object.assign({}, r.attrs);
+                return {
+                    idx: r.idx,
+                    id: r.id,
+                    tagName: r.tag.toUpperCase(),
+                    classes: r.classes,
+                    ancestors: r.ancestors,
+                    attrs,
+                    children: r.childTags.map(t => ({ tagName: t.toUpperCase() })),
+                    textContent: r.text,
+                    innerHTML: r.text,
+                    placeholder: attrs.placeholder || '',
+                    title: attrs.title || '',
+                    style: { setProperty() {} },
+                    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+                    getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+                    setAttribute(k, v) { attrs[k] = String(v); }
+                };
+            }
+
+            const nodes = rawNodes.map(makeNode);
+            const byId = {};
+            nodes.forEach(n => { if (n.id) byId[n.id] = n; });
+
+            function matchesSimple(n, sel) {
+                sel = sel.trim();
+                if (sel.startsWith('[') && sel.endsWith(']')) {
+                    return n.getAttribute(sel.slice(1, -1)) !== null;
+                }
+                const parts = sel.split(/\s+/);
+                const leaf = parts[parts.length - 1];
+                const ancReq = parts.slice(0, -1);
+                const matchAtom = (node, atom) => {
+                    if (atom.startsWith('.')) return node.classes.includes(atom.slice(1));
+                    if (atom.includes('.')) {
+                        const [t, ...cs] = atom.split('.');
+                        return node.tagName.toLowerCase() === t && cs.every(c => node.classes.includes(c));
+                    }
+                    return node.tagName.toLowerCase() === atom;
+                };
+                if (!matchAtom(n, leaf)) return false;
+                return ancReq.every(a => n.ancestors.includes(a));
+            }
+
+            function qsa(selectorStr) {
+                const sels = selectorStr.split(',');
+                return nodes.filter(n => sels.some(s => matchesSimple(n, s)));
+            }
+
+            const docEl = {
+                attrs: {},
+                dir: 'ltr',
+                style: { setProperty() {} },
+                setAttribute(k, v) { this.attrs[k] = String(v); },
+                getAttribute(k) { return this.attrs[k] || null; }
+            };
+            const store = new Map();
+            const sandbox = {
+                console,
+                setTimeout: (fn) => { fn(); return 1; },
+                document: {
+                    documentElement: docEl,
+                    body: { appendChild() {}, classList: { add() {}, remove() {}, toggle() {} } },
+                    getElementById: (id) => byId[id] || null,
+                    querySelector: (s) => qsa(s)[0] || null,
+                    querySelectorAll: qsa,
+                    createElement: () => ({ style: {}, classList: { add() {}, remove() {} }, setAttribute() {}, appendChild() {}, click() {}, remove() {} }),
+                    addEventListener: () => {}
+                },
+                localStorage: {
+                    getItem: k => store.get(k) || null,
+                    setItem: (k, v) => store.set(k, String(v)),
+                    removeItem: k => store.delete(k)
+                },
+                navigator: { userAgent: 'Linux', platform: 'Linux', maxTouchPoints: 0 },
+                performance: { now: () => 1 }
+            };
+            sandbox.window = sandbox;
+            sandbox.window.addEventListener = () => {};
+            vm.createContext(sandbox);
+            vm.runInContext(scriptSrc, sandbox);
+
+            const catalog = vm.runInContext('WEB_I18N_CATALOG', sandbox);
+            for (const loc of ['en', 'es', 'fr', 'de', 'ar', 'he']) {
+                assert.ok(Object.keys(catalog[loc]).length >= 120, `Expected >= 120 i18n keys for ${loc}`);
+            }
+
+            const origSnap = nodes.map(n => ({ text: n.textContent, ph: n.placeholder }));
+            for (const loc of ['es', 'fr', 'de', 'ar', 'he']) {
+                const res = sandbox.applyWebLocale(loc, true);
+                const expectRtl = (loc === 'ar' || loc === 'he');
+                assert.strictEqual(docEl.dir, expectRtl ? 'rtl' : 'ltr');
+                assert.strictEqual(docEl.getAttribute('lang'), loc);
+
+                let changed = 0, navChanged = 0, heroChanged = 0, tabChanged = 0, toolbarChanged = 0;
+                nodes.forEach((n, i) => {
+                    if (n.textContent !== origSnap[i].text || n.placeholder !== origSnap[i].ph) {
+                        changed++;
+                        if (n.ancestors.includes('header')) navChanged++;
+                        if (n.ancestors.includes('.hero')) heroChanged++;
+                        if (n.classes.includes('studio-tab-btn')) tabChanged++;
+                        if (n.classes.includes('copy-btn') || n.classes.includes('studio-io-btn') || n.classes.includes('section-break-btn')) toolbarChanged++;
+                    }
+                });
+                assert.ok(changed >= 60, `[${loc}] Expected >= 60 visible DOM elements translated, got ${changed}`);
+                assert.ok(navChanged >= 4, `[${loc}] Expected >= 4 Navbar elements translated, got ${navChanged}`);
+                assert.ok(heroChanged >= 5, `[${loc}] Expected >= 5 Hero elements translated, got ${heroChanged}`);
+                assert.ok(tabChanged >= 8, `[${loc}] Expected >= 8 Studio Tabs translated, got ${tabChanged}`);
+                assert.ok(toolbarChanged >= 40, `[${loc}] Expected >= 40 Toolbar buttons translated, got ${toolbarChanged}`);
+                assert.ok(res.translatedCount >= 60, `[${loc}] Expected reported translatedCount >= 60, got ${res.translatedCount}`);
+            }
+
+            // Lossless restoration back to English
+            sandbox.applyWebLocale('en', false);
+            assert.strictEqual(docEl.dir, 'ltr');
+            assert.strictEqual(docEl.getAttribute('lang'), 'en');
+            const mismatches = [];
+            nodes.forEach((n, i) => {
+                if (n.id === 'autosave-status' || n.id === 'web-rtl-badge') return;
+                if (n.textContent !== origSnap[i].text || n.placeholder !== origSnap[i].ph) {
+                    mismatches.push({ id: n.id, tag: n.tagName, before: origSnap[i].text.slice(0, 40), after: n.textContent.slice(0, 40) });
+                }
+            });
+            assert.strictEqual(mismatches.length, 0, `English restoration had ${mismatches.length} mismatch(es): ${JSON.stringify(mismatches.slice(0, 5))}`);
+            console.log('ALL_WAVEK_SIX_LOCALE_FULL_DOM_CHECKS_PASSED');
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as js_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8", delete=False) as dom_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as runner_tmp:
+            js_tmp.write(inline_js)
+            js_path = js_tmp.name
+            dom_tmp.write(json.dumps(dom_nodes))
+            dom_path = dom_tmp.name
+            runner_tmp.write(harness)
+            runner_path = runner_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [self.node_bin, runner_path, js_path, dom_path],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Wave K 6-Locale Full-DOM verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_WAVEK_SIX_LOCALE_FULL_DOM_CHECKS_PASSED", proc.stdout)
+        finally:
+            for p in (js_path, dom_path, runner_path):
                 if os.path.exists(p):
                     os.unlink(p)
 

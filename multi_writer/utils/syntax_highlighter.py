@@ -26,7 +26,10 @@ from __future__ import annotations
 
 import html
 import re
-from typing import Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+
+
+CODE_BLOCK_FONT_SIZE_PT: int = 10
 
 
 # ==============================================================================
@@ -85,15 +88,92 @@ LANGUAGE_DISPLAY_NAMES: Dict[str, str] = {
     "nextflow": "NEXTFLOW",
     "latex": "LATEX",
     "javascript": "JAVASCRIPT",
+    "typescript": "TYPESCRIPT",
+    "c": "C",
     "cpp": "C++",
+    "csharp": "C#",
+    "rust": "RUST",
+    "go": "GO",
     "java": "JAVA",
     "sql": "SQL",
+    "html": "HTML",
+    "css": "CSS",
     "json": "JSON",
     "yaml": "YAML",
+    "toml": "TOML",
     "xml": "XML",
     "markdown": "MARKDOWN",
+    "julia": "JULIA",
+    "matlab": "MATLAB",
+    "fortran": "FORTRAN",
+    "perl": "PERL",
+    "awk": "AWK",
+    "ruby": "RUBY",
+    "php": "PHP",
+    "kotlin": "KOTLIN",
+    "swift": "SWIFT",
+    "scala": "SCALA",
+    "groovy": "GROOVY",
+    "snakemake": "SNAKEMAKE",
+    "dockerfile": "DOCKERFILE",
+    "makefile": "MAKEFILE",
+    "powershell": "POWERSHELL",
+    "diff": "DIFF",
+    "typst": "TYPST",
+    "graphql": "GRAPHQL",
+    "plaintext": "",
     "plain": "",
 }
+
+
+# ==============================================================================
+# 1b. Canonical 40-Language Commercially-Safe Registry (SUPPORTED_LANGUAGES & LANGUAGE_SPECS)
+# ==============================================================================
+
+LANGUAGE_SPECS: Dict[str, Dict[str, Any]] = {
+    "python": {"id": "python", "display_name": "Python", "badge": "PYTHON", "aliases": ("py", "python", "python3", "py3", "pyi"), "latex_listings": "Python", "extensions": (".py", ".pyi")},
+    "r": {"id": "r", "display_name": "R", "badge": "R", "aliases": ("r", "rlang", "rscript"), "latex_listings": "R", "extensions": (".r", ".R", ".Rmd")},
+    "bash": {"id": "bash", "display_name": "Bash / Shell", "badge": "BASH", "aliases": ("sh", "shell", "bash", "zsh", "ksh", "shell-session", "console"), "latex_listings": "bash", "extensions": (".sh", ".bash", ".zsh")},
+    "sql": {"id": "sql", "display_name": "SQL", "badge": "SQL", "aliases": ("sql", "sqlite", "postgres", "postgresql", "mysql", "tsql", "plsql"), "latex_listings": "SQL", "extensions": (".sql",)},
+    "latex": {"id": "latex", "display_name": "LaTeX / TeX", "badge": "LATEX", "aliases": ("tex", "latex", "plaintex", "bibtex", "bib"), "latex_listings": "TeX", "extensions": (".tex", ".sty", ".cls", ".bib")},
+    "nextflow": {"id": "nextflow", "display_name": "Nextflow DSL2", "badge": "NEXTFLOW", "aliases": ("nf", "nextflow"), "latex_listings": "", "extensions": (".nf", ".config")},
+    "c": {"id": "c", "display_name": "C", "badge": "C", "aliases": ("c", "h"), "latex_listings": "C", "extensions": (".c", ".h")},
+    "cpp": {"id": "cpp", "display_name": "C++", "badge": "C++", "aliases": ("cpp", "c++", "cxx", "cc", "hpp", "hxx"), "latex_listings": "C++", "extensions": (".cpp", ".hpp", ".cc", ".cxx")},
+    "csharp": {"id": "csharp", "display_name": "C#", "badge": "C#", "aliases": ("csharp", "cs", "c#"), "latex_listings": "[Sharp]C", "extensions": (".cs",)},
+    "rust": {"id": "rust", "display_name": "Rust", "badge": "RUST", "aliases": ("rust", "rs"), "latex_listings": "", "extensions": (".rs",)},
+    "go": {"id": "go", "display_name": "Go", "badge": "GO", "aliases": ("go", "golang"), "latex_listings": "", "extensions": (".go",)},
+    "java": {"id": "java", "display_name": "Java", "badge": "JAVA", "aliases": ("java",), "latex_listings": "Java", "extensions": (".java",)},
+    "javascript": {"id": "javascript", "display_name": "JavaScript", "badge": "JAVASCRIPT", "aliases": ("js", "javascript", "jsx", "mjs", "cjs"), "latex_listings": "", "extensions": (".js", ".jsx", ".mjs")},
+    "typescript": {"id": "typescript", "display_name": "TypeScript", "badge": "TYPESCRIPT", "aliases": ("ts", "tsx", "typescript"), "latex_listings": "", "extensions": (".ts", ".tsx")},
+    "html": {"id": "html", "display_name": "HTML", "badge": "HTML", "aliases": ("html", "htm", "xhtml"), "latex_listings": "HTML", "extensions": (".html", ".htm")},
+    "css": {"id": "css", "display_name": "CSS / SCSS", "badge": "CSS", "aliases": ("css", "scss", "sass", "less"), "latex_listings": "", "extensions": (".css", ".scss")},
+    "json": {"id": "json", "display_name": "JSON", "badge": "JSON", "aliases": ("json", "jsonc", "json5"), "latex_listings": "", "extensions": (".json",)},
+    "yaml": {"id": "yaml", "display_name": "YAML", "badge": "YAML", "aliases": ("yaml", "yml"), "latex_listings": "", "extensions": (".yaml", ".yml")},
+    "toml": {"id": "toml", "display_name": "TOML", "badge": "TOML", "aliases": ("toml",), "latex_listings": "", "extensions": (".toml",)},
+    "xml": {"id": "xml", "display_name": "XML / SVG", "badge": "XML", "aliases": ("xml", "svg", "xsl", "xslt", "plist"), "latex_listings": "XML", "extensions": (".xml", ".svg")},
+    "markdown": {"id": "markdown", "display_name": "Markdown", "badge": "MARKDOWN", "aliases": ("md", "markdown", "qmd", "rmd", "rmarkdown"), "latex_listings": "", "extensions": (".md", ".qmd")},
+    "julia": {"id": "julia", "display_name": "Julia", "badge": "JULIA", "aliases": ("julia", "jl"), "latex_listings": "", "extensions": (".jl",)},
+    "matlab": {"id": "matlab", "display_name": "MATLAB / Octave", "badge": "MATLAB", "aliases": ("matlab", "octave"), "latex_listings": "Matlab", "extensions": (".m",)},
+    "fortran": {"id": "fortran", "display_name": "Fortran", "badge": "FORTRAN", "aliases": ("fortran", "f90", "f95", "f77", "f03"), "latex_listings": "Fortran", "extensions": (".f90", ".f95", ".f")},
+    "perl": {"id": "perl", "display_name": "Perl", "badge": "PERL", "aliases": ("perl", "pl", "pm"), "latex_listings": "Perl", "extensions": (".pl", ".pm")},
+    "awk": {"id": "awk", "display_name": "AWK", "badge": "AWK", "aliases": ("awk", "gawk", "mawk"), "latex_listings": "Awk", "extensions": (".awk",)},
+    "ruby": {"id": "ruby", "display_name": "Ruby", "badge": "RUBY", "aliases": ("ruby", "rb"), "latex_listings": "Ruby", "extensions": (".rb",)},
+    "php": {"id": "php", "display_name": "PHP", "badge": "PHP", "aliases": ("php",), "latex_listings": "PHP", "extensions": (".php",)},
+    "kotlin": {"id": "kotlin", "display_name": "Kotlin", "badge": "KOTLIN", "aliases": ("kotlin", "kt", "kts"), "latex_listings": "", "extensions": (".kt", ".kts")},
+    "swift": {"id": "swift", "display_name": "Swift", "badge": "SWIFT", "aliases": ("swift",), "latex_listings": "", "extensions": (".swift",)},
+    "scala": {"id": "scala", "display_name": "Scala", "badge": "SCALA", "aliases": ("scala", "sc"), "latex_listings": "", "extensions": (".scala",)},
+    "groovy": {"id": "groovy", "display_name": "Groovy", "badge": "GROOVY", "aliases": ("groovy", "gradle"), "latex_listings": "", "extensions": (".groovy", ".gradle")},
+    "snakemake": {"id": "snakemake", "display_name": "Snakemake", "badge": "SNAKEMAKE", "aliases": ("snakemake", "smk", "snakefile"), "latex_listings": "Python", "extensions": (".smk",)},
+    "dockerfile": {"id": "dockerfile", "display_name": "Dockerfile", "badge": "DOCKERFILE", "aliases": ("dockerfile", "docker", "containerfile"), "latex_listings": "", "extensions": ("Dockerfile",)},
+    "makefile": {"id": "makefile", "display_name": "Makefile", "badge": "MAKEFILE", "aliases": ("makefile", "make", "mk", "gnumake"), "latex_listings": "make", "extensions": ("Makefile", ".mk")},
+    "powershell": {"id": "powershell", "display_name": "PowerShell", "badge": "POWERSHELL", "aliases": ("powershell", "ps1", "pwsh", "posh"), "latex_listings": "", "extensions": (".ps1", ".psm1")},
+    "diff": {"id": "diff", "display_name": "Diff / Patch", "badge": "DIFF", "aliases": ("diff", "patch", "udiff"), "latex_listings": "", "extensions": (".diff", ".patch")},
+    "typst": {"id": "typst", "display_name": "Typst", "badge": "TYPST", "aliases": ("typst", "typ"), "latex_listings": "", "extensions": (".typ",)},
+    "graphql": {"id": "graphql", "display_name": "GraphQL", "badge": "GRAPHQL", "aliases": ("graphql", "gql"), "latex_listings": "", "extensions": (".graphql", ".gql")},
+    "plaintext": {"id": "plaintext", "display_name": "Plain Text", "badge": "", "aliases": ("plaintext", "plain", "text", "txt", "none"), "latex_listings": "", "extensions": (".txt",)},
+}
+
+SUPPORTED_LANGUAGES: Tuple[str, ...] = tuple(LANGUAGE_SPECS.keys())
 
 
 # ==============================================================================
@@ -119,17 +199,18 @@ _LANGUAGE_ALIASES: Dict[str, str] = {
     "ksh": "bash",
     "shell-session": "bash",
     "console": "bash",
-    # Nextflow / Groovy
+    # Nextflow / Groovy (preserves legacy normalize_language("groovy") == "nextflow" contract)
     "nf": "nextflow",
     "nextflow": "nextflow",
     "groovy": "nextflow",
+    "gradle": "nextflow",
     # LaTeX / TeX
     "tex": "latex",
     "latex": "latex",
     "plaintex": "latex",
     "bibtex": "latex",
     "bib": "latex",
-    # JavaScript / TypeScript
+    # JavaScript / TypeScript (preserves legacy normalize_language("ts"|"typescript") == "javascript")
     "js": "javascript",
     "javascript": "javascript",
     "jsx": "javascript",
@@ -138,7 +219,7 @@ _LANGUAGE_ALIASES: Dict[str, str] = {
     "ts": "javascript",
     "tsx": "javascript",
     "typescript": "javascript",
-    # C / C++
+    # C / C++ (preserves legacy normalize_language("c"|"h") == "cpp")
     "c": "cpp",
     "cpp": "cpp",
     "c++": "cpp",
@@ -147,6 +228,16 @@ _LANGUAGE_ALIASES: Dict[str, str] = {
     "h": "cpp",
     "hpp": "cpp",
     "hxx": "cpp",
+    # C#
+    "csharp": "csharp",
+    "cs": "csharp",
+    "c#": "csharp",
+    # Rust
+    "rust": "rust",
+    "rs": "rust",
+    # Go
+    "go": "go",
+    "golang": "go",
     # Java
     "java": "java",
     # SQL
@@ -157,6 +248,11 @@ _LANGUAGE_ALIASES: Dict[str, str] = {
     "mysql": "sql",
     "tsql": "sql",
     "plsql": "sql",
+    # CSS
+    "css": "css",
+    "scss": "css",
+    "sass": "css",
+    "less": "css",
     # JSON
     "json": "json",
     "jsonc": "json",
@@ -164,7 +260,9 @@ _LANGUAGE_ALIASES: Dict[str, str] = {
     # YAML
     "yaml": "yaml",
     "yml": "yaml",
-    # HTML / XML
+    # TOML
+    "toml": "toml",
+    # HTML / XML (preserves legacy normalize_language("html") == "xml")
     "html": "xml",
     "htm": "xml",
     "xhtml": "xml",
@@ -179,6 +277,56 @@ _LANGUAGE_ALIASES: Dict[str, str] = {
     "qmd": "markdown",
     "rmd": "markdown",
     "rmarkdown": "markdown",
+    # Scientific & Scripting Languages
+    "julia": "julia",
+    "jl": "julia",
+    "matlab": "matlab",
+    "octave": "matlab",
+    "fortran": "fortran",
+    "f90": "fortran",
+    "f95": "fortran",
+    "f77": "fortran",
+    "f03": "fortran",
+    "perl": "perl",
+    "pl": "perl",
+    "pm": "perl",
+    "awk": "awk",
+    "gawk": "awk",
+    "mawk": "awk",
+    "ruby": "ruby",
+    "rb": "ruby",
+    "php": "php",
+    "kotlin": "kotlin",
+    "kt": "kotlin",
+    "kts": "kotlin",
+    "swift": "swift",
+    "scala": "scala",
+    "sc": "scala",
+    "snakemake": "snakemake",
+    "smk": "snakemake",
+    "snakefile": "snakemake",
+    "dockerfile": "dockerfile",
+    "docker": "dockerfile",
+    "containerfile": "dockerfile",
+    "makefile": "makefile",
+    "make": "makefile",
+    "mk": "makefile",
+    "gnumake": "makefile",
+    "powershell": "powershell",
+    "ps1": "powershell",
+    "pwsh": "powershell",
+    "posh": "powershell",
+    "diff": "diff",
+    "patch": "diff",
+    "udiff": "diff",
+    "typst": "typst",
+    "typ": "typst",
+    "graphql": "graphql",
+    "gql": "graphql",
+    "plaintext": "plain",
+    "plain": "plain",
+    "text": "plain",
+    "txt": "plain",
 }
 
 _LATEX_LISTINGS_MAP: Dict[str, str] = {
@@ -187,9 +335,18 @@ _LATEX_LISTINGS_MAP: Dict[str, str] = {
     "bash": "bash",
     "java": "Java",
     "cpp": "C++",
+    "csharp": "[Sharp]C",
     "sql": "SQL",
     "latex": "TeX",
     "xml": "XML",
+    "matlab": "Matlab",
+    "fortran": "Fortran",
+    "perl": "Perl",
+    "awk": "Awk",
+    "ruby": "Ruby",
+    "php": "PHP",
+    "makefile": "make",
+    "snakemake": "Python",
 }
 
 
@@ -264,12 +421,12 @@ def latex_listings_options(language: str, caption: str = "") -> str:
     mapped = _LATEX_LISTINGS_MAP.get(norm, "")
     if mapped:
         opts.append(f"language={mapped}")
-    elif norm in ("nextflow", "javascript"):
+    elif norm in ("nextflow", "javascript", "rust", "go", "kotlin", "swift", "scala", "css", "typst"):
         opts.append("morecomment=[l]{//}")
         opts.append("morecomment=[s]{/*}{*/}")
         opts.append('morestring=[b]"')
         opts.append("morestring=[b]'")
-    elif norm == "yaml":
+    elif norm in ("yaml", "toml", "julia", "dockerfile", "powershell", "graphql"):
         opts.append("morecomment=[l]{\\#}")
         opts.append('morestring=[b]"')
         opts.append("morestring=[b]'")
@@ -284,6 +441,77 @@ def latex_listings_options(language: str, caption: str = "") -> str:
     if caption:
         opts.append(f"caption={{{caption}}}")
     return ", ".join(opts)
+
+
+def format_latex_code_block(
+    code: str,
+    language: str = "python",
+    font_size_pt: int = CODE_BLOCK_FONT_SIZE_PT,
+    *,
+    caption: str = "",
+    label: str = "",
+) -> str:
+    """Format a 10 pt monospace LaTeX `lstlisting` block preserving spacing and wrapping cleanly."""
+    pt = max(6, int(round(float(font_size_pt or CODE_BLOCK_FONT_SIZE_PT))))
+    leading = max(pt + 2, int(round(pt * 1.2)))
+    lang_raw = (language or "").strip()
+    opts_parts: List[str] = []
+    base_opts = latex_listings_options(lang_raw, caption=caption)
+    if base_opts:
+        opts_parts.append(base_opts)
+    elif lang_raw and lang_raw.lower() not in ("plain", "plaintext", "text", "txt", "none"):
+        opts_parts.append(f"language={lang_raw}")
+    if label:
+        opts_parts.append(f"label={{{label}}}")
+    opts_parts.extend([
+        f"basicstyle=\\ttfamily\\fontsize{{{pt}}}{{{leading}}}\\selectfont",
+        "breaklines=true",
+        "columns=fullflexible",
+        "keepspaces=true",
+    ])
+    body = (code or "").strip("\n")
+    return f"\\begin{{lstlisting}}[{', '.join(opts_parts)}]\n{body}\n\\end{{lstlisting}}"
+
+
+def format_latex_inline_code(code: str, language: str = "") -> str:
+    """Format inline LaTeX code as `\\texttt{...}` or `\\lstinline[...]|...|` when a language is set."""
+    snippet = str(code or "")
+    lang_clean = (language or "").strip()
+    if lang_clean and "\n" not in snippet:
+        for delim in ("|", "!", "+", "~", "@", "^", "/"):
+            if delim not in snippet:
+                mapped = latex_listings_language(lang_clean)
+                opts = [f"language={mapped}"] if mapped else []
+                opts.append(
+                    f"basicstyle=\\ttfamily\\fontsize{{{CODE_BLOCK_FONT_SIZE_PT}}}"
+                    f"{{{int(round(CODE_BLOCK_FONT_SIZE_PT * 1.2))}}}\\selectfont"
+                )
+                return f"\\lstinline[{', '.join(opts)}]{delim}{snippet}{delim}"
+    return f"\\texttt{{{escape_latex_inline_code(snippet)}}}"
+
+
+def format_markdown_code_block(code: str, language: str = "python") -> str:
+    """Format a Markdown fenced code block safely (expanding fence length if backticks appear)."""
+    lang_tag = (language or "").strip()
+    if lang_tag.lower() in ("plain", "plaintext", "text", "txt", "none"):
+        lang_tag = ""
+    body = (code or "").strip("\n")
+    fence = "```"
+    while fence in body:
+        fence += "`"
+    return f"{fence}{lang_tag}\n{body}\n{fence}"
+
+
+def format_markdown_inline_code(code: str) -> str:
+    """Format an inline Markdown code span safely (doubling backticks when needed)."""
+    snippet = str(code or "")
+    if "`" not in snippet:
+        return f"`{snippet}`"
+    ticks = "``"
+    while ticks in snippet:
+        ticks += "`"
+    pad = " " if (snippet.startswith("`") or snippet.endswith("`")) else ""
+    return f"{ticks}{pad}{snippet}{pad}{ticks}"
 
 
 def build_latex_lstset_preamble() -> str:
@@ -530,6 +758,231 @@ _LATEX_KEYWORDS: FrozenSet[str] = frozenset({
 
 _YAML_KEYWORDS: FrozenSet[str] = frozenset({
     "true", "false", "yes", "no", "on", "off", "null", "~",
+})
+
+_RUST_KEYWORDS: FrozenSet[str] = frozenset({
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else",
+    "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop",
+    "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self",
+    "static", "struct", "super", "trait", "true", "type", "unsafe", "use",
+    "where", "while",
+})
+_RUST_BUILTINS: FrozenSet[str] = frozenset({
+    "Option", "Some", "None", "Result", "Ok", "Err", "Vec", "String", "Box",
+    "Rc", "Arc", "HashMap", "HashSet", "println", "eprintln", "format", "vec",
+    "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64",
+    "u128", "usize", "f32", "f64", "bool", "char", "str",
+})
+
+_GO_KEYWORDS: FrozenSet[str] = frozenset({
+    "break", "case", "chan", "const", "continue", "default", "defer", "else",
+    "fallthrough", "for", "func", "go", "goto", "if", "import", "interface",
+    "map", "package", "range", "return", "select", "struct", "switch", "type",
+    "var", "true", "false", "nil", "iota",
+})
+_GO_BUILTINS: FrozenSet[str] = frozenset({
+    "append", "cap", "close", "complex", "copy", "delete", "imag", "len",
+    "make", "new", "panic", "print", "println", "real", "recover", "error",
+    "string", "bool", "byte", "rune", "int", "int32", "int64", "uint", "float64",
+    "fmt", "os", "io", "sync", "context",
+})
+
+_CSHARP_KEYWORDS: FrozenSet[str] = frozenset({
+    "abstract", "as", "async", "await", "base", "bool", "break", "byte", "case",
+    "catch", "char", "checked", "class", "const", "continue", "decimal", "default",
+    "delegate", "do", "double", "else", "enum", "event", "explicit", "extern",
+    "false", "finally", "fixed", "float", "for", "foreach", "goto", "if",
+    "implicit", "in", "int", "interface", "internal", "is", "lock", "long",
+    "namespace", "new", "null", "object", "operator", "out", "override", "params",
+    "private", "protected", "public", "readonly", "record", "ref", "return",
+    "sealed", "short", "sizeof", "static", "string", "struct", "switch", "this",
+    "throw", "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe",
+    "ushort", "using", "var", "virtual", "void", "volatile", "while", "yield",
+})
+_CSHARP_BUILTINS: FrozenSet[str] = frozenset({
+    "Console", "String", "List", "Dictionary", "HashSet", "Task", "Math",
+    "Enumerable", "Exception", "Guid", "DateTime", "TimeSpan", "Span", "StringBuilder",
+})
+
+_KOTLIN_KEYWORDS: FrozenSet[str] = frozenset({
+    "as", "break", "class", "companion", "const", "continue", "data", "do",
+    "else", "enum", "false", "final", "for", "fun", "if", "import", "in",
+    "init", "inner", "interface", "internal", "is", "lateinit", "null", "object",
+    "open", "operator", "override", "package", "private", "protected", "public",
+    "return", "sealed", "super", "suspend", "this", "throw", "true", "try",
+    "typealias", "val", "var", "vararg", "when", "where", "while",
+})
+_KOTLIN_BUILTINS: FrozenSet[str] = frozenset({
+    "println", "print", "listOf", "mutableListOf", "mapOf", "setOf", "arrayOf",
+    "Int", "Long", "Double", "Float", "Boolean", "String", "Unit", "Any", "Nothing",
+})
+
+_SWIFT_KEYWORDS: FrozenSet[str] = frozenset({
+    "actor", "as", "associatedtype", "async", "await", "break", "case", "catch",
+    "class", "continue", "default", "defer", "deinit", "do", "else", "enum",
+    "extension", "fallthrough", "false", "fileprivate", "for", "func", "guard",
+    "if", "import", "in", "init", "inout", "internal", "is", "let", "nil",
+    "open", "operator", "private", "protocol", "public", "repeat", "rethrows",
+    "return", "self", "Self", "static", "struct", "subscript", "super", "switch",
+    "throw", "throws", "true", "try", "typealias", "var", "where", "while",
+})
+_SWIFT_BUILTINS: FrozenSet[str] = frozenset({
+    "print", "Int", "Double", "Float", "Bool", "String", "Array", "Dictionary",
+    "Set", "Optional", "Result", "Error", "Codable", "Equatable", "Hashable",
+})
+
+_SCALA_KEYWORDS: FrozenSet[str] = frozenset({
+    "abstract", "case", "catch", "class", "def", "do", "else", "enum", "export",
+    "extends", "false", "final", "finally", "for", "given", "if", "implicit",
+    "import", "lazy", "match", "new", "null", "object", "override", "package",
+    "private", "protected", "return", "sealed", "super", "then", "this", "throw",
+    "trait", "true", "try", "type", "using", "val", "var", "while", "with", "yield",
+})
+_SCALA_BUILTINS: FrozenSet[str] = frozenset({
+    "println", "print", "List", "Seq", "Vector", "Map", "Set", "Option", "Some",
+    "None", "Either", "Try", "Future", "Int", "Long", "Double", "Boolean", "String", "Unit",
+})
+
+_JULIA_KEYWORDS: FrozenSet[str] = frozenset({
+    "abstract", "baremodule", "begin", "break", "catch", "const", "continue",
+    "do", "else", "elseif", "end", "export", "false", "finally", "for",
+    "function", "global", "if", "import", "in", "isa", "let", "local", "macro",
+    "module", "mutable", "primitive", "quote", "return", "struct", "true", "try",
+    "using", "where", "while",
+})
+_JULIA_BUILTINS: FrozenSet[str] = frozenset({
+    "println", "print", "show", "length", "size", "push!", "pop!", "map",
+    "filter", "reduce", "sum", "mean", "zeros", "ones", "rand", "Array",
+    "Vector", "Matrix", "Dict", "Set", "Tuple", "Float64", "Int64", "String", "Bool",
+})
+
+_MATLAB_KEYWORDS: FrozenSet[str] = frozenset({
+    "break", "case", "catch", "classdef", "continue", "else", "elseif", "end",
+    "for", "function", "global", "if", "methods", "otherwise", "parfor",
+    "persistent", "properties", "return", "spmd", "switch", "try", "while",
+    "true", "false",
+})
+_MATLAB_BUILTINS: FrozenSet[str] = frozenset({
+    "disp", "fprintf", "sprintf", "zeros", "ones", "eye", "linspace", "meshgrid",
+    "plot", "figure", "xlabel", "ylabel", "title", "legend", "size", "length",
+    "sum", "mean", "std", "min", "max", "abs", "sqrt", "exp", "log", "sin", "cos",
+})
+
+_FORTRAN_KEYWORDS: FrozenSet[str] = frozenset({
+    "PROGRAM", "END", "SUBROUTINE", "FUNCTION", "MODULE", "USE", "IMPLICIT",
+    "NONE", "INTEGER", "REAL", "DOUBLE", "PRECISION", "COMPLEX", "LOGICAL",
+    "CHARACTER", "PARAMETER", "DIMENSION", "ALLOCATABLE", "ALLOCATE", "DEALLOCATE",
+    "INTENT", "IN", "OUT", "INOUT", "IF", "THEN", "ELSE", "ELSEIF", "ENDIF",
+    "DO", "ENDDO", "WHILE", "CYCLE", "EXIT", "SELECT", "CASE", "CALL", "RETURN",
+    "CONTAINS", "PRINT", "WRITE", "READ", "OPEN", "CLOSE", "TYPE", "INTERFACE",
+})
+_FORTRAN_BUILTINS: FrozenSet[str] = frozenset({
+    "SIN", "COS", "TAN", "EXP", "LOG", "SQRT", "ABS", "MOD", "MAX", "MIN",
+    "SUM", "DOT_PRODUCT", "MATMUL", "SIZE", "SHAPE", "RESHAPE", "LEN", "TRIM",
+})
+
+_PERL_KEYWORDS: FrozenSet[str] = frozenset({
+    "my", "our", "local", "sub", "if", "elsif", "else", "unless", "while",
+    "until", "for", "foreach", "last", "next", "redo", "return", "use",
+    "require", "package", "BEGIN", "END", "die", "warn", "eval", "do",
+    "and", "or", "not", "eq", "ne", "lt", "gt", "le", "ge", "cmp",
+})
+_PERL_BUILTINS: FrozenSet[str] = frozenset({
+    "print", "printf", "say", "chomp", "chop", "split", "join", "push", "pop",
+    "shift", "unshift", "keys", "values", "each", "exists", "delete", "sort",
+    "map", "grep", "open", "close", "defined", "undef", "scalar", "length",
+})
+
+_AWK_KEYWORDS: FrozenSet[str] = frozenset({
+    "BEGIN", "END", "BEGINFILE", "ENDFILE", "if", "else", "while", "do", "for",
+    "in", "break", "continue", "delete", "exit", "next", "nextfile", "function",
+    "return", "print", "printf", "getline",
+})
+_AWK_BUILTINS: FrozenSet[str] = frozenset({
+    "NR", "NF", "FNR", "FS", "OFS", "RS", "ORS", "FILENAME", "ENVIRON",
+    "length", "substr", "index", "split", "sub", "gsub", "match", "sprintf",
+    "tolower", "toupper", "int", "sqrt", "log", "exp", "sin", "cos",
+})
+
+_RUBY_KEYWORDS: FrozenSet[str] = frozenset({
+    "BEGIN", "END", "alias", "and", "begin", "break", "case", "class", "def",
+    "defined?", "do", "else", "elsif", "end", "ensure", "false", "for", "if",
+    "in", "module", "next", "nil", "not", "or", "redo", "rescue", "retry",
+    "return", "self", "super", "then", "true", "undef", "unless", "until",
+    "when", "while", "yield", "require", "require_relative", "include", "extend",
+})
+_RUBY_BUILTINS: FrozenSet[str] = frozenset({
+    "puts", "print", "p", "gets", "Array", "Hash", "String", "Integer", "Float",
+    "File", "Dir", "Enumerable", "attr_reader", "attr_writer", "attr_accessor", "raise",
+})
+
+_PHP_KEYWORDS: FrozenSet[str] = frozenset({
+    "abstract", "and", "array", "as", "break", "callable", "case", "catch",
+    "class", "clone", "const", "continue", "declare", "default", "do", "echo",
+    "else", "elseif", "empty", "enddeclare", "endfor", "endforeach", "endif",
+    "endswitch", "endwhile", "enum", "extends", "false", "final", "finally",
+    "fn", "for", "foreach", "function", "global", "goto", "if", "implements",
+    "include", "include_once", "instanceof", "interface", "isset", "list",
+    "match", "namespace", "new", "null", "or", "print", "private", "protected",
+    "public", "readonly", "require", "require_once", "return", "static",
+    "switch", "throw", "trait", "true", "try", "unset", "use", "var", "while", "yield",
+})
+_PHP_BUILTINS: FrozenSet[str] = frozenset({
+    "count", "strlen", "substr", "strpos", "str_replace", "explode", "implode",
+    "array_map", "array_filter", "array_merge", "json_encode", "json_decode",
+    "var_dump", "print_r", "sprintf", "preg_match", "file_get_contents",
+})
+
+_SNAKEMAKE_KEYWORDS: FrozenSet[str] = _PYTHON_KEYWORDS | frozenset({
+    "rule", "checkpoint", "module", "use", "input", "output", "params", "log",
+    "threads", "resources", "shell", "run", "script", "notebook", "wrapper",
+    "conda", "container", "singularity", "envmodules", "shadow", "group",
+    "priority", "wildcard_constraints", "configfile", "include", "localrules",
+    "ruleorder", "pepfile", "pepschema", "scattergather", "default_target",
+})
+_SNAKEMAKE_BUILTINS: FrozenSet[str] = _PYTHON_BUILTINS | frozenset({
+    "expand", "temp", "protected", "directory", "touch", "pipe", "ancient",
+    "multiext", "unpack", "config", "wildcards", "workflow", "checkpoints", "rules",
+})
+
+_DOCKERFILE_KEYWORDS: FrozenSet[str] = frozenset({
+    "FROM", "AS", "RUN", "CMD", "LABEL", "MAINTAINER", "EXPOSE", "ENV", "ADD",
+    "COPY", "ENTRYPOINT", "VOLUME", "USER", "WORKDIR", "ARG", "ONBUILD",
+    "STOPSIGNAL", "HEALTHCHECK", "SHELL",
+})
+
+_POWERSHELL_KEYWORDS: FrozenSet[str] = frozenset({
+    "begin", "break", "catch", "class", "continue", "data", "define", "do",
+    "dynamicparam", "else", "elseif", "end", "enum", "exit", "filter", "finally",
+    "for", "foreach", "from", "function", "hidden", "if", "in", "param",
+    "process", "return", "static", "switch", "throw", "trap", "try", "until",
+    "using", "var", "while", "workflow",
+})
+_POWERSHELL_BUILTINS: FrozenSet[str] = frozenset({
+    "Write-Host", "Write-Output", "Write-Error", "Write-Warning", "Get-Item",
+    "Get-ChildItem", "Get-Content", "Set-Content", "Select-Object", "Where-Object",
+    "ForEach-Object", "Sort-Object", "Measure-Object", "Test-Path", "New-Item",
+    "Remove-Item", "Copy-Item", "Move-Item", "Invoke-Command", "Import-Module",
+})
+
+_GRAPHQL_KEYWORDS: FrozenSet[str] = frozenset({
+    "query", "mutation", "subscription", "fragment", "on", "type", "interface",
+    "union", "enum", "input", "extend", "scalar", "schema", "directive",
+    "implements", "repeatable", "true", "false", "null",
+})
+_GRAPHQL_BUILTINS: FrozenSet[str] = frozenset({
+    "Int", "Float", "String", "Boolean", "ID",
+})
+
+_TYPST_KEYWORDS: FrozenSet[str] = frozenset({
+    "let", "set", "show", "import", "include", "if", "else", "for", "in",
+    "while", "break", "continue", "return", "and", "or", "not", "none", "auto",
+    "true", "false", "context",
+})
+_TYPST_BUILTINS: FrozenSet[str] = frozenset({
+    "heading", "text", "par", "page", "figure", "table", "grid", "align",
+    "block", "box", "stack", "cite", "bibliography", "footnote", "ref", "label",
+    "math", "emph", "strong", "raw", "image", "link", "outline", "numbering",
 })
 
 
@@ -1313,6 +1766,382 @@ def _tokenize_markdown(code: str) -> List[Tuple[str, str]]:
     return out
 
 
+def _tokenize_hash_script(
+    code: str,
+    keywords: FrozenSet[str],
+    builtins: FrozenSet[str],
+    *,
+    case_insensitive: bool = False,
+    highlight_vars: bool = False,
+) -> List[Tuple[str, str]]:
+    """Shared linear tokenizer for `#`-comment languages (Julia, Perl, AWK, Ruby, PowerShell, GraphQL, Snakemake)."""
+    out: List[Tuple[str, str]] = []
+    pat = re.compile(
+        r"(?P<comment>#[^\n]*)"
+        r"|(?P<str>[\"'])"
+        r"|(?P<var>\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\$[0-9@*#?$!])"
+        r"|(?P<decorator>@[A-Za-z_][A-Za-z0-9_]*)"
+        r"|(?P<number>\b(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.[\d_]*)?(?:[eE][+-]?\d+)?)\b)"
+        r"|(?P<ident>[A-Za-z_][A-Za-z0-9_\-!?]*)"
+        r"|(?P<operator>->|=>|::|\.\.|==|!=|<=|>=|&&|\|\||[+\-*/%&|^~<>!=]=?)"
+    )
+    kw_set = frozenset(k.lower() for k in keywords) if case_insensitive else keywords
+    bi_set = frozenset(b.lower() for b in builtins) if case_insensitive else builtins
+    n = len(code)
+    pos = 0
+    while pos < n:
+        m = pat.search(code, pos)
+        if not m:
+            _emit(out, "plain", code[pos:])
+            break
+        if m.start() > pos:
+            _emit(out, "plain", code[pos : m.start()])
+        kind = m.lastgroup
+        if kind == "comment":
+            _emit(out, "comment", m.group(0))
+            pos = m.end()
+        elif kind == "str":
+            end = _scan_quoted_single_line(code, m.start(), m.group(0), allow_escape=True)
+            _emit(out, "string", code[m.start() : end])
+            pos = end
+        elif kind == "var":
+            _emit(out, "decorator" if highlight_vars else "plain", m.group(0))
+            pos = m.end()
+        elif kind == "decorator":
+            _emit(out, "decorator", m.group(0))
+            pos = m.end()
+        elif kind == "number":
+            _emit(out, "number", m.group(0))
+            pos = m.end()
+        elif kind == "operator":
+            _emit(out, "operator", m.group(0))
+            pos = m.end()
+        elif kind == "ident":
+            word = m.group(0)
+            probe = word.lower() if case_insensitive else word
+            if probe in kw_set:
+                _emit(out, "keyword", word)
+            elif probe in bi_set:
+                _emit(out, "builtin", word)
+            elif m.end() < n and code[m.end()] == "(":
+                _emit(out, "function", word)
+            else:
+                _emit(out, "plain", word)
+            pos = m.end()
+    return out
+
+
+def _tokenize_css(code: str) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    pat = re.compile(
+        r"(?P<bcomment>/\*)"
+        r"|(?P<lcomment>//[^\n]*)"
+        r"|(?P<str>[\"'])"
+        r"|(?P<decorator>@[A-Za-z\-]+|#[0-9a-fA-F]{3,8}\b)"
+        r"|(?P<number>\b\d+(?:\.\d+)?(?:px|em|rem|pt|%|vh|vw|s|ms|deg|fr)?\b)"
+        r"|(?P<key>[A-Za-z\-]+(?=\s*:))"
+        r"|(?P<tag>\.[A-Za-z_][A-Za-z0-9_\-]*|#[A-Za-z_][A-Za-z0-9_\-]*)"
+        r"|(?P<operator>[:;{}(),>+~])"
+    )
+    n = len(code)
+    pos = 0
+    while pos < n:
+        m = pat.search(code, pos)
+        if not m:
+            _emit(out, "plain", code[pos:])
+            break
+        if m.start() > pos:
+            _emit(out, "plain", code[pos : m.start()])
+        kind = m.lastgroup
+        if kind == "bcomment":
+            end = _scan_block_comment(code, m.start(), "*/")
+            _emit(out, "comment", code[m.start() : end])
+            pos = end
+        elif kind == "lcomment":
+            _emit(out, "comment", m.group(0))
+            pos = m.end()
+        elif kind == "str":
+            end = _scan_quoted_single_line(code, m.start(), m.group(0), allow_escape=True)
+            _emit(out, "string", code[m.start() : end])
+            pos = end
+        else:
+            _emit(out, kind, m.group(0))
+            pos = m.end()
+    return out
+
+
+def _tokenize_toml(code: str) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    for raw_line in code.splitlines(keepends=True):
+        if raw_line.endswith("\r\n"):
+            line, eol = raw_line[:-2], "\r\n"
+        elif raw_line.endswith("\n"):
+            line, eol = raw_line[:-1], "\n"
+        else:
+            line, eol = raw_line, ""
+        stripped = line.lstrip(" \t")
+        lead = line[: len(line) - len(stripped)]
+        if stripped.startswith("#"):
+            _emit(out, "plain", lead)
+            _emit(out, "comment", stripped)
+        elif stripped.startswith("["):
+            _emit(out, "plain", lead)
+            _emit(out, "tag", stripped)
+        else:
+            m_kv = re.match(r"^([ \t]*)([A-Za-z0-9_.\-]+)([ \t]*)(=)(.*)$", line)
+            if m_kv:
+                _emit(out, "plain", m_kv.group(1))
+                _emit(out, "key", m_kv.group(2))
+                _emit(out, "plain", m_kv.group(3))
+                _emit(out, "operator", m_kv.group(4))
+                _tokenize_yaml_value(out, m_kv.group(5))
+            else:
+                _tokenize_yaml_value(out, line)
+        if eol:
+            _emit(out, "plain", eol)
+    return out
+
+
+def _tokenize_matlab(code: str) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    pat = re.compile(
+        r"(?P<comment>%[^\n]*)"
+        r"|(?P<str>[\"'])"
+        r"|(?P<number>\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[ij]?\b)"
+        r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)"
+        r"|(?P<operator>\.\*|\./|\.\^|==|~=|<=|>=|[+\-*/^=<>~&|])"
+    )
+    n = len(code)
+    pos = 0
+    while pos < n:
+        m = pat.search(code, pos)
+        if not m:
+            _emit(out, "plain", code[pos:])
+            break
+        if m.start() > pos:
+            _emit(out, "plain", code[pos : m.start()])
+        kind = m.lastgroup
+        if kind == "comment":
+            _emit(out, "comment", m.group(0))
+            pos = m.end()
+        elif kind == "str":
+            end = _scan_quoted_single_line(code, m.start(), m.group(0), allow_escape=False)
+            _emit(out, "string", code[m.start() : end])
+            pos = end
+        elif kind == "number":
+            _emit(out, "number", m.group(0))
+            pos = m.end()
+        elif kind == "operator":
+            _emit(out, "operator", m.group(0))
+            pos = m.end()
+        elif kind == "ident":
+            word = m.group(0)
+            if word in _MATLAB_KEYWORDS:
+                _emit(out, "keyword", word)
+            elif word in _MATLAB_BUILTINS:
+                _emit(out, "builtin", word)
+            elif m.end() < n and code[m.end()] == "(":
+                _emit(out, "function", word)
+            else:
+                _emit(out, "plain", word)
+            pos = m.end()
+    return out
+
+
+def _tokenize_fortran(code: str) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    pat = re.compile(
+        r"(?P<comment>![^\n]*)"
+        r"|(?P<str>[\"'])"
+        r"|(?P<number>\b\d+(?:\.\d*)?(?:[dDeE][+-]?\d+)?(?:_[A-Za-z0-9]+)?\b)"
+        r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)"
+        r"|(?P<operator>::|==|/=|<=|>=|\*\*|[+\-*/=<>])"
+    )
+    n = len(code)
+    pos = 0
+    while pos < n:
+        m = pat.search(code, pos)
+        if not m:
+            _emit(out, "plain", code[pos:])
+            break
+        if m.start() > pos:
+            _emit(out, "plain", code[pos : m.start()])
+        kind = m.lastgroup
+        if kind == "comment":
+            _emit(out, "comment", m.group(0))
+            pos = m.end()
+        elif kind == "str":
+            end = _scan_quoted_single_line(code, m.start(), m.group(0), allow_escape=False)
+            _emit(out, "string", code[m.start() : end])
+            pos = end
+        elif kind == "number":
+            _emit(out, "number", m.group(0))
+            pos = m.end()
+        elif kind == "operator":
+            _emit(out, "operator", m.group(0))
+            pos = m.end()
+        elif kind == "ident":
+            word = m.group(0)
+            up = word.upper()
+            if up in _FORTRAN_KEYWORDS:
+                _emit(out, "keyword", word)
+            elif up in _FORTRAN_BUILTINS:
+                _emit(out, "builtin", word)
+            elif m.end() < n and code[m.end()] == "(":
+                _emit(out, "function", word)
+            else:
+                _emit(out, "plain", word)
+            pos = m.end()
+    return out
+
+
+def _tokenize_dockerfile(code: str) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    for raw_line in code.splitlines(keepends=True):
+        if raw_line.endswith("\r\n"):
+            line, eol = raw_line[:-2], "\r\n"
+        elif raw_line.endswith("\n"):
+            line, eol = raw_line[:-1], "\n"
+        else:
+            line, eol = raw_line, ""
+        stripped = line.lstrip(" \t")
+        lead = line[: len(line) - len(stripped)]
+        if stripped.startswith("#"):
+            _emit(out, "plain", lead)
+            _emit(out, "comment", stripped)
+        else:
+            m_inst = re.match(r"^([ \t]*)([A-Za-z]+)(.*)$", line)
+            if m_inst and m_inst.group(2).upper() in _DOCKERFILE_KEYWORDS:
+                _emit(out, "plain", m_inst.group(1))
+                _emit(out, "keyword", m_inst.group(2))
+                for t_k, t_v in _tokenize_bash(m_inst.group(3)):
+                    _emit(out, t_k, t_v)
+            else:
+                for t_k, t_v in _tokenize_bash(line):
+                    _emit(out, t_k, t_v)
+        if eol:
+            _emit(out, "plain", eol)
+    return out
+
+
+def _tokenize_makefile(code: str) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    for raw_line in code.splitlines(keepends=True):
+        if raw_line.endswith("\r\n"):
+            line, eol = raw_line[:-2], "\r\n"
+        elif raw_line.endswith("\n"):
+            line, eol = raw_line[:-1], "\n"
+        else:
+            line, eol = raw_line, ""
+        stripped = line.lstrip(" \t")
+        if stripped.startswith("#"):
+            lead = line[: len(line) - len(stripped)]
+            _emit(out, "plain", lead)
+            _emit(out, "comment", stripped)
+        elif line.startswith("\t"):
+            _emit(out, "plain", "\t")
+            for t_k, t_v in _tokenize_bash(line[1:]):
+                _emit(out, t_k, t_v)
+        else:
+            m_tgt = re.match(r"^([A-Za-z0-9_.\-/]+)(:)(.*)$", line)
+            m_var = re.match(r"^([ \t]*)([A-Za-z0-9_]+)([ \t]*)([:?+]?=)(.*)$", line)
+            if m_var:
+                _emit(out, "plain", m_var.group(1))
+                _emit(out, "key", m_var.group(2))
+                _emit(out, "plain", m_var.group(3))
+                _emit(out, "operator", m_var.group(4))
+                _emit(out, "string", m_var.group(5))
+            elif m_tgt:
+                _emit(out, "function", m_tgt.group(1))
+                _emit(out, "operator", m_tgt.group(2))
+                _emit(out, "plain", m_tgt.group(3))
+            else:
+                _emit(out, "plain", line)
+        if eol:
+            _emit(out, "plain", eol)
+    return out
+
+
+def _tokenize_diff(code: str) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    for raw_line in code.splitlines(keepends=True):
+        if raw_line.endswith("\r\n"):
+            line, eol = raw_line[:-2], "\r\n"
+        elif raw_line.endswith("\n"):
+            line, eol = raw_line[:-1], "\n"
+        else:
+            line, eol = raw_line, ""
+        if line.startswith("@@"):
+            _emit(out, "decorator", line)
+        elif line.startswith("+++") or line.startswith("---"):
+            _emit(out, "keyword", line)
+        elif line.startswith("+"):
+            _emit(out, "string", line)
+        elif line.startswith("-"):
+            _emit(out, "tag", line)
+        elif line.startswith("diff ") or line.startswith("index "):
+            _emit(out, "comment", line)
+        else:
+            _emit(out, "plain", line)
+        if eol:
+            _emit(out, "plain", eol)
+    return out
+
+
+def _tokenize_typst(code: str) -> List[Tuple[str, str]]:
+    out: List[Tuple[str, str]] = []
+    pat = re.compile(
+        r"(?P<lcomment>//[^\n]*)"
+        r"|(?P<bcomment>/\*)"
+        r"|(?P<str>\")"
+        r"|(?P<hashcmd>#[A-Za-z_][A-Za-z0-9_\-]*)"
+        r"|(?P<math>\$)"
+        r"|(?P<number>\b\d+(?:\.\d+)?(?:pt|mm|cm|in|em|fr|%)?\b)"
+        r"|(?P<operator>[=<>+\-*/:]+)"
+    )
+    n = len(code)
+    pos = 0
+    while pos < n:
+        m = pat.search(code, pos)
+        if not m:
+            _emit(out, "plain", code[pos:])
+            break
+        if m.start() > pos:
+            _emit(out, "plain", code[pos : m.start()])
+        kind = m.lastgroup
+        if kind == "lcomment":
+            _emit(out, "comment", m.group(0))
+            pos = m.end()
+        elif kind == "bcomment":
+            end = _scan_block_comment(code, m.start(), "*/")
+            _emit(out, "comment", code[m.start() : end])
+            pos = end
+        elif kind == "str":
+            end = _scan_quoted_single_line(code, m.start(), '"', allow_escape=True)
+            _emit(out, "string", code[m.start() : end])
+            pos = end
+        elif kind == "hashcmd":
+            tok = m.group(0)
+            name = tok[1:]
+            if name in _TYPST_KEYWORDS:
+                _emit(out, "keyword", tok)
+            elif name in _TYPST_BUILTINS:
+                _emit(out, "builtin", tok)
+            else:
+                _emit(out, "function", tok)
+            pos = m.end()
+        elif kind == "math":
+            _emit(out, "operator", m.group(0))
+            pos = m.end()
+        elif kind == "number":
+            _emit(out, "number", m.group(0))
+            pos = m.end()
+        else:
+            _emit(out, "operator", m.group(0))
+            pos = m.end()
+    return out
+
+
 def tokenize_code(code: str, language: str = "plain") -> List[Tuple[str, str]]:
     """
     Tokenizes ``code`` for ``language`` into lossless ``(token_type, text)`` pairs.
@@ -1357,6 +2186,36 @@ def tokenize_code(code: str, language: str = "plain") -> List[Tuple[str, str]]:
             allow_preproc=True,
             def_keywords=frozenset({"class", "struct", "namespace"}),
         )
+    if norm == "csharp":
+        return _tokenize_c_family(
+            code,
+            _CSHARP_KEYWORDS,
+            _CSHARP_BUILTINS,
+            allow_triple=True,
+            allow_backtick=False,
+            allow_preproc=True,
+            def_keywords=frozenset({"class", "struct", "interface", "record", "namespace"}),
+        )
+    if norm == "rust":
+        return _tokenize_c_family(
+            code,
+            _RUST_KEYWORDS,
+            _RUST_BUILTINS,
+            allow_triple=False,
+            allow_backtick=False,
+            allow_preproc=True,
+            def_keywords=frozenset({"fn", "struct", "enum", "trait", "mod"}),
+        )
+    if norm == "go":
+        return _tokenize_c_family(
+            code,
+            _GO_KEYWORDS,
+            _GO_BUILTINS,
+            allow_triple=False,
+            allow_backtick=True,
+            allow_preproc=False,
+            def_keywords=frozenset({"func", "type"}),
+        )
     if norm == "java":
         return _tokenize_c_family(
             code,
@@ -1367,18 +2226,90 @@ def tokenize_code(code: str, language: str = "plain") -> List[Tuple[str, str]]:
             allow_preproc=False,
             def_keywords=frozenset({"class", "interface", "enum", "record"}),
         )
+    if norm == "kotlin":
+        return _tokenize_c_family(
+            code,
+            _KOTLIN_KEYWORDS,
+            _KOTLIN_BUILTINS,
+            allow_triple=True,
+            allow_backtick=False,
+            allow_preproc=False,
+            def_keywords=frozenset({"fun", "class", "interface", "object"}),
+        )
+    if norm == "swift":
+        return _tokenize_c_family(
+            code,
+            _SWIFT_KEYWORDS,
+            _SWIFT_BUILTINS,
+            allow_triple=True,
+            allow_backtick=False,
+            allow_preproc=True,
+            def_keywords=frozenset({"func", "class", "struct", "enum", "protocol", "actor"}),
+        )
+    if norm == "scala":
+        return _tokenize_c_family(
+            code,
+            _SCALA_KEYWORDS,
+            _SCALA_BUILTINS,
+            allow_triple=True,
+            allow_backtick=False,
+            allow_preproc=False,
+            def_keywords=frozenset({"def", "class", "trait", "object"}),
+        )
+    if norm == "php":
+        return _tokenize_c_family(
+            code,
+            _PHP_KEYWORDS,
+            _PHP_BUILTINS,
+            allow_triple=False,
+            allow_backtick=False,
+            allow_preproc=False,
+            def_keywords=frozenset({"function", "class", "interface", "trait"}),
+        )
     if norm == "sql":
         return _tokenize_sql(code)
     if norm == "latex":
         return _tokenize_latex(code)
+    if norm == "css":
+        return _tokenize_css(code)
     if norm == "json":
         return _tokenize_json(code)
     if norm == "yaml":
         return _tokenize_yaml(code)
+    if norm == "toml":
+        return _tokenize_toml(code)
     if norm == "xml":
         return _tokenize_xml(code)
     if norm == "markdown":
         return _tokenize_markdown(code)
+    if norm == "julia":
+        return _tokenize_hash_script(code, _JULIA_KEYWORDS, _JULIA_BUILTINS)
+    if norm == "matlab":
+        return _tokenize_matlab(code)
+    if norm == "fortran":
+        return _tokenize_fortran(code)
+    if norm == "perl":
+        return _tokenize_hash_script(code, _PERL_KEYWORDS, _PERL_BUILTINS, highlight_vars=True)
+    if norm == "awk":
+        return _tokenize_hash_script(code, _AWK_KEYWORDS, _AWK_BUILTINS, highlight_vars=True)
+    if norm == "ruby":
+        return _tokenize_hash_script(code, _RUBY_KEYWORDS, _RUBY_BUILTINS, highlight_vars=True)
+    if norm == "snakemake":
+        return _tokenize_hash_script(code, _SNAKEMAKE_KEYWORDS, _SNAKEMAKE_BUILTINS)
+    if norm == "dockerfile":
+        return _tokenize_dockerfile(code)
+    if norm == "makefile":
+        return _tokenize_makefile(code)
+    if norm == "powershell":
+        return _tokenize_hash_script(
+            code, _POWERSHELL_KEYWORDS, _POWERSHELL_BUILTINS, case_insensitive=True, highlight_vars=True
+        )
+    if norm == "diff":
+        return _tokenize_diff(code)
+    if norm == "typst":
+        return _tokenize_typst(code)
+    if norm == "graphql":
+        return _tokenize_hash_script(code, _GRAPHQL_KEYWORDS, _GRAPHQL_BUILTINS)
     return [("plain", code)]
 
 
@@ -1468,16 +2399,23 @@ def format_inline_code_html(code: str, *, dark: bool = False) -> str:
 
 
 __all__ = [
+    "CODE_BLOCK_FONT_SIZE_PT",
     "TOKEN_TYPES",
     "LIGHT_PALETTE",
     "DARK_PALETTE",
     "LANGUAGE_DISPLAY_NAMES",
+    "LANGUAGE_SPECS",
+    "SUPPORTED_LANGUAGES",
     "normalize_language",
     "format_language_badge",
     "latex_listings_language",
     "latex_listings_options",
     "build_latex_lstset_preamble",
     "escape_latex_inline_code",
+    "format_latex_code_block",
+    "format_latex_inline_code",
+    "format_markdown_code_block",
+    "format_markdown_inline_code",
     "tokenize_code",
     "highlight_to_html",
     "format_inline_code_html",

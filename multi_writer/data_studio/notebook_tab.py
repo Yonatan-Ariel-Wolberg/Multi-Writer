@@ -32,8 +32,9 @@ import base64
 import html as html_lib
 import os
 import re
+import sys
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from ..core.logging_utils import get_logger, log_suppressed
 from ..ui.qt_compat import (
@@ -46,9 +47,11 @@ from ..ui.qt_compat import (
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from .notebook_kernel import (
     NotebookCell,
+    NotebookDebugger,
     NotebookDocument,
     PersistentPythonKernel,
     PersistentRKernel,
+    discover_local_environments,
     render_outputs_to_html,
 )
 
@@ -63,6 +66,10 @@ if QT_AVAILABLE and QtWidgets is not None and QtCore is not None and QtGui is no
     QScrollArea = QtWidgets.QScrollArea
     QLabel = QtWidgets.QLabel
     QPushButton = QtWidgets.QPushButton
+    QComboBox = QtWidgets.QComboBox
+    QCheckBox = QtWidgets.QCheckBox
+    QSpinBox = QtWidgets.QSpinBox
+    QDoubleSpinBox = QtWidgets.QDoubleSpinBox
     QPlainTextEdit = QtWidgets.QPlainTextEdit
     QTextBrowser = QtWidgets.QTextBrowser
     QTableWidget = QtWidgets.QTableWidget
@@ -365,6 +372,91 @@ else:
         def isNull(self) -> bool:
             return True
 
+    class _HeadlessComboBox(_HeadlessWidget):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self._items: List[tuple] = []
+            self._index: int = -1
+            self.currentIndexChanged = _HeadlessSignalObj()
+
+        def clear(self) -> None:
+            self._items.clear()
+            self._index = -1
+
+        def addItem(self, text: str, data: Any = None) -> None:
+            self._items.append((str(text), data))
+            if self._index == -1:
+                self._index = 0
+
+        def count(self) -> int:
+            return len(self._items)
+
+        def itemText(self, idx: int) -> str:
+            return self._items[idx][0] if 0 <= idx < len(self._items) else ""
+
+        def itemData(self, idx: int) -> Any:
+            return self._items[idx][1] if 0 <= idx < len(self._items) else None
+
+        def currentIndex(self) -> int:
+            return self._index
+
+        def currentText(self) -> str:
+            return self.itemText(self._index)
+
+        def currentData(self) -> Any:
+            return self.itemData(self._index)
+
+        def findData(self, val: Any) -> int:
+            for i, (_t, d) in enumerate(self._items):
+                if d == val:
+                    return i
+            return -1
+
+        def setCurrentIndex(self, idx: int) -> None:
+            if 0 <= idx < len(self._items) and idx != self._index:
+                self._index = idx
+                self.currentIndexChanged.emit(idx)
+
+    class _HeadlessCheckBox(_HeadlessWidget):
+        def __init__(self, text: str = "", parent: Any = None) -> None:
+            super().__init__(text, parent=parent)
+            self._checked = False
+            self.toggled = _HeadlessSignalObj()
+
+        def isChecked(self) -> bool:
+            return self._checked
+
+        def setChecked(self, val: bool) -> None:
+            b = bool(val)
+            if b != self._checked:
+                self._checked = b
+                self.toggled.emit(b)
+
+    class _HeadlessSpinBox(_HeadlessWidget):
+        def __init__(self, parent: Any = None) -> None:
+            super().__init__(parent=parent)
+            self._val: float = 0
+            self._min: float = -1e9
+            self._max: float = 1e9
+            self._step: float = 1
+            self.valueChanged = _HeadlessSignalObj()
+
+        def setRange(self, lo: float, hi: float) -> None:
+            self._min = lo
+            self._max = hi
+
+        def setSingleStep(self, st: float) -> None:
+            self._step = st
+
+        def setValue(self, val: float) -> None:
+            clamped = max(self._min, min(self._max, val))
+            if clamped != self._val:
+                self._val = clamped
+                self.valueChanged.emit(clamped)
+
+        def value(self) -> float:
+            return self._val
+
     QWidget = _HeadlessWidget
     QFrame = _HeadlessFrame
     QVBoxLayout = _HeadlessWidget
@@ -373,6 +465,10 @@ else:
     QScrollArea = _HeadlessWidget
     QLabel = _HeadlessWidget
     QPushButton = _HeadlessWidget
+    QComboBox = _HeadlessComboBox
+    QCheckBox = _HeadlessCheckBox
+    QSpinBox = _HeadlessSpinBox
+    QDoubleSpinBox = _HeadlessSpinBox
     QPlainTextEdit = _HeadlessWidget
     QTextBrowser = _HeadlessWidget
     QTableWidget = _HeadlessTableWidget
@@ -685,6 +781,21 @@ class NotebookStudioTab(QWidget):
         self._cell_cards: List[_NotebookCellCard] = []
         self._py_variables: List[Dict[str, str]] = []
         self._r_variables: List[Dict[str, str]] = []
+        self._debugger = NotebookDebugger()
+        self._cell_breakpoints: Dict[str, Set[int]] = {}
+        self._last_debug_result: Optional[Dict[str, Any]] = None
+        self._reactive_widgets: Dict[str, Dict[str, Any]] = {}
+        self._widget_controls: Dict[str, Any] = {}
+        self._local_envs: List[Dict[str, str]] = [
+            {
+                "name": "Current Python",
+                "kind": "python",
+                "executable": os.path.abspath(sys.executable),
+                "version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
+            }
+        ]
+        self._updating_env_combo: bool = False
+        self._updating_widget_bar: bool = False
 
         self._build_ui()
         self.apply_theme("light")
@@ -745,6 +856,74 @@ class NotebookStudioTab(QWidget):
 
         outer.addWidget(self.toolbar_frame)
 
+        # 1b. Debugger & Local Environment Picker Toolbar
+        self.debug_toolbar_frame = QFrame(self)
+        self.debug_toolbar_frame.setObjectName("NotebookDebugToolbar")
+        dbg_lay = QHBoxLayout(self.debug_toolbar_frame)
+        dbg_lay.setContentsMargins(6, 4, 6, 4)
+        dbg_lay.setSpacing(6)
+
+        self.bp_line_spin = QSpinBox(self.debug_toolbar_frame)
+        self.bp_line_spin.setObjectName("NotebookBreakpointLineSpin")
+        self.bp_line_spin.setRange(1, 10000)
+        self.bp_line_spin.setValue(1)
+        if hasattr(self.bp_line_spin, "setPrefix"):
+            self.bp_line_spin.setPrefix("Line ")
+        dbg_lay.addWidget(self.bp_line_spin)
+
+        self.btn_toggle_breakpoint = QPushButton("Toggle Breakpoint")
+        self.btn_toggle_breakpoint.setObjectName("NotebookToggleBreakpointBtn")
+        self.btn_toggle_breakpoint.clicked.connect(
+            lambda _c=False: self.toggle_breakpoint(int(self.bp_line_spin.value()))
+        )
+        dbg_lay.addWidget(self.btn_toggle_breakpoint)
+
+        self.btn_debug_cell = QPushButton("Debug Cell")
+        self.btn_debug_cell.setObjectName("NotebookDebugCellBtn")
+        self.btn_debug_cell.clicked.connect(lambda _c=False: self.debug_cell())
+        dbg_lay.addWidget(self.btn_debug_cell)
+
+        self.btn_debug_step = QPushButton("Step")
+        self.btn_debug_step.setObjectName("NotebookDebugStepBtn")
+        self.btn_debug_step.clicked.connect(lambda _c=False: self.debug_step_over())
+        dbg_lay.addWidget(self.btn_debug_step)
+
+        self.btn_debug_continue = QPushButton("Continue")
+        self.btn_debug_continue.setObjectName("NotebookDebugContinueBtn")
+        self.btn_debug_continue.clicked.connect(lambda _c=False: self.debug_continue())
+        dbg_lay.addWidget(self.btn_debug_continue)
+
+        dbg_lay.addStretch(1)
+
+        self.lbl_env_picker = QLabel("Environment:")
+        dbg_lay.addWidget(self.lbl_env_picker)
+
+        self.env_picker_combo = QComboBox(self.debug_toolbar_frame)
+        self.env_picker_combo.setObjectName("NotebookEnvPickerCombo")
+        self._populate_env_picker_combo()
+        self.env_picker_combo.currentIndexChanged.connect(self._on_env_picker_changed)
+        dbg_lay.addWidget(self.env_picker_combo)
+
+        self.btn_refresh_envs = QPushButton("Scan Envs")
+        self.btn_refresh_envs.setObjectName("NotebookScanEnvsBtn")
+        self.btn_refresh_envs.clicked.connect(lambda _c=False: self.refresh_local_environments())
+        dbg_lay.addWidget(self.btn_refresh_envs)
+
+        outer.addWidget(self.debug_toolbar_frame)
+
+        # 1c. Declarative Reactive Widgets Bar (auto-populated by mw_slider/mw_dropdown/mw_checkbox)
+        self.widget_bar_frame = QFrame(self)
+        self.widget_bar_frame.setObjectName("NotebookReactiveWidgetBar")
+        self.widget_bar_layout = QHBoxLayout(self.widget_bar_frame)
+        self.widget_bar_layout.setContentsMargins(6, 4, 6, 4)
+        self.widget_bar_layout.setSpacing(8)
+        self.lbl_widgets_title = QLabel("Reactive Widgets:")
+        self.lbl_widgets_title.setObjectName("NotebookWidgetsTitle")
+        self.widget_bar_layout.addWidget(self.lbl_widgets_title)
+        self.widget_bar_layout.addStretch(1)
+        self.widget_bar_frame.hide()
+        outer.addWidget(self.widget_bar_frame)
+
         # 2. Horizontal Splitter: Left/Center Cell Workbench | Right RStudio Variable Explorer
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self.splitter.setObjectName("NotebookMainSplitter")
@@ -804,6 +983,25 @@ class NotebookStudioTab(QWidget):
             hdr_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
             self.env_table.verticalHeader().setVisible(False)
         env_lay.addWidget(self.env_table)
+
+        # Debugger Locals Inspector inside right dock below Environment table
+        self.lbl_locals_title = QLabel("Locals Inspector (Debugger)")
+        self.lbl_locals_title.setObjectName("NotebookLocalsTitle")
+        env_lay.addWidget(self.lbl_locals_title)
+
+        self.lbl_debug_status = QLabel("Debugger idle (0 breakpoints)")
+        self.lbl_debug_status.setObjectName("NotebookDebugStatus")
+        env_lay.addWidget(self.lbl_debug_status)
+
+        self.locals_inspector_table = QTableWidget(0, 2, self.env_panel)
+        self.locals_inspector_table.setObjectName("NotebookLocalsInspectorTable")
+        self.locals_inspector_table.setHorizontalHeaderLabels(["Variable", "Value"])
+        if QT_AVAILABLE:
+            loc_hdr = self.locals_inspector_table.horizontalHeader()
+            loc_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+            loc_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+            self.locals_inspector_table.verticalHeader().setVisible(False)
+        env_lay.addWidget(self.locals_inspector_table)
 
         self.splitter.addWidget(self.env_panel)
         self.splitter.setSizes([720, 320])
@@ -1032,11 +1230,13 @@ class NotebookStudioTab(QWidget):
             code_to_run = source
             if not source.lstrip().lower().startswith("%%sql"):
                 code_to_run = "%%sql\n" + source
-            res = self._py_kernel.execute(code_to_run, timeout_sec=timeout_sec)
+            res = self._py_kernel.execute_cell(cell.cell_id, code_to_run, timeout_sec=timeout_sec)
             self._py_variables = list(res.get("variables") or [])
         else:
-            res = self._py_kernel.execute(source, timeout_sec=timeout_sec)
+            res = self._py_kernel.execute_cell(cell.cell_id, source, timeout_sec=timeout_sec)
             self._py_variables = list(res.get("variables") or [])
+            if isinstance(res.get("widgets"), dict):
+                self._sync_reactive_widget_bar(res["widgets"])
 
         cell.execution_count = res.get("execution_count")
         cell.outputs = list(res.get("outputs") or [])
@@ -1049,6 +1249,247 @@ class NotebookStudioTab(QWidget):
             f"in {res.get('elapsed_ms', 0.0):.1f} ms — {len(self.get_environment_variables())} variable(s)"
         )
         return res
+
+    # ------------------------------------------------------------------
+    # Wave K: Step-Through Debugger, Reactive Widgets & Local Env Picker
+    # ------------------------------------------------------------------
+
+    def _active_cell_for_debug(self, cell_index: Optional[int] = None) -> Optional[NotebookCell]:
+        if not self.document.cells:
+            return None
+        idx = (
+            int(cell_index)
+            if cell_index is not None
+            else (self._selected_index if 0 <= self._selected_index < len(self.document.cells) else 0)
+        )
+        if 0 <= idx < len(self.document.cells):
+            return self.document.cells[idx]
+        return None
+
+    def toggle_breakpoint(self, lineno: int, cell_index: Optional[int] = None) -> bool:
+        """Toggle a 1-based line breakpoint on the selected/specified cell."""
+        ln = max(1, int(lineno))
+        cell = self._active_cell_for_debug(cell_index)
+        key = cell.cell_id if cell is not None else "__global__"
+        bps = self._cell_breakpoints.setdefault(key, set())
+        if ln in bps:
+            bps.remove(ln)
+            active = False
+        else:
+            bps.add(ln)
+            active = True
+        self.lbl_debug_status.setText(
+            f"Breakpoints ({len(bps)}): {', '.join(str(x) for x in sorted(bps)) or 'none'}"
+        )
+        self._emit_status(f"{'Set' if active else 'Cleared'} breakpoint at line {ln}")
+        return active
+
+    def get_breakpoints(self, cell_index: Optional[int] = None) -> List[int]:
+        """Return sorted active 1-based breakpoints for the selected/specified cell."""
+        cell = self._active_cell_for_debug(cell_index)
+        key = cell.cell_id if cell is not None else "__global__"
+        return sorted(self._cell_breakpoints.get(key, set()))
+
+    def _refresh_locals_inspector(self, frame: Optional[Dict[str, Any]]) -> None:
+        self.locals_inspector_table.clearContents()
+        if not frame:
+            self.locals_inspector_table.setRowCount(0)
+            return
+        snap = frame.get("locals_snapshot") or {}
+        items = sorted(snap.items())
+        self.locals_inspector_table.setRowCount(len(items))
+        for r_idx, (k, v) in enumerate(items):
+            for c_idx, txt in enumerate((str(k), str(v))):
+                it = QTableWidgetItem(txt)
+                if QT_AVAILABLE:
+                    it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.locals_inspector_table.setItem(r_idx, c_idx, it)
+        self.lbl_debug_status.setText(
+            f"Step {frame.get('step_index', 0) + 1} | Line {frame.get('lineno', '?')} ({frame.get('event', 'line')})"
+        )
+
+    def debug_cell(self, index: Optional[int] = None, timeout_sec: float = 5.0) -> Dict[str, Any]:
+        """Run the active Python cell under `NotebookDebugger` and populate Locals Inspector."""
+        if not self.document.cells:
+            res = {"ok": False, "steps": [], "error": "No cells to debug.", "step_count": 0}
+            self._last_debug_result = res
+            return res
+        idx = (
+            int(index)
+            if index is not None
+            else (self._selected_index if 0 <= self._selected_index < len(self.document.cells) else 0)
+        )
+        self.select_cell(idx)
+        source = self._cell_cards[idx].sync_source_to_cell()
+        cell = self.document.cells[idx]
+
+        self._debugger.clear_breakpoints()
+        for bp in self.get_breakpoints(idx):
+            self._debugger.set_breakpoint(bp)
+
+        res = self._debugger.run_debug(source, namespace={}, timeout_sec=timeout_sec)
+        self._last_debug_result = res
+        cur = self._debugger.current_frame()
+        self._refresh_locals_inspector(cur)
+        self._emit_status(
+            f"Debug cell #{idx + 1}: {res.get('step_count', 0)} step(s), "
+            f"{len(res.get('breakpoints_hit', []))} breakpoint hit(s)"
+        )
+        return res
+
+    def debug_step_over(self) -> Optional[Dict[str, Any]]:
+        """Step to the next captured debugger frame and refresh Locals Inspector."""
+        frame = self._debugger.step_over()
+        if frame is not None:
+            self._refresh_locals_inspector(frame)
+            self._emit_status(f"Debugger stepped to line {frame.get('lineno')}")
+        else:
+            self._emit_status("Debugger reached end of trace.")
+        return frame
+
+    def debug_continue(self) -> Optional[Dict[str, Any]]:
+        """Continue to the next captured breakpoint frame and refresh Locals Inspector."""
+        frame = self._debugger.continue_to_breakpoint()
+        if frame is not None:
+            self._refresh_locals_inspector(frame)
+            self._emit_status(f"Debugger continued to line {frame.get('lineno')} ({frame.get('event')})")
+        else:
+            self._emit_status("Debugger reached end of trace.")
+        return frame
+
+    def _sync_reactive_widget_bar(self, widgets_map: Dict[str, Dict[str, Any]]) -> None:
+        self._reactive_widgets = {k: dict(v) for k, v in widgets_map.items()}
+        self._updating_widget_bar = True
+        try:
+            for ctrl in list(self._widget_controls.values()):
+                try:
+                    self.widget_bar_layout.removeWidget(ctrl)
+                    ctrl.setParent(None)
+                    ctrl.deleteLater()
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed clearing previous reactive widget control", exc)
+            self._widget_controls.clear()
+
+            if not self._reactive_widgets:
+                self.widget_bar_frame.hide()
+                return
+
+            for wname in sorted(self._reactive_widgets.keys()):
+                spec = self._reactive_widgets[wname]
+                kind = str(spec.get("kind", ""))
+                lbl = QLabel(f"{wname}:")
+                self._widget_controls[f"__lbl_{wname}"] = lbl
+                self.widget_bar_layout.addWidget(lbl)
+
+                if kind == "checkbox":
+                    chk = QCheckBox(wname, self.widget_bar_frame)
+                    chk.setChecked(bool(spec.get("value", False)))
+                    chk.toggled.connect(lambda val, n=wname: self._on_widget_control_changed(n, bool(val)))
+                    self._widget_controls[wname] = chk
+                    self.widget_bar_layout.addWidget(chk)
+                elif kind == "dropdown":
+                    cb = QComboBox(self.widget_bar_frame)
+                    for opt in spec.get("options") or []:
+                        cb.addItem(str(opt), opt)
+                    cur_i = cb.findData(spec.get("value"))
+                    if cur_i >= 0:
+                        cb.setCurrentIndex(cur_i)
+                    cb.currentIndexChanged.connect(
+                        lambda _idx, c=cb, n=wname: self._on_widget_control_changed(n, c.currentData())
+                    )
+                    self._widget_controls[wname] = cb
+                    self.widget_bar_layout.addWidget(cb)
+                elif kind == "slider":
+                    is_int = isinstance(spec.get("min_val"), int) and isinstance(spec.get("max_val"), int) and isinstance(spec.get("step"), int)
+                    spin = QSpinBox(self.widget_bar_frame) if is_int else QDoubleSpinBox(self.widget_bar_frame)
+                    spin.setRange(spec.get("min_val", 0), spec.get("max_val", 100))
+                    if hasattr(spin, "setSingleStep"):
+                        spin.setSingleStep(spec.get("step", 1))
+                    spin.setValue(spec.get("value", spec.get("min_val", 0)))
+                    spin.valueChanged.connect(lambda val, n=wname: self._on_widget_control_changed(n, val))
+                    self._widget_controls[wname] = spin
+                    self.widget_bar_layout.addWidget(spin)
+
+            self.widget_bar_frame.show()
+        finally:
+            self._updating_widget_bar = False
+
+    def _on_widget_control_changed(self, name: str, value: Any) -> None:
+        if self._updating_widget_bar:
+            return
+        self.set_widget_value(name, value)
+
+    def set_widget_value(self, name: str, value: Any, timeout_sec: float = 30.0) -> List[Dict[str, Any]]:
+        """Update a reactive widget and re-execute all dependent cells cleanly."""
+        self._sync_all_editors_to_document()
+        cell_sources = {c.cell_id: c.source for c in self.document.cells if c.cell_type == "code"}
+        rerun_entries = self._py_kernel.update_widget_and_rerun(
+            name,
+            value,
+            cell_sources=cell_sources,
+            timeout_sec=timeout_sec,
+        )
+        id_to_idx = {c.cell_id: i for i, c in enumerate(self.document.cells)}
+        for entry in rerun_entries:
+            cid = entry["cell_id"]
+            res = entry["result"]
+            idx = id_to_idx.get(cid)
+            if idx is not None and idx < len(self._cell_cards):
+                cell = self.document.cells[idx]
+                cell.execution_count = res.get("execution_count")
+                cell.outputs = list(res.get("outputs") or [])
+                self._cell_cards[idx].refresh_outputs()
+            self._py_variables = list(res.get("variables") or self._py_variables)
+        self._refresh_environment_table()
+        self._sync_reactive_widget_bar(self._py_kernel.get_widgets())
+        self._emit_status(f"Widget '{name}'={value!r} -> re-executed {len(rerun_entries)} dependent cell(s)")
+        return rerun_entries
+
+    def _populate_env_picker_combo(self) -> None:
+        self._updating_env_combo = True
+        try:
+            self.env_picker_combo.clear()
+            for env in self._local_envs:
+                label = f"{env['name']} ({env['kind']} {env['version']})"
+                self.env_picker_combo.addItem(label, env["executable"])
+        finally:
+            self._updating_env_combo = False
+
+    def refresh_local_environments(self, search_roots: Optional[Sequence[str]] = None) -> List[Dict[str, str]]:
+        """Scan local Python/venv/uv/conda/Rscript environments and populate the picker."""
+        self._local_envs = discover_local_environments(search_roots=search_roots)
+        self._populate_env_picker_combo()
+        self._emit_status(f"Discovered {len(self._local_envs)} local runtime environment(s)")
+        return list(self._local_envs)
+
+    def select_environment(self, executable: str) -> bool:
+        """Select a local Python or R runtime executable for notebook cells."""
+        target = os.path.abspath(str(executable or "").strip())
+        if not target or not os.path.isfile(target):
+            return False
+        matched = next((e for e in self._local_envs if os.path.abspath(e["executable"]) == target), None)
+        kind = matched["kind"] if matched else ("r" if os.path.basename(target).lower().startswith("rscript") else "python")
+        if kind == "r":
+            self._r_kernel.stop()
+            self._r_kernel = PersistentRKernel(rscript_path=target)
+        else:
+            self._py_kernel.set_python_executable(target)
+        idx = self.env_picker_combo.findData(target)
+        if idx >= 0:
+            self._updating_env_combo = True
+            try:
+                self.env_picker_combo.setCurrentIndex(idx)
+            finally:
+                self._updating_env_combo = False
+        self._emit_status(f"Selected {kind} runtime: {os.path.basename(target)}")
+        return True
+
+    def _on_env_picker_changed(self, *_args: Any) -> None:
+        if self._updating_env_combo:
+            return
+        exe = self.env_picker_combo.currentData()
+        if isinstance(exe, str) and exe:
+            self.select_environment(exe)
 
     def run_all_cells(self, timeout_sec: float = 30.0) -> List[Dict[str, Any]]:
         """Execute every cell in document order and return all execution result dicts."""
@@ -1068,6 +1509,7 @@ class NotebookStudioTab(QWidget):
         self._r_kernel.restart()
         self._py_variables = []
         self._r_variables = []
+        self._sync_reactive_widget_bar({})
         self._refresh_environment_table()
         self._emit_status("Notebook kernels restarted — environment cleared")
 
@@ -1187,6 +1629,28 @@ class NotebookStudioTab(QWidget):
             f"QPushButton {{ background-color: {tokens['surface_alt']}; color: {tokens['text']}; "
             f"border: 1px solid {tokens['border']}; border-radius: 4px; padding: 4px 10px; font-size: 12px; }}"
             f"QPushButton:hover {{ background-color: {tokens['hover_bg']}; border-color: {tokens['accent']}; }}"
+        )
+        self.debug_toolbar_frame.setStyleSheet(
+            f"QFrame#NotebookDebugToolbar {{ background-color: {tokens['surface']}; "
+            f"border: 1px solid {tokens['border']}; border-radius: 6px; }}"
+            f"QPushButton {{ background-color: {tokens['surface_alt']}; color: {tokens['text']}; "
+            f"border: 1px solid {tokens['border']}; border-radius: 4px; padding: 3px 8px; font-size: 11.5px; }}"
+            f"QComboBox, QSpinBox {{ background-color: {tokens['input_bg']}; color: {tokens['text']}; "
+            f"border: 1px solid {tokens['border']}; border-radius: 4px; padding: 2px 6px; }}"
+        )
+        self.widget_bar_frame.setStyleSheet(
+            f"QFrame#NotebookReactiveWidgetBar {{ background-color: {tokens['surface']}; "
+            f"border: 1px solid {tokens['border']}; border-radius: 6px; }}"
+        )
+        self.locals_inspector_table.setStyleSheet(
+            f"QTableWidget {{ background-color: {tokens['input_bg']}; color: {tokens['text']}; "
+            f"gridline-color: {tokens['divider']}; border: 1px solid {tokens['border']}; font-size: 11.5px; }}"
+        )
+        self.lbl_locals_title.setStyleSheet(
+            f"color: {tokens['text']}; font-weight: 700; font-size: 12px; margin-top: 6px;"
+        )
+        self.lbl_debug_status.setStyleSheet(
+            f"color: {tokens['text_muted']}; font-size: 11px;"
         )
         self.btn_run_cell.setStyleSheet(
             f"QPushButton {{ background-color: {tokens['accent']}; color: #ffffff; "

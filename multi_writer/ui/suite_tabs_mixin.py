@@ -813,6 +813,114 @@ class _PluginManagerDialog(QDialog):
         self.refresh_plugins()
 
 
+class _SmartDiagramDialog(QDialog):
+    """Pure-MIT Smart Diagrams vector generator dialog (7 diagram families, lazy-imported)."""
+
+    def __init__(
+        self,
+        host_window: Any,
+        *,
+        diagram_type: str = "process_chevron",
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent or host_window)
+        self._host_window = host_window
+        self.generated_svg: str = ""
+        self.setObjectName("SmartDiagramDialog")
+        self.setWindowTitle("Insert Pure-MIT Smart Diagram (Vector SVG)")
+        self.resize(520, 380)
+
+        from ..data_studio.smart_diagrams import DIAGRAM_METADATA, DIAGRAM_TYPES, PALETTES
+
+        root = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.type_combo = QComboBox(self)
+        self.type_combo.setObjectName("SmartDiagramTypeCombo")
+        for key in DIAGRAM_TYPES:
+            self.type_combo.addItem(DIAGRAM_METADATA[key]["label"], key)
+        sel_idx = self.type_combo.findData(diagram_type)
+        if sel_idx >= 0:
+            self.type_combo.setCurrentIndex(sel_idx)
+
+        self.palette_combo = QComboBox(self)
+        self.palette_combo.setObjectName("SmartDiagramPaletteCombo")
+        for pkey, pmeta in PALETTES.items():
+            self.palette_combo.addItem(str(pmeta.get("label", pkey)), pkey)
+
+        self.title_edit = QLineEdit(self)
+        self.title_edit.setObjectName("SmartDiagramTitleEdit")
+        self.title_edit.setText(DIAGRAM_METADATA.get(diagram_type, DIAGRAM_METADATA["process_chevron"])["default_title"])
+
+        self.items_edit = QPlainTextEdit(self)
+        self.items_edit.setObjectName("SmartDiagramItemsEdit")
+        default_lines = [
+            f"{it['label']}: {it['detail']}" if it.get("detail") else str(it["label"])
+            for it in DIAGRAM_METADATA.get(diagram_type, DIAGRAM_METADATA["process_chevron"])["default_items"]
+        ]
+        self.items_edit.setPlainText("\n".join(default_lines))
+
+        form.addRow("Diagram Type:", self.type_combo)
+        form.addRow("Palette:", self.palette_combo)
+        form.addRow("Title:", self.title_edit)
+        form.addRow("Items (1 per line):", self.items_edit)
+        root.addLayout(form)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.btn_generate = QPushButton("Generate & Insert", self)
+        self.btn_generate.setObjectName("SmartDiagramInsertBtn")
+        self.btn_generate.clicked.connect(self._on_generate)
+        self.btn_cancel = QPushButton("Cancel", self)
+        self.btn_cancel.setObjectName("SmartDiagramCancelBtn")
+        self.btn_cancel.clicked.connect(lambda _c=False: self.reject())
+        btn_row.addWidget(self.btn_generate)
+        btn_row.addWidget(self.btn_cancel)
+        root.addLayout(btn_row)
+
+        self.apply_theme(getattr(host_window, "theme_mode", "light"))
+        try:
+            from .accessibility import apply_accessibility_metadata
+
+            apply_accessibility_metadata(self)
+        except Exception as exc:
+            log_suppressed(_logger, "Failed applying accessibility metadata to _SmartDiagramDialog", exc)
+
+    def apply_theme(self, mode: str = "light") -> None:
+        tok = get_theme_tokens(dark=(mode == "dark"), mode=mode)
+        self.setStyleSheet(
+            f"QDialog#SmartDiagramDialog {{ background-color: {tok['surface']}; color: {tok['text']}; }}\n"
+            f"QLineEdit, QComboBox, QPlainTextEdit {{ background-color: {tok['input_bg']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 4px 6px; }}\n"
+            f"QPushButton {{ background-color: {tok['surface_alt']}; color: {tok['text']};"
+            f" border: 1px solid {tok['border']}; border-radius: 4px; padding: 5px 10px; }}\n"
+        )
+
+    def render_current_svg(self) -> str:
+        from ..data_studio.smart_diagrams import SmartDiagramEngine
+
+        dtype = str(self.type_combo.currentData() or "process_chevron")
+        palette = str(self.palette_combo.currentData() or "okabe_ito")
+        title = self.title_edit.text().strip()
+        raw_lines = [ln.strip() for ln in self.items_edit.toPlainText().splitlines() if ln.strip()]
+        svg = SmartDiagramEngine.render_svg(
+            dtype,
+            items=raw_lines if raw_lines else None,
+            title=title,
+            palette=palette,
+        )
+        self.generated_svg = svg
+        return svg
+
+    def _on_generate(self, _checked: bool = False) -> None:
+        svg = self.render_current_svg()
+        if hasattr(self._host_window, "_insert_wavej_snippet"):
+            self._host_window._insert_wavej_snippet(svg + "\n")
+        if hasattr(self._host_window, "_on_suite_status_message"):
+            self._host_window._on_suite_status_message("Inserted Smart Diagram SVG")
+        self.accept()
+
+
 class SuiteTabsMixin:
     """Slide Studio (`.pptx`), Notebook Studio (`.ipynb`), SQL Studio & Export mixin for MultiWriterApp."""
 
@@ -911,7 +1019,54 @@ class SuiteTabsMixin:
             self._tab_to_workspace[id(self.notebook_studio_tab)] = "notebook"
             self._tab_to_workspace[id(self.git_collab_panel)] = "git"
 
+        self._init_compact_language_selector()
+        self._apply_saved_locale_if_non_english()
         self._apply_window_accessibility_pass()
+
+    def _init_compact_language_selector(self) -> None:
+        """Mount a compact visible EN/ES/FR/DE/AR/HE selector in the status bar when available."""
+        self._syncing_lang_combo = False
+        self.suite_lang_combo: Any = QComboBox(self)
+        self.suite_lang_combo.setObjectName("SuiteLanguageQuickCombo")
+        self.suite_lang_combo.setToolTip("Switch UI language (EN / ES / FR / DE / AR / HE)")
+        for code, short_lbl in (
+            ("en", "EN"),
+            ("es", "ES"),
+            ("fr", "FR"),
+            ("de", "DE"),
+            ("ar", "AR"),
+            ("he", "HE"),
+        ):
+            self.suite_lang_combo.addItem(short_lbl, code)
+        self.suite_lang_combo.currentIndexChanged.connect(self._on_suite_lang_combo_changed)
+        if callable(getattr(self, "statusBar", None)):
+            try:
+                sb = self.statusBar()
+                if sb is not None and hasattr(sb, "addPermanentWidget"):
+                    sb.addPermanentWidget(self.suite_lang_combo)
+            except Exception as exc:
+                log_suppressed(_logger, "Could not mount compact language selector on statusBar", exc)
+
+    def _on_suite_lang_combo_changed(self, *_args: Any) -> None:
+        if getattr(self, "_syncing_lang_combo", False):
+            return
+        code = self.suite_lang_combo.currentData()
+        if isinstance(code, str) and code and code != getattr(self, "ui_locale", "en"):
+            self.switch_ui_language(code)
+
+    def _apply_saved_locale_if_non_english(self) -> None:
+        """Load persisted locale preference if available and apply silently when non-English."""
+        try:
+            from ..core.i18n import load_locale_preference
+        except ImportError as exc:
+            log_suppressed(_logger, "load_locale_preference not yet available in core.i18n", exc)
+            return
+        try:
+            saved = str(load_locale_preference() or "en").strip().lower()
+            if saved and saved != "en":
+                self.switch_ui_language(saved, persist=False)
+        except Exception as exc:
+            log_suppressed(_logger, "Failed restoring persisted UI locale preference", exc)
 
     # ------------------------------------------------------------------
     # Workspace Navigation & Focus Helpers
@@ -1133,7 +1288,54 @@ class SuiteTabsMixin:
                     log_suppressed(_logger, f"Failed applying theme '{mode}' to {attr}", exc)
             except Exception as exc:
                 log_suppressed(_logger, f"Failed applying theme '{mode}' to {attr}", exc)
+        self._init_compact_language_selector()
+        self._apply_saved_locale_if_non_english()
         self._apply_window_accessibility_pass()
+
+    def _init_compact_language_selector(self) -> None:
+        """Mount a compact visible EN/ES/FR/DE/AR/HE selector in the status bar when available."""
+        self._syncing_lang_combo = False
+        self.suite_lang_combo: Any = QComboBox(self)
+        self.suite_lang_combo.setObjectName("SuiteLanguageQuickCombo")
+        self.suite_lang_combo.setToolTip("Switch UI language (EN / ES / FR / DE / AR / HE)")
+        for code, short_lbl in (
+            ("en", "EN"),
+            ("es", "ES"),
+            ("fr", "FR"),
+            ("de", "DE"),
+            ("ar", "AR"),
+            ("he", "HE"),
+        ):
+            self.suite_lang_combo.addItem(short_lbl, code)
+        self.suite_lang_combo.currentIndexChanged.connect(self._on_suite_lang_combo_changed)
+        if callable(getattr(self, "statusBar", None)):
+            try:
+                sb = self.statusBar()
+                if sb is not None and hasattr(sb, "addPermanentWidget"):
+                    sb.addPermanentWidget(self.suite_lang_combo)
+            except Exception as exc:
+                log_suppressed(_logger, "Could not mount compact language selector on statusBar", exc)
+
+    def _on_suite_lang_combo_changed(self, *_args: Any) -> None:
+        if getattr(self, "_syncing_lang_combo", False):
+            return
+        code = self.suite_lang_combo.currentData()
+        if isinstance(code, str) and code and code != getattr(self, "ui_locale", "en"):
+            self.switch_ui_language(code)
+
+    def _apply_saved_locale_if_non_english(self) -> None:
+        """Load persisted locale preference if available and apply silently when non-English."""
+        try:
+            from ..core.i18n import load_locale_preference
+        except ImportError as exc:
+            log_suppressed(_logger, "load_locale_preference not yet available in core.i18n", exc)
+            return
+        try:
+            saved = str(load_locale_preference() or "en").strip().lower()
+            if saved and saved != "en":
+                self.switch_ui_language(saved, persist=False)
+        except Exception as exc:
+            log_suppressed(_logger, "Failed restoring persisted UI locale preference", exc)
 
     def _shutdown_suite_tabs(self) -> None:
         """Gracefully shut down Notebook kernels, Slide Studio, and Wave H LAN sync server on `closeEvent`."""
@@ -1321,6 +1523,46 @@ class SuiteTabsMixin:
                 "keywords": "plugin sdk extensions trust sha256 template chart exporter linter",
                 "callback": lambda: self.open_plugin_manager_dialog(),
             },
+            {
+                "id": "insert:smart_diagram",
+                "category": "Insert",
+                "label": "Insert Smart Diagram",
+                "shortcut": "",
+                "keywords": "smart diagram smartart chevron cycle hierarchy pyramid venn matrix timeline svg",
+                "callback": lambda: self.open_smart_diagram_dialog(),
+            },
+            {
+                "id": "tool:offline_grammar",
+                "category": "Review",
+                "label": "Offline Grammar Check",
+                "shortcut": "",
+                "keywords": "grammar homophone british american spelling agreement offline mit",
+                "callback": lambda: self.run_offline_grammar_check(),
+            },
+            {
+                "id": "tool:offline_dictation",
+                "category": "Tools",
+                "label": "Offline Voice Dictation",
+                "shortcut": "",
+                "keywords": "dictation voice speech whisper wav offline transcribe microphone",
+                "callback": lambda: self.open_offline_dictation(),
+            },
+            {
+                "id": "tool:tex_cache_manager",
+                "category": "Tools",
+                "label": "Offline TeX Cache Manager",
+                "shortcut": "",
+                "keywords": "tex latex airgap cache ctan tectonic pdflatex bundle verify",
+                "callback": lambda: self.open_tex_cache_manager(),
+            },
+            {
+                "id": "tool:support_diagnostics",
+                "category": "Tools",
+                "label": "Export Support Diagnostics (.zip)",
+                "shortcut": "",
+                "keywords": "diagnostics support zip sanitized privacy redacted logs manifest",
+                "callback": lambda: self.export_support_diagnostics(),
+            },
         ]
 
     def _find_suite_import_menu(self, menu_export: Any = None) -> Any:
@@ -1497,7 +1739,30 @@ class SuiteTabsMixin:
         menu_tools.addAction(act_plugins)
         self._act_plugin_manager = act_plugins
 
-        # Wave J Insert menu wiring (added cleanly to menuBar without touching main_window.py)
+        # Wave K Tools menu items (lazy-imported inside handlers, zero startup overhead)
+        menu_tools.addSeparator()
+
+        act_grammar = QAction("Offline Grammar Check...", self)
+        act_grammar.triggered.connect(lambda _c=False: self.run_offline_grammar_check())
+        menu_tools.addAction(act_grammar)
+        self._act_offline_grammar = act_grammar
+
+        act_dictation = QAction("Offline Voice Dictation...", self)
+        act_dictation.triggered.connect(lambda _c=False: self.open_offline_dictation())
+        menu_tools.addAction(act_dictation)
+        self._act_offline_dictation = act_dictation
+
+        act_tex_cache = QAction("Offline TeX Cache Manager...", self)
+        act_tex_cache.triggered.connect(lambda _c=False: self.open_tex_cache_manager())
+        menu_tools.addAction(act_tex_cache)
+        self._act_tex_cache_manager = act_tex_cache
+
+        act_diag = QAction("Export Support Diagnostics (.zip)...", self)
+        act_diag.triggered.connect(lambda _c=False: self.export_support_diagnostics())
+        menu_tools.addAction(act_diag)
+        self._act_support_diagnostics = act_diag
+
+        # Wave J/K Insert menu wiring (added cleanly to menuBar without touching main_window.py)
         self._populate_suite_insert_menu()
 
     def _populate_suite_insert_menu(self) -> Any:
@@ -1564,6 +1829,12 @@ class SuiteTabsMixin:
             act_svg.triggered.connect(lambda _c=False: self.open_svg_figure_annotator())
             menu_insert.addAction(act_svg)
             self._act_svg_figure_annotator = act_svg
+
+        if "Insert Smart Diagram..." not in existing_labels:
+            act_smart_diag = QAction("Insert Smart Diagram...", self)
+            act_smart_diag.triggered.connect(lambda _c=False: self.open_smart_diagram_dialog())
+            menu_insert.addAction(act_smart_diag)
+            self._act_insert_smart_diagram = act_smart_diag
 
         return menu_insert
 
@@ -1872,6 +2143,184 @@ class SuiteTabsMixin:
         return dlg
 
     # ------------------------------------------------------------------
+    # Wave K Lazy-Imported Helpers (Smart Diagrams, Grammar, Dictation,
+    # Air-Gap TeX Cache Manager & Sanitized Support Diagnostics)
+    # ------------------------------------------------------------------
+
+    def open_smart_diagram_dialog(
+        self,
+        *,
+        exec_dialog: bool = True,
+        diagram_type: str = "process_chevron",
+    ) -> Any:
+        """Open the Pure-MIT Smart Diagrams vector generator dialog (lazy-imported)."""
+        dlg = _SmartDiagramDialog(self, diagram_type=diagram_type, parent=self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg
+
+    def run_offline_grammar_check(
+        self,
+        *,
+        text: Optional[str] = None,
+        dialect: str = "en_GB",
+        show_dialog: bool = True,
+    ) -> Dict[str, Any]:
+        """Run the pure-MIT offline grammar checker lazily on active manuscript text."""
+        content = text if text is not None else self._get_suite_active_markdown()
+        try:
+            from ..analysis.grammar_engine import OfflineGrammarEngine
+        except ImportError as exc:
+            log_suppressed(_logger, "OfflineGrammarEngine module not available", exc)
+            msg = "Offline Grammar Engine module is not installed in this environment."
+            self._on_suite_status_message(msg)
+            return {"ok": False, "dialect": dialect, "issue_count": 0, "issues": [], "error": msg}
+
+        engine = OfflineGrammarEngine()
+        raw_issues = engine.check_text(content, dialect=dialect)
+        serialized: List[Dict[str, Any]] = []
+        for iss in raw_issues:
+            if isinstance(iss, dict):
+                serialized.append(dict(iss))
+            else:
+                serialized.append(
+                    {
+                        "rule_id": getattr(iss, "rule_id", ""),
+                        "category": getattr(iss, "category", ""),
+                        "severity": getattr(iss, "severity", "WARN"),
+                        "message": getattr(iss, "message", str(iss)),
+                        "line": getattr(iss, "line", 1),
+                        "matched_text": getattr(iss, "matched_text", ""),
+                        "suggestions": list(getattr(iss, "suggestions", []) or []),
+                    }
+                )
+        summary = f"Offline Grammar ({dialect}): {len(serialized)} issue(s) found."
+        self._on_suite_status_message(summary)
+        if show_dialog:
+            preview = "\n".join(
+                f"  - Line {it['line']} [{it['rule_id']}]: {it['message']}"
+                for it in serialized[:25]
+            )
+            QMessageBox.information(
+                self,
+                "Offline Grammar Check",
+                summary + (f"\n\n{preview}" if preview else "\n\nNo grammar issues detected."),
+            )
+        return {
+            "ok": True,
+            "dialect": dialect,
+            "issue_count": len(serialized),
+            "issues": serialized,
+            "engine": "OfflineGrammarEngine",
+        }
+
+    def open_offline_dictation(
+        self,
+        *,
+        wav_path: Optional[str] = None,
+        show_dialog: bool = True,
+    ) -> Dict[str, Any]:
+        """Check local offline voice dictation availability or transcribe a WAV file lazily."""
+        try:
+            from ..core.offline_dictation import OfflineDictationEngine
+        except ImportError as exc:
+            log_suppressed(_logger, "OfflineDictationEngine module not available", exc)
+            msg = "Offline Voice Dictation engine module is not installed."
+            self._on_suite_status_message(msg)
+            return {"ok": False, "available": False, "error": msg}
+
+        engine = OfflineDictationEngine()
+        avail = engine.check_availability()
+        result: Dict[str, Any] = {"ok": True, "availability": avail, "transcript": ""}
+
+        if wav_path:
+            tr = engine.transcribe_wav(wav_path)
+            tr_ok = bool(getattr(tr, "ok", False) if not isinstance(tr, dict) else tr.get("ok", False))
+            tr_txt = str(getattr(tr, "text", "") if not isinstance(tr, dict) else tr.get("text", ""))
+            tr_err = getattr(tr, "error", None) if not isinstance(tr, dict) else tr.get("error")
+            result["ok"] = tr_ok
+            result["transcript"] = tr_txt
+            result["error"] = tr_err
+            if tr_ok and tr_txt:
+                self._insert_wavej_snippet(tr_txt + "\n")
+                self._on_suite_status_message("Inserted offline dictation transcript")
+            else:
+                self._on_suite_status_message(f"Offline dictation: {tr_err or 'unavailable'}")
+        else:
+            status_msg = (
+                "Offline Voice Dictation ready"
+                if avail.get("available")
+                else "Offline Voice Dictation: local whisper binary/model not configured"
+            )
+            self._on_suite_status_message(status_msg)
+            if show_dialog:
+                QMessageBox.information(self, "Offline Voice Dictation", status_msg)
+
+        return result
+
+    def open_tex_cache_manager(self, *, show_dialog: bool = True) -> Dict[str, Any]:
+        """Inspect offline/air-gap TeX engine & CTAN package cache readiness lazily."""
+        try:
+            from multiwriter.tex_cache_manager import TexCacheManager
+        except ImportError as exc:
+            log_suppressed(_logger, "TexCacheManager module not available", exc)
+            msg = "Air-Gap TeX Cache Manager module is not installed."
+            self._on_suite_status_message(msg)
+            return {"ready": False, "engines": {}, "present_packages": [], "missing_packages": [], "error": msg}
+
+        mgr = TexCacheManager()
+        report = mgr.verify_airgap_readiness()
+        ready = bool(report.get("ready", False))
+        present_n = len(report.get("present_packages") or [])
+        missing_n = len(report.get("missing_packages") or [])
+        summary = (
+            f"Offline TeX Cache: {'READY' if ready else 'INCOMPLETE'} "
+            f"({present_n} CTAN packages found, {missing_n} missing)"
+        )
+        self._on_suite_status_message(summary)
+        if show_dialog:
+            QMessageBox.information(self, "Offline TeX Cache Manager", summary)
+        return report
+
+    def export_support_diagnostics(
+        self,
+        output_zip_path: Optional[str] = None,
+        *,
+        log_lines: Optional[List[str]] = None,
+        extra_info: Optional[Dict[str, Any]] = None,
+        show_dialog: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        """Export a privacy-sanitized offline support diagnostics ZIP with SHA-256 MANIFEST.json."""
+        from ..core.commercial_ops import export_sanitized_diagnostics_zip
+
+        path = output_zip_path
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(
+                self,
+                "Export Sanitized Support Diagnostics (.zip)",
+                self._default_suite_export_path("_diagnostics.zip"),
+                "ZIP Archives (*.zip);;All Files (*)",
+            )
+        if not path:
+            return None
+        if not str(path).lower().endswith(".zip"):
+            path = f"{path}.zip"
+
+        res = export_sanitized_diagnostics_zip(
+            path,
+            log_lines=log_lines,
+            extra_info=extra_info,
+        )
+        msg = (
+            f"Exported sanitized diagnostics ({res.get('file_count', 0)} files, "
+            f"{res.get('redactions_applied', 0)} redactions)"
+        )
+        self._on_suite_status_message(msg)
+        if show_dialog:
+            QMessageBox.information(self, "Support Diagnostics Exported", f"{msg}\n\n{res['output_zip']}")
+        return res
+
+    # ------------------------------------------------------------------
     # Wave H Local Git, Encrypted LAN Sync, JSON i18n/RTL & Accessibility
     # ------------------------------------------------------------------
 
@@ -1979,13 +2428,107 @@ class SuiteTabsMixin:
             dlg.exec()
         return dlg
 
+    def _fallback_retranslate_menus_and_tabs(self, locale: str) -> int:
+        """Reversible fallback menu/tab retranslator used only if `core.i18n.retranslate_widget_tree` is absent."""
+        fallback_map: Dict[str, Dict[str, str]] = {
+            "es": {
+                "File": "Archivo", "Edit": "Editar", "View": "Ver", "Plan": "Planificar",
+                "Review": "Revisar", "Tools": "Herramientas", "Insert": "Insertar", "Help": "Ayuda",
+                "Markdown": "Markdown", "LaTeX": "LaTeX", "Word (DOCX)": "Word (DOCX)",
+                "Scrivenings": "Escenas", "Corkboard": "Tablero", "Outliner": "Esquema",
+                "Timeline": "Cronología", "Characters": "Personajes", "References": "Referencias",
+                "Data Studio": "Estudio de Datos", "Diff Viewer": "Comparador",
+                "Slide Studio": "Estudio de Diapositivas", "Notebook Studio": "Estudio de Cuadernos",
+                "Git Collab": "Colaboración Git",
+            },
+            "fr": {
+                "File": "Fichier", "Edit": "Édition", "View": "Affichage", "Plan": "Planifier",
+                "Review": "Révision", "Tools": "Outils", "Insert": "Insertion", "Help": "Aide",
+                "Slide Studio": "Studio Diapos", "Notebook Studio": "Studio Carnets",
+                "Data Studio": "Studio Données", "Git Collab": "Collab Git",
+            },
+            "de": {
+                "File": "Datei", "Edit": "Bearbeiten", "View": "Ansicht", "Plan": "Planen",
+                "Review": "Prüfen", "Tools": "Werkzeuge", "Insert": "Einfügen", "Help": "Hilfe",
+                "Slide Studio": "Folienstudio", "Notebook Studio": "Notebook-Studio",
+                "Data Studio": "Datenstudio", "Git Collab": "Git-Kollab",
+            },
+            "ar": {
+                "File": "ملف", "Edit": "تحرير", "View": "عرض", "Plan": "تخطيط",
+                "Review": "مراجعة", "Tools": "أدوات", "Insert": "إدراج", "Help": "مساعدة",
+                "Markdown": "ماركداون", "LaTeX": "لاتك", "Word (DOCX)": "وورد (DOCX)",
+                "References": "المراجع", "Data Studio": "استوديو البيانات",
+                "Slide Studio": "استوديو الشرائح", "Notebook Studio": "استوديو الدفاتر",
+                "Git Collab": "تعاون Git",
+            },
+            "he": {
+                "File": "קובץ", "Edit": "עריכה", "View": "תצוגה", "Plan": "תכנון",
+                "Review": "סקירה", "Tools": "כלים", "Insert": "הוספה", "Help": "עזרה",
+                "Data Studio": "סטודיו נתונים", "Slide Studio": "סטודיו מצגות",
+                "Notebook Studio": "סטודיו מחברות", "Git Collab": "שיתוף Git",
+            },
+        }
+        updated = 0
+        loc_dict = fallback_map.get(locale, {})
+        # Menus
+        if callable(getattr(self, "menuBar", None)):
+            try:
+                mb = self.menuBar()
+                menus = (
+                    list(mb._menus)
+                    if hasattr(mb, "_menus")
+                    else [a.menu() for a in mb.actions() if hasattr(a, "menu") and a.menu() is not None]
+                )
+                for menu in menus:
+                    if not hasattr(menu, "_mw_i18n_orig_title"):
+                        orig_t = str(menu.title() if callable(getattr(menu, "title", None)) else "")
+                        menu._mw_i18n_orig_title = orig_t
+                    orig_t = str(getattr(menu, "_mw_i18n_orig_title", ""))
+                    bare = orig_t.replace("&", "").strip()
+                    has_amp = orig_t.startswith("&")
+                    if locale == "en":
+                        new_t = orig_t
+                    else:
+                        tr = loc_dict.get(bare, bare)
+                        new_t = f"&{tr}" if has_amp else tr
+                    if hasattr(menu, "setTitle"):
+                        menu.setTitle(new_t)
+                        updated += 1
+                    elif hasattr(menu, "_title"):
+                        menu._title = new_t
+                        updated += 1
+            except Exception as exc:
+                log_suppressed(_logger, "Fallback menu retranslation failed", exc)
+
+        # Workspace Tabs
+        tabs = getattr(self, "tabs", None)
+        if tabs is not None and hasattr(tabs, "count") and hasattr(tabs, "tabText"):
+            try:
+                if not hasattr(tabs, "_mw_i18n_orig_tabs"):
+                    tabs._mw_i18n_orig_tabs = [str(tabs.tabText(i)) for i in range(tabs.count())]
+                orig_tabs = list(getattr(tabs, "_mw_i18n_orig_tabs", []))
+                for i in range(min(tabs.count(), len(orig_tabs))):
+                    orig_lbl = orig_tabs[i]
+                    new_lbl = orig_lbl if locale == "en" else loc_dict.get(orig_lbl, orig_lbl)
+                    if hasattr(tabs, "setTabText"):
+                        tabs.setTabText(i, new_lbl)
+                        updated += 1
+                    elif hasattr(tabs, "_tabs") and i < len(tabs._tabs):
+                        w, _old = tabs._tabs[i]
+                        tabs._tabs[i] = (w, new_lbl)
+                        updated += 1
+            except Exception as exc:
+                log_suppressed(_logger, "Fallback tab retranslation failed", exc)
+        return updated
+
     def switch_ui_language(
         self,
         locale: Optional[str] = None,
         *,
         exec_dialog: bool = True,
+        persist: bool = True,
     ) -> Optional[str]:
-        """Switch UI locale and apply Qt LTR/RTL layout direction cleanly."""
+        """Switch UI locale, retranslate menus/tabs/widgets live, persist preference, and apply RTL/LTR."""
         from ..core.i18n import (
             apply_qt_layout_direction,
             get_i18n_manager,
@@ -2008,14 +2551,50 @@ class SuiteTabsMixin:
         if app is not None:
             apply_qt_layout_direction(app, resolved)
 
-        git_panel = getattr(self, "git_collab_panel", None)
-        if git_panel is not None:
-            apply_qt_layout_direction(git_panel, resolved)
-            if hasattr(git_panel, "retranslate_ui"):
+        # Live-retranslate menus, actions, workspace tabs, docks, buttons & labels cleanly
+        retranslated = False
+        try:
+            from ..core.i18n import retranslate_widget_tree
+
+            retranslate_widget_tree(self, resolved)
+            retranslated = True
+        except ImportError as exc:
+            log_suppressed(_logger, "retranslate_widget_tree not yet available; using reversible fallback", exc)
+        except Exception as exc:
+            log_suppressed(_logger, "retranslate_widget_tree failed on MultiWriterApp", exc)
+
+        if not retranslated:
+            self._fallback_retranslate_menus_and_tabs(resolved)
+            git_panel = getattr(self, "git_collab_panel", None)
+            if git_panel is not None:
+                apply_qt_layout_direction(git_panel, resolved)
+                if hasattr(git_panel, "retranslate_ui"):
+                    try:
+                        git_panel.retranslate_ui()
+                    except Exception as exc:
+                        log_suppressed(_logger, "Failed retranslating GitCollabPanel", exc)
+
+        # Keep compact status-bar language selector synchronized
+        lang_combo = getattr(self, "suite_lang_combo", None)
+        if lang_combo is not None and hasattr(lang_combo, "findData"):
+            idx = lang_combo.findData(resolved)
+            if idx >= 0 and lang_combo.currentIndex() != idx:
+                self._syncing_lang_combo = True
                 try:
-                    git_panel.retranslate_ui()
-                except Exception as exc:
-                    log_suppressed(_logger, "Failed retranslating GitCollabPanel", exc)
+                    lang_combo.setCurrentIndex(idx)
+                finally:
+                    self._syncing_lang_combo = False
+
+        # Persist locale preference locally (offline JSON) when requested
+        if persist:
+            try:
+                from ..core.i18n import save_locale_preference
+
+                save_locale_preference(resolved)
+            except ImportError as exc:
+                log_suppressed(_logger, "save_locale_preference not yet available in core.i18n", exc)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed saving UI locale preference", exc)
 
         mgr = get_i18n_manager()
         dir_text = t("i18n.rtl_enabled") if is_rtl(resolved) else t("i18n.ltr_enabled")

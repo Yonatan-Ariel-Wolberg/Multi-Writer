@@ -19,6 +19,7 @@ Key Invariants & Design Notes:
 """
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -27,6 +28,7 @@ from typing import List, Optional
 from multiwriter.compiler import compile_overleaf_docx, dual_compile_and_certify
 from multiwriter.auditor.openxml_compliance import audit_openxml_compliance
 from multiwriter.auditor.pdf_docx_parity import audit_pdf_docx_parity
+from multiwriter.tex_cache_manager import TexCacheManager
 
 
 def build_command(args: argparse.Namespace) -> int:
@@ -179,6 +181,98 @@ def parity_command(args: argparse.Namespace) -> int:
     return 1
 
 
+def tex_cache_command(args: argparse.Namespace) -> int:
+    """Air-gap offline TeX cache pack inspection, readiness verification, export, and import."""
+    action = getattr(args, "tex_cache_action", None)
+    cache_dirs = getattr(args, "cache_dir", None) or []
+    mgr = TexCacheManager(cache_dirs=cache_dirs)
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "inspect":
+        res = mgr.inspect_environment()
+        if as_json:
+            print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        print("=" * 60)
+        print("MULTI-WRITER OFFLINE TeX ENVIRONMENT INSPECTION")
+        print("=" * 60)
+        print("Engines:")
+        for eng, info in res["engines"].items():
+            status = info["path"] if info["available"] else "MISSING"
+            print(f"  {eng:<12}: {status}")
+        present = [p for p, info in res["packages"].items() if info["available"]]
+        missing = [p for p, info in res["packages"].items() if not info["available"]]
+        print(f"Packages Present ({len(present)}/{len(res['packages'])}): {', '.join(present) or 'none'}")
+        if missing:
+            print(f"Packages Missing ({len(missing)}): {', '.join(missing)}")
+        return 0
+
+    if action == "verify":
+        req = getattr(args, "packages", None) or None
+        res = mgr.verify_airgap_readiness(required_packages=req)
+        if as_json:
+            print(json.dumps(res, indent=2, sort_keys=True))
+        else:
+            print("=" * 60)
+            print("MULTI-WRITER AIR-GAP TeX READINESS REPORT")
+            print("=" * 60)
+            print(f"Air-Gap Ready    : {'YES' if res['ready'] else 'NO'}")
+            avail_eng = [e for e, info in res["engines"].items() if info.get("available")]
+            print(f"Available Engines: {', '.join(avail_eng) or 'none'}")
+            print(f"Present Packages : {len(res['present_packages'])}")
+            print(f"Missing Packages : {len(res['missing_packages'])}")
+            if res["missing_packages"]:
+                print(f"  Missing List   : {', '.join(res['missing_packages'])}")
+            if res["recommendations"]:
+                print("Recommendations:")
+                for rec in res["recommendations"]:
+                    print(f"  • {rec}")
+        if getattr(args, "strict", False) and not res["ready"]:
+            return 1
+        return 0
+
+    if action == "export":
+        raw_sources = getattr(args, "source", None) or []
+        flat_sources: List[str] = []
+        for item in raw_sources:
+            if isinstance(item, list):
+                flat_sources.extend(item)
+            else:
+                flat_sources.append(item)
+        try:
+            res = mgr.export_cache_bundle(flat_sources, args.out)
+        except (OSError, ValueError) as exc:
+            print(f"[ERROR] TeX cache export failed: {exc}", file=sys.stderr)
+            return 1
+        if as_json:
+            print(json.dumps(res, indent=2, sort_keys=True))
+        else:
+            print(
+                f"[SUCCESS] Exported air-gap TeX cache bundle: {res['bundle_path']} "
+                f"({res['file_count']} files, {res['total_bytes']:,} bytes, sha256={res['bundle_sha256'][:16]}...)"
+            )
+        return 0
+
+    if action == "import":
+        verify_sha = not bool(getattr(args, "no_verify_sha256", False))
+        try:
+            res = mgr.import_cache_bundle(args.bundle, args.target, verify_sha256=verify_sha)
+        except (OSError, ValueError) as exc:
+            print(f"[ERROR] TeX cache import rejected: {exc}", file=sys.stderr)
+            return 1
+        if as_json:
+            print(json.dumps(res, indent=2, sort_keys=True))
+        else:
+            print(
+                f"[SUCCESS] Imported {res['extracted_count']} verified file(s) into {res['target_dir']} "
+                f"(sha256_verified={res['verified_sha256']})"
+            )
+        return 0
+
+    print("[ERROR] Unknown tex-cache action.", file=sys.stderr)
+    return 2
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="multiwriter",
@@ -221,6 +315,38 @@ def main(argv: Optional[List[str]] = None) -> int:
     parity_p.add_argument("pdf", help="Path to compiled PDF")
     parity_p.add_argument("docx", help="Path to generated DOCX")
     parity_p.set_defaults(func=parity_command)
+
+    # Air-Gap Offline TeX Cache Pack Manager subparser
+    tex_cache_p = subparsers.add_parser(
+        "tex-cache",
+        help="Inspect, verify, export, or import air-gapped offline TeX/CTAN cache bundles",
+    )
+    tex_cache_sub = tex_cache_p.add_subparsers(dest="tex_cache_action", required=True)
+
+    tc_inspect = tex_cache_sub.add_parser("inspect", help="Inspect local TeX/Typst binaries and critical CTAN packages")
+    tc_inspect.add_argument("--cache-dir", action="append", default=[], help="Optional local TeX cache directory to include")
+    tc_inspect.add_argument("--json", action="store_true", help="Emit JSON output")
+    tc_inspect.set_defaults(func=tex_cache_command)
+
+    tc_verify = tex_cache_sub.add_parser("verify", help="Verify 100% offline air-gap TeX compilation readiness")
+    tc_verify.add_argument("--packages", nargs="+", help="Optional explicit list of required CTAN packages")
+    tc_verify.add_argument("--cache-dir", action="append", default=[], help="Optional local TeX cache directory to include")
+    tc_verify.add_argument("--strict", action="store_true", help="Exit non-zero if air-gap readiness is incomplete")
+    tc_verify.add_argument("--json", action="store_true", help="Emit JSON output")
+    tc_verify.set_defaults(func=tex_cache_command)
+
+    tc_export = tex_cache_sub.add_parser("export", help="Export local TeX/Tectonic/CTAN cache dirs to SHA-256 .tar.gz bundle")
+    tc_export.add_argument("--source", action="append", nargs="+", required=True, help="Source cache directory(ies) to bundle")
+    tc_export.add_argument("--out", required=True, help="Output .tar.gz cache bundle path")
+    tc_export.add_argument("--json", action="store_true", help="Emit JSON output")
+    tc_export.set_defaults(func=tex_cache_command)
+
+    tc_import = tex_cache_sub.add_parser("import", help="Verify and import a TeX cache .tar.gz bundle safely into target dir")
+    tc_import.add_argument("--bundle", required=True, help="Input .tar.gz cache bundle path")
+    tc_import.add_argument("--target", required=True, help="Target extraction directory")
+    tc_import.add_argument("--no-verify-sha256", action="store_true", help="Skip MANIFEST.json SHA-256 verification")
+    tc_import.add_argument("--json", action="store_true", help="Emit JSON output")
+    tc_import.set_defaults(func=tex_cache_command)
 
     args = parser.parse_args(argv)
     return args.func(args)

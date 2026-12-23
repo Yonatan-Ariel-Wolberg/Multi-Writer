@@ -40,12 +40,15 @@ from __future__ import annotations
 
 import atexit
 import base64
+import bdb
 from dataclasses import dataclass, field
 import html as html_lib
+import io
 import json
 import logging
 import os
 import pathlib
+import platform
 import queue
 import re
 import shutil
@@ -54,9 +57,10 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import uuid
 import weakref
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write
@@ -611,6 +615,73 @@ _PROTO_IN = sys.stdin
 _NAMESPACE = {"__name__": "__main__", "__builtins__": __builtins__}
 _EXEC_COUNT = 0
 _MEM_SQL_CONN = None
+_WIDGET_SPECS = {}
+_WIDGET_VALUES = {}
+_CURRENT_WIDGETS_USED = set()
+
+
+def _mw_slider(name, min_val=0, max_val=100, value=0, step=1):
+    wname = str(name)
+    _CURRENT_WIDGETS_USED.add(wname)
+    lo = float(min_val)
+    hi = float(max_val)
+    if hi < lo:
+        lo, hi = hi, lo
+    st = abs(float(step)) if step else 1.0
+    is_int = isinstance(min_val, int) and isinstance(max_val, int) and isinstance(value, int) and isinstance(step, int)
+    raw_val = _WIDGET_VALUES.get(wname, value)
+    try:
+        num_val = float(raw_val)
+    except (TypeError, ValueError):
+        num_val = float(value)
+    num_val = max(lo, min(hi, num_val))
+    final_val = int(round(num_val)) if is_int else num_val
+    _WIDGET_VALUES[wname] = final_val
+    _WIDGET_SPECS[wname] = {
+        "kind": "slider",
+        "name": wname,
+        "min_val": int(lo) if is_int else lo,
+        "max_val": int(hi) if is_int else hi,
+        "value": final_val,
+        "step": int(st) if is_int else st,
+    }
+    return final_val
+
+
+def _mw_dropdown(name, options, value=None):
+    wname = str(name)
+    _CURRENT_WIDGETS_USED.add(wname)
+    opts = list(options) if options is not None else []
+    default_v = value if value is not None else (opts[0] if opts else "")
+    cur_v = _WIDGET_VALUES.get(wname, default_v)
+    if opts and cur_v not in opts:
+        cur_v = default_v if default_v in opts else opts[0]
+    _WIDGET_VALUES[wname] = cur_v
+    _WIDGET_SPECS[wname] = {
+        "kind": "dropdown",
+        "name": wname,
+        "options": opts,
+        "value": cur_v,
+    }
+    return cur_v
+
+
+def _mw_checkbox(name, value=False):
+    wname = str(name)
+    _CURRENT_WIDGETS_USED.add(wname)
+    cur_v = bool(_WIDGET_VALUES.get(wname, value))
+    _WIDGET_VALUES[wname] = cur_v
+    _WIDGET_SPECS[wname] = {
+        "kind": "checkbox",
+        "name": wname,
+        "value": cur_v,
+    }
+    return cur_v
+
+
+_NAMESPACE["mw_slider"] = _mw_slider
+_NAMESPACE["mw_dropdown"] = _mw_dropdown
+_NAMESPACE["mw_checkbox"] = _mw_checkbox
 _SVG_BLOCK_RE = re.compile(r"<svg\b[^>]*>[\s\S]*?</svg>", re.IGNORECASE)
 _MAX_PLAIN_CHARS = 50000
 _MAX_HTML_ROWS = 200
@@ -653,7 +724,7 @@ def _describe_size(obj):
 def _collect_variables():
     items = []
     for name in sorted(_NAMESPACE.keys()):
-        if name.startswith("_"):
+        if name.startswith("_") or name in ("mw_slider", "mw_dropdown", "mw_checkbox"):
             continue
         obj = _NAMESPACE[name]
         if isinstance(obj, types.ModuleType):
@@ -999,6 +1070,7 @@ def _execute_sql_magic(code, timeout_sec):
 def _execute_python_cell(code, timeout_sec):
     global _EXEC_COUNT
     _EXEC_COUNT += 1
+    _CURRENT_WIDGETS_USED.clear()
     t0 = time.monotonic()
 
     stripped = code.lstrip()
@@ -1010,6 +1082,8 @@ def _execute_python_cell(code, timeout_sec):
             "execution_count": _EXEC_COUNT,
             "outputs": outputs,
             "variables": _collect_variables(),
+            "widgets": dict(_WIDGET_SPECS),
+            "widgets_used": sorted(_CURRENT_WIDGETS_USED),
             "error": err,
             "elapsed_ms": elapsed_ms,
         }
@@ -1101,6 +1175,8 @@ def _execute_python_cell(code, timeout_sec):
         "execution_count": _EXEC_COUNT,
         "outputs": final_outputs,
         "variables": _collect_variables(),
+        "widgets": dict(_WIDGET_SPECS),
+        "widgets_used": sorted(_CURRENT_WIDGETS_USED),
         "error": err_str,
         "elapsed_ms": elapsed_ms,
     }
@@ -1123,6 +1199,27 @@ def _main():
             break
         elif cmd == "get_variables":
             _emit({"ok": True, "variables": _collect_variables()})
+        elif cmd == "get_widgets":
+            _emit({"ok": True, "widgets": dict(_WIDGET_SPECS)})
+        elif cmd == "set_widget":
+            wname = str(req.get("name", ""))
+            wval = req.get("value")
+            if wname:
+                spec = _WIDGET_SPECS.get(wname)
+                if spec is not None and spec.get("kind") == "checkbox":
+                    wval = bool(wval)
+                elif spec is not None and spec.get("kind") == "slider":
+                    try:
+                        lo = float(spec.get("min_val", wval))
+                        hi = float(spec.get("max_val", wval))
+                        clamped = max(lo, min(hi, float(wval)))
+                        wval = int(round(clamped)) if isinstance(spec.get("min_val"), int) and isinstance(spec.get("max_val"), int) and isinstance(spec.get("step"), int) else clamped
+                    except (TypeError, ValueError):
+                        pass
+                _WIDGET_VALUES[wname] = wval
+                if spec is not None:
+                    spec["value"] = wval
+            _emit({"ok": True, "widgets": dict(_WIDGET_SPECS)})
         elif cmd == "execute":
             res = _execute_python_cell(
                 str(req.get("code", "")),
@@ -1153,8 +1250,27 @@ class PersistentPythonKernel:
         self._temp_dir: Optional[str] = None
         self._execution_count: int = 0
         self._last_variables: List[Dict[str, str]] = []
+        self._widgets: Dict[str, Dict[str, Any]] = {}
+        self._cell_sources: Dict[str, str] = {}
+        self._cell_widget_deps: Dict[str, Set[str]] = {}
+        self._cell_order: List[str] = []
         self._worker_pid: Optional[int] = None
         _ACTIVE_PY_KERNELS.add(self)
+
+    @property
+    def python_executable(self) -> str:
+        """Return currently configured Python interpreter executable path."""
+        return self._python_exe
+
+    def set_python_executable(self, executable: str) -> None:
+        """Switch the Python executable used by this kernel (stops any live worker cleanly)."""
+        exe_clean = str(executable or "").strip()
+        if not exe_clean:
+            raise ValueError("Python executable path must be non-empty.")
+        with self._lock:
+            if os.path.abspath(exe_clean) != os.path.abspath(self._python_exe):
+                self.stop()
+                self._python_exe = exe_clean
 
     @property
     def worker_pid(self) -> Optional[int]:
@@ -1306,6 +1422,8 @@ class PersistentPythonKernel:
         with self._lock:
             self._cleanup_process_resources()
             self._last_variables = []
+            self._widgets = {}
+            self._cell_widget_deps = {}
 
     def restart(self) -> None:
         """Terminate any existing worker and start a fresh empty Python kernel session."""
@@ -1401,14 +1519,103 @@ class PersistentPythonKernel:
             self._execution_count = int(resp.get("execution_count", expected_count))
             variables = list(resp.get("variables") or [])
             self._last_variables = variables
+            widgets_map = resp.get("widgets")
+            if isinstance(widgets_map, dict):
+                self._widgets = dict(widgets_map)
+            widgets_used = list(resp.get("widgets_used") or [])
             return {
                 "ok": bool(resp.get("ok", False)),
                 "execution_count": self._execution_count,
                 "outputs": list(resp.get("outputs") or []),
                 "variables": variables,
+                "widgets": dict(self._widgets),
+                "widgets_used": widgets_used,
                 "error": resp.get("error"),
                 "elapsed_ms": float(resp.get("elapsed_ms", elapsed_ms)),
             }
+
+    def get_widgets(self) -> Dict[str, Dict[str, Any]]:
+        """Return currently registered reactive widget specs and values."""
+        with self._lock:
+            if self.is_alive():
+                resp, timed_out = self._send_and_wait({"cmd": "get_widgets"}, timeout_sec=5.0)
+                if not timed_out and isinstance(resp, dict) and isinstance(resp.get("widgets"), dict):
+                    self._widgets = dict(resp["widgets"])
+            return {k: dict(v) for k, v in self._widgets.items()}
+
+    def set_widget_value(self, name: str, value: Any) -> Dict[str, Any]:
+        """Update a reactive widget's value in the persistent Python kernel."""
+        wname = str(name or "").strip()
+        if not wname:
+            raise ValueError("Widget name must be non-empty.")
+        with self._lock:
+            if not self.is_alive():
+                self.start()
+            resp, timed_out = self._send_and_wait(
+                {"cmd": "set_widget", "name": wname, "value": value},
+                timeout_sec=5.0,
+            )
+            if not timed_out and isinstance(resp, dict) and isinstance(resp.get("widgets"), dict):
+                self._widgets = dict(resp["widgets"])
+            else:
+                spec = self._widgets.setdefault(wname, {"kind": "custom", "name": wname, "value": value})
+                spec["value"] = value
+            return dict(self._widgets.get(wname, {"name": wname, "value": value}))
+
+    def register_cell_source(self, cell_id: str, code: str) -> None:
+        """Record or update a cell's source for reactive widget dependency re-execution."""
+        cid = str(cell_id)
+        with self._lock:
+            if cid not in self._cell_order:
+                self._cell_order.append(cid)
+            self._cell_sources[cid] = str(code or "")
+
+    def execute_cell(
+        self,
+        cell_id: str,
+        code: str,
+        timeout_sec: float = 30.0,
+    ) -> Dict[str, Any]:
+        """Execute a named cell and track which reactive widgets it depends on."""
+        cid = str(cell_id)
+        self.register_cell_source(cid, code)
+        res = self.execute(code, timeout_sec=timeout_sec)
+        with self._lock:
+            used = set(res.get("widgets_used") or [])
+            # Also detect explicit references to already-registered widget names in cell source
+            for wname in self._widgets:
+                if re.search(rf"""["']{re.escape(wname)}["']""", str(code or "")):
+                    used.add(wname)
+            self._cell_widget_deps[cid] = used
+        return res
+
+    def get_dependent_cells(self, widget_name: str) -> List[str]:
+        """Return ordered cell IDs that depend on `widget_name`."""
+        wname = str(widget_name or "").strip()
+        with self._lock:
+            return [cid for cid in self._cell_order if wname in self._cell_widget_deps.get(cid, set())]
+
+    def update_widget_and_rerun(
+        self,
+        name: str,
+        value: Any,
+        *,
+        cell_sources: Optional[Dict[str, str]] = None,
+        timeout_sec: float = 30.0,
+    ) -> List[Dict[str, Any]]:
+        """Update reactive widget `name` and automatically re-execute all dependent cells."""
+        wname = str(name or "").strip()
+        self.set_widget_value(wname, value)
+        if cell_sources is not None:
+            for cid, src in cell_sources.items():
+                self.register_cell_source(cid, src)
+        dep_ids = self.get_dependent_cells(wname)
+        rerun_results: List[Dict[str, Any]] = []
+        for cid in dep_ids:
+            src = self._cell_sources.get(cid, "")
+            res = self.execute_cell(cid, src, timeout_sec=timeout_sec)
+            rerun_results.append({"cell_id": cid, "result": res})
+        return rerun_results
 
     def get_variables(self) -> List[Dict[str, str]]:
         """Query the live worker namespace and return ``[{name, type, size, preview}]``."""
@@ -1840,10 +2047,627 @@ def render_outputs_to_html(
     return "".join(chunks)
 
 
+# ==============================================================================
+# Wave K: Deterministic bdb Step-Through Debugger, Reactive Widgets & Local Envs
+# ==============================================================================
+
+
+class ReactiveWidgetRegistry:
+    """In-memory declarative reactive widget registry (`mw_slider`, `mw_dropdown`, `mw_checkbox`)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._widgets: Dict[str, Dict[str, Any]] = {}
+        self._listeners: List[Callable[[str, Any], None]] = []
+
+    def add_listener(self, callback: Callable[[str, Any], None]) -> None:
+        with self._lock:
+            if callable(callback) and callback not in self._listeners:
+                self._listeners.append(callback)
+
+    def remove_listener(self, callback: Callable[[str, Any], None]) -> None:
+        with self._lock:
+            if callback in self._listeners:
+                self._listeners.remove(callback)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._widgets.clear()
+
+    def register_slider(
+        self,
+        name: str,
+        min_val: float,
+        max_val: float,
+        value: float,
+        step: float = 1,
+    ) -> Any:
+        wname = str(name)
+        lo, hi = float(min_val), float(max_val)
+        if hi < lo:
+            lo, hi = hi, lo
+        st = abs(float(step)) if step else 1.0
+        is_int = (
+            isinstance(min_val, int)
+            and isinstance(max_val, int)
+            and isinstance(value, int)
+            and isinstance(step, int)
+            and not isinstance(min_val, bool)
+            and not isinstance(max_val, bool)
+            and not isinstance(value, bool)
+            and not isinstance(step, bool)
+        )
+        with self._lock:
+            existing = self._widgets.get(wname)
+            raw_v = existing["value"] if existing is not None else value
+            try:
+                num_v = float(raw_v)
+            except (TypeError, ValueError):
+                num_v = float(value)
+            num_v = max(lo, min(hi, num_v))
+            final_v: Any = int(round(num_v)) if is_int else num_v
+            self._widgets[wname] = {
+                "kind": "slider",
+                "name": wname,
+                "min_val": int(lo) if is_int else lo,
+                "max_val": int(hi) if is_int else hi,
+                "value": final_v,
+                "step": int(st) if is_int else st,
+            }
+            return final_v
+
+    def register_dropdown(
+        self,
+        name: str,
+        options: Sequence[Any],
+        value: Any = None,
+    ) -> Any:
+        wname = str(name)
+        opts = list(options) if options is not None else []
+        default_v = value if value is not None else (opts[0] if opts else "")
+        with self._lock:
+            existing = self._widgets.get(wname)
+            cur_v = existing["value"] if existing is not None else default_v
+            if opts and cur_v not in opts:
+                cur_v = default_v if default_v in opts else opts[0]
+            self._widgets[wname] = {
+                "kind": "dropdown",
+                "name": wname,
+                "options": opts,
+                "value": cur_v,
+            }
+            return cur_v
+
+    def register_checkbox(self, name: str, value: bool = False) -> bool:
+        wname = str(name)
+        with self._lock:
+            existing = self._widgets.get(wname)
+            cur_v = bool(existing["value"]) if existing is not None else bool(value)
+            self._widgets[wname] = {
+                "kind": "checkbox",
+                "name": wname,
+                "value": cur_v,
+            }
+            return cur_v
+
+    def set_value(self, name: str, value: Any) -> Dict[str, Any]:
+        wname = str(name)
+        with self._lock:
+            spec = self._widgets.get(wname)
+            if spec is None:
+                spec = {"kind": "custom", "name": wname, "value": value}
+                self._widgets[wname] = spec
+            elif spec["kind"] == "checkbox":
+                spec["value"] = bool(value)
+            elif spec["kind"] == "slider":
+                lo, hi = float(spec["min_val"]), float(spec["max_val"])
+                clamped = max(lo, min(hi, float(value)))
+                is_int = isinstance(spec["min_val"], int) and isinstance(spec["max_val"], int) and isinstance(spec["step"], int)
+                spec["value"] = int(round(clamped)) if is_int else clamped
+            elif spec["kind"] == "dropdown":
+                opts = spec.get("options") or []
+                if opts and value not in opts:
+                    raise ValueError(f"Dropdown value {value!r} not in options {opts!r}")
+                spec["value"] = value
+            else:
+                spec["value"] = value
+            out_spec = dict(spec)
+            listeners = list(self._listeners)
+        for cb in listeners:
+            try:
+                cb(wname, out_spec["value"])
+            except Exception as exc:
+                log_suppressed(_logger, f"Reactive widget listener failed for {wname!r}", exc)
+        return out_spec
+
+    def get_all(self) -> Dict[str, Dict[str, Any]]:
+        with self._lock:
+            return {k: dict(v) for k, v in self._widgets.items()}
+
+
+_DEFAULT_WIDGET_REGISTRY = ReactiveWidgetRegistry()
+
+
+def mw_slider(
+    name: str,
+    min_val: float,
+    max_val: float,
+    value: float,
+    step: float = 1,
+    *,
+    registry: Optional[ReactiveWidgetRegistry] = None,
+) -> Any:
+    """Declare a reactive numeric slider widget and return its current value."""
+    reg = registry if registry is not None else _DEFAULT_WIDGET_REGISTRY
+    return reg.register_slider(name, min_val, max_val, value, step=step)
+
+
+def mw_dropdown(
+    name: str,
+    options: Sequence[Any],
+    value: Any = None,
+    *,
+    registry: Optional[ReactiveWidgetRegistry] = None,
+) -> Any:
+    """Declare a reactive dropdown selector widget and return its current value."""
+    reg = registry if registry is not None else _DEFAULT_WIDGET_REGISTRY
+    return reg.register_dropdown(name, options, value=value)
+
+
+def mw_checkbox(
+    name: str,
+    value: bool = False,
+    *,
+    registry: Optional[ReactiveWidgetRegistry] = None,
+) -> bool:
+    """Declare a reactive boolean checkbox widget and return its current value."""
+    reg = registry if registry is not None else _DEFAULT_WIDGET_REGISTRY
+    return reg.register_checkbox(name, value=value)
+
+
+def _sanitize_debug_locals(frame_locals: Dict[str, Any], max_items: int = 40, max_len: int = 120) -> Dict[str, str]:
+    """Produce a safe, bounded string snapshot of user local variables in a debug frame."""
+    snap: Dict[str, str] = {}
+    if not isinstance(frame_locals, dict):
+        return snap
+    count = 0
+    for key in sorted(frame_locals.keys()):
+        if not isinstance(key, str) or key.startswith("_"):
+            continue
+        if key in ("mw_slider", "mw_dropdown", "mw_checkbox"):
+            continue
+        val = frame_locals[key]
+        if isinstance(val, types.ModuleType):
+            continue
+        try:
+            rendered = repr(val)
+        except Exception as exc:
+            rendered = f"<unprintable {type(val).__name__}: {exc}>"
+        if len(rendered) > max_len:
+            rendered = rendered[: max_len - 3] + "..."
+        snap[key] = rendered
+        count += 1
+        if count >= max_items:
+            break
+    return snap
+
+
+class NotebookDebugger(bdb.Bdb):
+    """
+    Deterministic, headless-safe step-through debugger built on Python stdlib `bdb.Bdb`.
+
+    Supports line breakpoints (`set_breakpoint`, `clear_breakpoints`), deterministic
+    step trace capture (`run_debug`) with wall-clock timeout and max-step ceilings,
+    sanitized `locals_snapshot` and cumulative `stdout` per frame, and interactive
+    `step_over()` / `continue_to_breakpoint()` traversal over captured steps.
+    """
+
+    _DEBUG_FILENAME = "<notebook-debug>"
+
+    def __init__(self, skip: Optional[Sequence[str]] = None) -> None:
+        super().__init__(skip=skip)
+        self._bp_lines: Set[int] = set()
+        self._steps: List[Dict[str, Any]] = []
+        self._cursor: int = -1
+        self._source_lines: List[str] = []
+        self._stdout_buf: Optional[io.StringIO] = None
+        self._deadline: float = 0.0
+        self._max_steps: int = 500
+        self._timed_out: bool = False
+        self._truncated: bool = False
+        self._last_error: Optional[str] = None
+        self._run_lock = threading.RLock()
+
+    def set_breakpoint(self, lineno: int) -> None:
+        """Register a 1-based line breakpoint for the next `run_debug()` session."""
+        ln = int(lineno)
+        if ln < 1:
+            raise ValueError(f"Breakpoint line number must be >= 1, got {lineno!r}")
+        self._bp_lines.add(ln)
+
+    def clear_breakpoints(self) -> None:
+        """Remove all registered line breakpoints."""
+        self._bp_lines.clear()
+        self.clear_all_breaks()
+
+    def toggle_breakpoint(self, lineno: int) -> bool:
+        """Toggle breakpoint on 1-based `lineno` and return its new active state."""
+        ln = int(lineno)
+        if ln < 1:
+            raise ValueError(f"Breakpoint line number must be >= 1, got {lineno!r}")
+        if ln in self._bp_lines:
+            self._bp_lines.remove(ln)
+            return False
+        self._bp_lines.add(ln)
+        return True
+
+    def get_breakpoints(self) -> List[int]:
+        """Return sorted list of active 1-based breakpoint line numbers."""
+        return sorted(self._bp_lines)
+
+    def stop_here(self, frame: Any) -> bool:
+        """Stop on every line executed inside `<notebook-debug>` without descending into stdlib."""
+        return bool(frame is not None and frame.f_code.co_filename == self._DEBUG_FILENAME)
+
+    def break_here(self, frame: Any) -> bool:
+        """Return True when `frame` is at a registered breakpoint inside `<notebook-debug>`."""
+        return bool(
+            frame is not None
+            and frame.f_code.co_filename == self._DEBUG_FILENAME
+            and int(frame.f_lineno) in self._bp_lines
+        )
+
+    def user_line(self, frame: Any) -> None:
+        """Capture deterministic step trace frame (lineno, event, locals_snapshot, stdout)."""
+        if frame.f_code.co_filename != self._DEBUG_FILENAME:
+            return
+        if self._deadline > 0.0 and time.monotonic() > self._deadline:
+            self._timed_out = True
+            self.set_quit()
+            raise bdb.BdbQuit()
+        if len(self._steps) >= self._max_steps:
+            self._truncated = True
+            self.set_quit()
+            raise bdb.BdbQuit()
+
+        lineno = int(frame.f_lineno)
+        is_bp = lineno in self._bp_lines
+        src_ln = (
+            self._source_lines[lineno - 1]
+            if 1 <= lineno <= len(self._source_lines)
+            else ""
+        )
+        stdout_so_far = self._stdout_buf.getvalue() if self._stdout_buf is not None else ""
+        self._steps.append(
+            {
+                "step_index": len(self._steps),
+                "lineno": lineno,
+                "event": "breakpoint" if is_bp else "line",
+                "is_breakpoint": is_bp,
+                "function": str(frame.f_code.co_name or "<module>"),
+                "source_line": src_ln,
+                "locals_snapshot": _sanitize_debug_locals(frame.f_locals),
+                "stdout": stdout_so_far,
+            }
+        )
+
+    def user_exception(self, frame: Any, exc_info: Any) -> None:
+        """Record an exception frame when user code raises an error during debugging."""
+        if frame.f_code.co_filename != self._DEBUG_FILENAME:
+            return
+        exc_type, exc_val, _tb = exc_info
+        if exc_type is bdb.BdbQuit:
+            return
+        lineno = int(frame.f_lineno)
+        stdout_so_far = self._stdout_buf.getvalue() if self._stdout_buf is not None else ""
+        self._last_error = f"{exc_type.__name__}: {exc_val}"
+        self._steps.append(
+            {
+                "step_index": len(self._steps),
+                "lineno": lineno,
+                "event": "exception",
+                "is_breakpoint": lineno in self._bp_lines,
+                "function": str(frame.f_code.co_name or "<module>"),
+                "source_line": (
+                    self._source_lines[lineno - 1]
+                    if 1 <= lineno <= len(self._source_lines)
+                    else ""
+                ),
+                "locals_snapshot": _sanitize_debug_locals(frame.f_locals),
+                "stdout": stdout_so_far,
+                "error": self._last_error,
+            }
+        )
+
+    def run_debug(
+        self,
+        code: str,
+        namespace: Optional[Dict[str, Any]] = None,
+        *,
+        timeout_sec: float = 5.0,
+        max_steps: int = 500,
+    ) -> Dict[str, Any]:
+        """Run `code` under `bdb.Bdb` with timeout/step guards and return captured trace."""
+        with self._run_lock:
+            self._steps = []
+            self._cursor = -1
+            self._source_lines = str(code or "").splitlines()
+            self._stdout_buf = io.StringIO()
+            self._deadline = time.monotonic() + max(0.05, float(timeout_sec))
+            self._max_steps = max(1, int(max_steps))
+            self._timed_out = False
+            self._truncated = False
+            self._last_error = None
+
+            ns: Dict[str, Any] = namespace if namespace is not None else {}
+            ns.setdefault("__name__", "__main__")
+            ns.setdefault("__builtins__", __builtins__)
+            ns.setdefault("mw_slider", mw_slider)
+            ns.setdefault("mw_dropdown", mw_dropdown)
+            ns.setdefault("mw_checkbox", mw_checkbox)
+
+            try:
+                compiled = compile(str(code or ""), self._DEBUG_FILENAME, "exec")
+            except SyntaxError as exc:
+                self._last_error = f"SyntaxError: {exc}"
+                return {
+                    "ok": False,
+                    "steps": [],
+                    "breakpoints": sorted(self._bp_lines),
+                    "breakpoints_hit": [],
+                    "stdout": "",
+                    "final_locals": _sanitize_debug_locals(ns),
+                    "error": self._last_error,
+                    "timed_out": False,
+                    "truncated": False,
+                    "step_count": 0,
+                }
+
+            self.reset()
+            self.clear_all_breaks()
+            for bp_ln in sorted(self._bp_lines):
+                self.set_break(self._DEBUG_FILENAME, bp_ln)
+
+            ok = True
+            old_stdout = sys.stdout
+            sys.stdout = self._stdout_buf
+            try:
+                self.run(compiled, ns, ns)
+            except bdb.BdbQuit as exc:
+                log_suppressed(_logger, "NotebookDebugger terminated via BdbQuit", exc)
+            except Exception as exc:
+                ok = False
+                self._last_error = f"{type(exc).__name__}: {exc}"
+            finally:
+                sys.settrace(None)
+                sys.stdout = old_stdout
+
+            if self._timed_out:
+                ok = False
+                self._last_error = (
+                    f"TimeoutError: Debug execution exceeded {float(timeout_sec):.2f}s"
+                )
+
+            stdout_final = self._stdout_buf.getvalue()
+            if self._steps:
+                self._steps[-1]["stdout"] = stdout_final
+                self._steps[-1]["locals_snapshot"] = _sanitize_debug_locals(ns)
+                self._cursor = 0
+
+            bp_hit = [int(s["lineno"]) for s in self._steps if s.get("is_breakpoint")]
+            return {
+                "ok": ok and not self._timed_out,
+                "steps": [dict(s) for s in self._steps],
+                "breakpoints": sorted(self._bp_lines),
+                "breakpoints_hit": bp_hit,
+                "stdout": stdout_final,
+                "final_locals": _sanitize_debug_locals(ns),
+                "error": self._last_error,
+                "timed_out": self._timed_out,
+                "truncated": self._truncated,
+                "step_count": len(self._steps),
+            }
+
+    def current_frame(self) -> Optional[Dict[str, Any]]:
+        """Return the currently selected debug trace frame, or None."""
+        if 0 <= self._cursor < len(self._steps):
+            return dict(self._steps[self._cursor])
+        return None
+
+    def reset_cursor(self) -> None:
+        """Reset step traversal cursor to the first captured frame (or -1 if empty)."""
+        self._cursor = 0 if self._steps else -1
+
+    def step_over(self) -> Optional[Dict[str, Any]]:
+        """Advance cursor by one captured debug frame and return it (None past the end)."""
+        if not self._steps:
+            return None
+        next_idx = self._cursor + 1
+        if next_idx >= len(self._steps):
+            return None
+        self._cursor = next_idx
+        return dict(self._steps[self._cursor])
+
+    def continue_to_breakpoint(self) -> Optional[Dict[str, Any]]:
+        """Advance cursor to the next captured breakpoint frame (or final frame if none)."""
+        if not self._steps:
+            return None
+        start = max(0, self._cursor + 1)
+        for idx in range(start, len(self._steps)):
+            if self._steps[idx].get("is_breakpoint"):
+                self._cursor = idx
+                return dict(self._steps[idx])
+        if self._cursor < len(self._steps) - 1:
+            self._cursor = len(self._steps) - 1
+            return dict(self._steps[self._cursor])
+        return None
+
+
+def _probe_binary_version(executable: str, kind: str) -> str:
+    """Safely probe a local Python or Rscript executable version with 2s timeout."""
+    try:
+        if os.path.realpath(executable) == os.path.realpath(sys.executable):
+            return platform.python_version()
+    except OSError as exc:
+        log_suppressed(_logger, f"realpath check failed for {executable!r}", exc)
+    try:
+        proc = subprocess.run(
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2.0,
+            check=False,
+        )
+        raw = (proc.stdout or proc.stderr or "").strip()
+        m = re.search(r"(\d+\.\d+(?:\.\d+)?)", raw)
+        if m:
+            return m.group(1)
+        return raw.splitlines()[0][:40] if raw else "unknown"
+    except Exception as exc:
+        log_suppressed(_logger, f"Version probe failed for {kind} executable {executable!r}", exc)
+        return "unknown"
+
+
+def _find_python_in_env_dir(env_dir: pathlib.Path) -> Optional[pathlib.Path]:
+    """Locate a Python binary inside a venv/conda/uv environment directory."""
+    candidates = (
+        env_dir / "bin" / "python3",
+        env_dir / "bin" / "python",
+        env_dir / "Scripts" / "python.exe",
+        env_dir / "python.exe",
+    )
+    for cand in candidates:
+        if cand.is_file() and os.access(str(cand), os.X_OK):
+            return cand
+    return None
+
+
+def discover_local_environments(
+    search_roots: Optional[Sequence[str]] = None,
+) -> List[Dict[str, str]]:
+    """
+    Scan strictly local filesystem paths (zero network calls) for Python & R
+    environments: current `sys.executable`, `venv`/`.venv`, `uv`, `conda`/`mamba`,
+    and `Rscript` binaries.
+
+    Returns a deduplicated list of dicts: `{name, kind, executable, version}`.
+    """
+    found: List[Dict[str, str]] = []
+    seen_real: Set[str] = set()
+
+    def _add_env(name: str, kind: str, exe_path: str) -> None:
+        if not exe_path or not os.path.isfile(exe_path):
+            return
+        try:
+            real_p = os.path.realpath(exe_path)
+        except OSError as exc:
+            log_suppressed(_logger, f"Could not resolve realpath for {exe_path!r}", exc)
+            real_p = os.path.abspath(exe_path)
+        if real_p in seen_real:
+            return
+        seen_real.add(real_p)
+        found.append(
+            {
+                "name": str(name),
+                "kind": str(kind),
+                "executable": os.path.abspath(exe_path),
+                "version": _probe_binary_version(exe_path, kind),
+            }
+        )
+
+    # 1. Current active Python runtime
+    if sys.executable and os.path.isfile(sys.executable):
+        _add_env("Current Python", "python", sys.executable)
+
+    # 2. Local virtualenvs under search_roots (defaults to cwd)
+    roots: List[pathlib.Path] = []
+    if search_roots is not None:
+        for r in search_roots:
+            rp = pathlib.Path(str(r)).expanduser()
+            if rp.is_dir():
+                roots.append(rp)
+    else:
+        roots.append(pathlib.Path.cwd())
+
+    for root in roots:
+        # Direct venv directories inside root
+        for sub_name in (".venv", "venv", "env", ".env"):
+            cand_dir = root / sub_name
+            if cand_dir.is_dir():
+                py_bin = _find_python_in_env_dir(cand_dir)
+                if py_bin is not None:
+                    kind = "uv" if (cand_dir / "pyvenv.cfg").is_file() and "uv" in (cand_dir / "pyvenv.cfg").read_text(encoding="utf-8", errors="ignore").lower() else "venv"
+                    _add_env(f"{root.name}/{sub_name}", kind, str(py_bin))
+        # Direct conda-like envs/ directory inside explicit search_roots
+        envs_sub = root / "envs"
+        if envs_sub.is_dir():
+            for child in sorted(envs_sub.iterdir()):
+                if child.is_dir():
+                    py_bin = _find_python_in_env_dir(child)
+                    if py_bin is not None:
+                        _add_env(f"conda:{child.name}", "conda", str(py_bin))
+                    r_bin = child / "bin" / "Rscript"
+                    if r_bin.is_file() and os.access(str(r_bin), os.X_OK):
+                        _add_env(f"R ({child.name})", "r", str(r_bin))
+        # Direct Rscript inside search_roots/bin
+        r_direct = root / "bin" / "Rscript"
+        if r_direct.is_file() and os.access(str(r_direct), os.X_OK):
+            _add_env(f"R ({root.name})", "r", str(r_direct))
+
+    # 3. Active CONDA_PREFIX / standard user conda & mamba locations (only when using default scan)
+    conda_prefix = os.environ.get("CONDA_PREFIX", "").strip()
+    if conda_prefix and os.path.isdir(conda_prefix):
+        py_bin = _find_python_in_env_dir(pathlib.Path(conda_prefix))
+        if py_bin is not None:
+            _add_env(f"conda:{os.path.basename(conda_prefix)}", "conda", str(py_bin))
+
+    if search_roots is None:
+        home = pathlib.Path.home()
+        for conda_base_name in ("miniconda3", "anaconda3", "miniforge3", "mambaforge", "micromamba"):
+            envs_dir = home / conda_base_name / "envs"
+            if envs_dir.is_dir():
+                try:
+                    for child in sorted(envs_dir.iterdir()):
+                        if child.is_dir():
+                            py_bin = _find_python_in_env_dir(child)
+                            if py_bin is not None:
+                                _add_env(f"{conda_base_name}:{child.name}", "conda", str(py_bin))
+                except OSError as exc:
+                    log_suppressed(_logger, f"Skipping unreadable conda env dir {envs_dir}", exc)
+
+        # uv managed Python installs
+        uv_dir_env = os.environ.get("UV_PYTHON_INSTALL_DIR", "").strip()
+        uv_dir = pathlib.Path(uv_dir_env) if uv_dir_env else (home / ".local" / "share" / "uv" / "python")
+        if uv_dir.is_dir():
+            try:
+                for child in sorted(uv_dir.iterdir()):
+                    if child.is_dir():
+                        py_bin = _find_python_in_env_dir(child)
+                        if py_bin is not None:
+                            _add_env(f"uv:{child.name}", "uv", str(py_bin))
+            except OSError as exc:
+                log_suppressed(_logger, f"Skipping unreadable uv python dir {uv_dir}", exc)
+
+    # 4. System Rscript binary on PATH
+    sys_r = shutil.which("Rscript")
+    if sys_r:
+        _add_env("System Rscript", "r", sys_r)
+
+    return found
+
+
 __all__ = [
     "NotebookCell",
+    "NotebookDebugger",
     "NotebookDocument",
     "PersistentPythonKernel",
     "PersistentRKernel",
+    "ReactiveWidgetRegistry",
+    "discover_local_environments",
+    "mw_checkbox",
+    "mw_dropdown",
+    "mw_slider",
     "render_outputs_to_html",
 ]

@@ -1,0 +1,408 @@
+        /* =====================================================================
+           Wave K: Modular Offline Studio — Crisp 10 pt Code, SIL OFL Fonts,
+           350+ Symbol Picker, LOF/LOT Captions, Smart Diagrams, Grammar & Slides
+           ===================================================================== */
+        :root {
+            --mw-doc-font-family: 'Carlito', 'Calibri', 'Segoe UI', system-ui, sans-serif;
+            --mw-doc-font-size-pt: 11pt;
+            --mw-code-font-family: 'JetBrains Mono', 'Fira Code', 'Source Code Pro', 'IBM Plex Mono', 'Liberation Mono', 'Consolas', monospace;
+        }
+
+        .mw-code-block-wrap {
+            margin: 12px 0;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            overflow: hidden;
+            background: var(--bg-terminal);
+        }
+
+        .mw-code-block-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 4px 10px;
+            background: var(--bg-surface-alt);
+            border-bottom: 1px solid var(--border);
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            font-family: var(--mw-code-font-family);
+        }
+
+        .mw-code-lang-badge {
+            font-weight: 700;
+            color: var(--primary);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .mw-code-pt-badge {
+            font-size: 0.68rem;
+            color: var(--emerald-text);
+            background: var(--emerald-soft);
+            border: 1px solid rgba(31, 132, 90, 0.25);
+            border-radius: 999px;
+            padding: 1px 7px;
+            font-weight: 600;
+        }
+
+        .mw-code-block,
+        pre.mw-code-block,
+        pre.mw-code-block code {
+            font-family: var(--mw-code-font-family);
+            font-size: 10pt;
+            line-height: 1.15;
+            white-space: pre;
+            tab-size: 4;
+            -moz-tab-size: 4;
+            color: var(--text-main);
+        }
+
+        pre.mw-code-block {
+            margin: 0;
+            padding: 10px 12px;
+            overflow-x: auto;
+            background: transparent;
+            border: none;
+            border-radius: 0;
+        }
+
+        .mw-inline-code {
+            font-family: var(--mw-code-font-family);
+            font-size: 10pt;
+            padding: 1px 5px;
+            border-radius: 4px;
+            background: var(--bg-surface-alt);
+            border: 1px solid var(--border);
+            color: var(--code-accent);
+            white-space: pre-wrap;
+        }
+
+        .wk-toolbar-btn-code {
+            font-family: var(--mw-code-font-family);
+            font-weight: 700;
+            background: var(--primary-soft);
+            border: 1px solid var(--primary-border);
+            color: var(--primary);
+        }
+
+        .wk-font-picker-group {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 6px;
+            border-radius: 6px;
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+        }
+
+        .wk-fontsize-custom {
+            width: 58px;
+            padding: 3px 6px;
+            font-size: 0.78rem;
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            text-align: center;
+        }
+
+        /* Applied document font/size on preview canvases */
+        #live-docx-preview.wk-custom-typo,
+        #live-rendered-preview.wk-custom-typo {
+            font-family: var(--mw-doc-font-family);
+            font-size: var(--mw-doc-font-size-pt);
+        }
+
+        /* Data Studio LOF/LOT Short Heading + Full Detailed Caption Bar */
+        .wk-caption-bar {
+            background: var(--bg-surface);
+            border-bottom: 1px solid var(--border);
+            padding: 10px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .wk-caption-row {
+            display: grid;
+            grid-template-columns: 140px 1fr 1.4fr 140px auto;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .wk-caption-input {
+            width: 100%;
+            padding: 5px 9px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            font-size: 0.8rem;
+        }
+
+        .wk-caption-preview-strip {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            font-size: 0.74rem;
+            color: var(--text-muted);
+        }
+
+        .wk-caption-code-pill {
+            font-family: var(--mw-code-font-family);
+            font-size: 0.72rem;
+            padding: 2px 7px;
+            border-radius: 5px;
+            background: var(--bg-surface-alt);
+            border: 1px solid var(--border);
+            color: var(--code-accent);
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .mw-lof-lot-pill {
+            margin: 6px 0;
+            padding: 4px 10px;
+            border-radius: 6px;
+            background: var(--primary-soft);
+            border: 1px dashed var(--primary-border);
+            color: var(--primary);
+            font-size: 0.76rem;
+            font-weight: 600;
+        }
+
+        /* Unified 350+ 12-Category Cross-Editor Symbol Picker Modal */
+        .wk-symbol-cats {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+            margin-bottom: 10px;
+        }
+
+        .wk-cat-chip {
+            padding: 4px 9px;
+            font-size: 0.74rem;
+            border-radius: 999px;
+            border: 1px solid var(--border);
+            background: var(--bg-surface-alt);
+            color: var(--text-main);
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        .wk-cat-chip.active {
+            background: var(--primary);
+            border-color: var(--primary);
+            color: #ffffff;
+        }
+
+        .wk-symbol-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+            gap: 6px;
+            max-height: 360px;
+            overflow-y: auto;
+            padding: 4px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--bg-surface);
+        }
+
+        .wk-symbol-cell {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            padding: 7px 5px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--bg-canvas);
+            color: var(--text-strong);
+            cursor: pointer;
+            text-align: center;
+            transition: border-color 0.12s ease, transform 0.1s ease;
+        }
+
+        .wk-symbol-cell:hover {
+            border-color: var(--primary);
+            background: var(--primary-soft);
+            transform: translateY(-1px);
+        }
+
+        .wk-symbol-glyph {
+            font-size: 1.25rem;
+            line-height: 1.2;
+        }
+
+        .wk-symbol-latex {
+            font-family: var(--mw-code-font-family);
+            font-size: 0.66rem;
+            color: var(--code-accent);
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .wk-symbol-name {
+            font-size: 0.65rem;
+            color: var(--text-muted);
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* 34+ Language Code Block Picker Modal */
+        .wk-lang-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+            gap: 6px;
+            max-height: 180px;
+            overflow-y: auto;
+            padding: 6px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--bg-surface);
+        }
+
+        .wk-lang-chip {
+            padding: 6px 8px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            font-size: 0.76rem;
+            font-weight: 600;
+            text-align: left;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .wk-lang-chip.active {
+            border-color: var(--primary);
+            background: var(--primary-soft);
+            color: var(--primary);
+        }
+
+        /* Pure-MIT Smart Diagrams SVG Generator Modal */
+        .wk-sd-layout {
+            display: grid;
+            grid-template-columns: 310px 1fr;
+            gap: 14px;
+            align-items: start;
+        }
+
+        .wk-sd-preview-box {
+            min-height: 310px;
+            padding: 12px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--bg-canvas);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: auto;
+        }
+
+        .wk-sd-preview-box svg {
+            max-width: 100%;
+            height: auto;
+        }
+
+        /* Pure-MIT Offline Grammar Checker Modal */
+        .wk-grammar-findings {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-height: 340px;
+            overflow-y: auto;
+            margin-top: 8px;
+        }
+
+        .wk-grammar-card {
+            border: 1px solid var(--border);
+            border-left: 4px solid var(--amber);
+            border-radius: 8px;
+            padding: 8px 12px;
+            background: var(--bg-canvas);
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 10px;
+        }
+
+        .wk-grammar-card.cat-delimiter { border-left-color: var(--rose); }
+        .wk-grammar-card.cat-article { border-left-color: var(--primary); }
+        .wk-grammar-card.cat-homophone { border-left-color: var(--amber); }
+        .wk-grammar-card.cat-dialect { border-left-color: var(--purple); }
+
+        .wk-grammar-badge {
+            font-size: 0.68rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: var(--bg-surface-alt);
+            color: var(--text-strong);
+            border: 1px solid var(--border);
+        }
+
+        .wk-slide-meta-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.72rem;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background: var(--primary-soft);
+            border: 1px solid var(--primary-border);
+            color: var(--primary);
+            font-weight: 600;
+        }
+
+        /* Dark & Sepia Theme Overrides for Wave K Components */
+        html[data-theme="dark"] .mw-code-block-wrap {
+            background: #0f131a;
+            border-color: #2b3240;
+        }
+        html[data-theme="dark"] .mw-code-block,
+        html[data-theme="dark"] pre.mw-code-block code {
+            color: #e5e9f0;
+        }
+        html[data-theme="dark"] .wk-symbol-cell,
+        html[data-theme="dark"] .wk-lang-chip,
+        html[data-theme="dark"] .wk-grammar-card,
+        html[data-theme="dark"] .wk-sd-preview-box {
+            background: #181d27;
+            border-color: #2e3748;
+            color: #e5e9f0;
+        }
+        html[data-theme="sepia"] .mw-code-block-wrap {
+            background: #efe6d4;
+            border-color: #d4c6ab;
+        }
+        html[data-theme="sepia"] .wk-symbol-cell,
+        html[data-theme="sepia"] .wk-lang-chip,
+        html[data-theme="sepia"] .wk-grammar-card,
+        html[data-theme="sepia"] .wk-sd-preview-box {
+            background: #faf4e6;
+            border-color: #d4c6ab;
+            color: #2f251b;
+        }
+
+        @media (max-width: 960px) {
+            .wk-caption-row {
+                grid-template-columns: 1fr;
+            }
+            .wk-sd-layout {
+                grid-template-columns: 1fr;
+            }
+        }

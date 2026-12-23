@@ -102,7 +102,8 @@ class TableFormatSpec:
     bold_cells: Set[Tuple[int, int]] = field(default_factory=set)
     highlight_rows: List[int] = field(default_factory=list)
     table_notes: List[str] = field(default_factory=list)
-    caption: Optional[str] = None
+    short_caption: str = ""
+    caption: str = ""
     label: Optional[str] = None
     landscape: bool = False
     panel_scope_bold_best: bool = False
@@ -346,6 +347,18 @@ class TableExporter:
             return ""
         return str(row[ds_col_idx])
 
+    @staticmethod
+    def _derive_short_heading(full_caption: str, max_chars: int = 120) -> str:
+        clean = re.sub(r"\s+", " ", str(full_caption or "")).strip()
+        if not clean:
+            return ""
+        first_sent = re.split(r"(?<=[.!?])\s+", clean, maxsplit=1)[0].strip()
+        heading = first_sent.rstrip(".").strip() or clean
+        if len(heading) > max_chars:
+            cut = heading[:max_chars].rsplit(" ", 1)[0].strip()
+            heading = (cut or heading[:max_chars]).rstrip(" ,;:-") + "..."
+        return heading
+
     # ------------------------------------------------------------------
     # 1. GitHub-Flavored Markdown Export
     # ------------------------------------------------------------------
@@ -357,8 +370,10 @@ class TableExporter:
         max_rows: Optional[int] = None,
         cols: Optional[List[str]] = None,
         spec: Optional[TableFormatSpec] = None,
+        caption: Optional[str] = None,
+        short_caption: Optional[str] = None,
     ) -> str:
-        """Generates a GitHub-Flavored Markdown pipe table with optional multi-tier annotations."""
+        """Generates a GitHub-Flavored Markdown pipe table with optional multi-tier & LOT caption metadata."""
         target_cols, col_indices, rows = cls._extract_target_slice(dataset, max_rows, cols)
         if not target_cols:
             return ""
@@ -369,7 +384,27 @@ class TableExporter:
         bold_coords = cls._resolve_bold_cells(rows, target_cols, col_indices, spec, panel_map)
         hl_rows = cls._normalize_highlight_rows(spec.highlight_rows, len(rows)) if spec else set()
 
+        eff_caption = (
+            str(caption).strip()
+            if caption is not None
+            else (str(spec.caption).strip() if spec and spec.caption else "")
+        )
+        eff_short = (
+            str(short_caption).strip()
+            if short_caption is not None
+            else (str(spec.short_caption).strip() if spec and spec.short_caption else "")
+        )
+        if not eff_short and eff_caption and (short_caption is not None or (spec is not None and bool(spec.caption))):
+            eff_short = cls._derive_short_heading(eff_caption)
+
         prefix_lines: List[str] = []
+        if eff_short:
+            safe_lot = eff_short.replace("--", "-")
+            prefix_lines.append(f"<!-- lot: {safe_lot} -->")
+        if eff_caption:
+            prefix_lines.append(f"*Table: {eff_caption}*")
+        if prefix_lines:
+            prefix_lines.append("")
         if valid_groups:
             grp_desc = "; ".join(
                 f"**{lbl}** (cols {s}–{e})" if s != e else f"**{lbl}** (col {s})"
@@ -445,13 +480,15 @@ class TableExporter:
         use_booktabs: bool = True,
         center: bool = True,
         spec: Optional[TableFormatSpec] = None,
+        short_caption: Optional[str] = None,
     ) -> str:
         """
         Generates a publication-ready Overleaf/LaTeX table environment.
         Supports ``booktabs`` (``\\toprule``, ``\\midrule``, ``\\bottomrule``,
-        ``\\cmidrule(lr)``), multi-tier ``\\multicolumn`` super-headers,
-        multi-panel banners, ``bold_best_cols``/``bold_cells``, ``\\rowcolor{rowhl}``
-        row highlighting, and ``threeparttable`` ``tablenotes``.
+        ``\\cmidrule(lr)``), optional List of Tables ``\\caption[Short Heading]{Full Detailed Caption}``,
+        multi-tier ``\\multicolumn`` super-headers, multi-panel banners,
+        ``bold_best_cols``/``bold_cells``, ``\\rowcolor{rowhl}`` row highlighting,
+        and ``threeparttable`` ``tablenotes``.
         """
         target_cols, col_indices, rows = cls._extract_target_slice(dataset, max_rows, cols)
         if not target_cols:
@@ -471,6 +508,11 @@ class TableExporter:
         eff_caption = caption
         if spec and spec.caption and caption == "Dataset Summary":
             eff_caption = spec.caption
+        eff_short = (
+            str(short_caption).strip()
+            if short_caption is not None
+            else (str(spec.short_caption).strip() if spec and spec.short_caption else "")
+        )
         eff_label = label
         if spec and spec.label and label == "tab:dataset":
             eff_label = spec.label
@@ -550,7 +592,11 @@ class TableExporter:
             lines.append(r"  \centering")
         if clean_notes:
             lines.append(r"  \begin{threeparttable}")
-        lines.append(f"  \\caption{{{cls.escape_latex(eff_caption)}}}")
+        if eff_short:
+            escaped_short = cls.escape_latex(eff_short).replace("[", "{[}").replace("]", "{]}")
+            lines.append(f"  \\caption[{escaped_short}]{{{cls.escape_latex(eff_caption)}}}")
+        else:
+            lines.append(f"  \\caption{{{cls.escape_latex(eff_caption)}}}")
         # Keep label unescaped: LaTeX \label keys rely on raw underscores/colons.
         lines.append(f"  \\label{{{eff_label}}}")
         lines.append(f"  \\begin{{tabular}}{{{col_format}}}")
@@ -761,6 +807,7 @@ class TableExporter:
         *,
         doc: Optional[Any] = None,
         caption: Optional[str] = None,
+        short_caption: Optional[str] = None,
         max_rows: Optional[int] = None,
         cols: Optional[List[str]] = None,
     ) -> Union[str, bytes]:
@@ -809,6 +856,13 @@ class TableExporter:
             else []
         )
         eff_caption = caption if caption is not None else (spec.caption if spec and spec.caption else "")
+        eff_short = (
+            str(short_caption).strip()
+            if short_caption is not None
+            else (str(spec.short_caption).strip() if spec and spec.short_caption else "")
+        )
+        if not eff_short and eff_caption:
+            eff_short = cls._derive_short_heading(eff_caption)
         use_landscape = bool((spec and spec.landscape) or num_cols >= 9)
 
         created_doc = doc is None
@@ -841,8 +895,8 @@ class TableExporter:
         else:
             avail_dxa = 13536 if use_landscape else 9216
 
-        # Optional caption with keep_with_next binding to table
-        if eff_caption:
+        # Optional caption with hidden native Word TC field (LOT short heading) + visible full caption
+        if eff_caption or eff_short:
             try:
                 p_cap = doc.add_paragraph(style="Caption")
             except KeyError:
@@ -852,7 +906,35 @@ class TableExporter:
             p_cap.paragraph_format.space_after = Pt(4)
             p_cap.paragraph_format.keep_with_next = True
             p_cap._p.get_or_add_pPr().append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
-            run_cap = p_cap.add_run(str(eff_caption))
+
+            if eff_short:
+                tc_escaped = eff_short.replace("\\", "\\\\").replace('"', '\\"')
+                tc_instr = f'TC "{tc_escaped}" \\f T \\l "1"'
+                tc_xml_txt = html.escape(tc_instr, quote=False)
+                p_cap._p.append(
+                    parse_xml(
+                        f'<w:r {nsdecls("w")}><w:rPr><w:vanish/></w:rPr>'
+                        f'<w:fldChar w:fldCharType="begin"/></w:r>'
+                    )
+                )
+                p_cap._p.append(
+                    parse_xml(
+                        f'<w:r {nsdecls("w")}><w:rPr><w:vanish/></w:rPr>'
+                        f'<w:instrText xml:space="preserve"> {tc_xml_txt} </w:instrText></w:r>'
+                    )
+                )
+                p_cap._p.append(
+                    parse_xml(
+                        f'<w:r {nsdecls("w")}><w:rPr><w:vanish/></w:rPr>'
+                        f'<w:fldChar w:fldCharType="end"/></w:r>'
+                    )
+                )
+                # Ensure Word refreshes LOT fields automatically on open
+                settings_el = doc.settings.element
+                if settings_el.find(qn("w:updateFields")) is None:
+                    settings_el.append(parse_xml(f'<w:updateFields {nsdecls("w")} w:val="true"/>'))
+
+            run_cap = p_cap.add_run(str(eff_caption or eff_short))
             run_cap.bold = True
             run_cap.font.name = "Calibri"
             run_cap.font.size = Pt(9.5)
@@ -1580,6 +1662,7 @@ class TableExporter:
             bold_cells=set(base_spec.bold_cells),
             highlight_rows=list(base_spec.highlight_rows),
             table_notes=list(base_spec.table_notes),
+            short_caption=base_spec.short_caption,
             caption=base_spec.caption or caption,
             label=base_spec.label or label,
             landscape=base_spec.landscape,
@@ -1661,6 +1744,77 @@ class TableExporter:
             return out
 
         raise ValueError(f"Unsupported multi-panel export format: {fmt!r}")
+
+    @classmethod
+    def export_latex(
+        cls,
+        dataset: TabularDataset,
+        max_rows: Optional[int] = None,
+        cols: Optional[List[str]] = None,
+        caption: str = "Dataset Summary",
+        label: str = "tab:dataset",
+        use_booktabs: bool = True,
+        center: bool = True,
+        spec: Optional[TableFormatSpec] = None,
+        short_caption: Optional[str] = None,
+    ) -> str:
+        """Export publication LaTeX table (supports ``\\caption[Short Heading]{Full Detailed Caption}``)."""
+        return cls.to_latex(
+            dataset,
+            max_rows=max_rows,
+            cols=cols,
+            caption=caption,
+            label=label,
+            use_booktabs=use_booktabs,
+            center=center,
+            spec=spec,
+            short_caption=short_caption,
+        )
+
+    @classmethod
+    def export_markdown(
+        cls,
+        dataset: TabularDataset,
+        max_rows: Optional[int] = None,
+        cols: Optional[List[str]] = None,
+        spec: Optional[TableFormatSpec] = None,
+        caption: Optional[str] = None,
+        short_caption: Optional[str] = None,
+    ) -> str:
+        """Export GitHub-Flavored Markdown table (supports ``<!-- lot: Short Heading -->`` + full caption)."""
+        return cls.to_markdown(
+            dataset,
+            max_rows=max_rows,
+            cols=cols,
+            spec=spec,
+            caption=caption,
+            short_caption=short_caption,
+        )
+
+    @classmethod
+    def export_docx(
+        cls,
+        dataset: TabularDataset,
+        output_path: Optional[str] = None,
+        spec: Optional[TableFormatSpec] = None,
+        *,
+        doc: Optional[Any] = None,
+        caption: Optional[str] = None,
+        short_caption: Optional[str] = None,
+        max_rows: Optional[int] = None,
+        cols: Optional[List[str]] = None,
+    ) -> Union[str, bytes]:
+        """Export native Word ``.docx`` booktabs table with hidden ``TC`` LOT short heading + visible full caption."""
+        return cls.to_docx_table(
+            dataset,
+            output_path=output_path,
+            spec=spec,
+            doc=doc,
+            caption=caption,
+            short_caption=short_caption,
+            max_rows=max_rows,
+            cols=cols,
+        )
 
     # ------------------------------------------------------------------
     # 7. RFC-Compliant CSV & TSV Export

@@ -54,7 +54,24 @@ from ..core.template_library import (
     TableTemplateGallery,
     TemplateLibrary,
 )
+from ..core.typography_symbols import (
+    FONT_SIZE_LABELS,
+    FONT_SIZE_SCALE_PT,
+    SIL_OFL_FONT_CATALOG,
+    CodeBlockDialog,
+    SymbolEntry,
+    SymbolPickerDialog,
+    format_font_size_label,
+    format_symbol_for_editor,
+    get_font_families,
+    parse_custom_font_size,
+)
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
+from ..utils.syntax_highlighter import (
+    CODE_BLOCK_FONT_SIZE_PT,
+    format_latex_code_block,
+    format_latex_inline_code,
+)
 
 _logger = get_logger("editors.latex_editor")
 
@@ -4141,7 +4158,7 @@ if PYQT_AVAILABLE:
 
         DEFAULT_FONT_SIZE = 11
         MIN_FONT_SIZE = 8
-        MAX_FONT_SIZE = 28
+        MAX_FONT_SIZE = 72
 
         def __init__(self, parent=None):
             super().__init__(parent)
@@ -4149,7 +4166,8 @@ if PYQT_AVAILABLE:
             self.references_dict: Dict[str, str] = {}
             self.auto_compile_enabled = True
             self._is_dark_theme: bool = True
-            self._font_size: int = self.DEFAULT_FONT_SIZE
+            self._font_family: str = "JetBrains Mono"
+            self._font_size: float = float(self.DEFAULT_FONT_SIZE)
             self._last_err_count: int = 0
             self._last_warn_count: int = 0
             self._typewriter_mode: bool = False
@@ -4314,6 +4332,24 @@ if PYQT_AVAILABLE:
             r_layout.setContentsMargins(6, 2, 6, 2)
             r_layout.setSpacing(3)
 
+            # SIL OFL 1.1 Commercial-Safe Font Picker & Full 8-72 pt Editable Size Scale
+            self.cb_font = QComboBox()
+            self.cb_font.setObjectName("LatexFontCombo")
+            self.cb_font.setToolTip("Select SIL OFL 1.1 / Apache-2.0 Commercial-Safe Font Family")
+            self.cb_font.addItems(get_font_families(include_aliases=True))
+            self.cb_font.setCurrentText(self._font_family)
+            self.cb_font.currentTextChanged.connect(self.set_font_family)
+            r_layout.addWidget(self.cb_font)
+
+            self.cb_font_size = QComboBox()
+            self.cb_font_size.setObjectName("LatexFontSizeCombo")
+            self.cb_font_size.setToolTip("Font Size (8–72 pt, editable for custom sizes)")
+            self.cb_font_size.setEditable(True)
+            self.cb_font_size.addItems(list(FONT_SIZE_LABELS))
+            self.cb_font_size.setCurrentText(format_font_size_label(self._font_size))
+            self.cb_font_size.currentTextChanged.connect(self._on_font_size_changed)
+            r_layout.addWidget(self.cb_font_size)
+
             # Structure dropdown
             self.cb_structure = QComboBox()
             self.cb_structure.addItems([
@@ -4353,10 +4389,11 @@ if PYQT_AVAILABLE:
             btn_sout.clicked.connect(lambda: self._wrap_selection(r"\sout{", "}"))
             r_layout.addWidget(btn_sout)
 
-            btn_code = QPushButton("texttt")
-            btn_code.setToolTip("Monospace (\\texttt{...})")
-            btn_code.clicked.connect(lambda: self._wrap_selection(r"\texttt{", "}"))
-            r_layout.addWidget(btn_code)
+            self.btn_inline_code = QPushButton("` Inline Code")
+            self.btn_inline_code.setObjectName("LatexInlineCodeBtn")
+            self.btn_inline_code.setToolTip("Inline Code (\\texttt{code} / \\lstinline|code|)")
+            self.btn_inline_code.clicked.connect(lambda _c=False: self.insert_inline_code())
+            r_layout.addWidget(self.btn_inline_code)
 
             # Lists
             btn_item = QPushButton("• List")
@@ -4397,11 +4434,12 @@ if PYQT_AVAILABLE:
             self.cb_quick_symbols.activated.connect(self._insert_quick_symbol)
             r_layout.addWidget(self.cb_quick_symbols)
 
-            # Palette button
-            btn_symbols = QPushButton("Ω Symbols")
-            btn_symbols.setToolTip("Open Math & Greek Symbol Palette")
-            btn_symbols.clicked.connect(self._show_symbol_palette)
-            r_layout.addWidget(btn_symbols)
+            # Unified 360+ 12-Category Symbol Picker button
+            self.btn_symbol_picker = QPushButton("Ω Symbols")
+            self.btn_symbol_picker.setObjectName("LatexSymbolPickerBtn")
+            self.btn_symbol_picker.setToolTip("Open Unified 360+ 12-Category Symbol Picker (inserts LaTeX commands)")
+            self.btn_symbol_picker.clicked.connect(lambda _c=False: self.open_symbol_picker(show_modal=True))
+            r_layout.addWidget(self.btn_symbol_picker)
 
             # Insert Academic Items
             btn_cite = QPushButton("📎 \\cite")
@@ -4424,10 +4462,11 @@ if PYQT_AVAILABLE:
             btn_table.clicked.connect(self._show_table_dialog)
             r_layout.addWidget(btn_table)
 
-            btn_lst = QPushButton("💻 Code")
-            btn_lst.setToolTip("Insert Code Block (\\begin{lstlisting})")
-            btn_lst.clicked.connect(self._insert_code_listing)
-            r_layout.addWidget(btn_lst)
+            self.btn_code_block = QPushButton("💻 Code Block")
+            self.btn_code_block.setObjectName("LatexCodeBlockBtn")
+            self.btn_code_block.setToolTip("Insert 10 pt Monospace Code Block (\\begin{lstlisting}, 40+ Languages)")
+            self.btn_code_block.clicked.connect(lambda _c=False: self.insert_code_block())
+            r_layout.addWidget(self.btn_code_block)
 
             btn_fn = QPushButton("🦶 Note")
             btn_fn.setToolTip("Insert Footnote (\\footnote{...})")
@@ -4629,9 +4668,116 @@ if PYQT_AVAILABLE:
             self.apply_theme(self._is_dark_theme)
 
         def _apply_editor_font(self) -> None:
-            font = QFont("Consolas", self._font_size)
-            font.setStyleHint(QFont.StyleHint.Monospace)
+            fam = getattr(self, "_font_family", "JetBrains Mono") or "Consolas"
+            pt = float(getattr(self, "_font_size", self.DEFAULT_FONT_SIZE))
+            font = QFont(fam, int(round(pt)))
+            if hasattr(font, "setPointSizeF"):
+                font.setPointSizeF(pt)
             self.editor.setFont(font)
+
+        def set_font_family(self, family: str) -> str:
+            """Select a commercial-safe SIL OFL 1.1 / system font family for the LaTeX editor."""
+            clean = str(family or "").strip() or "JetBrains Mono"
+            self._font_family = clean
+            if hasattr(self, "cb_font") and self.cb_font is not None:
+                self.cb_font.blockSignals(True)
+                self.cb_font.setCurrentText(clean)
+                self.cb_font.blockSignals(False)
+            self._apply_editor_font()
+            return self._font_family
+
+        def get_font_family(self) -> str:
+            return getattr(self, "_font_family", "JetBrains Mono")
+
+        def set_font_size(self, size: Any) -> float:
+            """Apply a standard (8-72 pt) or custom point size to the LaTeX editor."""
+            pt = parse_custom_font_size(size, min_pt=4.0, max_pt=200.0)
+            self._font_size = pt
+            if hasattr(self, "cb_font_size") and self.cb_font_size is not None:
+                self.cb_font_size.blockSignals(True)
+                self.cb_font_size.setCurrentText(format_font_size_label(pt))
+                self.cb_font_size.blockSignals(False)
+            self._apply_editor_font()
+            return self._font_size
+
+        def get_font_size(self) -> float:
+            return float(getattr(self, "_font_size", self.DEFAULT_FONT_SIZE))
+
+        def _on_font_size_changed(self, size_text: str) -> None:
+            try:
+                self.set_font_size(size_text)
+            except ValueError as exc:
+                log_suppressed(_logger, f"Ignored invalid LaTeX font size {size_text!r}", exc)
+
+        def insert_inline_code(self, code: Optional[str] = None, language: str = "") -> str:
+            """Wrap selection or insert placeholder/text as LaTeX inline code (`\\texttt{...}` / `\\lstinline|...|`)."""
+            cursor = self.editor.textCursor()
+            if code is not None:
+                snippet = format_latex_inline_code(code, language=language)
+                cursor.insertText(snippet)
+                self.editor.setTextCursor(cursor)
+                return snippet
+            sel = cursor.selectedText()
+            target = sel if sel else "code"
+            snippet = format_latex_inline_code(target, language=language)
+            cursor.insertText(snippet)
+            self.editor.setTextCursor(cursor)
+            return snippet
+
+        def open_code_block_dialog(
+            self,
+            *,
+            default_language: str = "python",
+            initial_code: str = "",
+        ) -> CodeBlockDialog:
+            """Instantiate a searchable 40-language CodeBlockDialog configured for LaTeX `lstlisting`."""
+            return CodeBlockDialog(
+                self,
+                mode="latex",
+                default_language=default_language,
+                initial_code=initial_code,
+            )
+
+        def insert_code_block(
+            self,
+            language: Optional[str] = None,
+            code: Optional[str] = None,
+        ) -> str:
+            """Insert a 10 pt monospace LaTeX `lstlisting` block (opens 40-lang picker if `language` is None)."""
+            chosen_lang = language
+            chosen_code = code
+            if chosen_lang is None:
+                dlg = self.open_code_block_dialog(initial_code=chosen_code or "")
+                if hasattr(self, "isVisible") and self.isVisible():
+                    if dlg.exec() != QDialog.DialogCode.Accepted:
+                        return ""
+                    chosen_lang = dlg.get_language()
+                    chosen_code = dlg.get_code()
+                else:
+                    chosen_lang = dlg.get_language()
+                    chosen_code = chosen_code if chosen_code is not None else (dlg.get_code() or "# Code snippet")
+            snippet = format_latex_code_block(
+                chosen_code if chosen_code is not None else "# Code snippet\ndef solve():\n    return 42",
+                language=chosen_lang,
+                font_size_pt=CODE_BLOCK_FONT_SIZE_PT,
+            )
+            self.insert_text_at_cursor(f"\n{snippet}\n")
+            return snippet
+
+        def open_symbol_picker(self, *, show_modal: bool = False) -> SymbolPickerDialog:
+            """Open the unified 360+ 12-Category Symbol Picker wired to insert LaTeX macros."""
+            dlg = SymbolPickerDialog(self, mode="latex")
+            dlg.entry_selected.connect(self.insert_symbol)
+            if show_modal and hasattr(dlg, "exec"):
+                dlg.exec()
+            return dlg
+
+        def insert_symbol(self, entry: Any) -> str:
+            """Insert a `SymbolEntry` (or raw LaTeX macro string) into the LaTeX editor."""
+            rendered = format_symbol_for_editor(entry, mode="latex")
+            if rendered:
+                self.insert_text_at_cursor(rendered)
+            return rendered
 
         def _style_autocompile_button(self) -> None:
             t = get_theme_tokens(self._is_dark_theme, mode=getattr(self, "_theme_mode", None))
@@ -4829,19 +4975,19 @@ if PYQT_AVAILABLE:
                 self.find_bar.open_find(show_replace=show_replace)
 
         def zoom_in(self, step: int = 1) -> int:
-            self._font_size = min(self.MAX_FONT_SIZE, self._font_size + max(1, int(step)))
+            self._font_size = float(min(self.MAX_FONT_SIZE, int(round(self._font_size)) + max(1, int(step))))
             self._apply_editor_font()
-            return self._font_size
+            return int(round(self._font_size))
 
         def zoom_out(self, step: int = 1) -> int:
-            self._font_size = max(self.MIN_FONT_SIZE, self._font_size - max(1, int(step)))
+            self._font_size = float(max(self.MIN_FONT_SIZE, int(round(self._font_size)) - max(1, int(step))))
             self._apply_editor_font()
-            return self._font_size
+            return int(round(self._font_size))
 
         def zoom_reset(self) -> int:
-            self._font_size = self.DEFAULT_FONT_SIZE
+            self._font_size = float(self.DEFAULT_FONT_SIZE)
             self._apply_editor_font()
-            return self._font_size
+            return int(round(self._font_size))
 
         def undo(self) -> None:
             self.editor.undo()
@@ -5463,9 +5609,7 @@ if PYQT_AVAILABLE:
             self.cb_structure.setCurrentIndex(0)
 
         def _show_symbol_palette(self):
-            diag = SymbolPaletteDialog(self)
-            diag.symbol_selected.connect(self.insert_text_at_cursor)
-            diag.exec()
+            self.open_symbol_picker(show_modal=True)
 
         def _show_library_catalog(self):
             diag = LibraryCatalogDialog(current_text=self.get_text(), parent=self)
@@ -5652,8 +5796,10 @@ if PYQT_AVAILABLE:
             self._wrap_selection(r"\ref{", "}")
 
         def _insert_code_listing(self):
-            code_env = "\\begin{lstlisting}[language=Python]\n# Code snippet\ndef solve():\n    return 42\n\\end{lstlisting}\n"
-            self.insert_text_at_cursor(f"\n{code_env}\n")
+            self.insert_code_block(
+                language="python",
+                code="# Code snippet\ndef solve():\n    return 42",
+            )
 
         def _insert_footnote(self):
             self._wrap_selection(r"\footnote{", "}")
@@ -6092,11 +6238,45 @@ else:
         def paste(self): pass
         def selectAll(self): pass
 
+    class _HeadlessEditableComboBox(_HqComboBox):
+        """Headless editable QComboBox supporting custom text (e.g., custom pt sizes) and addItems."""
+
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self._editable = False
+            self._custom_text = ""
+
+        def setEditable(self, b: bool) -> None:
+            self._editable = bool(b)
+
+        def isEditable(self) -> bool:
+            return self._editable
+
+        def addItems(self, items) -> None:
+            for it in items:
+                self.addItem(str(it), it)
+
+        def setCurrentText(self, text: str) -> None:
+            t_s = str(text)
+            idx = self.findText(t_s)
+            if idx >= 0:
+                self._custom_text = ""
+                self.setCurrentIndex(idx)
+            else:
+                self._custom_text = t_s
+                if not self._signals_blocked:
+                    self.currentTextChanged.emit(t_s)
+
+        def currentText(self) -> str:
+            if self._custom_text:
+                return self._custom_text
+            return super().currentText()
+
     class OverleafLaTeXEditor:
         """Headless mock for CI environments without PyQt6/PyQt5."""
         DEFAULT_FONT_SIZE = 11
         MIN_FONT_SIZE = 8
-        MAX_FONT_SIZE = 28
+        MAX_FONT_SIZE = 72
 
         MATH_TOOL_ENTRIES = [
             ("∑ Math Tools...", ""),
@@ -6118,7 +6298,8 @@ else:
             self.view_mode = "split"
             self.auto_compile_enabled = True
             self._is_dark_theme: bool = True
-            self._font_size: int = self.DEFAULT_FONT_SIZE
+            self._font_family: str = "JetBrains Mono"
+            self._font_size: float = float(self.DEFAULT_FONT_SIZE)
             self._typewriter_mode: bool = False
             self._completion_context: Tuple[str, str, List[str]] = ("", "", [])
             self._project_dir: Optional[str] = None
@@ -6142,6 +6323,28 @@ else:
             self._review_manager: Optional[ReviewManager] = None
             self._local_comments: List[ReviewComment] = []
             self.editor = _HeadlessLatexTextStub(self)
+
+            # Headless parity widgets: SIL OFL Font Picker, 8-72 pt Size, Inline Code, Code Block, Symbol Picker
+            self.cb_font = _HeadlessEditableComboBox()
+            self.cb_font.addItems(get_font_families(include_aliases=True))
+            self.cb_font.setCurrentText(self._font_family)
+            self.cb_font.currentTextChanged.connect(self.set_font_family)
+
+            self.cb_font_size = _HeadlessEditableComboBox()
+            self.cb_font_size.setEditable(True)
+            self.cb_font_size.addItems(list(FONT_SIZE_LABELS))
+            self.cb_font_size.setCurrentText(format_font_size_label(self._font_size))
+            self.cb_font_size.currentTextChanged.connect(self._on_font_size_changed)
+
+            self.btn_inline_code = _HqPushButton("` Inline Code")
+            self.btn_inline_code.clicked.connect(lambda _c=False: self.insert_inline_code())
+
+            self.btn_code_block = _HqPushButton("💻 Code Block")
+            self.btn_code_block.clicked.connect(lambda _c=False: self.insert_code_block())
+
+            self.btn_symbol_picker = _HqPushButton("Ω Symbols")
+            self.btn_symbol_picker.clicked.connect(lambda _c=False: self.open_symbol_picker(show_modal=False))
+
             self.find_bar = None
             frb_cls = _resolve_find_replace_bar()
             if frb_cls is not None:
@@ -6149,6 +6352,79 @@ else:
                     self.find_bar = frb_cls(editor=self.editor, parent=None)
                 except Exception:
                     self.find_bar = None
+
+        def set_font_family(self, family: str) -> str:
+            clean = str(family or "").strip() or "JetBrains Mono"
+            self._font_family = clean
+            self.cb_font.blockSignals(True)
+            self.cb_font.setCurrentText(clean)
+            self.cb_font.blockSignals(False)
+            return self._font_family
+
+        def get_font_family(self) -> str:
+            return self._font_family
+
+        def set_font_size(self, size: Any) -> float:
+            pt = parse_custom_font_size(size, min_pt=4.0, max_pt=200.0)
+            self._font_size = pt
+            self.cb_font_size.blockSignals(True)
+            self.cb_font_size.setCurrentText(format_font_size_label(pt))
+            self.cb_font_size.blockSignals(False)
+            return self._font_size
+
+        def get_font_size(self) -> float:
+            return float(self._font_size)
+
+        def _on_font_size_changed(self, size_text: str) -> None:
+            try:
+                self.set_font_size(size_text)
+            except ValueError as exc:
+                log_suppressed(_logger, f"Ignored invalid headless LaTeX font size {size_text!r}", exc)
+
+        def insert_inline_code(self, code: Optional[str] = None, language: str = "") -> str:
+            target = code if code is not None else "code"
+            snippet = format_latex_inline_code(target, language=language)
+            self.insert_text_at_cursor(snippet)
+            return snippet
+
+        def open_code_block_dialog(
+            self,
+            *,
+            default_language: str = "python",
+            initial_code: str = "",
+        ) -> CodeBlockDialog:
+            return CodeBlockDialog(
+                None,
+                mode="latex",
+                default_language=default_language,
+                initial_code=initial_code,
+            )
+
+        def insert_code_block(
+            self,
+            language: Optional[str] = None,
+            code: Optional[str] = None,
+        ) -> str:
+            chosen_lang = language or "python"
+            chosen_code = code if code is not None else "# Code snippet\ndef solve():\n    return 42"
+            snippet = format_latex_code_block(
+                chosen_code,
+                language=chosen_lang,
+                font_size_pt=CODE_BLOCK_FONT_SIZE_PT,
+            )
+            self.insert_text_at_cursor(f"\n{snippet}\n")
+            return snippet
+
+        def open_symbol_picker(self, *, show_modal: bool = False) -> SymbolPickerDialog:
+            dlg = SymbolPickerDialog(None, mode="latex")
+            dlg.entry_selected.connect(self.insert_symbol)
+            return dlg
+
+        def insert_symbol(self, entry: Any) -> str:
+            rendered = format_symbol_for_editor(entry, mode="latex")
+            if rendered:
+                self.insert_text_at_cursor(rendered)
+            return rendered
 
         def set_typewriter_mode(self, enabled: bool) -> None:
             self._typewriter_mode = bool(enabled)
@@ -6389,16 +6665,16 @@ else:
                 self.find_bar.open_find(show_replace=show_replace)
 
         def zoom_in(self, step: int = 1) -> int:
-            self._font_size = min(self.MAX_FONT_SIZE, self._font_size + max(1, int(step)))
-            return self._font_size
+            self._font_size = float(min(self.MAX_FONT_SIZE, int(round(self._font_size)) + max(1, int(step))))
+            return int(round(self._font_size))
 
         def zoom_out(self, step: int = 1) -> int:
-            self._font_size = max(self.MIN_FONT_SIZE, self._font_size - max(1, int(step)))
-            return self._font_size
+            self._font_size = float(max(self.MIN_FONT_SIZE, int(round(self._font_size)) - max(1, int(step))))
+            return int(round(self._font_size))
 
         def zoom_reset(self) -> int:
-            self._font_size = self.DEFAULT_FONT_SIZE
-            return self._font_size
+            self._font_size = float(self.DEFAULT_FONT_SIZE)
+            return int(round(self._font_size))
 
         def undo(self) -> None:
             self.editor.undo()
@@ -6449,3 +6725,4 @@ else:
 
 
 LaTeXEditorTab = OverleafLaTeXEditor
+LatexEditor = OverleafLaTeXEditor

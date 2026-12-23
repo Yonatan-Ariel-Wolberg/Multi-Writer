@@ -27,7 +27,24 @@ from typing import Optional, Dict, List, Tuple, Any
 
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.template_library import FigureTemplateGallery, TableTemplateGallery
+from ..core.typography_symbols import (
+    FONT_SIZE_LABELS,
+    FONT_SIZE_SCALE_PT,
+    SIL_OFL_FONT_CATALOG,
+    CodeBlockDialog,
+    SymbolEntry,
+    SymbolPickerDialog,
+    format_font_size_label,
+    format_symbol_for_editor,
+    get_font_families,
+    parse_custom_font_size,
+)
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
+from ..utils.syntax_highlighter import (
+    CODE_BLOCK_FONT_SIZE_PT,
+    format_markdown_code_block,
+    format_markdown_inline_code,
+)
 
 _logger = get_logger("editors.markdown_editor")
 from ..ui.qt_compat import (
@@ -153,6 +170,8 @@ if not PYQT_AVAILABLE:
             self._extra_selections = []
             self._items = []
             self._current_index = 0
+            self._editable = False
+            self._custom_text = ""
 
         def __getattr__(self, name):
             if name.endswith("Changed") or name in (
@@ -178,9 +197,41 @@ if not PYQT_AVAILABLE:
         def setCheckable(self, b): self._checkable = bool(b)
         def setChecked(self, b): self._checked = bool(b)
         def isChecked(self): return self._checked
-        def addItems(self, items): self._items.extend(items)
-        def setCurrentIndex(self, idx): self._current_index = int(idx)
+        def addItems(self, items): self._items.extend(str(it) for it in items)
+        def addItem(self, text, *a, **k): self._items.append(str(text))
+        def clear(self):
+            self._items.clear()
+            self._current_index = 0
+            self._custom_text = ""
+        def count(self): return len(self._items)
+        def itemText(self, idx):
+            return self._items[idx] if 0 <= idx < len(self._items) else ""
+        def findText(self, text):
+            t_s = str(text)
+            for idx, it in enumerate(self._items):
+                if it == t_s:
+                    return idx
+            return -1
+        def setEditable(self, b): self._editable = bool(b)
+        def isEditable(self): return bool(self._editable)
+        def setCurrentIndex(self, idx):
+            self._current_index = int(idx)
+            self._custom_text = ""
+            if not self._signals_blocked and "currentTextChanged" in self._signals:
+                self._signals["currentTextChanged"].emit(self.currentText())
+        def setCurrentText(self, t):
+            t_s = str(t)
+            found = self.findText(t_s)
+            if found >= 0:
+                self._current_index = found
+                self._custom_text = ""
+            else:
+                self._custom_text = t_s
+            if not self._signals_blocked and "currentTextChanged" in self._signals:
+                self._signals["currentTextChanged"].emit(t_s)
         def currentText(self):
+            if self._custom_text:
+                return self._custom_text
             if 0 <= self._current_index < len(self._items):
                 return self._items[self._current_index]
             return ""
@@ -330,8 +381,11 @@ if not PYQT_AVAILABLE:
             Monospace = 0
 
         def setStyleHint(self, *a): pass
-        def setPointSize(self, pt): self._size = int(pt)
-        def pointSize(self): return self._size
+        def setPointSize(self, pt): self._size = float(pt)
+        def setPointSizeF(self, pt): self._size = float(pt)
+        def pointSize(self): return int(round(self._size))
+        def pointSizeF(self): return float(self._size)
+        def family(self): return self._family
 
     QFont = _DummyFont
 
@@ -878,14 +932,15 @@ class OverleafMarkdownEditor(QWidget):
 
     DEFAULT_FONT_SIZE = 11
     MIN_FONT_SIZE = 8
-    MAX_FONT_SIZE = 28
+    MAX_FONT_SIZE = 72
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.references_dict: Dict[str, str] = {}
         self.view_mode = "split"  # 'split', 'editor', 'preview'
         self._is_dark_theme: bool = True
-        self._font_size: int = self.DEFAULT_FONT_SIZE
+        self._font_family: str = "JetBrains Mono"
+        self._font_size: float = float(self.DEFAULT_FONT_SIZE)
         self._last_rendered_hash = None
         self._web_page_loaded = False
         self._typewriter_mode: bool = False
@@ -924,6 +979,22 @@ class OverleafMarkdownEditor(QWidget):
         self.toolbar.setContentsMargins(6, 2, 6, 2)
         self.toolbar.setSpacing(4)
 
+        # SIL OFL 1.1 Commercial-Safe Font Picker & Full 8-72 pt (plus custom) Size ComboBox
+        self.cb_font = QComboBox()
+        self.cb_font.setObjectName("MarkdownFontCombo")
+        self.cb_font.setToolTip("Select SIL OFL 1.1 / Apache-2.0 Commercial-Safe Font Family")
+        self.cb_font.addItems(get_font_families(include_aliases=True))
+        self.cb_font.setCurrentText(self._font_family)
+        self.cb_font.currentTextChanged.connect(self.set_font_family)
+
+        self.cb_font_size = QComboBox()
+        self.cb_font_size.setObjectName("MarkdownFontSizeCombo")
+        self.cb_font_size.setToolTip("Font Size (8–72 pt, editable for custom sizes)")
+        self.cb_font_size.setEditable(True)
+        self.cb_font_size.addItems(list(FONT_SIZE_LABELS))
+        self.cb_font_size.setCurrentText(format_font_size_label(self._font_size))
+        self.cb_font_size.currentTextChanged.connect(self._on_font_size_changed)
+
         # Formatting actions
         btn_bold = QPushButton("𝐁")
         btn_bold.setToolTip("Bold (**text**)")
@@ -934,6 +1005,21 @@ class OverleafMarkdownEditor(QWidget):
         btn_italic.setToolTip("Italic (*text*)")
         btn_italic.setFixedWidth(28)
         btn_italic.clicked.connect(lambda: self._wrap_selection("*", "*"))
+
+        self.btn_inline_code = QPushButton("` Inline Code")
+        self.btn_inline_code.setObjectName("MarkdownInlineCodeBtn")
+        self.btn_inline_code.setToolTip("Insert or wrap selection as Inline Code (`code`)")
+        self.btn_inline_code.clicked.connect(lambda _checked=False: self.insert_inline_code())
+
+        self.btn_code_block = QPushButton("💻 Code Block")
+        self.btn_code_block.setObjectName("MarkdownCodeBlockBtn")
+        self.btn_code_block.setToolTip("Insert Fenced 10 pt Monospace Code Block (40+ Languages)")
+        self.btn_code_block.clicked.connect(lambda _checked=False: self.insert_code_block())
+
+        self.btn_symbol_picker = QPushButton("Ω Symbols")
+        self.btn_symbol_picker.setObjectName("MarkdownSymbolPickerBtn")
+        self.btn_symbol_picker.setToolTip("Open Unified 360+ 12-Category Symbol Picker")
+        self.btn_symbol_picker.clicked.connect(lambda _checked=False: self.open_symbol_picker(show_modal=True))
 
         btn_math = QPushButton("∑ Math")
         btn_math.setToolTip("Insert LaTeX Math ($...$)")
@@ -990,9 +1076,15 @@ class OverleafMarkdownEditor(QWidget):
         self.cb_view.addItems(["Split View (Overleaf)", "Editor Only", "Preview Only"])
         self.cb_view.currentTextChanged.connect(self._on_view_mode_changed)
 
+        self.toolbar.addWidget(self.cb_font)
+        self.toolbar.addWidget(self.cb_font_size)
+        self.toolbar.addWidget(self._make_divider())
         self.toolbar.addWidget(btn_bold)
         self.toolbar.addWidget(btn_italic)
+        self.toolbar.addWidget(self.btn_inline_code)
+        self.toolbar.addWidget(self.btn_code_block)
         self.toolbar.addWidget(self._make_divider())
+        self.toolbar.addWidget(self.btn_symbol_picker)
         self.toolbar.addWidget(btn_math)
         self.toolbar.addWidget(btn_cite)
         self.toolbar.addWidget(btn_image)
@@ -1106,9 +1198,116 @@ class OverleafMarkdownEditor(QWidget):
         return div
 
     def _apply_editor_font(self) -> None:
-        font = QFont("Consolas", self._font_size)
-        font.setStyleHint(QFont.StyleHint.Monospace)
+        fam = getattr(self, "_font_family", "JetBrains Mono") or "Consolas"
+        pt = float(getattr(self, "_font_size", self.DEFAULT_FONT_SIZE))
+        font = QFont(fam, int(round(pt)))
+        if hasattr(font, "setPointSizeF"):
+            font.setPointSizeF(pt)
         self.editor.setFont(font)
+
+    def set_font_family(self, family: str) -> str:
+        """Select a commercial-safe SIL OFL 1.1 / system font family for the Markdown editor."""
+        clean = str(family or "").strip() or "JetBrains Mono"
+        self._font_family = clean
+        if hasattr(self, "cb_font") and self.cb_font is not None:
+            self.cb_font.blockSignals(True)
+            self.cb_font.setCurrentText(clean)
+            self.cb_font.blockSignals(False)
+        self._apply_editor_font()
+        return self._font_family
+
+    def get_font_family(self) -> str:
+        return getattr(self, "_font_family", "JetBrains Mono")
+
+    def set_font_size(self, size: Any) -> float:
+        """Apply a standard (8-72 pt) or custom point size to the Markdown editor."""
+        pt = parse_custom_font_size(size, min_pt=4.0, max_pt=200.0)
+        self._font_size = pt
+        if hasattr(self, "cb_font_size") and self.cb_font_size is not None:
+            self.cb_font_size.blockSignals(True)
+            self.cb_font_size.setCurrentText(format_font_size_label(pt))
+            self.cb_font_size.blockSignals(False)
+        self._apply_editor_font()
+        return self._font_size
+
+    def get_font_size(self) -> float:
+        return float(getattr(self, "_font_size", self.DEFAULT_FONT_SIZE))
+
+    def _on_font_size_changed(self, size_text: str) -> None:
+        try:
+            self.set_font_size(size_text)
+        except ValueError as exc:
+            log_suppressed(_logger, f"Ignored invalid Markdown font size {size_text!r}", exc)
+
+    def insert_inline_code(self, code: Optional[str] = None) -> str:
+        """Wrap selection or insert placeholder/text as Markdown inline code (`` `code` ``)."""
+        cursor = self.editor.textCursor()
+        if code is not None:
+            snippet = format_markdown_inline_code(code)
+            cursor.insertText(snippet)
+            self.editor.setTextCursor(cursor)
+            return snippet
+        if cursor.hasSelection():
+            selected = cursor.selectedText()
+            snippet = format_markdown_inline_code(selected)
+        else:
+            snippet = format_markdown_inline_code("code")
+        cursor.insertText(snippet)
+        self.editor.setTextCursor(cursor)
+        return snippet
+
+    def open_code_block_dialog(
+        self,
+        *,
+        default_language: str = "python",
+        initial_code: str = "",
+    ) -> CodeBlockDialog:
+        """Instantiate a searchable 40-language CodeBlockDialog configured for Markdown."""
+        return CodeBlockDialog(
+            self,
+            mode="markdown",
+            default_language=default_language,
+            initial_code=initial_code,
+        )
+
+    def insert_code_block(
+        self,
+        language: Optional[str] = None,
+        code: Optional[str] = None,
+    ) -> str:
+        """Insert a fenced 10 pt monospace Markdown code block (opens searchable 40-lang picker when `language` is None)."""
+        chosen_lang = language
+        chosen_code = code
+        if chosen_lang is None:
+            dlg = self.open_code_block_dialog(initial_code=chosen_code or "")
+            if PYQT_AVAILABLE and hasattr(self, "isVisible") and self.isVisible():
+                accepted_val = getattr(getattr(QtWidgets, "QDialog", None), "DialogCode", None)
+                acc = accepted_val.Accepted if accepted_val is not None else 1
+                if dlg.exec() != acc:
+                    return ""
+                chosen_lang = dlg.get_language()
+                chosen_code = dlg.get_code()
+            else:
+                chosen_lang = dlg.get_language()
+                chosen_code = chosen_code if chosen_code is not None else (dlg.get_code() or "# code")
+        block = format_markdown_code_block(chosen_code if chosen_code is not None else "# code", chosen_lang)
+        self.insert_text_at_cursor(f"\n{block}\n")
+        return block
+
+    def open_symbol_picker(self, *, show_modal: bool = False) -> SymbolPickerDialog:
+        """Open the unified 360+ 12-Category Symbol Picker wired to insert Unicode glyphs into Markdown."""
+        dlg = SymbolPickerDialog(self, mode="markdown")
+        dlg.entry_selected.connect(self.insert_symbol)
+        if show_modal and PYQT_AVAILABLE and hasattr(dlg, "exec"):
+            dlg.exec()
+        return dlg
+
+    def insert_symbol(self, entry: Any) -> str:
+        """Insert a `SymbolEntry` (or raw symbol string) as a Unicode glyph into the Markdown editor."""
+        rendered = format_symbol_for_editor(entry, mode="markdown")
+        if rendered:
+            self.insert_text_at_cursor(rendered)
+        return rendered
 
     def apply_theme(self, dark: bool, mode: Optional[str] = None) -> None:
         """Applies cohesive Dark, Light, or Sepia editorial theme across toolbar, editor, find bar, stats bar, and preview."""
@@ -1195,19 +1394,19 @@ class OverleafMarkdownEditor(QWidget):
             self.find_bar.open_find(show_replace=show_replace)
 
     def zoom_in(self, step: int = 1) -> int:
-        self._font_size = min(self.MAX_FONT_SIZE, self._font_size + max(1, int(step)))
+        self._font_size = float(min(self.MAX_FONT_SIZE, int(round(self._font_size)) + max(1, int(step))))
         self._apply_editor_font()
-        return self._font_size
+        return int(round(self._font_size))
 
     def zoom_out(self, step: int = 1) -> int:
-        self._font_size = max(self.MIN_FONT_SIZE, self._font_size - max(1, int(step)))
+        self._font_size = float(max(self.MIN_FONT_SIZE, int(round(self._font_size)) - max(1, int(step))))
         self._apply_editor_font()
-        return self._font_size
+        return int(round(self._font_size))
 
     def zoom_reset(self) -> int:
-        self._font_size = self.DEFAULT_FONT_SIZE
+        self._font_size = float(self.DEFAULT_FONT_SIZE)
         self._apply_editor_font()
-        return self._font_size
+        return int(round(self._font_size))
 
     def undo(self) -> None:
         if hasattr(self.editor, "undo"):

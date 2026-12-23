@@ -247,6 +247,8 @@ class PublicationPlotConfig:
     agg_func: str = "sum"
     title: str = "Visual Analytics"
     subtitle: str = ""
+    short_caption: str = ""
+    caption: str = ""
     x_label: Optional[str] = None
     y_label: Optional[str] = None
     palette: str = "okabe_ito"
@@ -316,6 +318,8 @@ class PublicationPlotConfig:
             agg_func=getattr(cfg, "agg_func", "sum"),
             title=getattr(cfg, "title", "Visual Analytics"),
             subtitle=str(extra.get("subtitle", "") or ""),
+            short_caption=str(getattr(cfg, "short_caption", "") or extra.get("short_caption", "") or ""),
+            caption=str(getattr(cfg, "caption", "") or extra.get("caption", "") or ""),
             x_label=getattr(cfg, "x_label", None),
             y_label=getattr(cfg, "y_label", None),
             palette=getattr(cfg, "palette", "tableau10"),
@@ -3327,6 +3331,7 @@ class PublicationPlotterEngine:
         dpi: int = 600,
         rel_dir: Optional[str] = None,
         include_pdf: bool = True,
+        main_short_caption: str = "",
     ) -> Dict[str, Any]:
         """Export every ``PanelSpec`` to vector ``.svg``, Type-42 ``.pdf``, and 600-DPI ``.png`` plus LaTeX ``subcaption``."""
         if not panels:
@@ -3338,11 +3343,17 @@ class PublicationPlotterEngine:
         sub_w = "0.95" if ncols == 1 else ("0.48" if ncols == 2 else ("0.31" if ncols == 3 else f"{max(0.18, round((0.96 - 0.02 * (ncols - 1)) / ncols, 2)):.2f}"))
         clean_rel = str(rel_dir).replace("\\", "/").strip("/") if rel_dir else ""
         safe_main_label = re.sub(r"[\r\n{}]+", "", str(main_label or "fig:composite")).strip() or "fig:composite"
-        safe_main_caption = TableExporter.escape_latex(str(main_caption or "Composite Multi-Panel Figure"))
+        raw_main_caption = str(main_caption or "Composite Multi-Panel Figure")
+        raw_main_short = str(main_short_caption or "").strip()
+        safe_main_caption = TableExporter.escape_latex(raw_main_caption)
+        safe_main_short = _escape_latex_opt_bracket(TableExporter.escape_latex(raw_main_short)) if raw_main_short else ""
 
         files: List[str] = []
         subfig_blocks: List[str] = []
-        md_lines: List[str] = [f"\n### {str(main_caption or 'Composite Multi-Panel Figure').strip()}\n"]
+        md_lines: List[str] = []
+        if raw_main_short:
+            md_lines.append(f"<!-- lof: {raw_main_short} -->")
+        md_lines.append(f"\n### {raw_main_caption.strip()}\n")
         used_slugs: set = set()
 
         for idx, panel in enumerate(panels):
@@ -3387,14 +3398,19 @@ class PublicationPlotterEngine:
             md_lines.append(f"![Panel {lbl}: {cap_raw}]({md_ref})")
             md_lines.append(f"*({lbl}) {cap_raw}*\n")
 
+        caption_cmd = (
+            f"  \\caption[{safe_main_short}]{{{safe_main_caption}}}\n"
+            if safe_main_short
+            else f"  \\caption{{{safe_main_caption}}}\n"
+        )
         latex_str = (
             "\n% Requires \\usepackage{graphicx} and \\usepackage{subcaption}\n"
             "\\begin{figure}[htbp]\n"
             "  \\centering\n"
             + "\n".join(subfig_blocks)
             + "\n"
-            f"  \\caption{{{safe_main_caption}}}\n"
-            f"  \\label{{{safe_main_label}}}\n"
+            + caption_cmd
+            + f"  \\label{{{safe_main_label}}}\n"
             "\\end{figure}\n"
         )
         return {"latex": latex_str, "markdown": "\n".join(md_lines), "files": files, "panel_count": len(panels)}
@@ -3709,6 +3725,117 @@ class PublicationPlotterEngine:
         return "\n".join(lines)
 
 
+def _escape_latex_opt_bracket(escaped_text: str) -> str:
+    """Protect literal square brackets inside LaTeX optional arguments ``\\caption[...]``."""
+    return escaped_text.replace("[", "{[}").replace("]", "{]}")
+
+
+def derive_short_caption(full_caption: str, max_chars: int = 120) -> str:
+    """
+    Derive a clean first-sentence List of Figures / List of Tables short heading
+    when an explicit ``short_caption`` is left blank.
+    """
+    clean = re.sub(r"\s+", " ", str(full_caption or "")).strip()
+    if not clean:
+        return ""
+    first_sent = re.split(r"(?<=[.!?])\s+", clean, maxsplit=1)[0].strip()
+    # Strip trailing sentence period for crisp LOF/LOT heading style
+    heading = first_sent.rstrip(".").strip() or clean
+    if len(heading) > max_chars:
+        cut = heading[:max_chars].rsplit(" ", 1)[0].strip()
+        heading = (cut or heading[:max_chars]).rstrip(" ,;:-") + "..."
+    return heading
+
+
+def format_figure_caption_markup(
+    short_caption: str,
+    full_caption: str,
+    label: str = "",
+    image_path: str = "",
+    fmt: str = "latex",
+) -> Union[str, Dict[str, Any]]:
+    """
+    Format paired List of Figures (LOF) short heading + full detailed figure
+    caption across LaTeX, Markdown, and Word OpenXML ``TC`` field metadata.
+
+    Supported formats (``fmt``):
+        - ``"latex"``: emits ``\\begin{figure}[htbp]...\\caption[Short Heading]{Full Detailed Caption}\\label{...}\\end{figure}``
+        - ``"markdown"``: emits ``<!-- lof: Short Heading -->\\n![Short Heading](path)\\n*Figure: Full Detailed Caption*``
+        - ``"docx_tc"``: returns structured dict + valid OOXML XML for hidden Word
+          ``TC "Short Heading" \\f F \\l "1"`` field + visible full caption paragraph.
+    """
+    clean_full = re.sub(r"\s+", " ", str(full_caption or "")).strip()
+    clean_short = re.sub(r"\s+", " ", str(short_caption or "")).strip()
+    if not clean_short and clean_full:
+        clean_short = derive_short_caption(clean_full)
+    if not clean_full and clean_short:
+        clean_full = clean_short
+
+    clean_label = re.sub(r"[\r\n{}]+", "", str(label or "")).strip()
+    clean_path = str(image_path or "").replace("\\", "/").strip()
+    mode = str(fmt or "latex").strip().lower()
+
+    if mode in ("latex", "tex"):
+        tex_short = _escape_latex_opt_bracket(TableExporter.escape_latex(clean_short))
+        tex_full = TableExporter.escape_latex(clean_full)
+        lines = [r"\begin{figure}[htbp]", r"  \centering"]
+        if clean_path:
+            lines.append(f"  \\includegraphics[width=0.92\\linewidth]{{{clean_path}}}")
+        lines.append(f"  \\caption[{tex_short}]{{{tex_full}}}")
+        if clean_label:
+            lines.append(f"  \\label{{{clean_label}}}")
+        lines.append(r"\end{figure}")
+        return "\n".join(lines)
+
+    if mode in ("markdown", "md"):
+        safe_short_comment = clean_short.replace("--", "-")
+        safe_alt = clean_short.replace("]", r"\]")
+        out_lines = [
+            f"<!-- lof: {safe_short_comment} -->",
+            f"![{safe_alt}]({clean_path})",
+            f"*Figure: {clean_full}*",
+        ]
+        return "\n".join(out_lines)
+
+    if mode in ("docx_tc", "docx", "word"):
+        w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        escaped_tc = clean_short.replace("\\", "\\\\").replace('"', '\\"')
+        tc_instruction = f'TC "{escaped_tc}" \\f F \\l "1"'
+        tc_xml_escaped = html.escape(tc_instruction, quote=False)
+        full_xml_escaped = html.escape(clean_full, quote=False)
+        tc_field_xml = (
+            f'<w:r xmlns:w="{w_ns}"><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r>'
+            f'<w:r xmlns:w="{w_ns}"><w:rPr><w:vanish/></w:rPr>'
+            f'<w:instrText xml:space="preserve"> {tc_xml_escaped} </w:instrText></w:r>'
+            f'<w:r xmlns:w="{w_ns}"><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>'
+        )
+        caption_paragraph_xml = (
+            f'<w:p xmlns:w="{w_ns}">'
+            f'<w:pPr><w:pStyle w:val="Caption"/><w:keepNext/><w:widowControl/></w:pPr>'
+            f'<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r>'
+            f'<w:r><w:rPr><w:vanish/></w:rPr><w:instrText xml:space="preserve"> {tc_xml_escaped} </w:instrText></w:r>'
+            f'<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/></w:r>'
+            f'<w:r><w:t xml:space="preserve">{full_xml_escaped}</w:t></w:r>'
+            f"</w:p>"
+        )
+        return {
+            "short_caption": clean_short,
+            "full_caption": clean_full,
+            "label": clean_label,
+            "image_path": clean_path,
+            "list_id": "F",
+            "level": 1,
+            "tc_instruction": tc_instruction,
+            "tc_field_xml": tc_field_xml,
+            "caption_paragraph_xml": caption_paragraph_xml,
+        }
+
+    raise ValueError(f"Unsupported figure caption markup format: {fmt!r} (expected 'latex', 'markdown', or 'docx_tc')")
+
+
+PublicationPlotterEngine.format_figure_caption_markup = staticmethod(format_figure_caption_markup)  # type: ignore[attr-defined]
+
+
 __all__ = [
     "MATPLOTLIB_AVAILABLE",
     "SEABORN_AVAILABLE",
@@ -3718,5 +3845,7 @@ __all__ = [
     "PanelSpec",
     "PublicationPlotConfig",
     "PublicationPlotterEngine",
+    "derive_short_caption",
+    "format_figure_caption_markup",
     "resolve_gridspec_dimensions",
 ]

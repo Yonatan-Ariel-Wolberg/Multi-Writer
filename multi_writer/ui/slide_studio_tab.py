@@ -36,11 +36,15 @@ from __future__ import annotations
 import copy
 import os
 import re
-from typing import Any, Dict, List, Optional
+import shutil
+import tempfile
+from typing import Any, Dict, List, Optional, Sequence
 
 from ..core.logging_utils import get_logger, log_suppressed
-from ..export.pptx_export import PptxExporter, SlideItem, VALID_LAYOUTS
+from ..data_studio.smart_diagrams import DIAGRAM_METADATA, DIAGRAM_TYPES, SmartDiagramEngine
+from ..export.pptx_export import PptxExporter, SlideItem, VALID_LAYOUTS, VALID_TRANSITIONS
 from .headless_qt import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFormLayout,
@@ -53,6 +57,7 @@ from .headless_qt import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QTextBrowser,
     QWidget,
@@ -80,6 +85,15 @@ _THEME_CHOICES: List[tuple] = [
 ]
 
 _ASPECT_CHOICES: List[str] = ["16:9", "4:3"]
+
+_TRANSITION_LABELS: Dict[str, str] = {
+    "none": "None",
+    "fade": "Fade",
+    "push": "Push",
+    "wipe": "Wipe",
+    "cut": "Cut",
+    "split": "Split",
+}
 
 
 def _count_words(text: str) -> int:
@@ -118,6 +132,8 @@ class SlideDeckStudioTab(QWidget):
         self._ui_theme_mode: str = "light"
         self._loading_form: bool = False
         self._last_preview_html: str = ""
+        self._smart_diagram_tmp_dir: Optional[str] = None
+        self._smart_diagram_counter: int = 0
 
         self._build_ui()
         self._refresh_slide_list(select_index=0)
@@ -284,6 +300,35 @@ class SlideDeckStudioTab(QWidget):
         self.layout_combo.currentIndexChanged.connect(self._on_form_field_changed)
         form.addRow("Layout:", self.layout_combo)
 
+        trans_row = QHBoxLayout()
+        trans_row.setSpacing(6)
+        self.transition_combo = QComboBox(self.editor_container)
+        self.transition_combo.setObjectName("SlideTransitionCombo")
+        for tr_key in VALID_TRANSITIONS:
+            self.transition_combo.addItem(_TRANSITION_LABELS.get(tr_key, tr_key.title()), tr_key)
+        self.transition_combo.currentIndexChanged.connect(self._on_form_field_changed)
+
+        self.transition_ms_spin = QSpinBox(self.editor_container)
+        self.transition_ms_spin.setObjectName("SlideTransitionMsSpin")
+        self.transition_ms_spin.setRange(100, 10000)
+        self.transition_ms_spin.setValue(500)
+        if hasattr(self.transition_ms_spin, "setSuffix"):
+            self.transition_ms_spin.setSuffix(" ms")
+        if hasattr(self.transition_ms_spin, "valueChanged"):
+            self.transition_ms_spin.valueChanged.connect(self._on_form_field_changed)
+
+        self.bullet_reveal_check = QCheckBox("Bullet-by-Bullet Click Reveal", self.editor_container)
+        self.bullet_reveal_check.setObjectName("SlideBulletRevealCheck")
+        if hasattr(self.bullet_reveal_check, "toggled"):
+            self.bullet_reveal_check.toggled.connect(self._on_form_field_changed)
+        elif hasattr(self.bullet_reveal_check, "stateChanged"):
+            self.bullet_reveal_check.stateChanged.connect(self._on_form_field_changed)
+
+        trans_row.addWidget(self.transition_combo)
+        trans_row.addWidget(self.transition_ms_spin)
+        trans_row.addWidget(self.bullet_reveal_check)
+        form.addRow("Transition:", trans_row)
+
         img_row = QHBoxLayout()
         img_row.setSpacing(4)
         self.image_path_edit = QLineEdit(self.editor_container)
@@ -294,6 +339,19 @@ class SlideDeckStudioTab(QWidget):
         img_row.addWidget(self.image_path_edit)
         img_row.addWidget(self.btn_pick_image)
         form.addRow("Image:", img_row)
+
+        diag_row = QHBoxLayout()
+        diag_row.setSpacing(4)
+        self.smart_diagram_combo = QComboBox(self.editor_container)
+        self.smart_diagram_combo.setObjectName("SlideSmartDiagramCombo")
+        for diag_key in DIAGRAM_TYPES:
+            self.smart_diagram_combo.addItem(DIAGRAM_METADATA[diag_key]["label"], diag_key)
+        self.btn_insert_smart_diagram = QPushButton("Insert Smart Diagram", self.editor_container)
+        self.btn_insert_smart_diagram.setObjectName("SlideInsertSmartDiagramBtn")
+        self.btn_insert_smart_diagram.clicked.connect(self._on_insert_smart_diagram_clicked)
+        diag_row.addWidget(self.smart_diagram_combo)
+        diag_row.addWidget(self.btn_insert_smart_diagram)
+        form.addRow("Smart Diagram:", diag_row)
 
         ed_layout.addLayout(form)
 
@@ -586,12 +644,99 @@ class SlideDeckStudioTab(QWidget):
             self.cb_aspect.setCurrentIndex(idx)
         self._update_preview_and_stats()
 
+    def set_slide_transition(self, transition: str, transition_ms: int = 500) -> None:
+        """Set transition style (`none`/`fade`/`push`/`wipe`/`cut`/`split`) and duration on active slide."""
+        norm = str(transition or "none").strip().lower()
+        if norm not in VALID_TRANSITIONS:
+            norm = "none"
+        ms_val = max(100, min(10000, int(transition_ms)))
+        tr_idx = self.transition_combo.findData(norm)
+        if tr_idx >= 0:
+            self.transition_combo.setCurrentIndex(tr_idx)
+        self.transition_ms_spin.setValue(ms_val)
+        self._flush_form_to_current_slide()
+        self._update_preview_and_stats()
+
+    def set_bullet_reveal(self, enabled: bool) -> None:
+        """Enable or disable click-triggered bullet-by-bullet reveal on the active slide."""
+        self.bullet_reveal_check.setChecked(bool(enabled))
+        self._flush_form_to_current_slide()
+        self._update_preview_and_stats()
+
+    def insert_smart_diagram(
+        self,
+        diagram_type: Optional[str] = None,
+        *,
+        title: Optional[str] = None,
+        items: Optional[Sequence[Any]] = None,
+        palette: Optional[str] = None,
+        output_dir: Optional[str] = None,
+    ) -> str:
+        """Generate a pure-MIT vector Smart Diagram SVG and attach it to the active slide."""
+        self._flush_form_to_current_slide()
+        chosen = diagram_type or str(self.smart_diagram_combo.currentData() or "process_chevron")
+        if chosen not in DIAGRAM_TYPES:
+            chosen = "process_chevron"
+
+        slide = self._slides[self._current_index] if self._slides else SlideItem(title="Diagram", layout="figure")
+        eff_title = title if title is not None else (slide.title or DIAGRAM_METADATA[chosen]["default_title"])
+        eff_palette = palette or (
+            "midnight_dark"
+            if self._slide_theme == "midnight_dark"
+            else ("editorial_sepia" if self._slide_theme == "editorial_sepia" else "okabe_ito")
+        )
+
+        # Derive diagram items from slide bullets if explicit items were not provided
+        eff_items = list(items) if items is not None else None
+        if eff_items is None and slide.body_markdown.strip():
+            extracted = [
+                re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", ln).strip()
+                for ln in slide.body_markdown.splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            ]
+            if len(extracted) >= 2:
+                eff_items = extracted[:8]
+
+        svg_str = SmartDiagramEngine.render_svg(
+            chosen,
+            items=eff_items,
+            title=eff_title,
+            palette=eff_palette,
+        )
+
+        target_dir = output_dir or self._base_dir
+        if not target_dir:
+            if not self._smart_diagram_tmp_dir or not os.path.isdir(self._smart_diagram_tmp_dir):
+                self._smart_diagram_tmp_dir = tempfile.mkdtemp(prefix="mw_slide_diagrams_")
+            target_dir = self._smart_diagram_tmp_dir
+
+        self._smart_diagram_counter += 1
+        stem = f"smart_{chosen}_{self._smart_diagram_counter}"
+        svg_path = os.path.join(target_dir, f"{stem}.svg")
+        SmartDiagramEngine.export_svg(svg_str, svg_path)
+
+        if self._slides and 0 <= self._current_index < len(self._slides):
+            slide.image_path = svg_path
+            if not slide.body_markdown.strip() and slide.layout in ("title_content", "blank"):
+                slide.layout = "figure"
+            self._load_current_slide_into_form()
+
+        self.status_message.emit(f"Inserted Smart Diagram ({DIAGRAM_METADATA[chosen]['label']}) into slide.")
+        return svg_path
+
     def shutdown(self) -> None:
-        """Cleanly flush state prior to widget disposal."""
+        """Cleanly flush state and remove temporary Smart Diagram staging dir prior to disposal."""
         try:
             self._flush_form_to_current_slide()
         except Exception as exc:
             log_suppressed(_logger, "Failed flushing slide editor state during shutdown", exc)
+        tmp_dir = self._smart_diagram_tmp_dir
+        self._smart_diagram_tmp_dir = None
+        if tmp_dir and os.path.isdir(tmp_dir):
+            try:
+                shutil.rmtree(tmp_dir)
+            except OSError as exc:
+                log_suppressed(_logger, f"Failed cleaning up temporary slide diagram dir {tmp_dir}", exc)
 
     # ------------------------------------------------------------------
     # Internal Synchronization & Event Handlers
@@ -633,6 +778,11 @@ class SlideDeckStudioTab(QWidget):
             lay_idx = self.layout_combo.findData(slide.layout)
             if lay_idx >= 0:
                 self.layout_combo.setCurrentIndex(lay_idx)
+            tr_idx = self.transition_combo.findData(slide.transition)
+            if tr_idx >= 0:
+                self.transition_combo.setCurrentIndex(tr_idx)
+            self.transition_ms_spin.setValue(int(slide.transition_ms))
+            self.bullet_reveal_check.setChecked(bool(slide.bullet_reveal))
             self.image_path_edit.setText(slide.image_path)
             self.body_edit.setPlainText(slide.body_markdown)
             self.notes_edit.setPlainText(slide.speaker_notes)
@@ -649,6 +799,11 @@ class SlideDeckStudioTab(QWidget):
         lay_data = self.layout_combo.currentData()
         if isinstance(lay_data, str) and lay_data in VALID_LAYOUTS:
             slide.layout = lay_data
+        tr_data = self.transition_combo.currentData()
+        if isinstance(tr_data, str) and tr_data in VALID_TRANSITIONS:
+            slide.transition = tr_data
+        slide.transition_ms = max(100, min(10000, int(self.transition_ms_spin.value())))
+        slide.bullet_reveal = bool(self.bullet_reveal_check.isChecked())
         slide.image_path = self.image_path_edit.text().strip()
         slide.body_markdown = self.body_edit.toPlainText()
         slide.speaker_notes = self.notes_edit.toPlainText()
@@ -762,6 +917,13 @@ class SlideDeckStudioTab(QWidget):
                 self.image_path_edit.setText(path)
         except Exception as exc:
             log_suppressed(_logger, "Image picker dialog failed in SlideDeckStudioTab", exc)
+
+    def _on_insert_smart_diagram_clicked(self, _checked: bool = False) -> None:
+        try:
+            self.insert_smart_diagram()
+        except Exception as exc:
+            log_suppressed(_logger, "Smart Diagram insertion failed in SlideDeckStudioTab", exc)
+            QMessageBox.warning(self, "Smart Diagram Error", f"Could not insert Smart Diagram:\n{exc}")
 
     def _on_export_pptx_clicked(self, _checked: bool = False) -> None:
         try:

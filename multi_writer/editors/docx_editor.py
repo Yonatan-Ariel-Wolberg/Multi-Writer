@@ -43,7 +43,24 @@ from ..export.odt_export import OdtExporter
 from ..core.entity_bible import LocalSystemLanguageManager
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.template_library import FigureTemplateGallery, TableTemplateGallery
+from ..core.typography_symbols import (
+    FONT_SIZE_LABELS,
+    FONT_SIZE_SCALE_PT,
+    SIL_OFL_FONT_CATALOG,
+    CodeBlockDialog,
+    SymbolEntry,
+    SymbolPickerDialog,
+    format_font_size_label,
+    format_symbol_for_editor,
+    get_font_families,
+    parse_custom_font_size,
+)
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
+from ..utils.syntax_highlighter import (
+    CODE_BLOCK_FONT_SIZE_PT,
+    format_markdown_code_block,
+    format_markdown_inline_code,
+)
 from .libreoffice_bridge import LibreOfficeBridge
 from .paginated_word_canvas import (
     MARGIN_PRESETS_MM,
@@ -120,10 +137,19 @@ else:
             self._size = int(size)
 
         def setPointSize(self, pt):
-            self._size = int(pt)
+            self._size = float(pt)
+
+        def setPointSizeF(self, pt):
+            self._size = float(pt)
 
         def pointSize(self):
-            return self._size
+            return int(round(self._size))
+
+        def pointSizeF(self):
+            return float(self._size)
+
+        def family(self):
+            return self._family
 
     class QColor:
         def __init__(self, color="#000000", *a):
@@ -156,6 +182,10 @@ else:
         def setFontStrikeOut(self, v): self._strike = bool(v)
         def fontStrikeOut(self): return self._strike
         def setFontPointSize(self, pt): self._point_size = float(pt)
+        def fontPointSize(self): return self._point_size
+        def setFontFamily(self, fam): self._family = str(fam)
+        def setFontFamilies(self, fams): self._family = str(fams[0]) if fams else "Consolas"
+        def fontFamily(self): return getattr(self, "_family", "")
         def setForeground(self, c): self._fg = c
         def setBackground(self, c): self._bg = c
 
@@ -369,6 +399,13 @@ else:
             super().__init__(*a, **k)
             self._entries: List[Tuple[str, Any]] = []
             self._idx: int = -1
+            self._editable: bool = False
+
+        def setEditable(self, b: bool):
+            self._editable = bool(b)
+
+        def isEditable(self) -> bool:
+            return self._editable
 
         def clear(self):
             self._entries.clear()
@@ -387,6 +424,18 @@ else:
 
         def count(self) -> int:
             return len(self._entries)
+
+        def itemText(self, idx: int) -> str:
+            if 0 <= idx < len(self._entries):
+                return self._entries[idx][0]
+            return ""
+
+        def findText(self, text: str) -> int:
+            t_s = str(text)
+            for i, (lbl, _d) in enumerate(self._entries):
+                if lbl == t_s:
+                    return i
+            return -1
 
         def currentIndex(self) -> int:
             return self._idx
@@ -1287,19 +1336,22 @@ class WordPreviewRenderer:
             background-color: #f8fafc;
         }}
         code {{
-            font-family: "Consolas", monospace;
+            font-family: "Consolas", "JetBrains Mono", "Courier New", monospace;
             background: #f1f5f9;
             padding: 2px 4px;
             border-radius: 3px;
-            font-size: 9.5pt;
+            font-size: 10pt;
         }}
         pre {{
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            padding: 10px;
+            background: #f1f5f9;
+            border: 1px solid #cbd5e1;
+            border-left: 3px solid #0284c7;
+            padding: 10px 12px;
             border-radius: 4px;
-            font-family: "Consolas", monospace;
-            font-size: 9.5pt;
+            font-family: "Consolas", "JetBrains Mono", "Courier New", monospace;
+            font-size: 10pt;
+            line-height: 1.15;
+            white-space: pre;
             overflow-x: auto;
         }}
         .page-break {{
@@ -1889,7 +1941,7 @@ class DocxEditorTab(QWidget):
 
     DEFAULT_FONT_SIZE = 11
     MIN_FONT_SIZE = 8
-    MAX_FONT_SIZE = 28
+    MAX_FONT_SIZE = 72
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1900,7 +1952,7 @@ class DocxEditorTab(QWidget):
         self._is_dirty: bool = False
         self._is_dark_theme: bool = True
         self._font_family: str = "Calibri"
-        self._font_size: int = self.DEFAULT_FONT_SIZE
+        self._font_size: float = float(self.DEFAULT_FONT_SIZE)
         self._uses_shared_find_bar: bool = False
         self._edit_mode: str = "Markdown Source"
         self._view_mode: str = "Edit Flow"
@@ -2049,15 +2101,21 @@ class DocxEditorTab(QWidget):
         home_layout.setContentsMargins(6, 2, 6, 2)
         home_layout.setSpacing(4)
 
-        # Font Family & Size
+        # Font Family (SIL OFL 1.1 + Office Metric Aliases) & Full 8-72 pt Editable Size Scale
         self.cb_font = QComboBox()
-        self.cb_font.addItems(["Calibri", "Aptos", "Arial", "Times New Roman", "Georgia", "Garamond", "Consolas"])
+        self.cb_font.setObjectName("DocxFontCombo")
+        self.cb_font.setToolTip("Select SIL OFL 1.1 / Apache-2.0 Commercial-Safe Font Family")
+        self.cb_font.addItems(get_font_families(include_aliases=True))
+        self.cb_font.setCurrentText(self._font_family)
         self.cb_font.currentTextChanged.connect(self._set_font_family)
         home_layout.addWidget(self.cb_font)
 
         self.cb_font_size = QComboBox()
-        self.cb_font_size.addItems(["9 pt", "10 pt", "11 pt", "12 pt", "14 pt", "16 pt", "18 pt", "24 pt", "32 pt"])
-        self.cb_font_size.setCurrentText("11 pt")
+        self.cb_font_size.setObjectName("DocxFontSizeCombo")
+        self.cb_font_size.setToolTip("Font Size (8–72 pt, editable for custom sizes)")
+        self.cb_font_size.setEditable(True)
+        self.cb_font_size.addItems(list(FONT_SIZE_LABELS))
+        self.cb_font_size.setCurrentText(format_font_size_label(self._font_size))
         self.cb_font_size.currentTextChanged.connect(self._set_font_size)
         home_layout.addWidget(self.cb_font_size)
 
@@ -2085,6 +2143,24 @@ class DocxEditorTab(QWidget):
         btn_highlight.setToolTip("Highlight (==text==)")
         btn_highlight.clicked.connect(lambda: self._wrap_selection("==", "=="))
         home_layout.addWidget(btn_highlight)
+
+        self.btn_inline_code = QPushButton("` Inline Code")
+        self.btn_inline_code.setObjectName("DocxInlineCodeBtn")
+        self.btn_inline_code.setToolTip("Insert or wrap selection as 10 pt Monospace Inline Code")
+        self.btn_inline_code.clicked.connect(lambda _c=False: self.insert_inline_code())
+        home_layout.addWidget(self.btn_inline_code)
+
+        self.btn_code_block = QPushButton("💻 Code Block")
+        self.btn_code_block.setObjectName("DocxCodeBlockBtn")
+        self.btn_code_block.setToolTip("Insert 10 pt Monospace Shaded Code Block (40+ Languages)")
+        self.btn_code_block.clicked.connect(lambda _c=False: self.insert_code_block())
+        home_layout.addWidget(self.btn_code_block)
+
+        self.btn_symbol_picker = QPushButton("Ω Symbols")
+        self.btn_symbol_picker.setObjectName("DocxSymbolPickerBtn")
+        self.btn_symbol_picker.setToolTip("Open Unified 360+ 12-Category Symbol Picker")
+        self.btn_symbol_picker.clicked.connect(lambda _c=False: self.open_symbol_picker(show_modal=True))
+        home_layout.addWidget(self.btn_symbol_picker)
 
         btn_sub = QPushButton("X₂")
         btn_sub.setToolTip("Subscript (~text~)")
@@ -2874,7 +2950,11 @@ class DocxEditorTab(QWidget):
 
     def _apply_editor_font(self) -> None:
         try:
-            self.editor.setFont(QFont(self._font_family, self._font_size))
+            pt = float(getattr(self, "_font_size", self.DEFAULT_FONT_SIZE))
+            f = QFont(self._font_family, int(round(pt)))
+            if hasattr(f, "setPointSizeF"):
+                f.setPointSizeF(pt)
+            self.editor.setFont(f)
         except Exception as exc:
             log_suppressed(_logger, "Could not apply DOCX editor font", exc)
 
@@ -3441,19 +3521,19 @@ class DocxEditorTab(QWidget):
                 self.find_input.setFocus()
 
     def zoom_in(self, step: int = 1) -> int:
-        self._font_size = min(self.MAX_FONT_SIZE, self._font_size + max(1, int(step)))
+        self._font_size = float(min(self.MAX_FONT_SIZE, int(round(self._font_size)) + max(1, int(step))))
         self._apply_editor_font()
-        return self._font_size
+        return int(round(self._font_size))
 
     def zoom_out(self, step: int = 1) -> int:
-        self._font_size = max(self.MIN_FONT_SIZE, self._font_size - max(1, int(step)))
+        self._font_size = float(max(self.MIN_FONT_SIZE, int(round(self._font_size)) - max(1, int(step))))
         self._apply_editor_font()
-        return self._font_size
+        return int(round(self._font_size))
 
     def zoom_reset(self) -> int:
-        self._font_size = self.DEFAULT_FONT_SIZE
+        self._font_size = float(self.DEFAULT_FONT_SIZE)
         self._apply_editor_font()
-        return self._font_size
+        return int(round(self._font_size))
 
     def undo(self) -> None:
         if hasattr(self.editor, "undo"):
@@ -3874,25 +3954,162 @@ class DocxEditorTab(QWidget):
         QMessageBox.information(self, "Imported", f"'{title}' has been added to your Binder manuscript!")
 
     def _set_font_family(self, font_name: str):
+        self.set_font_family(font_name)
+
+    def set_font_family(self, font_name: str) -> str:
+        """Select a commercial-safe SIL OFL 1.1 / Office font family for the DOCX editor."""
+        clean = str(font_name or "").strip() or "Calibri"
         try:
-            self._font_family = font_name
+            self._font_family = clean
+            if hasattr(self, "cb_font") and self.cb_font is not None:
+                self.cb_font.blockSignals(True)
+                self.cb_font.setCurrentText(clean)
+                self.cb_font.blockSignals(False)
             if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text" and hasattr(self.editor, "setFontFamily"):
-                self.editor.setFontFamily(font_name)
+                self.editor.setFontFamily(clean)
             else:
                 self._apply_editor_font()
         except Exception as exc:
             log_suppressed(_logger, "Could not set DOCX font family", exc)
+        return self._font_family
+
+    def get_font_family(self) -> str:
+        return getattr(self, "_font_family", "Calibri")
 
     def _set_font_size(self, size_str: str):
         try:
-            pt = int(size_str.replace("pt", "").strip())
-            self._font_size = max(self.MIN_FONT_SIZE, min(self.MAX_FONT_SIZE, pt))
+            self.set_font_size(size_str)
+        except ValueError as exc:
+            log_suppressed(_logger, f"Ignored invalid DOCX font size {size_str!r}", exc)
+
+    def set_font_size(self, size: Any) -> float:
+        """Apply a standard (8-72 pt) or custom point size to the DOCX editor."""
+        pt = parse_custom_font_size(size, min_pt=4.0, max_pt=200.0)
+        self._font_size = pt
+        if hasattr(self, "cb_font_size") and self.cb_font_size is not None:
+            self.cb_font_size.blockSignals(True)
+            self.cb_font_size.setCurrentText(format_font_size_label(pt))
+            self.cb_font_size.blockSignals(False)
+        try:
             if getattr(self, "_edit_mode", "Markdown Source") == "WYSIWYG Rich Text" and hasattr(self.editor, "setFontPointSize"):
                 self.editor.setFontPointSize(float(self._font_size))
             else:
                 self._apply_editor_font()
         except Exception as exc:
-            log_suppressed(_logger, "Could not set DOCX font size", exc)
+            log_suppressed(_logger, "Could not apply DOCX font size", exc)
+        return self._font_size
+
+    def get_font_size(self) -> float:
+        return float(getattr(self, "_font_size", self.DEFAULT_FONT_SIZE))
+
+    def insert_inline_code(self, code: Optional[str] = None) -> str:
+        """Apply 10 pt monospace inline code formatting (WYSIWYG) or insert Markdown inline code span."""
+        if self.is_wysiwyg_mode():
+            fmt = QTextCharFormat()
+            if hasattr(fmt, "setFontFamily"):
+                fmt.setFontFamily("Consolas")
+            elif hasattr(fmt, "setFontFamilies"):
+                fmt.setFontFamilies(["Consolas", "JetBrains Mono", "Courier New"])
+            fmt.setFontPointSize(float(CODE_BLOCK_FONT_SIZE_PT))
+            fmt.setBackground(QColor("#f1f5f9"))
+            if hasattr(self.editor, "mergeCurrentCharFormat"):
+                self.editor.mergeCurrentCharFormat(fmt)
+            cursor = self.editor.textCursor()
+            raw = code if code is not None else (cursor.selectedText() if hasattr(cursor, "selectedText") and cursor.selectedText() else "code")
+            esc = html.escape(str(raw))
+            frag = (
+                f'<code style="font-family: Consolas, \'JetBrains Mono\', monospace; '
+                f'font-size: {CODE_BLOCK_FONT_SIZE_PT}pt; background-color: #f1f5f9;">{esc}</code>'
+            )
+            if hasattr(cursor, "insertHtml"):
+                cursor.insertHtml(frag)
+            else:
+                cursor.insertText(str(raw))
+            self._update_preview()
+            return format_markdown_inline_code(str(raw))
+
+        cursor = self.editor.textCursor()
+        if code is not None:
+            snippet = format_markdown_inline_code(code)
+        else:
+            sel = cursor.selectedText() if hasattr(cursor, "selectedText") else ""
+            snippet = format_markdown_inline_code(sel or "code")
+        cursor.insertText(snippet)
+        if hasattr(self.editor, "setTextCursor"):
+            self.editor.setTextCursor(cursor)
+        self._update_preview()
+        return snippet
+
+    def open_code_block_dialog(
+        self,
+        *,
+        default_language: str = "python",
+        initial_code: str = "",
+    ) -> CodeBlockDialog:
+        """Instantiate a searchable 40-language CodeBlockDialog configured for DOCX."""
+        return CodeBlockDialog(
+            self,
+            mode="docx",
+            default_language=default_language,
+            initial_code=initial_code,
+        )
+
+    def insert_code_block(
+        self,
+        language: Optional[str] = None,
+        code: Optional[str] = None,
+    ) -> str:
+        """Insert a 10 pt monospace shaded code block preserving whitespace (opens 40-lang picker if `language` is None)."""
+        chosen_lang = language
+        chosen_code = code
+        if chosen_lang is None:
+            dlg = self.open_code_block_dialog(initial_code=chosen_code or "")
+            if PYQT_AVAILABLE and hasattr(self, "isVisible") and self.isVisible():
+                accepted_val = getattr(QDialog, "DialogCode", None)
+                acc = accepted_val.Accepted if accepted_val is not None else 1
+                if dlg.exec() != acc:
+                    return ""
+                chosen_lang = dlg.get_language()
+                chosen_code = dlg.get_code()
+            else:
+                chosen_lang = dlg.get_language()
+                chosen_code = chosen_code if chosen_code is not None else (dlg.get_code() or "# code")
+
+        code_body = chosen_code if chosen_code is not None else "# code"
+        block_md = format_markdown_code_block(code_body, chosen_lang)
+        if self.is_wysiwyg_mode():
+            esc_lang = html.escape(str(chosen_lang or ""))
+            esc_code = html.escape(code_body)
+            block_html = (
+                f'<pre data-lang="{esc_lang}" style="font-family: Consolas, \'JetBrains Mono\', \'Courier New\', monospace; '
+                f'font-size: {CODE_BLOCK_FONT_SIZE_PT}pt; line-height: 1.15; background-color: #f1f5f9; '
+                f'border: 1px solid #cbd5e1; border-left: 3px solid #0284c7; padding: 10px 12px; white-space: pre;">'
+                f'<code class="language-{esc_lang}">{esc_code}</code></pre><p></p>'
+            )
+            cursor = self.editor.textCursor()
+            if hasattr(cursor, "insertHtml"):
+                cursor.insertHtml(block_html)
+            else:
+                cursor.insertText(f"\n{block_md}\n")
+        else:
+            self.insert_text_at_cursor(f"\n{block_md}\n")
+        self._update_preview()
+        return block_md
+
+    def open_symbol_picker(self, *, show_modal: bool = False) -> SymbolPickerDialog:
+        """Open the unified 360+ 12-Category Symbol Picker wired to insert Unicode glyphs into DOCX."""
+        dlg = SymbolPickerDialog(self, mode="docx")
+        dlg.entry_selected.connect(self.insert_symbol)
+        if show_modal and PYQT_AVAILABLE and hasattr(dlg, "exec"):
+            dlg.exec()
+        return dlg
+
+    def insert_symbol(self, entry: Any) -> str:
+        """Insert a `SymbolEntry` (or raw symbol string) as a Unicode glyph into the DOCX editor."""
+        rendered = format_symbol_for_editor(entry, mode="docx")
+        if rendered:
+            self._insert_special_char(rendered)
+        return rendered
 
     def _insert_table_grid(self, rows: int, cols: int):
         header_row = "| " + " | ".join(f"Header {c+1}" for c in range(cols)) + " |"
@@ -3925,7 +4142,7 @@ class DocxEditorTab(QWidget):
         cursor.insertText(char)
 
     def _show_special_characters_dialog(self):
-        self._insert_special_char("—")
+        self.open_symbol_picker(show_modal=True)
 
     def _on_margin_changed(self, mode: str):
         label = str(mode or "").strip()
@@ -4485,4 +4702,7 @@ class DocxEditorTab(QWidget):
         )
         if hasattr(self, "isVisible") and self.isVisible():
             QMessageBox.information(self, "Readability Inspector", msg)
+
+
+DocxEditor = DocxEditorTab
 

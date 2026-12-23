@@ -19,8 +19,10 @@ Key Invariants & Design Notes:
       subscript parsing so variable identifiers stay intact.
 """
 
+from __future__ import annotations
+
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 
 _SUPERSCRIPT_MAP = {
@@ -105,13 +107,51 @@ _BLACKBOARD_MAP = {
     "A": "𝔸", "B": "𝔹", "C": "ℂ", "D": "𝔻", "E": "𝔼", "F": "𝔽", "G": "𝔾",
     "H": "ℍ", "I": "𝕀", "J": "𝕁", "K": "𝕂", "L": "𝕃", "M": "𝕄", "N": "ℕ",
     "O": "𝕆", "P": "ℙ", "Q": "ℚ", "R": "ℝ", "S": "𝕊", "T": "𝕋", "U": "𝕌",
-    "V": "𝕍", "W": "𝕎", "X": "𝕏", "Y": "𝕐", "Z": "ℤ", "1": "𝟙",
+    "V": "𝕍", "W": "𝕎", "X": "𝕏", "Y": "𝕐", "Z": "ℤ",
+    "0": "𝟘", "1": "𝟙", "2": "𝟚", "3": "𝟛", "4": "𝟜",
+    "5": "𝟝", "6": "𝟞", "7": "𝟟", "8": "𝟠", "9": "𝟡", "k": "𝕜",
 }
 _CALLIGRAPHIC_MAP = {
     "A": "𝒜", "B": "ℬ", "C": "𝒞", "D": "𝒟", "E": "ℰ", "F": "ℱ", "G": "𝒢",
     "H": "ℋ", "I": "ℐ", "J": "𝒥", "K": "𝒦", "L": "ℒ", "M": "ℳ", "N": "𝒩",
     "O": "𝒪", "P": "𝒫", "Q": "𝒬", "R": "ℛ", "S": "𝒮", "T": "𝒯", "U": "𝒰",
     "V": "𝒱", "W": "𝒲", "X": "𝒳", "Y": "𝒴", "Z": "𝒵",
+}
+_SCRIPT_MAP = dict(_CALLIGRAPHIC_MAP)
+_SCRIPT_MAP.update({
+    "a": "𝒶", "b": "𝒷", "c": "𝒸", "d": "𝒹", "e": "ℯ", "f": "𝒻", "g": "ℊ",
+    "h": "𝒽", "i": "𝒾", "j": "𝒿", "k": "𝓀", "l": "𝓁", "m": "𝓂", "n": "𝓃",
+    "o": "ℴ", "p": "𝓅", "q": "𝓆", "r": "𝓇", "s": "𝓈", "t": "𝓉", "u": "𝓊",
+    "v": "𝓋", "w": "𝓌", "x": "𝓍", "y": "𝓎", "z": "𝓏",
+})
+_FRAKTUR_MAP = {
+    "A": "𝔄", "B": "𝔅", "C": "ℭ", "D": "𝔇", "E": "𝔈", "F": "𝔉", "G": "𝔊",
+    "H": "ℌ", "I": "ℑ", "J": "𝔍", "K": "𝔎", "L": "𝔏", "M": "𝔐", "N": "𝔑",
+    "O": "𝔒", "P": "𝔓", "Q": "𝔔", "R": "ℜ", "S": "𝔖", "T": "𝔗", "U": "𝔘",
+    "V": "𝔙", "W": "𝔚", "X": "𝔛", "Y": "𝔜", "Z": "ℨ",
+    "a": "𝔞", "b": "𝔟", "c": "𝔠", "d": "𝔡", "e": "𝔢", "f": "𝔣", "g": "𝔤",
+    "h": "𝔥", "i": "𝔦", "j": "𝔧", "k": "𝔨", "l": "𝔩", "m": "𝔪", "n": "𝔫",
+    "o": "𝔬", "p": "𝔭", "q": "𝔮", "r": "𝔯", "s": "𝔰", "t": "𝔱", "u": "𝔲",
+    "v": "𝔳", "w": "𝔴", "x": "𝔵", "y": "𝔶", "z": "𝔷",
+}
+_SUBSCRIPT_MAP = {
+    "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄",
+    "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
+    "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎",
+}
+_SI_UNIT_PREFIXES = {
+    "yocto": "y", "zepto": "z", "atto": "a", "femto": "f", "pico": "p",
+    "nano": "n", "micro": "μ", "milli": "m", "centi": "c", "deci": "d",
+    "deca": "da", "hecto": "h", "kilo": "k", "mega": "M", "giga": "G",
+    "tera": "T", "peta": "P", "exa": "E",
+}
+_SI_UNIT_NAMES = {
+    "metre": "m", "meter": "m", "gram": "g", "second": "s", "ampere": "A",
+    "kelvin": "K", "mole": "mol", "candela": "cd", "hertz": "Hz",
+    "newton": "N", "pascal": "Pa", "joule": "J", "watt": "W", "volt": "V",
+    "ohm": "Ω", "celsius": "°C", "litre": "L", "liter": "L", "degree": "°",
+    "percent": "%", "angstrom": "Å", "dalton": "Da", "basepair": "bp",
+    "per": "/", "squared": "²", "cubed": "³",
 }
 
 _UPRIGHT_OP_CHARS = set("∫∬∭∮∑∏∐⋃⋂⨁⨂∂∇|")
@@ -134,7 +174,7 @@ _ACCENT_COMBINING_MAP: Dict[str, str] = {
 _FONT_WRAPPER_CMDS = (
     "text", "mathrm", "mathbf", "mathit", "operatorname",
     "textrm", "textbf", "textit", "textsf", "texttt",
-    "mathsf", "mathtt", "mathfrak", "bm", "boldsymbol",
+    "mathsf", "mathtt", "bm", "boldsymbol", "boxed",
     "mbox", "hbox", "mathbin", "mathrel", "mathord", "underline",
 )
 _COMBINING_MARKS = frozenset(
@@ -143,9 +183,27 @@ _COMBINING_MARKS = frozenset(
 _SPECIAL_SYMBOL_BASES = (
     set(_BLACKBOARD_MAP.values())
     | set(_CALLIGRAPHIC_MAP.values())
+    | set(_SCRIPT_MAP.values())
+    | set(_FRAKTUR_MAP.values())
     | _UPRIGHT_OP_CHARS
     | {"ℓ", "ℏ", "℘", "ℜ", "ℑ", "ℵ"}
 )
+
+_COMPLEX_INLINE_MATH_RE = re.compile(
+    r"(?:\\(?:d|t)?frac(?![a-zA-Z])|\\(?:d|t)?binom(?![a-zA-Z])|\\choose(?![a-zA-Z])"
+    r"|\\sqrt(?![a-zA-Z])|\\(?:i{1,3}nt|oint|sum|prod|coprod|bigcup|bigcap|bigoplus|bigotimes)(?![a-zA-Z])"
+    r"|\\begin\{|\\(?:overset|underset|stackrel|substack|boxed|prescript|underbrace|overbrace|overline|underline)(?![a-zA-Z])"
+    r"|\\(?:ce|ch|SI|qty|si|unit|num|bra|ket|braket|Bra|Ket|Braket|DeclareMathOperator)(?![a-zA-Z])"
+    r"|\\(?:left|middle)(?![a-zA-Z])|(?<!\\)[_^])"
+)
+
+
+def is_complex_inline_math(expr: str) -> bool:
+    """Return True if an inline LaTeX expression requires native `<m:oMath>` rather than flat Unicode."""
+    s = (expr or "").strip()
+    if not s:
+        return False
+    return bool(_COMPLEX_INLINE_MATH_RE.search(s))
 
 
 def _extract_balanced(text: str, open_idx: int, open_ch: str = "{", close_ch: str = "}"):
@@ -168,29 +226,50 @@ def _extract_balanced(text: str, open_idx: int, open_ch: str = "{", close_ch: st
     return text[open_idx + 1 : pos - 1], pos
 
 
+def _extract_single_arg(text: str, start_idx: int) -> Tuple[Optional[str], int]:
+    """Read either balanced `{...}`, a `\\cmd` token, or a single non-delimiter token."""
+    n = len(text)
+    cur = start_idx
+    while cur < n and text[cur].isspace():
+        cur += 1
+    if cur >= n:
+        return None, cur
+    if text[cur] == "{":
+        return _extract_balanced(text, cur, "{", "}")
+    if text[cur] == "\\":
+        m = re.match(r"\\[a-zA-Z]+", text[cur:])
+        if m:
+            return m.group(0), cur + len(m.group(0))
+        if cur + 1 < n:
+            return text[cur : cur + 2], cur + 2
+        return None, cur
+    if text[cur] in ("}", "&"):
+        return None, cur
+    return text[cur], cur + 1
+
+
 def unwrap_latex_fractions(text: str) -> str:
-    """Iteratively unwraps nested \\frac{num}{den} into (num)/(den) with brace balancing."""
+    """Iteratively unwraps nested `\\frac{num}{den}`, unbraced `\\frac12`, and `\\binom{n}{k}`."""
     search_from = 0
     while True:
-        m = re.search(r"\\(?:d|t)?frac(?![a-zA-Z])", text[search_from:])
+        m = re.search(r"\\(?:(?:d|t)?frac|(?:d|t)?binom)(?![a-zA-Z])", text[search_from:])
         if not m:
             break
         idx = search_from + m.start()
+        cmd = m.group(0)
         cur = search_from + m.end()
-        while cur < len(text) and text[cur].isspace():
-            cur += 1
-        num, pos = _extract_balanced(text, cur, "{", "}")
+        num, pos = _extract_single_arg(text, cur)
         if num is None:
             search_from = cur
             continue
-        cur2 = pos
-        while cur2 < len(text) and text[cur2].isspace():
-            cur2 += 1
-        den, pos2 = _extract_balanced(text, cur2, "{", "}")
+        den, pos2 = _extract_single_arg(text, pos)
         if den is None:
-            search_from = cur2
+            search_from = pos
             continue
-        replacement = f"({num})/({den})"
+        if "binom" in cmd:
+            replacement = f"C({num}, {den})"
+        else:
+            replacement = f"({num})/({den})"
         text = text[:idx] + replacement + text[pos2:]
         search_from = idx
     return text
@@ -206,7 +285,7 @@ def _format_radical_degree(deg: str) -> str:
 
 
 def unwrap_latex_sqrts(text: str) -> str:
-    """Iteratively unwraps nested \\sqrt{x} and \\sqrt[n]{x} into √(x) / ⁿ√(x) with brace balancing."""
+    """Iteratively unwraps nested `\\sqrt{x}`, `\\sqrt[n]{x}`, and unbraced `\\sqrt2`."""
     search_from = 0
     while True:
         m = re.search(r"\\sqrt(?![a-zA-Z])", text[search_from:])
@@ -226,7 +305,7 @@ def unwrap_latex_sqrts(text: str) -> str:
                 while cur < len(text) and text[cur].isspace():
                     cur += 1
 
-        content, pos = _extract_balanced(text, cur, "{", "}")
+        content, pos = _extract_single_arg(text, cur)
         if content is None:
             search_from = cur
             continue
@@ -234,6 +313,106 @@ def unwrap_latex_sqrts(text: str) -> str:
         text = text[:idx] + replacement + text[pos:]
         search_from = idx
     return text
+
+
+def _expand_scientific_inline_macros(text: str) -> str:
+    """Expand `\\ce`, `\\SI`, `\\num`, `\\bra`, `\\ket`, `\\braket`, `\\prescript`, `\\overset`, `\\underset`, `\\stackrel`, `{n \\choose k}`."""
+    s = text
+    # {n \choose k}
+    s = re.sub(r"\{([^{}]+?)\\choose(?![a-zA-Z])([^{}]+?)\}", lambda m: f"C({m.group(1).strip()}, {m.group(2).strip()})", s)
+    # \DeclareMathOperator(*){cmd}{body}
+    ops: Dict[str, str] = {}
+    def _collect_op(m):
+        cmd_nm = m.group(1).strip().lstrip("\\")
+        body = m.group(2).strip()
+        if cmd_nm:
+            ops[cmd_nm] = body
+        return ""
+    s = re.sub(r"\\DeclareMathOperator\*?\s*\{\\?([a-zA-Z]+)\}\s*\{([^{}]*)\}", _collect_op, s)
+    for op_name, op_body in ops.items():
+        s = re.sub(rf"\\{re.escape(op_name)}(?![a-zA-Z])", op_body, s)
+
+    # \prescript{a}{b}{X}
+    def _unwrap_prescript(src: str) -> str:
+        pat = re.compile(r"\\prescript(?![a-zA-Z])")
+        pos = 0
+        while True:
+            m = pat.search(src, pos)
+            if not m:
+                break
+            a1, p1 = _extract_single_arg(src, m.end())
+            a2, p2 = _extract_single_arg(src, p1) if a1 is not None else (None, p1)
+            a3, p3 = _extract_single_arg(src, p2) if a2 is not None else (None, p2)
+            if a1 is not None and a2 is not None and a3 is not None:
+                sup_s = "".join(_SUPERSCRIPT_MAP.get(c, c) for c in a1.strip())
+                sub_s = "".join(_SUBSCRIPT_MAP.get(c, c) for c in a2.strip())
+                rep = f"{sup_s}{sub_s}{a3}"
+                src = src[: m.start()] + rep + src[p3:]
+                pos = m.start() + len(rep)
+            else:
+                pos = m.end()
+        return src
+    s = _unwrap_prescript(s)
+
+    # \overset / \underset / \stackrel
+    def _unwrap_two_arg(src: str, names: Tuple[str, ...], fmt) -> str:
+        pat = re.compile(r"\\(" + "|".join(names) + r")(?![a-zA-Z])")
+        pos = 0
+        while True:
+            m = pat.search(src, pos)
+            if not m:
+                break
+            a1, p1 = _extract_single_arg(src, m.end())
+            a2, p2 = _extract_single_arg(src, p1) if a1 is not None else (None, p1)
+            if a1 is not None and a2 is not None:
+                rep = fmt(m.group(1), a1, a2)
+                src = src[: m.start()] + rep + src[p2:]
+                pos = m.start() + len(rep)
+            else:
+                pos = m.end()
+        return src
+
+    s = _unwrap_two_arg(s, ("overset", "stackrel"), lambda _c, top, base: f"{base}[{top}]")
+    s = _unwrap_two_arg(s, ("underset",), lambda _c, bot, base: f"{base}_{{{bot}}}")
+    s = _unwrap_two_arg(
+        s,
+        ("SI", "qty"),
+        lambda _c, val, unit: f"{_format_si_num(val)}\u2009{_format_si_unit(unit)}",
+    )
+    s = _unwrap_balanced_cmd(s, ("num",), lambda _c, inner: _format_si_num(inner))
+    s = _unwrap_balanced_cmd(s, ("si", "unit"), lambda _c, inner: _format_si_unit(inner))
+    s = _unwrap_balanced_cmd(s, ("ce", "ch"), lambda _c, inner: _format_mhchem_inline(inner))
+    s = _unwrap_balanced_cmd(s, ("bra", "Bra"), lambda _c, inner: f"⟨{inner}|")
+    s = _unwrap_balanced_cmd(s, ("ket", "Ket"), lambda _c, inner: f"|{inner}⟩")
+    s = _unwrap_balanced_cmd(s, ("braket", "Braket"), lambda _c, inner: f"⟨{inner}⟩")
+    s = _unwrap_balanced_cmd(s, ("substack",), lambda _c, inner: inner.replace(r"\\", ", "))
+    return s
+
+
+def _format_si_num(raw: str) -> str:
+    s = (raw or "").strip()
+    m = re.match(r"^([+-]?\d+(?:[.,]\d+)?)[eE]([+-]?\d+)$", s)
+    if m:
+        exp_s = "".join(_SUPERSCRIPT_MAP.get(c, c) for c in m.group(2).lstrip("+"))
+        return f"{m.group(1)} × 10{exp_s}"
+    return s
+
+
+def _format_si_unit(raw: str) -> str:
+    def _sub(m):
+        tok = m.group(1)
+        if tok in _SI_UNIT_PREFIXES:
+            return _SI_UNIT_PREFIXES[tok]
+        return _SI_UNIT_NAMES.get(tok, tok)
+    return re.sub(r"\\([a-zA-Z]+)", _sub, (raw or "").strip()).replace(" ", "")
+
+
+def _format_mhchem_inline(raw: str) -> str:
+    s = (raw or "").strip()
+    s = s.replace("<=>", " ⇌ ").replace("<->", " ⇌ ").replace("->", " → ").replace("<-", " ← ")
+    s = re.sub(r"\^\{([^{}]+)\}", lambda m: "".join(_SUPERSCRIPT_MAP.get(c, c) for c in m.group(1)), s)
+    s = re.sub(r"(?<=[A-Za-z)\]])(\d+)", lambda m: "".join(_SUBSCRIPT_MAP.get(c, c) for c in m.group(1)), s)
+    return s
 
 
 def _strip_color_cmds_in_math(text: str) -> str:
@@ -454,11 +633,14 @@ def parse_math_to_runs(m_str: str) -> List[Dict[str, Any]]:
     # 3. Consume any color/box wrappers inside math mode
     m_str = _strip_color_cmds_in_math(m_str)
 
-    # 4. Recursive fractions and roots (including optional degree \sqrt[n]{x})
+    # 3b. Expand scientific, braket, prescript, overset/underset, choose, and DeclareMathOperator macros
+    m_str = _expand_scientific_inline_macros(m_str)
+
+    # 4. Recursive fractions, binomials, and roots (including optional degree \sqrt[n]{x} and unbraced shorthands)
     m_str = unwrap_latex_fractions(m_str)
     m_str = unwrap_latex_sqrts(m_str)
 
-    # 5. Balanced-brace blackboard bold, calligraphic, and font/text wrappers
+    # 5. Balanced-brace blackboard bold, calligraphic, script, fraktur, and font/text wrappers
     m_str = _unwrap_balanced_cmd(
         m_str,
         ("mathbb",),
@@ -468,6 +650,16 @@ def parse_math_to_runs(m_str: str) -> List[Dict[str, Any]]:
         m_str,
         ("mathcal",),
         lambda _cmd, inner: "".join(_CALLIGRAPHIC_MAP.get(ch, ch) for ch in inner),
+    )
+    m_str = _unwrap_balanced_cmd(
+        m_str,
+        ("mathscr",),
+        lambda _cmd, inner: "".join(_SCRIPT_MAP.get(ch, ch) for ch in inner),
+    )
+    m_str = _unwrap_balanced_cmd(
+        m_str,
+        ("mathfrak",),
+        lambda _cmd, inner: "".join(_FRAKTUR_MAP.get(ch, ch) for ch in inner),
     )
     m_str = _unwrap_balanced_cmd(m_str, _FONT_WRAPPER_CMDS, lambda _cmd, inner: inner)
 

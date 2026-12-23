@@ -1,0 +1,425 @@
+        // =====================================================================
+        // Wave K: Full 6-Locale Live Offline i18n Engine (en/es/fr/de/ar/he + RTL)
+        // 135+ idiomatic keys + Two-Layer Reversible DOM Translation (Layer A:
+        // [data-i18n*] attributes; Layer B: visible text phrase lookup with
+        // emoji/icon prefix preservation & 100% lossless English restoration)
+        // =====================================================================
+
+        const WEB_I18N_EXPANDED_ENTRIES = Object.freeze([
+            // [key, en, es, fr, de, ar, he]
+            // Core Wave H keys (preserved verbatim for 100% backwards compatibility)
+            ["cmd_palette", "⌘K Commands", "⌘K Comandos", "⌘K Commandes", "⌘K Befehle", "⌘K الأوامر", "⌘K פקודות"],
+            ["open_file", "📂 Open File", "📂 Abrir archivo", "📂 Ouvrir fichier", "📂 Datei öffnen", "📂 فتح ملف", "📂 פתח קובץ"],
+            ["save_file", "💾 Save File", "💾 Guardar archivo", "💾 Enregistrer", "💾 Speichern", "💾 حفظ الملف", "💾 שמור קובץ"],
+            ["save_project", "📦 Save Project (.json)", "📦 Guardar proyecto (.json)", "📦 Projet (.json)", "📦 Projekt (.json)", "📦 حفظ المشروع (.json)", "📦 שמור פרויקט (.json)"],
+            ["reset_demo", "↺ Reset Demo", "↺ Restablecer demo", "↺ Réinitialiser", "↺ Zurücksetzen", "↺ إعادة ضبط", "↺ איפוס דמו"],
+
+            // Top Navbar
+            ["nav_preview", "Full UI Preview", "Vista previa UI", "Aperçu complet", "UI-Vorschau", "معاينة الواجهة", "תצוגה מקדימה"],
+            ["nav_diagnostic", "Live Diagnostic", "Diagnóstico en vivo", "Diagnostic en direct", "Live-Diagnose", "التشخيص المباشر", "אבחון חי"],
+            ["nav_downloads", "Downloads", "Descargas", "Téléchargements", "Downloads", "التنزيلات", "הורדות"],
+            ["nav_architecture", "Architecture", "Arquitectura", "Architecture", "Architektur", "البنية التقنية", "ארכיטקטורה"],
+            ["nav_github", "GitHub Repo ↗", "Repositorio GitHub ↗", "Dépôt GitHub ↗", "GitHub-Repo ↗", "مستودع GitHub ↗", "מאגר GitHub ↗"],
+            ["theme_light", "Light", "Claro", "Clair", "Hell", "فاتح", "בהיר"],
+            ["theme_dark", "Dark", "Oscuro", "Sombre", "Dunkel", "داكن", "כהה"],
+            ["theme_sepia", "Sepia", "Sepia", "Sépia", "Sepia", "بني دافئ", "ספיה"],
+
+            // Hero Section
+            ["hero_badge", "100% Offline Desktop • Zero Tracking • Offline-Ready Web PWA", "Escritorio 100% sin conexión • Cero rastreo • Web PWA sin conexión", "Bureau 100 % hors ligne • Zéro suivi • Web PWA hors ligne", "100 % Offline-Desktop • Null Tracking • Offline-Web-PWA", "تطبيق سطح مكتب بدون إنترنت 100% • بلا تتبع • ويب PWA يعمل دون اتصال", "שולחן עבודה 100% לא מקוון • אפס מעקב • אפליקציית רשת PWA לא מקוונת"],
+            ["hero_title", "The All-in-One Offline Studio for Serious Academic & Creative Authors", "El estudio sin conexión todo en uno para autores académicos y creativos", "Le studio hors ligne tout-en-un pour auteurs académiques et créatifs", "Das All-in-One-Offline-Studio für akademische und kreative Autoren", "الاستوديو الشامل دون اتصال للمؤلفين الأكاديميين والمبدعين", "הסטודיו הלא מקוון הכול-באחד למחברים אקדמיים ויצירתיים"],
+            ["hero_subtitle", "Harmonizes Overleaf LaTeX, Scrivener, Plottr, native Microsoft Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME, and offline AI in one air-gapped studio.", "Integra LaTeX estilo Overleaf, Scrivener, Plottr, Microsoft Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME e IA sin conexión en un solo estudio aislado.", "Réunit LaTeX style Overleaf, Scrivener, Plottr, Microsoft Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME et l'IA hors ligne dans un seul studio.", "Vereint Overleaf-LaTeX, Scrivener, Plottr, natives Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME und Offline-KI in einem isolierten Studio.", "يجمع بين LaTeX وScrivener وPlottr وWord (.docx) وLibreOffice (.odt) وCalc وPlotly وKNIME والذكاء الاصطناعي المحلي في استوديو واحد معزول.", "משלב LaTeX, Scrivener, Plottr, Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME ובינה מלאכותית מקומית בסטודיו מבודד אחד."],
+            ["detecting_system", "Detecting your system...", "Detectando tu sistema...", "Détection de votre système...", "System wird erkannt...", "جارٍ اكتشاف نظامك...", "מזהה את המערכת שלך..."],
+            ["or_select_platform", "Or select platform:", "O selecciona plataforma:", "Ou choisissez la plateforme :", "Oder Plattform wählen:", "أو اختر المنصة:", "או בחר פלטפורמה:"],
+            ["one_line_install", "1-Line Install", "Instalación en 1 línea", "Installation en 1 ligne", "1-Zeilen-Installation", "تثبيت بسطر واحد", "התקנה בשורה אחת"],
+            ["clean_uninstall", "Clean Uninstall", "Desinstalación limpia", "Désinstallation propre", "Saubere Deinstallation", "إزالة نظيفة", "הסרה נקייה"],
+            ["copy_command", "Copy Command", "Copiar comando", "Copier la commande", "Befehl kopieren", "نسخ الأمر", "העתק פקודה"],
+
+            // Showcase Presets & Preview Header
+            ["showcase_heading", "Full Interactive Desktop UI Preview", "Vista previa interactiva completa del escritorio", "Aperçu interactif complet de l'interface bureau", "Vollständige interaktive Desktop-UI-Vorschau", "معاينة تفاعلية كاملة لواجهة سطح المكتب", "תצוגה מקדימה אינטראקטיבית מלאה של שולחן העבודה"],
+            ["preset_minimalist", "Minimalist Chrome", "Interfaz minimalista", "Interface minimaliste", "Minimalistische Oberfläche", "واجهة مبسطة", "ממשק מינימליסטי"],
+            ["preset_fullchrome", "Full Studio Chrome", "Interfaz completa", "Interface complète", "Vollständiges Studio", "واجهة الاستوديو الكاملة", "ממשק סטודיו מלא"],
+            ["preset_warm_paper", "Warm Paper", "Papel cálido", "Papier chaud", "Warmes Papier", "ورق دافئ", "נייר חם"],
+            ["preset_midnight", "Midnight Slate", "Pizarra nocturna", "Ardoise nocturne", "Mitternachtsblau", "داكن ليلي", "צפחה לילית"],
+            ["preset_book_sepia", "Book Sepia", "Sepia libro", "Sépia livre", "Buch-Sepia", "ورق كتاب بني", "ספיה ספר"],
+            ["preset_ai_inspector", "Offline AI & Inspector", "IA local e inspector", "IA locale et inspecteur", "Offline-KI & Inspektor", "الذكاء المحلي والفاحص", "בינה מקומית ומפקח"],
+            ["preset_cmd_palette", "Command Palette", "Paleta de comandos", "Palette de commandes", "Befehlspalette", "لوحة الأوامر", "לוח פקודות"],
+
+            // Titlebar, Shell, Activity Rail & Binder
+            ["autosave_active", "Local Auto-Save Active", "Autoguardado local activo", "Sauvegarde auto locale active", "Lokales Auto-Speichern aktiv", "الحفظ التلقائي المحلي نشط", "שמירה אוטומטית מקומית פעילה"],
+            ["btn_binder", "Binder", "Archivador", "Classeur", "Mappe", "المجلد", "קלסר"],
+            ["btn_idb_save", "IndexedDB Save", "Guardar en IndexedDB", "Sauvegarde IndexedDB", "IndexedDB speichern", "حفظ IndexedDB", "שמור ב-IndexedDB"],
+            ["btn_privacy_scan", "Privacy Scan", "Escaneo privacidad", "Analyse vie privée", "Datenschutz-Scan", "فحص الخصوصية", "סריקת פרטיות"],
+            ["btn_read_aloud", "Read Aloud", "Leer en voz alta", "Lire à voix haute", "Vorlesen", "قراءة بصوت عالٍ", "הקראה בקול"],
+            ["rail_write", "Write", "Escribir", "Écrire", "Schreiben", "كتابة", "כתיבה"],
+            ["rail_plan", "Plan", "Planear", "Planifier", "Planen", "تخطيط", "תכנון"],
+            ["rail_cite", "Cite", "Citar", "Citer", "Zitieren", "توثيق", "ציטוט"],
+            ["rail_data", "Data", "Datos", "Données", "Daten", "بيانات", "נתונים"],
+            ["rail_diff", "Diff", "Cambios", "Diff", "Diff", "مقارنة", "השוואה"],
+            ["project_binder", "PROJECT BINDER", "CARPETA DEL PROYECTO", "CLASSEUR DU PROJET", "PROJEKTMAPPE", "مجلد المشروع", "קלסר הפרויקט"],
+            ["filter_binder", "Filter binder...", "Filtrar carpeta...", "Filtrer le classeur...", "Mappe filtern...", "تصفية المجلد...", "סנן קלסר..."],
+            ["folder_manuscript", "Manuscript", "Manuscrito", "Manuscrit", "Manuskript", "المخطوطة", "כתב יד"],
+            ["folder_research", "Research & Data", "Investigación y datos", "Recherche et données", "Forschung & Daten", "البحث والبيانات", "מחקר ונתונים"],
+            ["sync_views", "Sync Views", "Sincronizar vistas", "Synchroniser vues", "Ansichten synchronisieren", "مزامنة العروض", "סנכרן תצוגות"],
+            ["five_way_synced", "5-Way Synced", "Sincronizado en 5 vías", "Synchronisé sur 5 vues", "5-fach synchronisiert", "مزامنة خماسية", "מסונכרן ב-5 תצוגות"],
+            ["mobile_editor", "Editor", "Editor", "Éditeur", "Editor", "المحرر", "עורך"],
+            ["mobile_preview", "Preview", "Vista previa", "Aperçu", "Vorschau", "معاينة", "תצוגה"],
+            ["mobile_drawer", "Drawer", "Panel", "Tiroir", "Leiste", "القائمة", "מגירה"],
+
+            // Inspector Tabs
+            ["insp_inspector", "Inspector", "Inspector", "Inspecteur", "Inspektor", "الفاحص", "מפקח"],
+            ["insp_entities", "Entities", "Entidades", "Entités", "Entitäten", "الكيانات", "ישויות"],
+            ["insp_ai", "Offline AI", "IA sin conexión", "IA hors ligne", "Offline-KI", "الذكاء المحلي", "בינה מקומית"],
+            ["insp_assets", "Assets", "Recursos", "Ressources", "Dateien", "الأصول", "נכסים"],
+
+            // ALL 14 Workspace Sub-Tabs
+            ["tab_markdown", "Markdown", "Markdown", "Markdown", "Markdown", "ماركداون", "Markdown"],
+            ["tab_latex", "LaTeX / Overleaf", "LaTeX / Overleaf", "LaTeX / Overleaf", "LaTeX / Overleaf", "لاتك / أوفرليف", "LaTeX / Overleaf"],
+            ["tab_docx", "Word (.docx)", "Word (.docx)", "Word (.docx)", "Word (.docx)", "وورد (.docx)", "Word (.docx)"],
+            ["tab_chapters", "Scrivenings & Scenes", "Escenas y capítulos", "Scènes et chapitres", "Szenen & Kapitel", "الفصول والمشاهد", "סצנות ופרקים"],
+            ["tab_slides", "Slides (.pptx)", "Diapositivas (.pptx)", "Diapositives (.pptx)", "Folien (.pptx)", "الشرائح (.pptx)", "שקופיות (.pptx)"],
+            ["tab_corkboard", "Corkboard", "Tablero de notas", "Tableau liège", "Pinnwand", "لوحة البطاقات", "לוח שעם"],
+            ["tab_plottr", "Plottr Timeline", "Línea temporal Plottr", "Chronologie Plottr", "Plottr-Zeitachse", "الخط الزمني", "ציר זמן Plottr"],
+            ["tab_snowflake", "Snowflake", "Copo de nieve", "Flocon", "Schneeflocke", "ندفة الثلج", "פתית שלג"],
+            ["tab_zotero", "Zotero / BibTeX Library", "Biblioteca Zotero / BibTeX", "Bibliothèque Zotero / BibTeX", "Zotero- / BibTeX-Bibliothek", "مكتبة Zotero / BibTeX", "ספריית Zotero / BibTeX"],
+            ["tab_datastudio", "Data Studio & Plots", "Estudio de datos y gráficos", "Studio de données", "Datenstudio & Diagramme", "استوديو البيانات والرسوم", "סטודיו נתונים וגרפים"],
+            ["tab_notebook", "Notebook (.ipynb)", "Cuaderno (.ipynb)", "Carnet (.ipynb)", "Notizbuch (.ipynb)", "دفتر الكود (.ipynb)", "מחברת (.ipynb)"],
+            ["tab_knime", "KNIME DAG Pipeline", "Flujo DAG KNIME", "Pipeline DAG KNIME", "KNIME-DAG-Pipeline", "خط أنابيب KNIME", "צינור KNIME DAG"],
+            ["tab_assetshelf", "Figures & Tables Shelf", "Estante de figuras y tablas", "Figures et tableaux", "Abbildungen & Tabellen", "رف الأشكال والجداول", "מדף איורים וטבלאות"],
+            ["tab_diff", "Diff & Version History", "Diferencias e historial", "Diff et historique", "Diff & Versionsverlauf", "المقارنة وسجل الإصدارات", "השוואה והיסטוריית גרסאות"],
+
+            // Editor Toolbars (Markdown, LaTeX, Word, Wave K)
+            ["tb_bold", "Bold", "Negrita", "Gras", "Fett", "عريض", "מודגש"],
+            ["tb_italic", "Italic", "Cursiva", "Italique", "Kursiv", "مائل", "נטוי"],
+            ["tb_underline", "Underline", "Subrayado", "Souligné", "Unterstrichen", "تسطير", "קו תחתון"],
+            ["tb_inline_code", "Inline Code", "Código en línea", "Code en ligne", "Inline-Code", "كود مضمّن", "קוד מוטבע"],
+            ["tb_code_block", "Code Block", "Bloque de código", "Bloc de code", "Codeblock", "كتلة كود", "בלוק קוד"],
+            ["tb_symbols", "Symbols (350+)", "Símbolos (350+)", "Symboles (350+)", "Symbole (350+)", "الرموز (+350)", "סמלים (350+)"],
+            ["tb_smart_diagrams", "Smart Diagrams", "Diagramas inteligentes", "Diagrammes intelligents", "Smart-Diagramme", "مخططات ذكية", "תרשימים חכמים"],
+            ["tb_grammar", "Grammar", "Gramática", "Grammaire", "Grammatik", "التدقيق النحوي", "דקדוק"],
+            ["tb_mermaid", "Mermaid Diagram", "Diagrama Mermaid", "Diagramme Mermaid", "Mermaid-Diagramm", "مخطط Mermaid", "תרשים Mermaid"],
+            ["tb_landscape_break", "Landscape Break", "Salto horizontal", "Saut paysage", "Querformat-Umbruch", "فاصل أفقي", "מעבר לרוחב"],
+            ["tb_portrait_break", "Portrait Break", "Salto vertical", "Saut portrait", "Hochformat-Umbruch", "فاصل عمودي", "מעבר לאורך"],
+            ["tb_landscape", "Landscape", "Horizontal", "Paysage", "Querformat", "أفقي", "לרוחב"],
+            ["tb_portrait", "Portrait", "Vertical", "Portrait", "Hochformat", "عمودي", "לאורך"],
+            ["tb_page_numbering", "Page Numbering", "Numeración páginas", "Numérotation", "Seitennummern", "ترقيم الصفحات", "מספור עמודים"],
+            ["tb_table_builder", "Table Builder", "Constructor tablas", "Générateur tableaux", "Tabellen-Editor", "منشئ الجداول", "בונה טבלאות"],
+            ["tb_complex_table", "Complex Table Builder", "Constructor tablas avanzadas", "Tableaux complexes", "Komplexe Tabellen", "منشئ الجداول المعقدة", "בונה טבלאות מורכבות"],
+            ["tb_svg_annotator", "SVG Annotator", "Anotador SVG", "Annotateur SVG", "SVG-Annotator", "محرر تعليقات SVG", "מעיר איורי SVG"],
+            ["tb_equation", "Equation", "Ecuación", "Équation", "Gleichung", "معادلة", "משוואה"],
+            ["tb_figure", "Figure", "Figura", "Figure", "Abbildung", "شكل", "איור"],
+            ["tb_subfigures", "Subfigures", "Subfiguras", "Sous-figures", "Teilabbildungen", "أشكال فرعية", "תתי-איורים"],
+            ["tb_autocorrect_table", "Auto-Correct Table", "Autocorregir tabla", "Corriger tableau", "Tabelle korrigieren", "تصحيح الجدول تلقائياً", "תיקון טבלה אוטומטי"],
+            ["tb_send_markdown", "Send to Markdown", "Enviar a Markdown", "Envoyer vers Markdown", "An Markdown senden", "إرسال إلى ماركداون", "שלח ל-Markdown"],
+            ["tb_bullet", "Bullet", "Viñeta", "Puce", "Aufzählung", "تعداد نقطي", "תבליט"],
+            ["tb_number", "Number", "Numerada", "Numérotée", "Nummerierung", "تعداد رقمي", "מספור"],
+            ["tb_table", "Table", "Tabla", "Tableau", "Tabelle", "جدول", "טבלה"],
+            ["tb_page_break", "Page Break", "Salto de página", "Saut de page", "Seitenumbruch", "فاصل صفحة", "מעבר עמוד"],
+            ["tb_paginated_on", "Paginated Print: ON", "Impresión paginada: SÍ", "Impression paginée : OUI", "Seitenansicht: EIN", "معاينة الطباعة: مفعّل", "תצוגת הדפסה: פעיל"],
+            ["tb_track_off", "Track Changes: OFF", "Control cambios: NO", "Suivi modif. : NON", "Änderungen: AUS", "تتبع التغييرات: متوقف", "עקוב אחר שינויים: כבוי"],
+            ["tb_accept_all", "Accept All", "Aceptar todo", "Tout accepter", "Alle annehmen", "قبول الكل", "קבל הכול"],
+            ["tb_reject_all", "Reject All", "Rechazar todo", "Tout rejeter", "Alle ablehnen", "رفض الكل", "דחה הכול"],
+            ["tb_mail_merge", "Mail Merge", "Combinar correo", "Publipostage", "Serienbrief", "دمج المراسلات", "מיזוג דואר"],
+            ["tb_readability", "Readability Inspector", "Inspector legibilidad", "Lisibilité", "Lesbarkeitsprüfung", "فاحص المقروئية", "מפקח קריאות"],
+            ["tb_export_docx", "Export Word (.docx)", "Exportar Word (.docx)", "Exporter Word (.docx)", "Word (.docx) exportieren", "تصدير Word (.docx)", "ייצא Word (.docx)"],
+            ["tb_export_odt", "Export LibreOffice (.odt)", "Exportar LibreOffice (.odt)", "Exporter LibreOffice (.odt)", "LibreOffice (.odt) exportieren", "تصدير LibreOffice (.odt)", "ייצא LibreOffice (.odt)"],
+            ["lbl_template", "Template:", "Plantilla:", "Modèle :", "Vorlage:", "القالب:", "תבנית:"],
+            ["lbl_symbols", "Symbols:", "Símbolos:", "Symboles :", "Symbole:", "الرموز:", "סמלים:"],
+            ["pane_md_input", "Markdown & LaTeX Input", "Entrada Markdown y LaTeX", "Saisie Markdown et LaTeX", "Markdown- & LaTeX-Eingabe", "إدخال ماركداون ولاتك", "קלט Markdown ו-LaTeX"],
+            ["pane_rendered_preview", "Rendered Preview", "Vista previa renderizada", "Aperçu rendu", "Gerenderte Vorschau", "المعاينة الفورية", "תצוגה מקדימה מעובדת"],
+            ["pane_latex_preview", "Compiled Overleaf Preview", "Vista previa Overleaf", "Aperçu Overleaf compilé", "Kompilierte Overleaf-Vorschau", "معاينة Overleaf المجمّعة", "תצוגת Overleaf מקומפלת"],
+
+            // Data Studio, Captions, SQL, Pivot, Slides, Notebook
+            ["ds_dataset", "Dataset:", "Conjunto de datos:", "Jeu de données :", "Datensatz:", "مجموعة البيانات:", "מערך נתונים:"],
+            ["ds_pivot_gen", "Pivot Table Generator", "Tabla dinámica", "Tableau croisé", "Pivot-Tabelle", "منشئ الجدول المحوري", "מחולל טבלת ציר"],
+            ["ds_goal_seek", "Goal Seek Solver", "Buscar objetivo", "Valeur cible", "Zielwertsuche", "حل البحث عن الهدف", "פותר חתירה למטרה"],
+            ["ds_export_md", "Export Markdown Table", "Exportar tabla Markdown", "Exporter tableau Markdown", "Markdown-Tabelle exportieren", "تصدير جدول ماركداون", "ייצא טבלת Markdown"],
+            ["ds_export_latex", "Export LaTeX Table", "Exportar tabla LaTeX", "Exporter tableau LaTeX", "LaTeX-Tabelle exportieren", "تصدير جدول LaTeX", "ייצא טבלת LaTeX"],
+            ["ds_copy_svg", "Copy Chart SVG", "Copiar gráfico SVG", "Copier graphique SVG", "Diagramm-SVG kopieren", "نسخ الرسم SVG", "העתק תרשים SVG"],
+            ["ds_annotate_svg", "Annotate SVG Figure", "Anotar figura SVG", "Annoter figure SVG", "SVG-Grafik beschriften", "تعليق على شكل SVG", "הוסף הערות ל-SVG"],
+            ["ds_export_xlsx", "Export .xlsx (Formulas)", "Exportar .xlsx (Fórmulas)", "Exporter .xlsx (Formules)", "Export .xlsx (Formeln)", "تصدير .xlsx (معادلات)", "ייצא .xlsx (נוסחאות)"],
+            ["ds_evaluate", "Evaluate", "Evaluar", "Évaluer", "Berechnen", "حساب", "חשב"],
+            ["ds_chart_type", "Chart Type:", "Tipo gráfico:", "Type graphique :", "Diagrammtyp:", "نوع الرسم:", "סוג תרשים:"],
+            ["ds_palette", "Palette:", "Paleta:", "Palette :", "Palette:", "الألوان:", "פלטה:"],
+            ["ds_add_composite", "Add Chart to Composite", "Añadir al compuesto", "Ajouter au composite", "Zur Komposition hinzufügen", "إضافة إلى الشكل المركب", "הוסף לקומפוזיט"],
+            ["ds_compose_multi", "Compose Multi-Panel (A/B/C/D)", "Componer multipanel (A/B/C/D)", "Composer multi-panneaux", "Mehrpanel erstellen (A/B/C/D)", "تجميع متعدد اللوحات", "הרכב רב-פאנל (A/B/C/D)"],
+            ["ds_clear", "Clear", "Limpiar", "Effacer", "Leeren", "مسح", "נקה"],
+            ["ds_lof_lot_lbl", "LOF/LOT Short Heading + Full Detailed Caption:", "Título corto LOF/LOT + Leyenda completa:", "Titre court LOF/LOT + Légende complète :", "LOF/LOT-Kurztitel + Vollständige Bildunterschrift:", "العنوان المختصر للفهرس + التسمية الكاملة:", "כותרת קצרה LOF/LOT + כיתוב מפורט מלא:"],
+            ["ds_emit_latex", "Emit LaTeX", "Insertar LaTeX", "Insérer LaTeX", "LaTeX einfügen", "إدراج LaTeX", "הוסף LaTeX"],
+            ["ds_emit_md", "Emit MD", "Insertar MD", "Insérer MD", "MD einfügen", "إدراج MD", "הוסף MD"],
+            ["ds_emit_word_tc", "Emit Word TC", "Insertar Word TC", "Insérer Word TC", "Word-TC einfügen", "إدراج Word TC", "הוסף Word TC"],
+            ["ds_sql_title", "Offline SQL Studio (Read-Only)", "Estudio SQL sin conexión (Solo lectura)", "Studio SQL hors ligne (Lecture seule)", "Offline-SQL-Studio (Schreibgeschützt)", "استوديو SQL دون اتصال (للقراءة فقط)", "סטודיו SQL לא מקוון (לקריאה בלבד)"],
+            ["ds_run_sql", "Run SQL Query", "Ejecutar consulta SQL", "Exécuter SQL", "SQL ausführen", "تشغيل استعلام SQL", "הרץ שאילתת SQL"],
+            ["ds_reset_sql", "Reset Query", "Restablecer consulta", "Réinitialiser", "Zurücksetzen", "إعادة تعيين", "אפס שאילתה"],
+            ["ds_pivot_title", "Live Pivot Table Builder", "Constructor de tabla dinámica", "Générateur de tableau croisé", "Live-Pivot-Tabellen-Editor", "منشئ الجداول المحورية", "בונה טבלאות ציר חי"],
+            ["ds_build_pivot", "Build Pivot", "Crear tabla", "Construire", "Erstellen", "بناء الجدول", "בנה ציר"],
+
+            // Slides & Notebook
+            ["sl_sync_md", "Sync from Markdown", "Sincronizar desde Markdown", "Synchro depuis Markdown", "Aus Markdown laden", "مزامنة من ماركداون", "סנכרן מ-Markdown"],
+            ["sl_add", "+ Slide", "+ Diapositiva", "+ Diapo", "+ Folie", "+ شريحة", "+ שקופית"],
+            ["sl_dup", "Duplicate", "Duplicar", "Dupliquer", "Duplizieren", "تكرار", "שכפל"],
+            ["sl_del", "Delete", "Eliminar", "Supprimer", "Löschen", "حذف", "מחק"],
+            ["sl_apply_all", "Apply to All", "Aplicar a todas", "Appliquer à tout", "Auf alle anwenden", "تطبيق على الكل", "החל על הכול"],
+            ["sl_export_pptx", "Export .pptx", "Exportar .pptx", "Exporter .pptx", "Export .pptx", "تصدير .pptx", "ייצא .pptx"],
+            ["sl_push_md", "Push to Markdown", "Enviar a Markdown", "Envoyer vers Markdown", "An Markdown senden", "دفع إلى ماركداون", "שלח ל-Markdown"],
+            ["nb_run_all", "Run All", "Ejecutar todo", "Tout exécuter", "Alle ausführen", "تشغيل الكل", "הרץ הכול"],
+            ["nb_reset", "Reset Kernel", "Reiniciar núcleo", "Réinitialiser noyau", "Kernel zurücksetzen", "إعادة تشغيل النواة", "אפס קרנל"],
+            ["nb_import", "Import .ipynb", "Importar .ipynb", "Importer .ipynb", "Import .ipynb", "استيراد .ipynb", "ייבא .ipynb"],
+            ["nb_export", "Export .ipynb", "Exportar .ipynb", "Exporter .ipynb", "Export .ipynb", "تصدير .ipynb", "ייצא .ipynb"],
+
+            // Modals, Test Suite, Downloads, Security, Architecture, Features & Footer
+            ["modal_close", "Close", "Cerrar", "Fermer", "Schließen", "إغلاق", "סגור"],
+            ["modal_done", "Done", "Listo", "Terminé", "Fertig", "تم", "סיום"],
+            ["modal_copy_svg", "Copy SVG", "Copiar SVG", "Copier SVG", "SVG kopieren", "نسخ SVG", "העתק SVG"],
+            ["modal_download_svg", "Download .svg", "Descargar .svg", "Télécharger .svg", "Download .svg", "تنزيل .svg", "הורד .svg"],
+            ["modal_insert_editor", "Insert into Editor", "Insertar en el editor", "Insérer dans l'éditeur", "In Editor einfügen", "إدراج في المحرر", "הוסף לעורך"],
+            ["modal_check_grammar", "Check Active Editor", "Revisar editor activo", "Vérifier l'éditeur", "Aktiven Editor prüfen", "فحص المحرر النشط", "בדוק עורך פעיל"],
+            ["modal_rescan", "Re-Scan Now", "Volver a escanear", "Réanalyser", "Neu scannen", "إعادة الفحص", "סרוק שוב"],
+            ["modal_copy_redacted", "Copy Redacted Text", "Copiar texto redactado", "Copier texte masqué", "Geschwärzten Text kopieren", "نسخ النص المنقّح", "העתק טקסט מושחר"],
+            ["diag_heading", "Real-Time Architectural Verification", "Verificación arquitectónica en tiempo real", "Vérification architecturale en temps réel", "Echtzeit-Architekturprüfung", "التحقق المعماري الفوري", "אימות ארכיטקטוני בזמן אמת"],
+            ["diag_runner_title", "Multi-Writer Diagnostic Test Runner", "Ejecutor de pruebas de diagnóstico", "Exécuteur de tests de diagnostic", "Multi-Writer Diagnosetest-Runner", "مشغّل اختبارات التشخيص", "מריץ בדיקות אבחון"],
+            ["diag_run_all", "Run All Tests", "Ejecutar todas las pruebas", "Lancer tous les tests", "Alle Tests ausführen", "تشغيل جميع الاختبارات", "הרץ את כל הבדיקות"],
+            ["dl_heading", "Direct Package Downloads", "Descargas directas de paquetes", "Téléchargements directs", "Direkte Paket-Downloads", "تنزيل الحزم المباشر", "הורדות חבילות ישירות"],
+            ["dl_setup_exe", "Setup Wizard (.exe)", "Asistente de instalación (.exe)", "Assistant d'installation (.exe)", "Installationsassistent (.exe)", "معالج التثبيت (.exe)", "אשף התקנה (.exe)"],
+            ["dl_macos", "Download for macOS (.zip)", "Descargar para macOS (.zip)", "Télécharger pour macOS (.zip)", "Für macOS laden (.zip)", "تنزيل لنظام macOS (.zip)", "הורד ל-macOS (.zip)"],
+            ["dl_linux", "Download for Linux (.tar.gz)", "Descargar para Linux (.tar.gz)", "Télécharger pour Linux (.tar.gz)", "Für Linux laden (.tar.gz)", "تنزيل لنظام Linux (.tar.gz)", "הורד ל-Linux (.tar.gz)"],
+            ["dl_view_src", "View Source Repository", "Ver código fuente", "Voir le code source", "Quellcode ansehen", "عرض الشيفرة المصدرية", "צפה בקוד המקור"],
+            ["dl_unins_win", "Copy Windows Uninstall Command", "Copiar comando desinstalación Windows", "Copier désinstallation Windows", "Windows-Deinstallation kopieren", "نسخ أمر إزالة Windows", "העתק פקודת הסרה ל-Windows"],
+            ["dl_unins_mac", "Copy macOS Uninstall Command", "Copiar comando desinstalación macOS", "Copier désinstallation macOS", "macOS-Deinstallation kopieren", "نسخ أمر إزالة macOS", "העתק פקודת הסרה ל-macOS"],
+            ["dl_unins_lin", "Copy Linux Uninstall Command", "Copiar comando desinstalación Linux", "Copier désinstallation Linux", "Linux-Deinstallation kopieren", "نسخ أمر إزالة Linux", "העתק פקודת הסרה ל-Linux"],
+            ["sec_heading", "Security, Verification & Immutability", "Seguridad, verificación e inmutabilidad", "Sécurité, vérification et immuabilité", "Sicherheit, Verifizierung & Unveränderlichkeit", "الأمان والتحقق وعدم القابلية للتغيير", "אבטחה, אימות ובלתי-ניתנות לשינוי"],
+            ["arch_heading", "Commercial-Ready Dual-Engine Core & Next-Gen Cross-Platform Stack", "Núcleo dual comercial y pila multiplataforma de nueva generación", "Moteur double commercial et pile multiplateforme nouvelle génération", "Kommerzieller Dual-Engine-Kern & Next-Gen-Plattform-Stack", "محرك مزدوج جاهز تجارياً وبنية متعددة المنصات", "ליבת מנוע כפול מסחרית ומחסנית רב-פלטפורמית"],
+            ["arch_layer1", "Dual-Engine & Commercial Desktop GUI", "Motor dual e interfaz de escritorio comercial", "Double moteur et interface bureau commerciale", "Dual-Engine & kommerzielle Desktop-GUI", "المحرك المزدوج وواجهة سطح المكتب", "מנוע כפול וממשק שולחן עבודה מסחרי"],
+            ["arch_layer2", "Offline AI & 7 Built-in + Custom Skills", "IA sin conexión y 7 habilidades integradas + personalizadas", "IA hors ligne et 7 compétences intégrées + personnalisées", "Offline-KI & 7 integrierte + eigene Skills", "ذكاء محلي و7 مهارات مدمجة ومخصصة", "בינה מקומית ו-7 מיומנויות מובנות ומותאמות"],
+            ["arch_layer3", "Next-Gen Cross-Platform Core", "Núcleo multiplataforma de nueva generación", "Noyau multiplateforme nouvelle génération", "Next-Gen-Plattformkern", "نواة الجيل القادم متعددة المنصات", "ליבת הדור הבא רב-פלטפורמית"],
+            ["feat_heading", "Comprehensive Studio Capabilities", "Capacidades integrales del estudio", "Capacités complètes du studio", "Umfassende Studio-Funktionen", "القدرات الشاملة للاستوديو", "יכולות סטודיו מקיפות"],
+            ["footer_credit", "Multi-Writer is an open-source, offline-first studio created by Yonatan Ariel Wolberg.", "Multi-Writer es un estudio de código abierto y sin conexión creado por Yonatan Ariel Wolberg.", "Multi-Writer est un studio open source hors ligne créé par Yonatan Ariel Wolberg.", "Multi-Writer ist ein quelloffenes Offline-First-Studio von Yonatan Ariel Wolberg.", "Multi-Writer هو استوديو مفتوح المصدر يعمل دون اتصال من تطوير يوناتان أرييل وولبرغ.", "Multi-Writer הוא סטודיו קוד-פתוח לא מקוון שנוצר על ידי יונתן אריאל וולברג."],
+            ["locale_status_prefix", "Language", "Idioma", "Langue", "Sprache", "اللغة", "שפה"]
+        ]);
+
+        // Hydrate WEB_I18N_CATALOG (all 6 locales) and build reverse English -> Locale phrase maps
+        const WEB_I18N_PHRASES = { en: {}, es: {}, fr: {}, de: {}, ar: {}, he: {} };
+        const WEB_I18N_LOCALE_LIST = ["en", "es", "fr", "de", "ar", "he"];
+        const WEB_I18N_LEADING_ICON_RE = /^((?:[\u2600-\u27BF\u2300-\u23FF\u25A0-\u25FF\u2190-\u21FF\u2B00-\u2BFF\u2900-\u297F]|[\uD83C-\uDBFF][\uDC00-\uDFFF]\uFE0F?|[<>/{}\[\]Ω⬡◌⊞◨◧⌘↺⇄↕▦∑•●✓✕⚡\-+]+)\s+)(.+)$/;
+
+        function _normalizeI18nPhrase(str) {
+            return String(str == null ? "" : str).replace(/\s+/g, " ").trim();
+        }
+
+        function _stripLeadingIconPrefix(str) {
+            const norm = _normalizeI18nPhrase(str);
+            const m = norm.match(WEB_I18N_LEADING_ICON_RE);
+            if (m) return { prefix: m[1], core: m[2].trim() };
+            return { prefix: "", core: norm };
+        }
+
+        (function hydrateWaveKI18nCatalog() {
+            WEB_I18N_EXPANDED_ENTRIES.forEach((row) => {
+                const key = row[0];
+                const enRaw = row[1];
+                const enNorm = _normalizeI18nPhrase(enRaw);
+                const enStripped = _stripLeadingIconPrefix(enRaw).core;
+                WEB_I18N_LOCALE_LIST.forEach((loc, idx) => {
+                    const val = row[idx + 1];
+                    if (WEB_I18N_CATALOG[loc]) {
+                        WEB_I18N_CATALOG[loc][key] = val;
+                    }
+                    const valStripped = _stripLeadingIconPrefix(val).core;
+                    WEB_I18N_PHRASES[loc][enNorm] = val;
+                    if (enStripped && !WEB_I18N_PHRASES[loc][enStripped]) {
+                        WEB_I18N_PHRASES[loc][enStripped] = valStripped;
+                    }
+                });
+            });
+        })();
+
+        const WEB_I18N_LAYER_B_SELECTORS = [
+            "header a",
+            "nav a",
+            ".nav-links a",
+            ".nav-links button",
+            ".hero h1",
+            ".hero p",
+            ".hero-badge",
+            ".hero .btn",
+            ".hero .smart-btn",
+            ".hero .platform-chip",
+            ".preview-controls-bar button",
+            ".studio-tab-btn",
+            ".rail-ws-btn span",
+            ".studio-io-btn",
+            ".copy-btn",
+            ".section-break-btn",
+            ".inspector-tab-btn",
+            ".pane-header span",
+            ".binder-title-row span",
+            ".binder-folder-lbl",
+            ".btn-card-dl",
+            ".btn-run-tests",
+            "button",
+            "h2",
+            "h3",
+            "h4",
+            "label",
+            "th",
+            "footer p"
+        ].join(", ");
+
+        function _hasComplexChildElements(el) {
+            if (!el || !el.children || el.children.length === 0) return false;
+            for (let i = 0; i < el.children.length; i++) {
+                const ch = el.children[i];
+                const tag = String(ch && ch.tagName || "").toUpperCase();
+                if (["INPUT", "SELECT", "TEXTAREA", "BUTTON", "DIV", "TABLE", "UL", "OL", "SVG", "A"].includes(tag)) {
+                    return true;
+                }
+            }
+            return el.children.length > 2;
+        }
+
+        function translateWebPhrase(englishText, locale) {
+            const loc = Object.prototype.hasOwnProperty.call(WEB_I18N_PHRASES, locale) ? locale : "en";
+            const norm = _normalizeI18nPhrase(englishText);
+            if (!norm) return null;
+            const table = WEB_I18N_PHRASES[loc];
+            if (Object.prototype.hasOwnProperty.call(table, norm)) {
+                return table[norm];
+            }
+            const split = _stripLeadingIconPrefix(norm);
+            if (split.core && Object.prototype.hasOwnProperty.call(table, split.core)) {
+                return split.prefix ? `${split.prefix}${table[split.core]}` : table[split.core];
+            }
+            return null;
+        }
+
+        // Upgrade applyWebLocale with Full Two-Layer Reversible 6-Locale Translation
+        applyWebLocale = function applyWebLocaleTwoLayer(locale, persist = false) {
+            const raw = String(locale || "en").trim().toLowerCase();
+            const safeLoc = Object.prototype.hasOwnProperty.call(WEB_I18N_CATALOG, raw) ? raw : "en";
+            const rtl = isWebLocaleRtl(safeLoc);
+            const dir = rtl ? "rtl" : "ltr";
+            webCurrentLocale = safeLoc;
+
+            if (document.documentElement) {
+                if (typeof document.documentElement.setAttribute === "function") {
+                    document.documentElement.setAttribute("lang", safeLoc);
+                    document.documentElement.setAttribute("dir", dir);
+                }
+                document.documentElement.dir = dir;
+            }
+            const sel = document.getElementById("web-locale-select");
+            if (sel) sel.value = safeLoc;
+            const badge = document.getElementById("web-rtl-badge");
+            if (badge) badge.textContent = rtl ? "RTL" : "LTR";
+
+            const dict = WEB_I18N_CATALOG[safeLoc];
+            let translatedCount = 0;
+            let restoredCount = 0;
+            const visited = new Set();
+
+            if (typeof document.querySelectorAll === "function") {
+                // Layer A1: [data-i18n] textContent (preserving rich inline HTML when switching back to en)
+                document.querySelectorAll("[data-i18n]").forEach((el) => {
+                    visited.add(el);
+                    const key = el.getAttribute ? el.getAttribute("data-i18n") : null;
+                    if (!key) return;
+                    const hasInlineChildren = el.children && el.children.length > 0;
+                    if (el.getAttribute && el.setAttribute && el.getAttribute("data-i18n-orig") === null) {
+                        el.setAttribute("data-i18n-orig", el.textContent || "");
+                        if (hasInlineChildren && typeof el.innerHTML === "string") {
+                            el.setAttribute("data-i18n-orig-html", el.innerHTML);
+                        }
+                    }
+                    if (safeLoc === "en") {
+                        const origHtml = el.getAttribute ? el.getAttribute("data-i18n-orig-html") : null;
+                        const origTxt = el.getAttribute ? el.getAttribute("data-i18n-orig") : null;
+                        if (origHtml !== null) {
+                            el.innerHTML = origHtml;
+                            if (origTxt !== null && el.textContent !== origTxt) {
+                                el.textContent = origTxt;
+                            }
+                        } else if (Object.prototype.hasOwnProperty.call(dict, key)) {
+                            el.textContent = dict[key];
+                        } else if (origTxt !== null) {
+                            el.textContent = origTxt;
+                        }
+                        restoredCount++;
+                    } else if (Object.prototype.hasOwnProperty.call(dict, key)) {
+                        const origText = el.getAttribute ? el.getAttribute("data-i18n-orig") : (WEB_I18N_CATALOG.en[key] || "");
+                        el.textContent = dict[key];
+                        if (_normalizeI18nPhrase(dict[key]) !== _normalizeI18nPhrase(origText)) {
+                            translatedCount++;
+                        }
+                    }
+                });
+
+                // Layer A2: [data-i18n-placeholder], [data-i18n-title], [data-i18n-aria]
+                [
+                    ["data-i18n-placeholder", "placeholder", "data-i18n-placeholder-orig"],
+                    ["data-i18n-title", "title", "data-i18n-title-orig"],
+                    ["data-i18n-aria", "aria-label", "data-i18n-aria-orig"]
+                ].forEach(([attrKey, targetAttr, origAttr]) => {
+                    document.querySelectorAll(`[${attrKey}]`).forEach((el) => {
+                        const key = el.getAttribute ? el.getAttribute(attrKey) : null;
+                        if (!key) return;
+                        if (el.getAttribute && el.setAttribute && el.getAttribute(origAttr) === null) {
+                            const curVal = el.getAttribute(targetAttr) || el[targetAttr] || "";
+                            el.setAttribute(origAttr, curVal);
+                        }
+                        if (Object.prototype.hasOwnProperty.call(dict, key)) {
+                            if (el.setAttribute) el.setAttribute(targetAttr, dict[key]);
+                            if (targetAttr === "placeholder" || targetAttr === "title") el[targetAttr] = dict[key];
+                            if (safeLoc === "en") restoredCount++;
+                            else translatedCount++;
+                        } else if (safeLoc === "en" && el.getAttribute && el.getAttribute(origAttr) !== null) {
+                            const origVal = el.getAttribute(origAttr);
+                            if (el.setAttribute) el.setAttribute(targetAttr, origVal);
+                            if (targetAttr === "placeholder" || targetAttr === "title") el[targetAttr] = origVal;
+                            restoredCount++;
+                        }
+                    });
+                });
+
+                // Layer B: Walk visible DOM text nodes/elements without [data-i18n] and translate via WEB_I18N_PHRASES
+                let layerBNodes = [];
+                try {
+                    layerBNodes = Array.from(document.querySelectorAll(WEB_I18N_LAYER_B_SELECTORS));
+                } catch (_err) {
+                    layerBNodes = [];
+                }
+                layerBNodes.forEach((el) => {
+                    if (!el || visited.has(el)) return;
+                    if (el.getAttribute && el.getAttribute("data-i18n")) return;
+                    if (_hasComplexChildElements(el)) return;
+                    visited.add(el);
+                    let origText = el.getAttribute ? el.getAttribute("data-i18n-orig") : null;
+                    if (origText === null) {
+                        const rawTxt = String(el.textContent || "");
+                        if (!rawTxt.trim()) return;
+                        if (translateWebPhrase(rawTxt, "es") === null && translateWebPhrase(rawTxt, "fr") === null) {
+                            return;
+                        }
+                        origText = rawTxt;
+                        if (el.setAttribute) el.setAttribute("data-i18n-orig", origText);
+                    }
+                    if (safeLoc === "en") {
+                        el.textContent = origText;
+                        restoredCount++;
+                    } else {
+                        const translated = translateWebPhrase(origText, safeLoc);
+                        if (translated && translated !== _normalizeI18nPhrase(origText)) {
+                            el.textContent = translated;
+                            translatedCount++;
+                        }
+                    }
+                });
+            }
+
+            if (persist) {
+                safeStorageSet("mw_web_locale", safeLoc);
+                if (typeof setAutosaveStatus === "function") {
+                    const lbl = dict.locale_status_prefix || "Language";
+                    setAutosaveStatus(`● ${lbl}: ${dict.name} (${dir.toUpperCase()})`);
+                }
+            }
+            return { locale: safeLoc, dir, isRtl: rtl, translatedCount, restoredCount };
+        };

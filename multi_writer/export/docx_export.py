@@ -40,11 +40,29 @@ from typing import List, Dict, Any, Optional, Tuple
 from ..core.recovery import atomic_write
 from ..core.security import PathSecurity
 from ..utils.syntax_highlighter import (
+    CODE_BLOCK_FONT_SIZE_PT,
     LIGHT_PALETTE,
     format_language_badge,
     normalize_language,
     tokenize_code,
 )
+
+try:
+    from multiwriter.docx_engine.omml_converter import (
+        OMML_NS as _OMML_URI,
+        is_complex_inline_math,
+        latex_equation_to_omml_paras,
+        latex_inline_to_omml,
+        latex_to_omml_xml,
+        omml_to_latex,
+    )
+except Exception:
+    _OMML_URI = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+    is_complex_inline_math = None
+    latex_equation_to_omml_paras = None
+    latex_inline_to_omml = None
+    latex_to_omml_xml = None
+    omml_to_latex = None
 
 try:
     from ..core.logging_utils import get_logger, log_suppressed
@@ -63,6 +81,27 @@ _CRITIC_CHANGE_RE = re.compile(
 )
 _CRITIC_COMMENT_RE = re.compile(r"\{>>(.*?)<<\}", re.DOTALL)
 _FENCED_CODE_SPAN_RE = re.compile(r"```.*?```", re.DOTALL)
+_INLINE_MATH_CURRENCY_GUARD_RE = re.compile(
+    r"^\d[\d,.]*(?:\s*[-–—]\s*|\s+(?:to|and|or|per|for|in|at|of|million|billion|k|M|B)\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_probable_inline_math(inner: str) -> bool:
+    """Return True iff `$inner$` is genuine inline LaTeX math (not a currency span like `$50-$100`)."""
+    s = (inner or "").strip()
+    if not s or inner != s:
+        return False
+    if _INLINE_MATH_CURRENCY_GUARD_RE.match(s):
+        return False
+    return True
+
+
+def _serialize_omml_elem(el) -> str:
+    """Serialize an lxml OMML element to a UTF-8 XML string cleanly."""
+    from lxml import etree as _lxml_etree
+
+    return _lxml_etree.tostring(el, encoding="unicode")
 
 
 def _xml_safe_text(val: str) -> str:
@@ -300,9 +339,11 @@ class DocxEngine:
             return False
 
     _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    _M_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
     _MONO_FONTS = frozenset({
         "consolas", "courier", "courier new", "menlo", "monaco",
         "dejavu sans mono", "liberation mono", "fira code", "source code pro",
+        "jetbrains mono", "ibm plex mono", "cascadia mono", "inconsolata",
     })
 
     @staticmethod
@@ -473,9 +514,20 @@ class DocxEngine:
                             stream.append(("raw", None, annot))
 
         def _walk_children(parent) -> None:
+            m_ns = cls._M_NS
             for sub in parent:
                 tag = sub.tag
-                if tag == f"{w}r":
+                if tag == f"{m_ns}oMathPara":
+                    if omml_to_latex is not None:
+                        tex = omml_to_latex(sub).strip()
+                        if tex:
+                            stream.append(("raw", None, f"$${tex}$$"))
+                elif tag == f"{m_ns}oMath":
+                    if omml_to_latex is not None:
+                        tex = omml_to_latex(sub).strip()
+                        if tex:
+                            stream.append(("raw", None, f"${tex}$"))
+                elif tag == f"{w}r":
                     _append_run(sub)
                 elif tag == f"{w}ins":
                     if preserve_redlines:
@@ -885,6 +937,14 @@ class DocxEngine:
                                         table_md.append("| " + " | ".join(["---"] * len(row_cells)) + " |")
                             if table_md:
                                 md_lines.append("\n" + "\n".join(table_md) + "\n")
+                        elif child.tag == f"{cls._M_NS}oMathPara" and omml_to_latex is not None:
+                            tex = omml_to_latex(child).strip()
+                            if tex:
+                                md_lines.append(f"\n$${tex}$$\n")
+                        elif child.tag == f"{cls._M_NS}oMath" and omml_to_latex is not None:
+                            tex = omml_to_latex(child).strip()
+                            if tex:
+                                md_lines.append(f"${tex}$\n")
 
                 return "\n".join(md_lines)
             except Exception as exc:
@@ -997,6 +1057,14 @@ class DocxEngine:
                                 table_md.append("| " + " | ".join(["---"] * len(cells)) + " |")
                     if table_md:
                         md_lines.append("\n" + "\n".join(table_md) + "\n")
+                elif child.tag == f"{cls._M_NS}oMathPara" and omml_to_latex is not None:
+                    tex = omml_to_latex(child).strip()
+                    if tex:
+                        md_lines.append(f"\n$${tex}$$\n")
+                elif child.tag == f"{cls._M_NS}oMath" and omml_to_latex is not None:
+                    tex = omml_to_latex(child).strip()
+                    if tex:
+                        md_lines.append(f"${tex}$\n")
 
         return "\n".join(md_lines)
 
@@ -1472,6 +1540,9 @@ class DocxEngine:
         in_code_block = False
         code_lines: List[str] = []
         code_lang = ""
+        in_math_block = False
+        math_lines: List[str] = []
+        math_closer = "$$"
         in_table = False
         table_lines: List[str] = []
         svg_tmp_ctx = tempfile.TemporaryDirectory(prefix="multiwriter_md_svg_")
@@ -1694,6 +1765,25 @@ class DocxEngine:
                 return
             cls._add_docx_code_block(doc, mermaid_src, "mermaid")
 
+        def _add_display_math_block(math_body: str) -> None:
+            body_clean = (math_body or "").strip()
+            if not body_clean:
+                return
+            if latex_equation_to_omml_paras is not None:
+                try:
+                    omml_paras = latex_equation_to_omml_paras(body_clean)
+                    if omml_paras:
+                        for omp in omml_paras:
+                            p_eq = doc.add_paragraph()
+                            p_eq.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            p_eq._p.append(parse_xml(_serialize_omml_elem(omp)))
+                        return
+                except Exception as exc:
+                    log_suppressed(_logger, f"OMML display math conversion failed for {body_clean[:60]!r}", exc)
+            p_fb = doc.add_paragraph()
+            p_fb.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p_fb.add_run(body_clean)
+
         try:
             line_idx = 0
             while line_idx < len(lines):
@@ -1731,6 +1821,47 @@ class DocxEngine:
 
                 if in_code_block:
                     code_lines.append(line)
+                    continue
+
+                if in_math_block:
+                    if stripped.endswith(math_closer):
+                        tail = stripped[: -len(math_closer)].strip()
+                        if tail:
+                            math_lines.append(tail)
+                        in_math_block = False
+                        _add_display_math_block("\n".join(math_lines))
+                        math_lines = []
+                        has_section_md_content = True
+                    else:
+                        math_lines.append(line)
+                    continue
+
+                # Display math blocks: $$...$$ or \[...\]
+                if stripped.startswith("$$"):
+                    if in_table:
+                        _flush_table()
+                    pending_caption = None
+                    if len(stripped) > 4 and stripped.endswith("$$"):
+                        _add_display_math_block(stripped[2:-2])
+                        has_section_md_content = True
+                    else:
+                        in_math_block = True
+                        math_closer = "$$"
+                        first_bit = stripped[2:].strip()
+                        math_lines = [first_bit] if first_bit else []
+                    continue
+                if stripped.startswith(r"\["):
+                    if in_table:
+                        _flush_table()
+                    pending_caption = None
+                    if len(stripped) > 4 and stripped.endswith(r"\]"):
+                        _add_display_math_block(stripped[2:-2])
+                        has_section_md_content = True
+                    else:
+                        in_math_block = True
+                        math_closer = r"\]"
+                        first_bit = stripped[2:].strip()
+                        math_lines = [first_bit] if first_bit else []
                     continue
 
                 # Markdown pipe table accumulation
@@ -1873,6 +2004,9 @@ class DocxEngine:
                 else:
                     cls._add_docx_code_block(doc, "\n".join(code_lines), code_lang)
 
+            if in_math_block and math_lines:
+                _add_display_math_block("\n".join(math_lines))
+
             if in_table:
                 _flush_table()
 
@@ -2007,7 +2141,9 @@ class DocxEngine:
             parse_xml(
                 f'<w:tcBorders {nsdecls("w")}>'
                 '<w:left w:val="single" w:sz="24" w:space="0" w:color="0284C7"/>'
-                '<w:top w:val="none"/><w:right w:val="none"/><w:bottom w:val="none"/>'
+                '<w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+                '<w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+                '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
                 "</w:tcBorders>"
             )
         )
@@ -2039,7 +2175,8 @@ class DocxEngine:
         p_code.paragraph_format.space_after = Pt(0)
         p_code.paragraph_format.line_spacing = 1.15
 
-        # Emit one Word run per lexical token using the light-mode palette, preserving spaces and line breaks
+        # Emit one Word run per lexical token at strict 10 pt monospace (w:sz="20", w:szCs="20"), preserving spaces
+        code_sz_val = str(int(round(CODE_BLOCK_FONT_SIZE_PT * 2)))
         tokens = tokenize_code(code_text, norm_lang)
         for tok_type, tok_text in tokens:
             hex_rgb, is_bold, is_italic = LIGHT_PALETTE.get(tok_type, LIGHT_PALETTE["plain"])
@@ -2049,10 +2186,24 @@ class DocxEngine:
                 if seg:
                     r = p_code.add_run(seg)
                     r.font.name = "Consolas"
-                    r.font.size = Pt(9.0)
+                    r.font.size = Pt(CODE_BLOCK_FONT_SIZE_PT)
                     r.font.color.rgb = rgb
                     r.bold = is_bold
                     r.italic = is_italic
+                    rPr = r._r.get_or_add_rPr()
+                    rFonts = rPr.find(qn("w:rFonts"))
+                    if rFonts is None:
+                        rFonts = parse_xml(f'<w:rFonts {nsdecls("w")}/>')
+                        rPr.insert(0, rFonts)
+                    for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
+                        rFonts.set(qn(f"w:{attr}"), "Consolas")
+                    for sz_tag in ("sz", "szCs"):
+                        sz_el = rPr.find(qn(f"w:{sz_tag}"))
+                        if sz_el is None:
+                            sz_el = parse_xml(f'<w:{sz_tag} {nsdecls("w")} w:val="{code_sz_val}"/>')
+                            rPr.append(sz_el)
+                        else:
+                            sz_el.set(qn("w:val"), code_sz_val)
                     # Force xml:space="preserve" so leading/internal indentation never collapses
                     for t_el in r._r.findall(qn("w:t")):
                         t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
@@ -2194,11 +2345,13 @@ class DocxEngine:
             if not is_heading:
                 r.font.size = Pt(11)
 
-        # Match CriticMarkup, inline comments, and inline `code` BEFORE emphasis markers
+        # Match CriticMarkup, inline comments, inline `code`, and inline $math$ BEFORE emphasis markers
         token_pattern = (
             r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|"
             r"\[\^comment:\s*[^\]]+\]|"
-            r"`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
+            r"`[^`\n]+?`|"
+            r"(?<!\\)\$(?!\$)(?:[^\s$\\]|\\.)(?:(?:[^$\n\\]|\\.)*?(?:[^\s$\\]|\\.))?(?<!\\)\$|"
+            r"\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
         )
         tokens = re.split(token_pattern, work)
         for token in tokens:
@@ -2226,11 +2379,32 @@ class DocxEngine:
                 r = paragraph.add_run(token[1:-1])
                 r.font.name = "Consolas"
                 if not is_heading:
-                    r.font.size = Pt(9.5)
+                    r.font.size = Pt(CODE_BLOCK_FONT_SIZE_PT)
                 r.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
-                r._r.get_or_add_rPr().append(
+                rPr = r._r.get_or_add_rPr()
+                rPr.append(
                     parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="F1F5F9"/>')
                 )
+            elif (
+                token.startswith("$")
+                and token.endswith("$")
+                and not token.startswith("$$")
+                and len(token) > 2
+                and _is_probable_inline_math(token[1:-1])
+                and latex_inline_to_omml is not None
+            ):
+                inner_math = token[1:-1]
+                om_el = None
+                try:
+                    if is_complex_inline_math is None or is_complex_inline_math(inner_math) or "\\" in inner_math or len(inner_math) >= 1:
+                        om_el = latex_inline_to_omml(inner_math)
+                except Exception as exc:
+                    log_suppressed(_logger, f"Inline OMML conversion failed for {inner_math!r}", exc)
+                    om_el = None
+                if om_el is not None:
+                    paragraph._p.append(parse_xml(_serialize_omml_elem(om_el)))
+                else:
+                    _emit_plain_run(token)
             elif token.startswith("***") and token.endswith("***") and len(token) > 6:
                 r = paragraph.add_run(token[3:-3])
                 r.font.name = "Georgia"
@@ -2333,6 +2507,15 @@ class DocxEngine:
             '  <w:style w:type="paragraph" w:styleId="FootnoteText">\n'
             '    <w:name w:val="footnote text"/><w:basedOn w:val="Normal"/>\n'
             '    <w:rPr><w:sz w:val="20"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="paragraph" w:styleId="CodeBlock">\n'
+            '    <w:name w:val="CodeBlock"/><w:basedOn w:val="Normal"/>\n'
+            '    <w:pPr><w:spacing w:before="40" w:after="40" w:line="276" w:lineRule="auto"/></w:pPr>\n'
+            '    <w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>\n'
+            '  </w:style>\n'
+            '  <w:style w:type="character" w:styleId="CodeInline">\n'
+            '    <w:name w:val="CodeInline"/>\n'
+            '    <w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:sz w:val="20"/><w:szCs w:val="20"/><w:shd w:val="clear" w:fill="F1F5F9"/></w:rPr>\n'
             '  </w:style>\n'
             '</w:styles>'
         )
@@ -2495,9 +2678,11 @@ class DocxEngine:
         # Helpers to emit runs, <w:ins>, <w:del>, comment ranges, footnote refs
         # Note: OOXML w:sz uses half-points (size_pt * 2); w:ins/w:del require unique monotonic w:id attributes.
         def _rpr_xml(bold=False, italic=False, underline=False, strike=False, size_pt=11, font="Georgia", color=None, shading=None):
+            half_pt = int(round(size_pt * 2))
             parts = [
                 f'<w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:cs="{font}"/>',
-                f'<w:sz w:val="{int(round(size_pt * 2))}"/>',
+                f'<w:sz w:val="{half_pt}"/>',
+                f'<w:szCs w:val="{half_pt}"/>',
             ]
             if bold:
                 parts.append("<w:b/>")
@@ -2517,7 +2702,7 @@ class DocxEngine:
             return f'<w:r>{_rpr_xml(**r_kwargs)}<w:t xml:space="preserve">{html.escape(_xml_safe_text(txt))}</w:t></w:r>'
 
         def _build_ooxml_code_block(code_text: str, raw_lang: str = "") -> str:
-            """Builds a 1x1 OOXML shaded syntax-highlighted code box with <w:cantSplit/>."""
+            """Builds a 1x1 OOXML shaded syntax-highlighted 10 pt monospace code box with <w:cantSplit/>."""
             norm_lang = normalize_language(raw_lang)
             badge = format_language_badge(raw_lang)
             cell_paras: List[str] = []
@@ -2539,7 +2724,7 @@ class DocxEngine:
                                 seg,
                                 bold=is_bold,
                                 italic=is_italic,
-                                size_pt=9.0,
+                                size_pt=CODE_BLOCK_FONT_SIZE_PT,
                                 font="Consolas",
                                 color=hex_rgb,
                             )
@@ -2548,7 +2733,7 @@ class DocxEngine:
                         run_chunks.append("<w:r><w:br/></w:r>")
 
             cell_paras.append(
-                '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="260" w:lineRule="auto"/></w:pPr>'
+                '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="276" w:lineRule="auto"/></w:pPr>'
                 + "".join(run_chunks)
                 + "</w:p>"
             )
@@ -2570,7 +2755,9 @@ class DocxEngine:
                 '<w:shd w:val="clear" w:fill="F1F5F9"/>'
                 "<w:tcBorders>"
                 '<w:left w:val="single" w:sz="24" w:space="0" w:color="0284C7"/>'
-                '<w:top w:val="none"/><w:right w:val="none"/><w:bottom w:val="none"/>'
+                '<w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+                '<w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
+                '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>'
                 "</w:tcBorders>"
                 "<w:tcMar>"
                 '<w:top w:w="100" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/>'
@@ -2613,7 +2800,9 @@ class DocxEngine:
         inline_token_re = re.compile(
             r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|"
             r"\[\^comment:\s*[^\]]+\]|\[\^[a-zA-Z0-9_\-]+\]|"
-            r"`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
+            r"`[^`\n]+?`|"
+            r"(?<!\\)\$(?!\$)(?:[^\s$\\]|\\.)(?:(?:[^$\n\\]|\\.)*?(?:[^\s$\\]|\\.))?(?<!\\)\$|"
+            r"\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
         )
 
         def _build_inline_xml(text: str, base_bold=False, base_italic=False, size_pt=11, font="Georgia") -> str:
@@ -2751,12 +2940,30 @@ class DocxEngine:
                     xml_runs.append(
                         _run_xml(
                             tok[1:-1],
-                            size_pt=max(9.0, size_pt - 1.5),
+                            size_pt=CODE_BLOCK_FONT_SIZE_PT,
                             font="Consolas",
                             color="1E293B",
                             shading="F1F5F9",
                         )
                     )
+                elif (
+                    tok.startswith("$")
+                    and tok.endswith("$")
+                    and not tok.startswith("$$")
+                    and len(tok) > 2
+                    and _is_probable_inline_math(tok[1:-1])
+                    and latex_to_omml_xml is not None
+                ):
+                    inner_math = tok[1:-1]
+                    om_xml = ""
+                    try:
+                        om_xml = latex_to_omml_xml(inner_math, display=False)
+                    except Exception as exc:
+                        log_suppressed(_logger, f"Pure XML inline OMML conversion failed for {inner_math!r}", exc)
+                    if om_xml:
+                        xml_runs.append(om_xml)
+                    else:
+                        _emit_plain_with_anchors(tok)
                 elif tok.startswith("***") and tok.endswith("***") and len(tok) > 6:
                     xml_runs.append(_run_xml(tok[3:-3], bold=True, italic=True, size_pt=size_pt, font=font))
                 elif tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
@@ -3007,7 +3214,24 @@ class DocxEngine:
         in_code = False
         code_buf: List[str] = []
         code_lang = ""
+        in_math = False
+        math_buf: List[str] = []
+        math_closer = "$$"
         pending_caption: Optional[str] = None
+
+        def _emit_pure_display_math(math_body: str) -> None:
+            cleaned_m = (math_body or "").strip()
+            if not cleaned_m:
+                return
+            if latex_to_omml_xml is not None:
+                try:
+                    om_xml = latex_to_omml_xml(cleaned_m, display=True)
+                    if om_xml:
+                        body_elements.append(f'<w:p><w:pPr><w:jc w:val="center"/></w:pPr>{om_xml}</w:p>')
+                        return
+                except Exception as exc:
+                    log_suppressed(_logger, f"Pure XML display OMML conversion failed for {cleaned_m[:60]!r}", exc)
+            add_p(cleaned_m, align="center", size_pt=11)
 
         def _peek_following_pure_caption(start_idx: int) -> Tuple[Optional[str], int]:
             j = start_idx
@@ -3063,6 +3287,50 @@ class DocxEngine:
 
                 if in_code:
                     code_buf.append(line)
+                    continue
+
+                if in_math:
+                    if stripped.endswith(math_closer):
+                        tail = stripped[: -len(math_closer)].strip()
+                        if tail:
+                            math_buf.append(tail)
+                        in_math = False
+                        _emit_pure_display_math("\n".join(math_buf))
+                        math_buf = []
+                        has_pure_md_content = True
+                    else:
+                        math_buf.append(line)
+                    continue
+
+                if stripped.startswith("$$"):
+                    if in_table:
+                        in_table = False
+                        body_elements.append(cls._build_ooxml_table(table_rows))
+                        table_rows = []
+                    pending_caption = None
+                    if len(stripped) > 4 and stripped.endswith("$$"):
+                        _emit_pure_display_math(stripped[2:-2])
+                        has_pure_md_content = True
+                    else:
+                        in_math = True
+                        math_closer = "$$"
+                        first_bit = stripped[2:].strip()
+                        math_buf = [first_bit] if first_bit else []
+                    continue
+                if stripped.startswith(r"\["):
+                    if in_table:
+                        in_table = False
+                        body_elements.append(cls._build_ooxml_table(table_rows))
+                        table_rows = []
+                    pending_caption = None
+                    if len(stripped) > 4 and stripped.endswith(r"\]"):
+                        _emit_pure_display_math(stripped[2:-2])
+                        has_pure_md_content = True
+                    else:
+                        in_math = True
+                        math_closer = r"\]"
+                        first_bit = stripped[2:].strip()
+                        math_buf = [first_bit] if first_bit else []
                     continue
 
                 if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
@@ -3146,6 +3414,9 @@ class DocxEngine:
                     _embed_pure_mermaid_block("\n".join(code_buf), pending_caption)
                 else:
                     body_elements.append(_build_ooxml_code_block("\n".join(code_buf), code_lang))
+
+            if in_math and math_buf:
+                _emit_pure_display_math("\n".join(math_buf))
 
             if in_table and table_rows:
                 body_elements.append(cls._build_ooxml_table(table_rows))
@@ -3400,6 +3671,7 @@ class DocxEngine:
         doc_xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" '
             'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">\n'
             "<w:body>\n"
             + "\n".join(assembled_body) + "\n"

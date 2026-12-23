@@ -1,0 +1,269 @@
+<!-- @PART:WAVE_K_MD_TOOLBAR -->
+                        <button type="button" id="btn-md-inline-code" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="insertWebInlineCode('markdown')" title="Wrap selection as Inline Code (`code`)">&lt;/&gt; Inline Code</button>
+                        <button type="button" id="btn-md-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('markdown')" title="Insert 10 pt Code Block (searchable 38-language picker)">{ } Code Block</button>
+                        <button type="button" id="btn-md-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('markdown')" title="Open Unified 350+ 12-Category Symbol Picker (inserts Unicode in Markdown)">Ω Symbols (350+)</button>
+                        <button type="button" id="btn-md-smart-diagrams" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSmartDiagramModal('markdown')" title="Pure-MIT Smart Diagrams SVG Generator (7 diagram families)">⬡ Smart Diagrams</button>
+                        <button type="button" id="btn-md-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('markdown')" title="Pure-MIT Offline Grammar &amp; en_GB/en_US Dialect Checker">✓ Grammar</button>
+<!-- @END:WAVE_K_MD_TOOLBAR -->
+
+<!-- @PART:WAVE_K_LATEX_TOOLBAR -->
+                        <button type="button" id="btn-latex-inline-code" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="insertWebInlineCode('latex')" title="Insert LaTeX Inline Code (\texttt{...})">&lt;/&gt; Inline Code</button>
+                        <button type="button" id="btn-latex-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('latex')" title="Insert LaTeX 10 pt lstlisting Code Block (\fontsize{10}{12}\selectfont)">{ } Code Block</button>
+                        <button type="button" id="btn-latex-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('latex')" title="Open Unified 350+ 12-Category Symbol Picker (inserts \latex commands)">Ω Symbols (350+)</button>
+                        <button type="button" id="btn-latex-smart-diagrams" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSmartDiagramModal('latex')" title="Pure-MIT Smart Diagrams SVG Generator (7 diagram families)">⬡ Smart Diagrams</button>
+                        <button type="button" id="btn-latex-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('latex')" title="Pure-MIT Offline Grammar &amp; Delimiter Checker">✓ Grammar</button>
+<!-- @END:WAVE_K_LATEX_TOOLBAR -->
+
+<!-- @PART:WAVE_K_DOCX_TOOLBAR -->
+                        <span class="wk-font-picker-group" title="SIL OFL 1.1 Commercial-Safe Font Picker &amp; 8–72 pt + Custom Numeric Font Size">
+                            <select id="web-font-family-select" class="word-select" aria-label="SIL OFL Font Family" onchange="applyWebDocumentFont(this.value, true)" style="max-width:170px; font-size:0.76rem;"></select>
+                            <select id="web-font-size-select" class="word-select" aria-label="Font Size (8 to 72 pt)" onchange="onWebFontSizePresetChange(this.value)" style="width:78px; font-size:0.76rem;"></select>
+                            <input type="number" id="web-font-size-custom" class="wk-fontsize-custom" min="6" max="144" step="0.5" value="11" aria-label="Custom Numeric Font Size (pt)" title="Custom font size in pt (e.g. 10.5, 13.5, 72)" onchange="applyWebDocumentFontSize(this.value, true)">
+                            <span style="font-size:0.72rem; color:var(--text-muted); font-weight:600;">pt</span>
+                        </span>
+                        <button type="button" id="btn-docx-inline-code" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="insertWebInlineCode('docx')" title="Insert Inline Code (`code` -&gt; 10 pt monospace in .docx)">&lt;/&gt; Inline Code</button>
+                        <button type="button" id="btn-docx-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('docx')" title="Insert 10 pt Code Block (w:sz w:val=20 in .docx)">{ } Code Block</button>
+                        <button type="button" id="btn-docx-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('docx')" title="Open Unified 350+ 12-Category Symbol Picker (inserts Unicode in Word)">Ω Symbols (350+)</button>
+                        <button type="button" id="btn-docx-smart-diagrams" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSmartDiagramModal('docx')" title="Pure-MIT Smart Diagrams SVG Generator">⬡ Smart Diagrams</button>
+                        <button type="button" id="btn-docx-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('docx')" title="Pure-MIT Offline Grammar &amp; en_GB/en_US Dialect Checker">✓ Grammar</button>
+<!-- @END:WAVE_K_DOCX_TOOLBAR -->
+
+<!-- @PART:WAVE_K_DATASTUDIO_CAPTIONS -->
+                    <div class="wk-caption-bar" id="ds-caption-lof-lot-bar" role="region" aria-label="LOF and LOT Short Heading and Full Caption Controls">
+                        <div class="wk-caption-row">
+                            <select id="ds-caption-kind-select" class="word-select" aria-label="LOF or LOT Caption Kind" onchange="updateDataStudioCaptionPreview()">
+                                <option value="figure">LOF — Figure</option>
+                                <option value="table">LOT — Table</option>
+                            </select>
+                            <input type="text" id="ds-short-heading-input" class="wk-caption-input" value="Quarterly departmental budget allocation" placeholder="LOF/LOT Short Heading (for List of Figures / Tables)..." aria-label="LOF/LOT Short Heading" oninput="updateDataStudioCaptionPreview()">
+                            <input type="text" id="ds-full-caption-input" class="wk-caption-input" value="Quarterly departmental budget allocation and year-on-year growth percentages across five operating divisions (n = 455 staff)." placeholder="Full Detailed Caption (body caption with statistical/methodological detail)..." aria-label="Full Detailed Caption" oninput="updateDataStudioCaptionPreview()">
+                            <input type="text" id="ds-caption-label-input" class="wk-caption-input" value="fig:budget_allocation" placeholder="Label (e.g. fig:budget)" aria-label="Caption Label" oninput="updateDataStudioCaptionPreview()">
+                            <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                                <button type="button" id="btn-ds-emit-caption-latex" class="copy-btn" style="padding:4px 8px; font-size:0.74rem;" onclick="insertDataStudioCaptionIntoEditor('latex')" title="Insert \caption[Short]{Full} into LaTeX Studio">Emit LaTeX</button>
+                                <button type="button" id="btn-ds-emit-caption-md" class="copy-btn" style="padding:4px 8px; font-size:0.74rem;" onclick="insertDataStudioCaptionIntoEditor('markdown')" title="Insert &lt;!-- lof/lot: Short --&gt; + caption into Markdown">Emit MD</button>
+                                <button type="button" id="btn-ds-emit-caption-docx" class="copy-btn" style="padding:4px 8px; font-size:0.74rem;" onclick="insertDataStudioCaptionIntoEditor('docx')" title="Insert Word TC marker + caption into Word Studio">Emit Word TC</button>
+                            </div>
+                        </div>
+                        <div class="wk-caption-preview-strip">
+                            <span style="font-weight:700; color:var(--text-strong);">LOF/LOT Short Heading + Full Detailed Caption:</span>
+                            <code id="ds-caption-preview-latex" class="wk-caption-code-pill">\caption[Quarterly departmental budget allocation]{...}</code>
+                            <code id="ds-caption-preview-md" class="wk-caption-code-pill">&lt;!-- lof/lot: Quarterly departmental budget allocation --&gt;</code>
+                            <code id="ds-caption-preview-word" class="wk-caption-code-pill">TC &quot;Quarterly departmental budget allocation&quot; \f f \l &quot;1&quot;</code>
+                        </div>
+                    </div>
+<!-- @END:WAVE_K_DATASTUDIO_CAPTIONS -->
+
+<!-- @PART:WAVE_K_SLIDES_CONTROLS -->
+                        <label style="display:inline-flex; align-items:center; gap:4px; font-size:0.74rem; color:var(--text-muted); font-weight:600;">Transition:
+                            <select id="web-slide-transition-select" class="word-select" aria-label="PPTX Slide Transition" onchange="onWebSlideTransitionChanged(this.value)">
+                                <option value="none">None</option>
+                                <option value="fade">Fade</option>
+                                <option value="push">Push</option>
+                                <option value="wipe">Wipe</option>
+                                <option value="cut">Cut</option>
+                                <option value="split">Split</option>
+                            </select>
+                        </label>
+                        <label style="display:inline-flex; align-items:center; gap:4px; font-size:0.74rem; color:var(--text-muted); font-weight:600;">Bullets:
+                            <select id="web-slide-reveal-select" class="word-select" aria-label="PPTX Bullet Reveal" onchange="onWebSlideRevealChanged(this.value)">
+                                <option value="none">All at Once</option>
+                                <option value="by_click">Reveal on Click</option>
+                                <option value="dim_previous">Dim Previous</option>
+                            </select>
+                        </label>
+                        <button type="button" id="btn-slide-apply-transition-all" class="copy-btn" style="padding:4px 8px; font-size:0.74rem;" onclick="applySlideTransitionToAll()" title="Apply selected transition and bullet reveal to every slide in the deck">Apply to All</button>
+<!-- @END:WAVE_K_SLIDES_CONTROLS -->
+
+<!-- @PART:WAVE_K_UI -->
+    <!-- Wave K: Searchable 38-Language 10 pt Code Block Picker Modal -->
+    <div class="web-mm-backdrop" id="web-code-block-backdrop" role="dialog" aria-modal="true" aria-label="Insert 10 pt Code Block" onclick="if (event.target === this) closeCodeBlockPickerModal();">
+        <div class="web-mm-modal" style="max-width:860px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">{ } Insert Code Block — 38 Languages (Crisp 10 pt Monospace)</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Preserves exact indentation &amp; topology across Markdown (<code>font-size: 10pt; line-height: 1.15; white-space: pre;</code>), LaTeX (<code>lstlisting \fontsize{10}{12}\selectfont</code>), and Word (<code>w:sz w:val=&quot;20&quot;</code>).</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeCodeBlockPickerModal()">✕ Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;">
+                    <input type="text" id="wk-code-lang-search" class="wk-caption-input" style="flex:1; min-width:220px;" placeholder="Search 38 languages (Python, R, Nextflow, Rust, SQL, Bash, LaTeX, Go, Julia...)" oninput="renderCodeBlockLanguageGrid(this.value)">
+                    <select id="wk-code-target-mode" class="word-select" aria-label="Code Block Target Editor">
+                        <option value="markdown">Markdown (```lang)</option>
+                        <option value="latex">LaTeX (\begin{lstlisting})</option>
+                        <option value="docx">Word (.docx 10 pt)</option>
+                    </select>
+                    <span class="mw-code-pt-badge">Fixed 10 pt · 1.15 line-height · white-space: pre</span>
+                </div>
+                <div id="wk-code-lang-grid" class="wk-lang-grid"></div>
+                <div style="margin-top:10px;">
+                    <label for="wk-code-body-input" style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">Code Source (<span id="wk-code-selected-lang-label">Python</span>):</label>
+                    <textarea id="wk-code-body-input" class="web-slide-field" rows="7" style="margin-top:4px; font-family:var(--mw-code-font-family); font-size:10pt; line-height:1.15; white-space:pre;"></textarea>
+                </div>
+            </div>
+            <div class="web-mm-footer">
+                <span style="font-size:0.75rem; color:var(--text-muted);">Zero-wrap topology preservation · Exact 10 pt across HTML, LaTeX &amp; OOXML</span>
+                <button type="button" id="btn-wk-insert-code-block" class="copy-btn" style="padding:5px 14px; font-size:0.8rem; background:var(--primary); color:#ffffff; border-color:var(--primary); font-weight:600;" onclick="confirmInsertCodeBlockFromModal()">✓ Insert 10 pt Code Block</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave K: Unified 350+ 12-Category Cross-Editor Symbol Picker Modal -->
+    <div class="web-mm-backdrop" id="web-symbol-picker-backdrop" role="dialog" aria-modal="true" aria-label="Unified Cross-Editor Symbol Picker" onclick="if (event.target === this) closeSymbolPickerModal();">
+        <div class="web-mm-modal" style="max-width:960px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">Ω Unified Cross-Editor Symbol Picker (<span id="wk-symbol-total-count">382</span> Symbols · 12 Categories)</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Search by name, LaTeX macro, or category. Automatically inserts <code>\latex</code> in LaTeX Studio and Unicode glyphs in Markdown &amp; Word!</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeSymbolPickerModal()">✕ Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+                    <input type="text" id="wk-symbol-search-input" class="wk-caption-input" style="flex:1; min-width:240px;" placeholder="Search symbols by name, \latex, or glyph (e.g. alpha, integral, subset, approx, euro)..." oninput="renderSymbolPickerGrid()">
+                    <select id="wk-symbol-insert-mode" class="word-select" aria-label="Symbol Insertion Target Mode" onchange="renderSymbolPickerGrid()">
+                        <option value="auto">Auto (LaTeX → \cmd · MD/Word → Unicode)</option>
+                        <option value="latex">Force LaTeX (\command)</option>
+                        <option value="unicode">Force Unicode Glyph</option>
+                    </select>
+                    <span id="wk-symbol-match-count" style="font-size:0.76rem; color:var(--emerald); font-weight:700;">Showing all</span>
+                </div>
+                <div id="wk-symbol-cat-tabs" class="wk-symbol-cats" role="tablist" aria-label="12 Symbol Categories"></div>
+                <div id="wk-symbol-grid" class="wk-symbol-grid"></div>
+            </div>
+            <div class="web-mm-footer">
+                <span id="wk-symbol-recent-strip" style="font-size:0.75rem; color:var(--text-muted);">Click any symbol to insert directly into your active editor.</span>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeSymbolPickerModal()">Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave K: Pure-MIT Smart Diagrams SVG Generator Modal (7 Families) -->
+    <div class="web-mm-backdrop" id="web-smart-diagram-backdrop" role="dialog" aria-modal="true" aria-label="Pure-MIT Smart Diagrams SVG Generator" onclick="if (event.target === this) closeSmartDiagramModal();">
+        <div class="web-mm-modal" style="max-width:980px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">⬡ Pure-MIT Smart Diagrams SVG Generator (7 Publication Families)</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Generate crisp, 100% offline vector SVGs for Process Chevron, Cycle, Hierarchy, Pyramid, Venn, 2×2 Matrix, and Timeline diagrams.</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeSmartDiagramModal()">✕ Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div class="wk-sd-layout">
+                    <div style="display:flex; flex-direction:column; gap:8px;">
+                        <label style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">Diagram Family (7 MIT Families):
+                            <select id="sd-family-select" class="word-select" style="width:100%; margin-top:4px;" onchange="onSmartDiagramFamilyChanged(this.value)">
+                                <option value="process_chevron">1. Process Chevron</option>
+                                <option value="cycle">2. Cycle Diagram</option>
+                                <option value="hierarchy">3. Hierarchy Tree</option>
+                                <option value="pyramid">4. Pyramid Tiers</option>
+                                <option value="venn">5. Venn Diagram</option>
+                                <option value="matrix_2x2">6. 2×2 Matrix</option>
+                                <option value="timeline">7. Milestone Timeline</option>
+                            </select>
+                        </label>
+                        <label style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">Diagram Title:
+                            <input type="text" id="sd-title-input" class="wk-caption-input" style="margin-top:4px;" value="Variant Discovery Pipeline" oninput="refreshSmartDiagramPreview()">
+                        </label>
+                        <label style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">Palette:
+                            <select id="sd-palette-select" class="word-select" style="width:100%; margin-top:4px;" onchange="refreshSmartDiagramPreview()">
+                                <option value="academic">Academic Blue</option>
+                                <option value="viridis">Viridis Scientific</option>
+                                <option value="emerald">Emerald Clinical</option>
+                                <option value="warm">Editorial Warm</option>
+                            </select>
+                        </label>
+                        <label style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">Items / Nodes (one per line):
+                            <textarea id="sd-items-input" class="web-slide-field" rows="6" style="margin-top:4px;" oninput="refreshSmartDiagramPreview()">Align Reads
+Call CNVs
+Merge Consensus
+Score with ML
+Clinical Sign-Out</textarea>
+                        </label>
+                    </div>
+                    <div>
+                        <div id="sd-svg-preview" class="wk-sd-preview-box"></div>
+                        <div id="sd-svg-status" style="font-size:0.74rem; color:var(--emerald); margin-top:6px; font-weight:600;">✓ Valid Pure-MIT Vector SVG</div>
+                    </div>
+                </div>
+            </div>
+            <div class="web-mm-footer" style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap;">
+                <button type="button" class="copy-btn" style="padding:5px 11px; font-size:0.78rem;" onclick="copySmartDiagramSvg()">📋 Copy SVG</button>
+                <button type="button" class="copy-btn" style="padding:5px 11px; font-size:0.78rem;" onclick="downloadSmartDiagramSvg()">⬇ Download .svg</button>
+                <button type="button" class="copy-btn" style="padding:5px 12px; font-size:0.78rem; background:var(--primary); color:#ffffff; border-color:var(--primary); font-weight:600;" onclick="insertSmartDiagramIntoActiveEditor()">✓ Insert into Editor</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wave K: Pure-MIT Offline Grammar & Dialect Checker Modal -->
+    <div class="web-mm-backdrop" id="web-grammar-checker-backdrop" role="dialog" aria-modal="true" aria-label="Pure-MIT Offline Grammar Checker" onclick="if (event.target === this) closeGrammarCheckerModal();">
+        <div class="web-mm-modal" style="max-width:900px;">
+            <div class="web-mm-header">
+                <div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">✓ Pure-MIT Offline Grammar &amp; Spelling Dialect Checker</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">100% client-side rules for <code>a</code>/<code>an</code> phonetics, homophones (<code>affect/effect</code>, <code>their/there/they&#39;re</code>, <code>its/it&#39;s</code>), balanced delimiters, and <code>en_GB</code> vs <code>en_US</code> consistency.</div>
+                </div>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeGrammarCheckerModal()">✕ Close</button>
+            </div>
+            <div class="web-mm-body">
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <label style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">Dialect:
+                            <select id="wk-grammar-dialect-select" class="word-select" onchange="runGrammarCheckerModalUi()">
+                                <option value="en_GB">British English (en_GB)</option>
+                                <option value="en_US">American English (en_US)</option>
+                                <option value="auto">Auto (Detect Mixed UK/US)</option>
+                            </select>
+                        </label>
+                        <button type="button" id="btn-wk-grammar-rescan" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="runGrammarCheckerModalUi()">🔍 Check Active Editor</button>
+                    </div>
+                    <span id="wk-grammar-summary-pill" class="priv-summary-pill clean">✓ 0 Grammar Findings</span>
+                </div>
+                <div id="wk-grammar-findings-list" class="wk-grammar-findings"></div>
+            </div>
+            <div class="web-mm-footer">
+                <span style="font-size:0.75rem; color:var(--text-muted);">Pure-MIT Deterministic Rules · 0 Network Calls · 0 External Dictionaries</span>
+                <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeGrammarCheckerModal()">Close</button>
+            </div>
+        </div>
+    </div>
+<!-- @END:WAVE_K_UI -->
+
+<!-- @PART:WAVE_K_TEST_ROWS -->
+                <div class="test-item-row" id="test-row-49">
+                    <span>test_waveK_zero_cdn_and_modular_offline_integrity (Zero external CDN scripts/styles, deterministic modular build &amp; 10 pt code constant)</span>
+                    <span class="test-status-badge status-pending" id="badge-49">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-50">
+                    <span>test_waveK_inline_code_and_34_lang_10pt_code_block (Dedicated Inline Code + 38-language 10 pt Code Block across MD, LaTeX lstlisting &amp; Word w:sz=20)</span>
+                    <span class="test-status-badge status-pending" id="badge-50">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-51">
+                    <span>test_waveK_sil_ofl_font_catalog_and_8_72pt_scale (26 SIL OFL 1.1 fonts, Office alias mapping, 8–72 pt presets &amp; custom numeric size)</span>
+                    <span class="test-status-badge status-pending" id="badge-51">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-52">
+                    <span>test_waveK_unified_350_symbols_12_categories_cross_editor (382 symbols across 12 categories, live search, \latex vs Unicode mode insertion)</span>
+                    <span class="test-status-badge status-pending" id="badge-52">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-53">
+                    <span>test_waveK_datastudio_lof_lot_short_heading_and_full_caption (\caption[Short]{Full}, &lt;!-- lof/lot: Short --&gt; &amp; Word OOXML TC field markers)</span>
+                    <span class="test-status-badge status-pending" id="badge-53">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-54">
+                    <span>test_waveK_smart_diagrams_7_families_pure_mit_svg (Process Chevron, Cycle, Hierarchy, Pyramid, Venn, 2×2 Matrix &amp; Timeline pure-MIT SVG)</span>
+                    <span class="test-status-badge status-pending" id="badge-54">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-55">
+                    <span>test_waveK_offline_grammar_checker_mit_rules (a/an phonetics, affect/effect, their/there/they&#39;re, its/it&#39;s, balanced delimiters &amp; en_GB/en_US)</span>
+                    <span class="test-status-badge status-pending" id="badge-55">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-56">
+                    <span>test_waveK_pptx_slide_transitions_and_bullet_reveal (OOXML &lt;p:transition&gt; fade/push/wipe/cut/split &amp; &lt;p:timing&gt; bullet reveal in .pptx)</span>
+                    <span class="test-status-badge status-pending" id="badge-56">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-57">
+                    <span>test_waveK_six_locale_live_i18n_and_lossless_restore (166+ keys across en/es/fr/de/ar/he + RTL, two-layer DOM translation &amp; lossless English restore)</span>
+                    <span class="test-status-badge status-pending" id="badge-57">PENDING</span>
+                </div>
+<!-- @END:WAVE_K_TEST_ROWS -->

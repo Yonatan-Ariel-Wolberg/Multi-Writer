@@ -19,18 +19,22 @@ Key Invariants & Design Notes:
       so sub-numbered rows (`1.1a`, `1.1b`) align with LaTeX `.aux` numbering.
 """
 
+from __future__ import annotations
+
 import re
-from typing import Dict, List, Optional, Tuple
+import xml.etree.ElementTree as ET
+from typing import Dict, List, Optional, Tuple, Union
 from lxml import etree
 
 from multiwriter.parser.bib_resolver import extract_balanced_arg
 
 OMML_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_OMML_NSMAP = {"m": OMML_NS, "w": W_NS}
 
 
 def _om(tag: str, *children):
-    el = etree.Element(f"{{{OMML_NS}}}{tag}")
+    el = etree.Element(f"{{{OMML_NS}}}{tag}", nsmap=_OMML_NSMAP)
     for ch in children:
         if ch is not None:
             el.append(ch)
@@ -115,6 +119,31 @@ def _om_as_e(nodes):
 def _om_delim(inner_nodes, beg: str = "(", end: str = ")"):
     dpr = _om("dPr", _omval("begChr", beg), _omval("endChr", end), _omval("grow", "1"))
     return _om("d", dpr, _om_as_e(inner_nodes))
+
+
+def _om_delim_parts(part_node_lists: List[list], beg: str = "(", end: str = ")", sep: str = "|"):
+    dpr = _om(
+        "dPr",
+        _omval("begChr", beg),
+        _omval("sepChr", sep),
+        _omval("endChr", end),
+        _omval("grow", "1"),
+    )
+    return _om("d", dpr, *[_om_as_e(part) for part in part_node_lists])
+
+
+def _om_border_box(body_nodes):
+    return _om("borderBox", _om("borderBoxPr"), _om_as_e(body_nodes))
+
+
+def _om_spre(base, sub_nodes, sup_nodes):
+    return _om(
+        "sPre",
+        _om("sPrePr"),
+        _om("sub", *[n for n in (sub_nodes or []) if n is not None]),
+        _om("sup", *[n for n in (sup_nodes or []) if n is not None]),
+        _om_as_e(base),
+    )
 
 
 def _om_frac(num_nodes, den_nodes, no_bar: bool = False):
@@ -302,18 +331,59 @@ _ACCENTS = {
     "tilde": "\u0303", "widetilde": "\u0303",
     "vec": "\u20d7", "overrightarrow": "\u20d7",
     "dot": "\u0307", "ddot": "\u0308",
+    "check": "\u030c", "breve": "\u0306",
 }
 _BB = {
     "A": "𝔸", "B": "𝔹", "C": "ℂ", "D": "𝔻", "E": "𝔼", "F": "𝔽", "G": "𝔾",
     "H": "ℍ", "I": "𝕀", "J": "𝕁", "K": "𝕂", "L": "𝕃", "M": "𝕄", "N": "ℕ",
     "O": "𝕆", "P": "ℙ", "Q": "ℚ", "R": "ℝ", "S": "𝕊", "T": "𝕋", "U": "𝕌",
-    "V": "𝕍", "W": "𝕎", "X": "𝕏", "Y": "𝕐", "Z": "ℤ", "1": "𝟙",
+    "V": "𝕍", "W": "𝕎", "X": "𝕏", "Y": "𝕐", "Z": "ℤ",
+    "0": "𝟘", "1": "𝟙", "2": "𝟚", "3": "𝟛", "4": "𝟜",
+    "5": "𝟝", "6": "𝟞", "7": "𝟟", "8": "𝟠", "9": "𝟡",
+    "k": "𝕜",
 }
 _CAL = {
     "A": "𝒜", "B": "ℬ", "C": "𝒞", "D": "𝒟", "E": "ℰ", "F": "ℱ", "G": "𝒢",
     "H": "ℋ", "I": "ℐ", "J": "𝒥", "K": "𝒦", "L": "ℒ", "M": "ℳ", "N": "𝒩",
     "O": "𝒪", "P": "𝒫", "Q": "𝒬", "R": "ℛ", "S": "𝒮", "T": "𝒯", "U": "𝒰",
     "V": "𝒱", "W": "𝒲", "X": "𝒳", "Y": "𝒴", "Z": "𝒵",
+}
+_SCR = dict(_CAL)
+_SCR.update({
+    "a": "𝒶", "b": "𝒷", "c": "𝒸", "d": "𝒹", "e": "ℯ", "f": "𝒻", "g": "ℊ",
+    "h": "𝒽", "i": "𝒾", "j": "𝒿", "k": "𝓀", "l": "𝓁", "m": "𝓂", "n": "𝓃",
+    "o": "ℴ", "p": "𝓅", "q": "𝓆", "r": "𝓇", "s": "𝓈", "t": "𝓉", "u": "𝓊",
+    "v": "𝓋", "w": "𝓌", "x": "𝓍", "y": "𝓎", "z": "𝓏",
+})
+_FRAK = {
+    "A": "𝔄", "B": "𝔅", "C": "ℭ", "D": "𝔇", "E": "𝔈", "F": "𝔉", "G": "𝔊",
+    "H": "ℌ", "I": "ℑ", "J": "𝔍", "K": "𝔎", "L": "𝔏", "M": "𝔐", "N": "𝔑",
+    "O": "𝔒", "P": "𝔓", "Q": "𝔔", "R": "ℜ", "S": "𝔖", "T": "𝔗", "U": "𝔘",
+    "V": "𝔙", "W": "𝔚", "X": "𝔛", "Y": "𝔜", "Z": "ℨ",
+    "a": "𝔞", "b": "𝔟", "c": "𝔠", "d": "𝔡", "e": "𝔢", "f": "𝔣", "g": "𝔤",
+    "h": "𝔥", "i": "𝔦", "j": "𝔧", "k": "𝔨", "l": "𝔩", "m": "𝔪", "n": "𝔫",
+    "o": "𝔬", "p": "𝔭", "q": "𝔮", "r": "𝔯", "s": "𝔰", "t": "𝔱", "u": "𝔲",
+    "v": "𝔳", "w": "𝔴", "x": "𝔵", "y": "𝔶", "z": "𝔷",
+}
+_SI_PREFIXES: Dict[str, str] = {
+    "yocto": "y", "zepto": "z", "atto": "a", "femto": "f", "pico": "p",
+    "nano": "n", "micro": "μ", "milli": "m", "centi": "c", "deci": "d",
+    "deca": "da", "deka": "da", "hecto": "h", "kilo": "k", "mega": "M",
+    "giga": "G", "tera": "T", "peta": "P", "exa": "E", "zetta": "Z", "yotta": "Y",
+}
+_SI_UNITS: Dict[str, str] = {
+    "metre": "m", "meter": "m", "gram": "g", "second": "s", "ampere": "A",
+    "kelvin": "K", "mole": "mol", "candela": "cd", "hertz": "Hz",
+    "newton": "N", "pascal": "Pa", "joule": "J", "watt": "W", "coulomb": "C",
+    "volt": "V", "farad": "F", "ohm": "Ω", "siemens": "S", "weber": "Wb",
+    "tesla": "T", "henry": "H", "celsius": "°C", "lumen": "lm", "lux": "lx",
+    "becquerel": "Bq", "gray": "Gy", "sievert": "Sv", "katal": "kat",
+    "litre": "L", "liter": "L", "tonne": "t", "minute": "min", "hour": "h",
+    "day": "d", "degree": "°", "arcminute": "′", "arcsecond": "″",
+    "percent": "%", "angstrom": "Å", "electronvolt": "eV", "dalton": "Da",
+    "atomicmassunit": "u", "bar": "bar", "bel": "B", "decibel": "dB",
+    "neper": "Np", "radian": "rad", "steradian": "sr", "basepair": "bp",
+    "molar": "M",
 }
 _SIZE_PREFIXES = {
     "left", "right", "bigl", "bigr", "Bigl", "Bigr",
@@ -484,6 +554,496 @@ def _find_matching_cmd_pair(s: str, start_pos: int, open_cmd: str, close_cmd: st
     return None, start_pos
 
 
+def _extract_tex_arg(s: str, pos: int) -> Tuple[Optional[str], int]:
+    """Read a TeX argument: balanced `{...}`, single control sequence `\\cmd`, or single char."""
+    n = len(s)
+    while pos < n and s[pos].isspace():
+        pos += 1
+    if pos >= n:
+        return None, pos
+    if s[pos] == "{":
+        return extract_balanced_arg(s, pos)
+    if s[pos] == "\\":
+        if pos + 1 < n and s[pos + 1] == "\\":
+            return None, pos
+        m = re.match(r"\\[a-zA-Z]+", s[pos:])
+        if m:
+            return m.group(0), pos + len(m.group(0))
+        if pos + 1 < n:
+            return s[pos : pos + 2], pos + 2
+        return None, pos
+    if s[pos] in ("}", "&"):
+        return None, pos
+    return s[pos], pos + 1
+
+
+def _split_top_level_cmd(s: str, cmd_name: str) -> Optional[Tuple[str, str]]:
+    """Split `s` at the first top-level infix `\\<cmd_name>` (e.g. `\\choose`)."""
+    target = "\\" + cmd_name
+    tlen = len(target)
+    i = 0
+    n = len(s)
+    bdepth = 0
+    edepth = 0
+    while i < n:
+        if s.startswith(r"\begin{", i):
+            edepth += 1
+            i += 7
+            continue
+        if s.startswith(r"\end{", i):
+            edepth = max(0, edepth - 1)
+            i += 5
+            continue
+        ch = s[i]
+        if ch == "{" and (i == 0 or s[i - 1] != "\\"):
+            bdepth += 1
+            i += 1
+            continue
+        if ch == "}" and (i == 0 or s[i - 1] != "\\"):
+            bdepth = max(0, bdepth - 1)
+            i += 1
+            continue
+        if bdepth == 0 and edepth == 0 and s.startswith(target, i):
+            end_tok = i + tlen
+            if end_tok >= n or not s[end_tok].isalpha():
+                return s[:i].strip(), s[end_tok:].strip()
+        i += 1
+    return None
+
+
+def _split_top_level_middle(s: str) -> Tuple[List[str], Optional[str]]:
+    """Split `\\left...\\right` interior on top-level `\\middle<delim>` or `\\mid`."""
+    parts: List[str] = []
+    sep_found: Optional[str] = None
+    buf_start = 0
+    i = 0
+    n = len(s)
+    bdepth = 0
+    edepth = 0
+    ldepth = 0
+    while i < n:
+        if s.startswith(r"\begin{", i):
+            edepth += 1
+            i += 7
+            continue
+        if s.startswith(r"\end{", i):
+            edepth = max(0, edepth - 1)
+            i += 5
+            continue
+        if s.startswith(r"\left", i) and (i + 5 >= n or not s[i + 5].isalpha()):
+            _, i = _read_delim_token(s, i + 5)
+            ldepth += 1
+            continue
+        if s.startswith(r"\right", i) and (i + 6 >= n or not s[i + 6].isalpha()):
+            _, i = _read_delim_token(s, i + 6)
+            ldepth = max(0, ldepth - 1)
+            continue
+        ch = s[i]
+        if ch == "{" and (i == 0 or s[i - 1] != "\\"):
+            bdepth += 1
+            i += 1
+            continue
+        if ch == "}" and (i == 0 or s[i - 1] != "\\"):
+            bdepth = max(0, bdepth - 1)
+            i += 1
+            continue
+        if bdepth == 0 and edepth == 0 and ldepth == 0:
+            if s.startswith(r"\middle", i) and (i + 7 >= n or not s[i + 7].isalpha()):
+                delim_ch, next_pos = _read_delim_token(s, i + 7)
+                if sep_found is None:
+                    sep_found = delim_ch or "|"
+                parts.append(s[buf_start:i].strip())
+                buf_start = next_pos
+                i = next_pos
+                continue
+            if s.startswith(r"\mid", i) and (i + 4 >= n or not s[i + 4].isalpha()):
+                if sep_found is None:
+                    sep_found = "|"
+                parts.append(s[buf_start:i].strip())
+                buf_start = i + 4
+                i += 4
+                continue
+        i += 1
+    if sep_found is None:
+        return [s], None
+    parts.append(s[buf_start:].strip())
+    return parts, sep_found
+
+
+def _split_top_level_bar(s: str) -> List[str]:
+    """Split a `\\braket{a|b}` or `\\braket{a|H|b}` argument on top-level `|` or `\\mid`."""
+    parts: List[str] = []
+    buf_start = 0
+    i = 0
+    n = len(s)
+    bdepth = 0
+    while i < n:
+        ch = s[i]
+        if ch == "\\" and i + 1 < n:
+            if bdepth == 0 and s.startswith(r"\mid", i) and (i + 4 >= n or not s[i + 4].isalpha()):
+                parts.append(s[buf_start:i].strip())
+                buf_start = i + 4
+                i += 4
+                continue
+            i += 2
+            continue
+        if ch == "{":
+            bdepth += 1
+        elif ch == "}":
+            bdepth = max(0, bdepth - 1)
+        elif ch == "|" and bdepth == 0:
+            parts.append(s[buf_start:i].strip())
+            buf_start = i + 1
+        i += 1
+    parts.append(s[buf_start:].strip())
+    return parts
+
+
+def extract_math_operators(text: str) -> Tuple[str, Dict[str, Tuple[str, bool]]]:
+    """Extract `\\DeclareMathOperator{\\cmd}{body}` and `\\DeclareMathOperator*{\\cmd}{body}` declarations.
+
+    Returns `(cleaned_text, operators)` where `operators[cmd_name] = (body_str, is_starred)`.
+    """
+    src = str(text or "")
+    ops: Dict[str, Tuple[str, bool]] = {}
+    out_chunks: List[str] = []
+    pos = 0
+    n = len(src)
+    pat = re.compile(r"\\DeclareMathOperator(\*?)(?![a-zA-Z])")
+    while pos < n:
+        m = pat.search(src, pos)
+        if not m:
+            out_chunks.append(src[pos:])
+            break
+        out_chunks.append(src[pos : m.start()])
+        is_starred = bool(m.group(1))
+        cur = m.end()
+        while cur < n and src[cur].isspace():
+            cur += 1
+        cmd_arg, next_c = _extract_tex_arg(src, cur)
+        if cmd_arg is None:
+            out_chunks.append(src[m.start() : m.end()])
+            pos = m.end()
+            continue
+        cur = next_c
+        while cur < n and src[cur].isspace():
+            cur += 1
+        body_arg, end_b = _extract_tex_arg(src, cur)
+        if body_arg is None:
+            out_chunks.append(src[m.start() : cur])
+            pos = cur
+            continue
+        cmd_name = cmd_arg.strip().lstrip("\\")
+        if cmd_name:
+            ops[cmd_name] = (body_arg.strip(), is_starred)
+        pos = end_b
+    return "".join(out_chunks), ops
+
+
+def expand_math_operators(
+    expr: str,
+    operators: Optional[Dict[str, Tuple[str, bool]]] = None,
+) -> str:
+    """Extract any inline `\\DeclareMathOperator` macros in `expr` and expand all known operators."""
+    cleaned, inline_ops = extract_math_operators(expr)
+    merged: Dict[str, Tuple[str, bool]] = {}
+    if operators:
+        for k, v in operators.items():
+            name = str(k).strip().lstrip("\\")
+            if isinstance(v, tuple):
+                merged[name] = (str(v[0]), bool(v[1]))
+            else:
+                merged[name] = (str(v), False)
+    merged.update(inline_ops)
+    if not merged:
+        return cleaned
+    pat = re.compile(
+        r"\\(" + "|".join(re.escape(k) for k in sorted(merged.keys(), key=len, reverse=True)) + r")(?![a-zA-Z])"
+    )
+    def _repl(m):
+        body, starred = merged[m.group(1)]
+        star = "*" if starred else ""
+        return f"\\operatorname{star}{{{body}}}"
+    return pat.sub(_repl, cleaned)
+
+
+def _parse_mhchem_omml_nodes(formula: str, bold_ctx: bool = False) -> list:
+    """Convert `mhchem` `\\ce{...}` / `\\ch{...}` chemical formulas into upright OMML nodes."""
+    s = (formula or "").strip()
+    if not s:
+        return []
+    nodes = []
+    i = 0
+    n = len(s)
+    prev_was_species = False
+    while i < n:
+        ch = s[i]
+        if ch.isspace():
+            while i < n and s[i].isspace():
+                i += 1
+            nodes.append(_om_run(" ", upright=True, bold=bold_ctx))
+            prev_was_species = False
+            continue
+        if s.startswith("<=>", i) or s.startswith("<->", i):
+            nodes.append(_om_run(" ⇌ ", upright=True, bold=bold_ctx))
+            i += 3
+            prev_was_species = False
+            continue
+        if s.startswith("->", i):
+            nodes.append(_om_run(" → ", upright=True, bold=bold_ctx))
+            i += 2
+            prev_was_species = False
+            continue
+        if s.startswith("<-", i):
+            nodes.append(_om_run(" ← ", upright=True, bold=bold_ctx))
+            i += 2
+            prev_was_species = False
+            continue
+        if ch == "^":
+            i += 1
+            if i < n and s[i] == "{":
+                chg, i = extract_balanced_arg(s, i)
+                sup_txt = (chg or "").replace("-", "−")
+            else:
+                j = i
+                while j < n and (s[j].isdigit() or s[j] in "+-"):
+                    j += 1
+                sup_txt = s[i:j].replace("-", "−")
+                i = j
+            sup_nodes = [_om_run(sup_txt, upright=True, bold=bold_ctx)] if sup_txt else []
+            if nodes and sup_nodes:
+                prev = nodes.pop()
+                if prev.tag == f"{{{OMML_NS}}}sSub":
+                    base_e = prev.find(f"{{{OMML_NS}}}e")
+                    sub_el = prev.find(f"{{{OMML_NS}}}sub")
+                    nodes.append(
+                        _om(
+                            "sSubSup",
+                            base_e,
+                            sub_el,
+                            _om("sup", *sup_nodes),
+                        )
+                    )
+                else:
+                    nodes.append(_om_sup(prev, sup_nodes))
+            elif sup_nodes:
+                nodes.extend(sup_nodes)
+            prev_was_species = True
+            continue
+        if ch == "_":
+            i += 1
+            if i < n and s[i] == "{":
+                sub_raw, i = extract_balanced_arg(s, i)
+                sub_txt = sub_raw or ""
+            else:
+                j = i
+                while j < n and s[j].isalnum():
+                    j += 1
+                sub_txt = s[i:j]
+                i = j
+            sub_nodes = [_om_run(sub_txt, upright=True, bold=bold_ctx)] if sub_txt else []
+            if nodes and sub_nodes:
+                nodes.append(_om_sub(nodes.pop(), sub_nodes))
+            elif sub_nodes:
+                nodes.extend(sub_nodes)
+            prev_was_species = True
+            continue
+        if ch.isalpha():
+            j = i + 1
+            if ch.isupper():
+                while j < n and s[j].islower():
+                    j += 1
+            else:
+                while j < n and s[j].isalpha():
+                    j += 1
+            nodes.append(_om_run(s[i:j], upright=True, bold=bold_ctx))
+            i = j
+            prev_was_species = True
+            continue
+        if ch.isdigit():
+            j = i
+            while j < n and (s[j].isdigit() or (s[j] == "." and j + 1 < n and s[j + 1].isdigit())):
+                j += 1
+            num_str = s[i:j]
+            i = j
+            if prev_was_species and nodes:
+                nodes.append(_om_sub(nodes.pop(), [_om_run(num_str, upright=True, bold=bold_ctx)]))
+            else:
+                nodes.append(_om_run(num_str, upright=True, bold=bold_ctx))
+            continue
+        if ch in "+-" and prev_was_species and (i + 1 >= n or s[i + 1].isspace() or s[i + 1] in ",;.)]"):
+            sup_sym = "−" if ch == "-" else "+"
+            if nodes:
+                prev = nodes.pop()
+                if prev.tag == f"{{{OMML_NS}}}sSub":
+                    nodes.append(
+                        _om(
+                            "sSubSup",
+                            prev.find(f"{{{OMML_NS}}}e"),
+                            prev.find(f"{{{OMML_NS}}}sub"),
+                            _om("sup", _om_run(sup_sym, upright=True, bold=bold_ctx)),
+                        )
+                    )
+                else:
+                    nodes.append(_om_sup(prev, [_om_run(sup_sym, upright=True, bold=bold_ctx)]))
+            i += 1
+            prev_was_species = False
+            continue
+        if ch in "+-":
+            sym = " + " if ch == "+" else " − "
+            nodes.append(_om_run(sym, upright=True, bold=bold_ctx))
+            i += 1
+            prev_was_species = False
+            continue
+        if ch in "()[]":
+            nodes.append(_om_run(ch, upright=True, bold=bold_ctx))
+            i += 1
+            prev_was_species = ch in ")]"
+            continue
+        if ch == "{":
+            inner, end_p = extract_balanced_arg(s, i)
+            if inner is not None:
+                nodes.extend(_parse_mhchem_omml_nodes(inner, bold_ctx=bold_ctx))
+                i = end_p
+                prev_was_species = True
+                continue
+        nodes.append(_om_run(ch, upright=True, bold=bold_ctx))
+        i += 1
+        prev_was_species = False
+    return nodes
+
+
+def _parse_siunitx_num_omml_nodes(raw_num: str, bold_ctx: bool = False) -> list:
+    """Convert `siunitx` `\\num{1.5e-4}` / `\\num{50}` into upright OMML nodes."""
+    s = (raw_num or "").strip().replace("{,}", ",").replace("_", "")
+    if not s:
+        return []
+    m = re.match(r"^([+-]?\d+(?:[.,]\d+)?)\s*(?:\+-\s*(\d+(?:[.,]\d+)?))?\s*(?:[eE]([+-]?\d+))?$", s)
+    if not m:
+        return [_om_run(s.replace("-", "−").replace("+-", " ± "), upright=True, bold=bold_ctx)]
+    mantissa, unc, exp_s = m.group(1), m.group(2), m.group(3)
+    nodes = [_om_run(mantissa.replace("-", "−"), upright=True, bold=bold_ctx)]
+    if unc:
+        nodes.append(_om_run(" ± ", upright=True, bold=bold_ctx))
+        nodes.append(_om_run(unc, upright=True, bold=bold_ctx))
+    if exp_s:
+        nodes.append(_om_run(" × ", upright=True, bold=bold_ctx))
+        exp_clean = exp_s.lstrip("+").replace("-", "−")
+        nodes.append(
+            _om_sup(
+                _om_run("10", upright=True, bold=bold_ctx),
+                [_om_run(exp_clean, upright=True, bold=bold_ctx)],
+            )
+        )
+    return nodes
+
+
+def _parse_siunitx_unit_omml_nodes(raw_unit: str, bold_ctx: bool = False) -> list:
+    """Convert `siunitx` unit specification (e.g. `\\micro\\metre\\per\\second\\squared`) into upright OMML nodes."""
+    s = (raw_unit or "").strip()
+    if not s:
+        return []
+    nodes = []
+    i = 0
+    n = len(s)
+    pending_prefix = ""
+    while i < n:
+        ch = s[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "\\":
+            m_cmd = re.match(r"\\([a-zA-Z]+)", s[i:])
+            if not m_cmd:
+                i += 1
+                continue
+            ucmd = m_cmd.group(1)
+            i += len(ucmd) + 1
+            if ucmd in _SI_PREFIXES:
+                pending_prefix += _SI_PREFIXES[ucmd]
+            elif ucmd in _SI_UNITS:
+                nodes.append(_om_run(pending_prefix + _SI_UNITS[ucmd], upright=True, bold=bold_ctx))
+                pending_prefix = ""
+            elif ucmd == "per":
+                if pending_prefix:
+                    nodes.append(_om_run(pending_prefix, upright=True, bold=bold_ctx))
+                    pending_prefix = ""
+                nodes.append(_om_run("/", upright=True, bold=bold_ctx))
+            elif ucmd == "squared":
+                if nodes:
+                    nodes.append(_om_sup(nodes.pop(), [_om_run("2", upright=True, bold=bold_ctx)]))
+            elif ucmd == "cubed":
+                if nodes:
+                    nodes.append(_om_sup(nodes.pop(), [_om_run("3", upright=True, bold=bold_ctx)]))
+            elif ucmd in ("tothe", "raiseto"):
+                exp_arg, i = _extract_tex_arg(s, i)
+                if exp_arg is not None and nodes:
+                    nodes.append(
+                        _om_sup(
+                            nodes.pop(),
+                            [_om_run(exp_arg.replace("-", "−"), upright=True, bold=bold_ctx)],
+                        )
+                    )
+            else:
+                nodes.append(_om_run(pending_prefix + ucmd, upright=True, bold=bold_ctx))
+                pending_prefix = ""
+            continue
+        if ch == ".":
+            if pending_prefix:
+                nodes.append(_om_run(pending_prefix, upright=True, bold=bold_ctx))
+                pending_prefix = ""
+            nodes.append(_om_run("·", upright=True, bold=bold_ctx))
+            i += 1
+            continue
+        if ch == "^":
+            i += 1
+            exp_arg, i = _extract_tex_arg(s, i)
+            if exp_arg is not None and nodes:
+                nodes.append(
+                    _om_sup(
+                        nodes.pop(),
+                        [_om_run(exp_arg.replace("-", "−"), upright=True, bold=bold_ctx)],
+                    )
+                )
+            continue
+        j = i
+        while j < n and s[j] not in "\\.^ \t\r\n":
+            j += 1
+        nodes.append(_om_run(pending_prefix + s[i:j], upright=True, bold=bold_ctx))
+        pending_prefix = ""
+        i = j
+    if pending_prefix:
+        nodes.append(_om_run(pending_prefix, upright=True, bold=bold_ctx))
+    return nodes
+
+
+def _read_prescript_base(s: str, pos: int, bold_ctx: bool = False) -> Tuple[Optional[list], int]:
+    """Read the immediately following base atom for a pre-script `{}^a_b X`."""
+    n = len(s)
+    while pos < n and s[pos].isspace():
+        pos += 1
+    if pos >= n or s[pos] in "=+-<>,;)&]":
+        return None, pos
+    if s[pos] == "{":
+        inner, end_p = extract_balanced_arg(s, pos)
+        if inner is not None:
+            return parse_latex_omml_nodes(inner, bold_ctx=bold_ctx), end_p
+    if s[pos] == "\\":
+        m = re.match(r"\\([a-zA-Z]+)", s[pos:])
+        if m:
+            cmd = m.group(1)
+            after_cmd = pos + len(cmd) + 1
+            if cmd in ("text", "mathrm", "textrm", "mathbf", "textbf", "bm", "boldsymbol", "mathbb", "mathcal", "mathfrak", "mathscr", "ce", "ch"):
+                arg, end_a = _extract_tex_arg(s, after_cmd)
+                if arg is not None:
+                    return parse_latex_omml_nodes(s[pos:end_a], bold_ctx=bold_ctx), end_a
+            return parse_latex_omml_nodes(m.group(0), bold_ctx=bold_ctx), after_cmd
+    ch = s[pos]
+    if ch.isalnum():
+        return [_om_run(ch, upright=ch.isdigit(), bold=bold_ctx)], pos + 1
+    return None, pos
+
+
 def _read_script_arg(s: str, pos: int):
     n = len(s)
     while pos < n and s[pos].isspace():
@@ -621,8 +1181,24 @@ def _parse_array_col_aligns(spec: str) -> List[str]:
     return aligns
 
 
-def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
+def parse_latex_omml_nodes(
+    s: str,
+    bold_ctx: bool = False,
+    operators: Optional[Dict[str, Tuple[str, bool]]] = None,
+):
     """Recursive-descent LaTeX math -> list of native OOXML OMML XML elements."""
+    if operators or r"\DeclareMathOperator" in s:
+        s = expand_math_operators(s, operators=operators)
+
+    # Handle TeX infix `{n \choose k}` / `n \choose k` at top level of current group
+    if r"\choose" in s:
+        choose_split = _split_top_level_cmd(s, "choose")
+        if choose_split is not None:
+            left_s, right_s = choose_split
+            n1 = parse_latex_omml_nodes(left_s, bold_ctx=bold_ctx)
+            n2 = parse_latex_omml_nodes(right_s, bold_ctx=bold_ctx)
+            return [_om_delim([_om_frac(n1, n2, no_bar=True)], "(", ")")]
+
     nodes = []
     i = 0
     n = len(s)
@@ -634,7 +1210,7 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
             i += 1
             continue
 
-        # Nested environments: matrices, arrays, cases, aligned, gathered, split
+        # Nested environments: matrices, arrays, cases, aligned, gathered, split, multline, subequations
         if s.startswith(r"\begin{", i):
             m_env = re.match(r"\\begin\{([a-zA-Z]+\*?)\}", s[i:])
             if m_env:
@@ -698,12 +1274,18 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                         expect_unary = False
                         continue
 
-                    if env_name in ("aligned", "gathered", "split", "align", "align*", "gather", "gather*"):
-                        use_aln = env_name not in ("gathered", "gather", "gather*")
+                    if env_name in (
+                        "aligned", "gathered", "split", "align", "align*",
+                        "gather", "gather*", "multline", "multline*",
+                        "equation", "equation*", "subequations",
+                    ):
+                        use_aln = env_name not in ("gathered", "gather", "gather*", "multline", "multline*")
                         lines = [ln.strip() for ln in _split_top_level(raw_body, r"\\") if ln.strip()]
                         row_lists = [_parse_aligned_line(ln, bold_ctx=bold_ctx, use_align=use_aln) for ln in lines]
                         row_lists = [rl for rl in row_lists if rl]
-                        if row_lists:
+                        if len(row_lists) == 1 and env_name in ("equation", "equation*"):
+                            nodes.extend(row_lists[0])
+                        elif row_lists:
                             nodes.append(_om_eq_arr(row_lists))
                         i = after_end
                         expect_unary = False
@@ -736,6 +1318,41 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
         if c == "{":
             inner, end_pos = extract_balanced_arg(s, i)
             if inner is not None:
+                # Pre-script idiom: {}^a_b X or {}_b^a X -> native <m:sPre>
+                if inner.strip() == "":
+                    look = end_pos
+                    while look < n and s[look].isspace():
+                        look += 1
+                    if look < n and s[look] in ("_", "^"):
+                        pre_sub = None
+                        pre_sup = None
+                        cur_p = look
+                        while cur_p < n and s[cur_p] in ("_", "^"):
+                            kind = s[cur_p]
+                            cur_p += 1
+                            arg_nodes, cur_p = _read_script_arg(s, cur_p)
+                            if kind == "_":
+                                pre_sub = arg_nodes
+                            else:
+                                pre_sup = arg_nodes
+                            while cur_p < n and s[cur_p].isspace():
+                                cur_p += 1
+                        base_nodes, after_base = _read_prescript_base(s, cur_p, bold_ctx=bold_ctx)
+                        if base_nodes:
+                            nodes.append(_om_spre(base_nodes, pre_sub, pre_sup))
+                            i = after_base
+                            expect_unary = False
+                            continue
+                        base_blank = _om_run(" ", upright=True)
+                        if pre_sub is not None and pre_sup is not None:
+                            nodes.append(_om_subsup(base_blank, pre_sub, pre_sup))
+                        elif pre_sub is not None:
+                            nodes.append(_om_sub(base_blank, pre_sub))
+                        elif pre_sup is not None:
+                            nodes.append(_om_sup(base_blank, pre_sup))
+                        i = cur_p
+                        expect_unary = False
+                        continue
                 inner_nodes = parse_latex_omml_nodes(inner, bold_ctx=bold_ctx)
                 look = end_pos
                 while look < n and s[look].isspace():
@@ -799,7 +1416,12 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                 beg_d, after_beg = _read_delim_token(s, i)
                 inner, end_d, after_end = _find_matching_right(s, after_beg)
                 if inner is not None:
-                    nodes.append(_om_delim(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx), beg_d, end_d))
+                    mid_parts, sep_ch = _split_top_level_middle(inner)
+                    if sep_ch is not None and len(mid_parts) > 1:
+                        part_nodes = [parse_latex_omml_nodes(p, bold_ctx=bold_ctx) for p in mid_parts]
+                        nodes.append(_om_delim_parts(part_nodes, beg_d, end_d, sep=sep_ch))
+                    else:
+                        nodes.append(_om_delim(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx), beg_d, end_d))
                     i = after_end
                     expect_unary = False
                 else:
@@ -807,6 +1429,13 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                         nodes.append(_om_run(beg_d, upright=True))
                     i = after_beg
                     expect_unary = True
+                continue
+
+            if cmd == "middle":
+                mid_d, after_mid = _read_delim_token(s, i)
+                nodes.append(_om_run(f" {mid_d or '|'} ", upright=True, bold=bold_ctx))
+                i = after_mid
+                expect_unary = True
                 continue
 
             if cmd in _SIZE_PREFIXES:
@@ -833,20 +1462,16 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                 expect_unary = True
                 continue
 
-            if cmd in ("frac", "dfrac", "tfrac", "binom"):
-                while i < n and s[i].isspace():
-                    i += 1
-                a1, i2 = extract_balanced_arg(s, i)
+            if cmd in ("frac", "dfrac", "tfrac", "binom", "tbinom", "dbinom"):
+                a1, i2 = _extract_tex_arg(s, i)
                 if a1 is not None:
                     i = i2
-                    while i < n and s[i].isspace():
-                        i += 1
-                    a2, i3 = extract_balanced_arg(s, i)
+                    a2, i3 = _extract_tex_arg(s, i)
                     if a2 is not None:
                         i = i3
                         n1 = parse_latex_omml_nodes(a1, bold_ctx=bold_ctx)
                         n2 = parse_latex_omml_nodes(a2, bold_ctx=bold_ctx)
-                        if cmd == "binom":
+                        if cmd in ("binom", "tbinom", "dbinom"):
                             nodes.append(_om_delim([_om_frac(n1, n2, no_bar=True)], "(", ")"))
                         else:
                             nodes.append(_om_frac(n1, n2, no_bar=False))
@@ -865,32 +1490,141 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                         i = after_sq
                         while i < n and s[i].isspace():
                             i += 1
-                body_arg, i2 = extract_balanced_arg(s, i)
+                body_arg, i2 = _extract_tex_arg(s, i)
                 if body_arg is not None:
                     i = i2
                     nodes.append(_om_rad(parse_latex_omml_nodes(body_arg, bold_ctx=bold_ctx), deg_nodes))
                     expect_unary = False
                 continue
 
-            if cmd in ("overset", "underset"):
-                while i < n and s[i].isspace():
-                    i += 1
-                lbl_arg, i2 = extract_balanced_arg(s, i)
+            if cmd == "boxed":
+                inner, i2 = _extract_tex_arg(s, i)
+                if inner is not None:
+                    i = i2
+                    nodes.append(_om_border_box(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx)))
+                    expect_unary = False
+                continue
+
+            if cmd == "prescript":
+                sup_arg, i2 = _extract_tex_arg(s, i)
+                if sup_arg is not None:
+                    i = i2
+                    sub_arg, i3 = _extract_tex_arg(s, i)
+                    if sub_arg is not None:
+                        i = i3
+                        base_arg, i4 = _extract_tex_arg(s, i)
+                        if base_arg is not None:
+                            i = i4
+                            sup_n = parse_latex_omml_nodes(sup_arg, bold_ctx=bold_ctx) if sup_arg.strip() else []
+                            sub_n = parse_latex_omml_nodes(sub_arg, bold_ctx=bold_ctx) if sub_arg.strip() else []
+                            base_n = parse_latex_omml_nodes(base_arg, bold_ctx=bold_ctx)
+                            nodes.append(_om_spre(base_n, sub_n, sup_n))
+                            expect_unary = False
+                            continue
+                continue
+
+            if cmd in ("overset", "underset", "stackrel"):
+                lbl_arg, i2 = _extract_tex_arg(s, i)
                 if lbl_arg is not None:
                     i = i2
-                    while i < n and s[i].isspace():
-                        i += 1
-                    base_arg, i3 = extract_balanced_arg(s, i)
+                    base_arg, i3 = _extract_tex_arg(s, i)
                     if base_arg is not None:
                         i = i3
                         lbl_nodes = parse_latex_omml_nodes(lbl_arg, bold_ctx=bold_ctx)
                         base_nodes = parse_latex_omml_nodes(base_arg, bold_ctx=bold_ctx)
-                        if cmd == "overset":
+                        if cmd in ("overset", "stackrel"):
                             nodes.append(_om_lim_upp(base_nodes, lbl_nodes))
                         else:
                             nodes.append(_om_lim_low(base_nodes, lbl_nodes))
                         expect_unary = False
                         continue
+                continue
+
+            if cmd in ("ce", "ch"):
+                inner, i2 = _extract_tex_arg(s, i)
+                if inner is not None:
+                    i = i2
+                    nodes.extend(_parse_mhchem_omml_nodes(inner, bold_ctx=bold_ctx))
+                    expect_unary = False
+                continue
+
+            if cmd in ("SI", "qty"):
+                while i < n and s[i].isspace():
+                    i += 1
+                if i < n and s[i] == "[":
+                    _, i = extract_balanced_arg(s, i, "[", "]")
+                val_arg, i2 = _extract_tex_arg(s, i)
+                if val_arg is not None:
+                    i = i2
+                    unit_arg, i3 = _extract_tex_arg(s, i)
+                    if unit_arg is not None:
+                        i = i3
+                        nodes.extend(_parse_siunitx_num_omml_nodes(val_arg, bold_ctx=bold_ctx))
+                        unit_nodes = _parse_siunitx_unit_omml_nodes(unit_arg, bold_ctx=bold_ctx)
+                        if unit_nodes:
+                            nodes.append(_om_run("\u2009", upright=True, bold=bold_ctx))
+                            nodes.extend(unit_nodes)
+                        expect_unary = False
+                        continue
+                continue
+
+            if cmd in ("si", "unit"):
+                while i < n and s[i].isspace():
+                    i += 1
+                if i < n and s[i] == "[":
+                    _, i = extract_balanced_arg(s, i, "[", "]")
+                unit_arg, i2 = _extract_tex_arg(s, i)
+                if unit_arg is not None:
+                    i = i2
+                    nodes.extend(_parse_siunitx_unit_omml_nodes(unit_arg, bold_ctx=bold_ctx))
+                    expect_unary = False
+                continue
+
+            if cmd == "num":
+                while i < n and s[i].isspace():
+                    i += 1
+                if i < n and s[i] == "[":
+                    _, i = extract_balanced_arg(s, i, "[", "]")
+                val_arg, i2 = _extract_tex_arg(s, i)
+                if val_arg is not None:
+                    i = i2
+                    nodes.extend(_parse_siunitx_num_omml_nodes(val_arg, bold_ctx=bold_ctx))
+                    expect_unary = False
+                continue
+
+            if cmd in ("bra", "Bra"):
+                inner, i2 = _extract_tex_arg(s, i)
+                if inner is not None:
+                    i = i2
+                    nodes.append(_om_delim(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx), "⟨", "|"))
+                    expect_unary = False
+                continue
+
+            if cmd in ("ket", "Ket"):
+                inner, i2 = _extract_tex_arg(s, i)
+                if inner is not None:
+                    i = i2
+                    nodes.append(_om_delim(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx), "|", "⟩"))
+                    expect_unary = False
+                continue
+
+            if cmd in ("braket", "Braket"):
+                inner, i2 = _extract_tex_arg(s, i)
+                if inner is not None:
+                    i = i2
+                    bk_parts = _split_top_level_bar(inner)
+                    if len(bk_parts) > 1:
+                        nodes.append(
+                            _om_delim_parts(
+                                [parse_latex_omml_nodes(p, bold_ctx=bold_ctx) for p in bk_parts],
+                                "⟨",
+                                "⟩",
+                                sep="|",
+                            )
+                        )
+                    else:
+                        nodes.append(_om_delim(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx), "⟨", "⟩"))
+                    expect_unary = False
                 continue
 
             if cmd in ("underbrace", "overbrace"):
@@ -999,9 +1733,7 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                 continue
 
             if cmd in ("mathbf", "textbf", "bm", "boldsymbol"):
-                while i < n and s[i].isspace():
-                    i += 1
-                inner, i2 = extract_balanced_arg(s, i)
+                inner, i2 = _extract_tex_arg(s, i)
                 if inner is not None:
                     i = i2
                     nodes.extend(parse_latex_omml_nodes(inner, bold_ctx=True))
@@ -1009,31 +1741,30 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                 continue
 
             if cmd in ("mathit", "mathbin", "mathrel", "mathord"):
-                while i < n and s[i].isspace():
-                    i += 1
-                inner, i2 = extract_balanced_arg(s, i)
+                inner, i2 = _extract_tex_arg(s, i)
                 if inner is not None:
                     i = i2
                     nodes.extend(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx))
                 expect_unary = cmd in ("mathbin", "mathrel")
                 continue
 
-            if cmd in ("mathbb", "mathcal"):
-                while i < n and s[i].isspace():
-                    i += 1
-                inner, i2 = extract_balanced_arg(s, i)
+            if cmd in ("mathbb", "mathcal", "mathfrak", "mathscr"):
+                inner, i2 = _extract_tex_arg(s, i)
                 if inner is not None:
                     i = i2
-                    tbl_m = _BB if cmd == "mathbb" else _CAL
-                    mapped = "".join(tbl_m.get(ch, ch) for ch in inner.strip())
+                    tbl_map = {
+                        "mathbb": _BB,
+                        "mathcal": _CAL,
+                        "mathfrak": _FRAK,
+                        "mathscr": _SCR,
+                    }[cmd]
+                    mapped = "".join(tbl_map.get(ch, ch) for ch in inner.strip())
                     nodes.append(_om_run(mapped, upright=True, bold=bold_ctx))
                 expect_unary = False
                 continue
 
             if cmd == "overline":
-                while i < n and s[i].isspace():
-                    i += 1
-                inner, i2 = extract_balanced_arg(s, i)
+                inner, i2 = _extract_tex_arg(s, i)
                 if inner is not None:
                     i = i2
                     nodes.append(_om_bar_top(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx)))
@@ -1041,9 +1772,7 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                 continue
 
             if cmd == "underline":
-                while i < n and s[i].isspace():
-                    i += 1
-                inner, i2 = extract_balanced_arg(s, i)
+                inner, i2 = _extract_tex_arg(s, i)
                 if inner is not None:
                     i = i2
                     nodes.append(_om_bar_bot(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx)))
@@ -1051,9 +1780,7 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                 continue
 
             if cmd in _ACCENTS:
-                while i < n and s[i].isspace():
-                    i += 1
-                inner, i2 = extract_balanced_arg(s, i)
+                inner, i2 = _extract_tex_arg(s, i)
                 if inner is not None:
                     i = i2
                     nodes.append(_om_acc(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx), _ACCENTS[cmd]))
@@ -1174,7 +1901,15 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                 or word in _FUNCS
                 or (len(word) >= 3 and word.isupper())
             )
-            nodes.append(_om_run(word, upright=is_upright, bold=bold_ctx))
+            # In TeX math mode, adjacent italic variables like `mc^2` attach scripts to the final token `c`
+            look = j
+            while look < n and s[look].isspace():
+                look += 1
+            if not is_upright and len(word) > 1 and look < n and s[look] in ("_", "^"):
+                nodes.append(_om_run(word[:-1], upright=False, bold=bold_ctx))
+                nodes.append(_om_run(word[-1], upright=False, bold=bold_ctx))
+            else:
+                nodes.append(_om_run(word, upright=is_upright, bold=bold_ctx))
             i = j
             expect_unary = False
             continue
@@ -1368,15 +2103,21 @@ def latex_subequations_to_omml_rows(
     return rows_out
 
 
-def latex_equation_to_omml_paras(eq_content: str):
+def latex_equation_to_omml_paras(
+    eq_content: str,
+    operators: Optional[Dict[str, Tuple[str, bool]]] = None,
+):
     """Convert any LaTeX display equation block into native Word `<m:oMathPara>` elements.
 
-    Multi-line `align`/`aligned`/`gather`/`gathered`/`split` blocks emit a single unified
+    Multi-line `align`/`aligned`/`gather`/`gathered`/`split`/`multline` blocks emit a single unified
     `<m:oMathPara>` containing `<m:eqArr>` (with `<m:aln/>` alignment points for `align`/`split`).
     """
     eq_str = str(eq_content or "").strip()
     if not eq_str:
         return []
+
+    if operators or r"\DeclareMathOperator" in eq_str:
+        eq_str = expand_math_operators(eq_str, operators=operators)
 
     eq_str = re.sub(r"\\label\{[^}]*\}", "", eq_str)
     eq_str = _strip_tag_commands(eq_str)
@@ -1398,6 +2139,33 @@ def latex_equation_to_omml_paras(eq_content: str):
         m_env = env_outer.match(eq_str)
         if m_env:
             env_nm = m_env.group(1)
+            # If subequations wraps multiple separate equation environments, keep as row list
+            if env_nm == "subequations":
+                inner_sub = m_env.group(2).strip()
+                sub_blocks = list(re.finditer(r"\\begin\{(equation\*?|align\*?|gather\*?|multline\*?)\}", inner_sub))
+                if len(sub_blocks) > 1:
+                    row_lists = []
+                    pos_s = 0
+                    while pos_s < len(inner_sub):
+                        em = re.search(r"\\begin\{(equation\*?|align\*?|gather\*?|multline\*?)\}", inner_sub[pos_s:])
+                        if not em:
+                            break
+                        in_env = em.group(1)
+                        b_start = pos_s + em.end()
+                        b_end = _find_matching_env_end(inner_sub, in_env, b_start)
+                        if b_end == -1:
+                            break
+                        seg = _normalize_eq_str(inner_sub[b_start:b_end].strip())
+                        for ln in _split_top_level(seg, r"\\"):
+                            if ln.strip():
+                                rn = _parse_aligned_line(ln.strip(), use_align=("&" in ln))
+                                if rn:
+                                    row_lists.append(rn)
+                        pos_s = b_end + len(f"\\end{{{in_env}}}")
+                    if row_lists:
+                        om = _om("oMath", _om_eq_arr(row_lists))
+                        omp = _om("oMathPara", _om("oMathParaPr", _omval("jc", "center")), om)
+                        return [omp]
             outer_envs.append(env_nm)
             eq_str = m_env.group(2).strip()
             # alignat{N} starts with a required column-count brace arg
@@ -1417,7 +2185,7 @@ def latex_equation_to_omml_paras(eq_content: str):
 
     use_align = any(e.rstrip("*") in ("align", "aligned", "flalign", "eqnarray", "alignat", "split") for e in outer_envs) or any("&" in ln for ln in raw_lines)
 
-    # Multi-line align/aligned/gather/gathered/split -> single unified <m:eqArr> inside <m:oMathPara>
+    # Multi-line align/aligned/gather/gathered/split/multline -> single unified <m:eqArr> inside <m:oMathPara>
     if len(raw_lines) > 1:
         row_node_lists = []
         for line in raw_lines:
@@ -1437,3 +2205,542 @@ def latex_equation_to_omml_paras(eq_content: str):
     om = _om("oMath", *nodes)
     omp = _om("oMathPara", _om("oMathParaPr", _omval("jc", "center")), om)
     return [omp]
+
+
+# ==============================================================================
+# Inline Complex Math Promotion & Serialized OMML Helpers
+# ==============================================================================
+
+_COMPLEX_INLINE_MATH_RE = re.compile(
+    r"(?:\\(?:d|t)?frac(?![a-zA-Z])|\\(?:d|t)?binom(?![a-zA-Z])|\\choose(?![a-zA-Z])"
+    r"|\\sqrt(?![a-zA-Z])|\\(?:i{1,3}nt|oint|sum|prod|coprod|bigcup|bigcap|bigoplus|bigotimes)(?![a-zA-Z])"
+    r"|\\begin\{|\\(?:overset|underset|stackrel|substack|boxed|prescript|underbrace|overbrace|overline|underline)(?![a-zA-Z])"
+    r"|\\(?:ce|ch|SI|qty|si|unit|num|bra|ket|braket|Bra|Ket|Braket|DeclareMathOperator)(?![a-zA-Z])"
+    r"|\\(?:left|middle)(?![a-zA-Z])|(?<!\\)[_^])"
+)
+
+
+def is_complex_inline_math(expr: str) -> bool:
+    """Return True if an inline LaTeX expression should be promoted to native `<m:oMath>`."""
+    s = (expr or "").strip()
+    if not s:
+        return False
+    return bool(_COMPLEX_INLINE_MATH_RE.search(s))
+
+
+def latex_inline_to_omml(
+    expr: str,
+    operators: Optional[Dict[str, Tuple[str, bool]]] = None,
+) -> Optional[etree._Element]:
+    """Convert inline LaTeX math into a native `<m:oMath>` XML element (not wrapped in `<m:oMathPara>`)."""
+    s = (expr or "").strip()
+    if not s:
+        return None
+    if s.startswith("$") and s.endswith("$") and not s.startswith("$$") and len(s) >= 2:
+        s = s[1:-1].strip()
+    elif s.startswith(r"\(") and s.endswith(r"\)"):
+        s = s[2:-2].strip()
+    if not s:
+        return None
+    if operators or r"\DeclareMathOperator" in s:
+        s = expand_math_operators(s, operators=operators)
+    s = _normalize_eq_str(s)
+    nodes = parse_latex_omml_nodes(s)
+    if not nodes:
+        return None
+    return _om("oMath", *nodes)
+
+
+def latex_to_omml_xml(
+    expr: str,
+    *,
+    display: bool = False,
+    operators: Optional[Dict[str, Tuple[str, bool]]] = None,
+) -> str:
+    """Serialize LaTeX math into a standalone UTF-8 OMML XML string (`<m:oMathPara>` or `<m:oMath>`)."""
+    if display:
+        paras = latex_equation_to_omml_paras(expr, operators=operators)
+        if not paras:
+            return ""
+        return "".join(etree.tostring(p, encoding="unicode") for p in paras)
+    om = latex_inline_to_omml(expr, operators=operators)
+    if om is None:
+        return ""
+    return etree.tostring(om, encoding="unicode")
+
+
+# ==============================================================================
+# Reverse OMML (<m:oMath> / <m:oMathPara>) -> LaTeX Converter
+# ==============================================================================
+
+_REV_NARY: Dict[str, str] = {
+    "∑": r"\sum", "∏": r"\prod", "∐": r"\coprod",
+    "⋃": r"\bigcup", "⋂": r"\bigcap", "⨁": r"\bigoplus", "⨂": r"\bigotimes",
+    "∫": r"\int", "∬": r"\iint", "∭": r"\iiint", "∮": r"\oint",
+}
+_REV_ACCENT: Dict[str, str] = {
+    "\u0302": r"\hat", "^": r"\hat",
+    "\u0304": r"\bar", "\u0305": r"\bar",
+    "\u0303": r"\tilde", "~": r"\tilde",
+    "\u20d7": r"\vec", "→": r"\vec",
+    "\u0307": r"\dot", "\u0308": r"\ddot",
+    "\u030c": r"\check", "\u0306": r"\breve",
+}
+_REV_DELIM_TO_ENV: Dict[Tuple[str, str], str] = {
+    ("(", ")"): "pmatrix",
+    ("[", "]"): "bmatrix",
+    ("|", "|"): "vmatrix",
+    ("{", "}"): "Bmatrix",
+    ("‖", "‖"): "Vmatrix",
+}
+_REV_DELIM_TO_TEX: Dict[str, str] = {
+    "(": "(", ")": ")", "[": "[", "]": "]", "|": "|", "": ".",
+    "{": r"\{", "}": r"\}", "‖": r"\|",
+    "⟨": r"\langle", "⟩": r"\rangle",
+    "⌊": r"\lfloor", "⌋": r"\rfloor",
+    "⌈": r"\lceil", "⌉": r"\rceil",
+}
+
+_REV_SYMBOL_MAP: Dict[str, str] = {}
+for _k, _v in _GREEK_LOWER.items():
+    if _v not in _REV_SYMBOL_MAP and not _k.startswith("var"):
+        _REV_SYMBOL_MAP[_v] = "\\" + _k
+_REV_SYMBOL_MAP.update({"ϑ": r"\vartheta", "ϖ": r"\varpi", "ϱ": r"\varrho", "ς": r"\varsigma"})
+for _k, _v in _GREEK_UPPER.items():
+    _REV_SYMBOL_MAP[_v] = "\\" + _k
+_REV_SYMBOL_MAP.update({
+    "·": r"\cdot", "×": r"\times", "÷": r"\div", "±": r"\pm", "∓": r"\mp",
+    "∖": r"\setminus", "≤": r"\le", "≥": r"\ge", "≠": r"\neq",
+    "≈": r"\approx", "≡": r"\equiv", "∼": r"\sim", "≃": r"\simeq", "∝": r"\propto",
+    "≫": r"\gg", "≪": r"\ll", "→": r"\to", "←": r"\leftarrow",
+    "⇒": r"\implies", "⇐": r"\Leftarrow", "⟺": r"\iff", "⇔": r"\leftrightarrow",
+    "↦": r"\mapsto", "∈": r"\in", "∉": r"\notin", "∋": r"\ni",
+    "⊂": r"\subset", "⊆": r"\subseteq", "⊃": r"\supset", "⊇": r"\supseteq",
+    "∪": r"\cup", "∩": r"\cap", "∧": r"\land", "∨": r"\lor",
+    "∘": r"\circ", "⊕": r"\oplus", "⊗": r"\otimes", "⊥": r"\perp", "∥": r"\parallel",
+    "∂": r"\partial", "∇": r"\nabla", "¬": r"\neg", "∀": r"\forall",
+    "∃": r"\exists", "∞": r"\infty", "∅": r"\emptyset",
+    "…": r"\dots", "⋯": r"\cdots", "⋮": r"\vdots", "⋱": r"\ddots",
+    "†": r"\dagger", "‡": r"\ddagger", "§": r"\S", "¶": r"\P",
+    "ℓ": r"\ell", "ℏ": r"\hbar", "℘": r"\wp", "ℵ": r"\aleph",
+    "′": "'", "≔": r"\coloneqq", "≜": r"\triangleq",
+    "□": r"\square", "∎": r"\blacksquare", "•": r"\bullet",
+    "↑": r"\uparrow", "↓": r"\downarrow", "⇌": r"\rightleftharpoons",
+    "⌊": r"\lfloor", "⌋": r"\rfloor", "⌈": r"\lceil", "⌉": r"\rceil",
+    "⟨": r"\langle", "⟩": r"\rangle", "‖": r"\|", "−": "-",
+    "\u2003": r"\qquad", "\u2002": r"\quad", "\u2009": r"\,", "\u00a0": "~",
+})
+_REV_BB: Dict[str, str] = {v: k for k, v in _BB.items()}
+_REV_FRAK: Dict[str, str] = {v: k for k, v in _FRAK.items()}
+_REV_CAL: Dict[str, str] = {v: k for k, v in _CAL.items()}
+_REV_SCR_LOWER: Dict[str, str] = {v: k for k, v in _SCR.items() if k.islower()}
+
+
+def _local_tag(el) -> str:
+    tag = getattr(el, "tag", "")
+    if not isinstance(tag, str):
+        return ""
+    if "}" in tag:
+        return tag.rsplit("}", 1)[1]
+    return tag
+
+
+def _get_omml_attr(el, attr_name: str, default: str = "") -> str:
+    if el is None:
+        return default
+    for k, v in el.attrib.items():
+        local_k = k.rsplit("}", 1)[1] if "}" in k else k
+        if local_k == attr_name:
+            return v
+    return default
+
+
+def _find_child(el, local_name: str):
+    if el is None:
+        return None
+    for ch in el:
+        if _local_tag(ch) == local_name:
+            return ch
+    return None
+
+
+def _findall_children(el, local_name: str) -> list:
+    if el is None:
+        return []
+    return [ch for ch in el if _local_tag(ch) == local_name]
+
+
+def _needs_script_braces(tex: str) -> str:
+    s = tex.strip()
+    if not s:
+        return ""
+    if len(s) == 1 and s.isalnum():
+        return s
+    return f"{{{s}}}"
+
+
+def _convert_run_text_to_latex(raw: str, *, is_upright: bool = False, sty: str = "") -> str:
+    """Convert Unicode text inside `<m:r><m:t>` back into clean LaTeX."""
+    if not raw:
+        return ""
+    stripped = raw.strip()
+    lead_sp = " " if raw and raw[0].isspace() and stripped else ""
+    trail_sp = " " if raw and raw[-1].isspace() and stripped else ""
+
+    if not stripped:
+        if "\u2003" in raw:
+            return r"\qquad "
+        if "\u2002" in raw:
+            return r"\quad "
+        if "\u2009" in raw:
+            return r"\,"
+        return " "
+
+    # Check single-run mathematical alphabets (e.g. ℝ, 𝔤, 𝒜, ℒ)
+    if all(ch in _REV_BB for ch in stripped):
+        inner = "".join(_REV_BB[ch] for ch in stripped)
+        core = rf"\mathbb{{{inner}}}"
+        return f"{lead_sp}{core}{trail_sp}"
+    if all(ch in _REV_FRAK for ch in stripped):
+        inner = "".join(_REV_FRAK[ch] for ch in stripped)
+        core = rf"\mathfrak{{{inner}}}"
+        return f"{lead_sp}{core}{trail_sp}"
+    if all(ch in _REV_CAL for ch in stripped):
+        inner = "".join(_REV_CAL[ch] for ch in stripped)
+        core = rf"\mathcal{{{inner}}}"
+        return f"{lead_sp}{core}{trail_sp}"
+    if all(ch in _REV_SCR_LOWER for ch in stripped):
+        inner = "".join(_REV_SCR_LOWER[ch] for ch in stripped)
+        core = rf"\mathscr{{{inner}}}"
+        return f"{lead_sp}{core}{trail_sp}"
+
+    # Known upright standard functions
+    if is_upright and stripped in _FUNCS:
+        core = f"\\{stripped}"
+        return f"{lead_sp}{core}{trail_sp}"
+
+    # Convert individual Unicode symbols
+    out_parts: List[str] = []
+    idx = 0
+    n = len(stripped)
+    while idx < n:
+        ch = stripped[idx]
+        if ch in _REV_BB:
+            out_parts.append(rf"\mathbb{{{_REV_BB[ch]}}}")
+        elif ch in _REV_FRAK:
+            out_parts.append(rf"\mathfrak{{{_REV_FRAK[ch]}}}")
+        elif ch in _REV_CAL:
+            out_parts.append(rf"\mathcal{{{_REV_CAL[ch]}}}")
+        elif ch in _REV_SCR_LOWER:
+            out_parts.append(rf"\mathscr{{{_REV_SCR_LOWER[ch]}}}")
+        elif ch in _REV_SYMBOL_MAP:
+            tok = _REV_SYMBOL_MAP[ch]
+            if tok.startswith("\\") and idx + 1 < n and stripped[idx + 1].isalpha():
+                tok += " "
+            out_parts.append(tok)
+        else:
+            out_parts.append(ch)
+        idx += 1
+
+    core = "".join(out_parts)
+    if sty == "bi":
+        core = rf"\bm{{{core}}}"
+    elif sty == "b":
+        core = rf"\mathbf{{{core}}}"
+    elif is_upright and len(stripped) > 1 and stripped.replace(" ", "").isalpha() and stripped not in _FUNCS:
+        # Preserve multi-letter upright prose labels (e.g. `if`, `def`, `otherwise`) cleanly
+        if any(c.islower() for c in stripped):
+            core = rf"\text{{{core}}}"
+        else:
+            core = rf"\mathrm{{{core}}}"
+    return f"{lead_sp}{core}{trail_sp}"
+
+
+def _convert_omml_elem(el, *, in_substack: bool = False) -> str:
+    tag = _local_tag(el)
+    if not tag:
+        return ""
+
+    if tag in ("oMathPara", "oMath", "e", "num", "den", "sub", "sup", "lim", "deg", "fName", "box", "phant"):
+        parts: List[str] = []
+        for ch in el:
+            lt = _local_tag(ch)
+            if lt.endswith("Pr"):
+                continue
+            piece = _convert_omml_elem(ch, in_substack=(in_substack and tag in ("sub", "sup", "e")))
+            if piece:
+                parts.append(piece)
+        return _join_latex_tokens(parts)
+
+    if tag == "r":
+        rpr = _find_child(el, "rPr")
+        has_aln = _find_child(rpr, "aln") is not None if rpr is not None else False
+        is_nor = _find_child(rpr, "nor") is not None if rpr is not None else False
+        sty_el = _find_child(rpr, "sty") if rpr is not None else None
+        sty = _get_omml_attr(sty_el, "val", "") if sty_el is not None else ""
+        t_parts = []
+        for ch in el:
+            if _local_tag(ch) == "t" and ch.text:
+                t_parts.append(ch.text)
+        raw_txt = "".join(t_parts)
+        converted = _convert_run_text_to_latex(raw_txt, is_upright=is_nor, sty=sty)
+        return ("&" + converted) if has_aln else converted
+
+    if tag == "f":
+        fpr = _find_child(el, "fPr")
+        ftype_el = _find_child(fpr, "type") if fpr is not None else None
+        ftype = _get_omml_attr(ftype_el, "val", "bar")
+        num_s = _convert_omml_elem(_find_child(el, "num")).strip()
+        den_s = _convert_omml_elem(_find_child(el, "den")).strip()
+        if ftype == "noBar":
+            return rf"\binom{{{num_s}}}{{{den_s}}}"
+        return rf"\frac{{{num_s}}}{{{den_s}}}"
+
+    if tag == "rad":
+        rpr = _find_child(el, "radPr")
+        deg_hide = _get_omml_attr(_find_child(rpr, "degHide"), "val", "0") if rpr is not None else "0"
+        deg_el = _find_child(el, "deg")
+        deg_s = _convert_omml_elem(deg_el).strip() if (deg_el is not None and deg_hide != "1") else ""
+        body_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        if deg_s:
+            return rf"\sqrt[{deg_s}]{{{body_s}}}"
+        return rf"\sqrt{{{body_s}}}"
+
+    if tag == "sSup":
+        base_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        sup_s = _convert_omml_elem(_find_child(el, "sup")).strip()
+        if len(base_s) > 1 and not base_s.startswith("\\") and not (base_s.startswith("{") and base_s.endswith("}")):
+            base_s = f"{{{base_s}}}"
+        return f"{base_s}^{_needs_script_braces(sup_s)}" if sup_s else base_s
+
+    if tag == "sSub":
+        base_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        sub_s = _convert_omml_elem(_find_child(el, "sub")).strip()
+        if len(base_s) > 1 and not base_s.startswith("\\") and not (base_s.startswith("{") and base_s.endswith("}")):
+            base_s = f"{{{base_s}}}"
+        return f"{base_s}_{_needs_script_braces(sub_s)}" if sub_s else base_s
+
+    if tag == "sSubSup":
+        base_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        sub_s = _convert_omml_elem(_find_child(el, "sub")).strip()
+        sup_s = _convert_omml_elem(_find_child(el, "sup")).strip()
+        if len(base_s) > 1 and not base_s.startswith("\\") and not (base_s.startswith("{") and base_s.endswith("}")):
+            base_s = f"{{{base_s}}}"
+        out = base_s
+        if sub_s:
+            out += f"_{_needs_script_braces(sub_s)}"
+        if sup_s:
+            out += f"^{_needs_script_braces(sup_s)}"
+        return out
+
+    if tag == "sPre":
+        sub_s = _convert_omml_elem(_find_child(el, "sub")).strip()
+        sup_s = _convert_omml_elem(_find_child(el, "sup")).strip()
+        base_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        return rf"\prescript{{{sup_s}}}{{{sub_s}}}{{{base_s}}}"
+
+    if tag == "nary":
+        npr = _find_child(el, "naryPr")
+        chr_el = _find_child(npr, "chr") if npr is not None else None
+        # ISO/IEC 29500 default nary chr when omitted is integral sign
+        sym = _get_omml_attr(chr_el, "val", "∫") if chr_el is not None else "∫"
+        op_tex = _REV_NARY.get(sym, r"\int")
+        sub_hide = _get_omml_attr(_find_child(npr, "subHide"), "val", "0") if npr is not None else "0"
+        sup_hide = _get_omml_attr(_find_child(npr, "supHide"), "val", "0") if npr is not None else "0"
+        sub_el = _find_child(el, "sub")
+        sup_el = _find_child(el, "sup")
+        sub_s = _convert_omml_elem(sub_el, in_substack=True).strip() if (sub_el is not None and sub_hide != "1") else ""
+        sup_s = _convert_omml_elem(sup_el, in_substack=True).strip() if (sup_el is not None and sup_hide != "1") else ""
+        body_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        out = op_tex
+        if sub_s:
+            out += f"_{_needs_script_braces(sub_s)}"
+        if sup_s:
+            out += f"^{_needs_script_braces(sup_s)}"
+        if body_s:
+            out += f" {body_s}"
+        return out
+
+    if tag == "d":
+        dpr = _find_child(el, "dPr")
+        beg_el = _find_child(dpr, "begChr") if dpr is not None else None
+        end_el = _find_child(dpr, "endChr") if dpr is not None else None
+        sep_el = _find_child(dpr, "sepChr") if dpr is not None else None
+        beg = _get_omml_attr(beg_el, "val", "(") if beg_el is not None else "("
+        end = _get_omml_attr(end_el, "val", ")") if end_el is not None else ")"
+        sep = _get_omml_attr(sep_el, "val", "|") if sep_el is not None else "|"
+        e_children = _findall_children(el, "e")
+
+        if len(e_children) == 1:
+            e0 = e_children[0]
+            content_nodes = [c for c in e0 if not _local_tag(c).endswith("Pr")]
+            if len(content_nodes) == 1:
+                only = content_nodes[0]
+                only_tag = _local_tag(only)
+                # Barless fraction inside () -> \binom{n}{k}
+                if only_tag == "f" and beg == "(" and end == ")":
+                    fpr = _find_child(only, "fPr")
+                    ftype = _get_omml_attr(_find_child(fpr, "type"), "val", "bar") if fpr is not None else "bar"
+                    if ftype == "noBar":
+                        return _convert_omml_elem(only)
+                # Matrix inside delimiters -> pmatrix/bmatrix/vmatrix/Bmatrix/Vmatrix
+                if only_tag == "m" and (beg, end) in _REV_DELIM_TO_ENV:
+                    return _convert_matrix_elem(only, _REV_DELIM_TO_ENV[(beg, end)])
+                # Equation array inside left { with empty right -> cases
+                if only_tag == "eqArr" and beg == "{" and end == "":
+                    rows = [_convert_omml_elem(r).strip() for r in _findall_children(only, "e")]
+                    return r"\begin{cases} " + r" \\ ".join(rows) + r" \end{cases}"
+
+            inner_s = _convert_omml_elem(e0).strip()
+            if beg == "⟨" and end == "|":
+                return rf"\bra{{{inner_s}}}"
+            if beg == "|" and end == "⟩":
+                return rf"\ket{{{inner_s}}}"
+            beg_tex = _REV_DELIM_TO_TEX.get(beg, beg or ".")
+            end_tex = _REV_DELIM_TO_TEX.get(end, end or ".")
+            return rf"\left{beg_tex} {inner_s} \right{end_tex}"
+
+        # Multiple <m:e> elements separated by sepChr
+        part_strs = [_convert_omml_elem(ec).strip() for ec in e_children]
+        if beg == "⟨" and end == "⟩" and sep == "|":
+            return rf"\braket{{{'|'.join(part_strs)}}}"
+        beg_tex = _REV_DELIM_TO_TEX.get(beg, beg or ".")
+        end_tex = _REV_DELIM_TO_TEX.get(end, end or ".")
+        sep_tex = _REV_DELIM_TO_TEX.get(sep, sep or "|")
+        joined = f" \\middle{sep_tex} ".join(part_strs)
+        return rf"\left{beg_tex} {joined} \right{end_tex}"
+
+    if tag == "m":
+        return _convert_matrix_elem(el, "matrix")
+
+    if tag == "acc":
+        apr = _find_child(el, "accPr")
+        chr_el = _find_child(apr, "chr") if apr is not None else None
+        acc_ch = _get_omml_attr(chr_el, "val", "\u0302") if chr_el is not None else "\u0302"
+        cmd = _REV_ACCENT.get(acc_ch, r"\hat")
+        body_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        return f"{cmd}{{{body_s}}}"
+
+    if tag == "bar":
+        bpr = _find_child(el, "barPr")
+        pos_el = _find_child(bpr, "pos") if bpr is not None else None
+        pos_val = _get_omml_attr(pos_el, "val", "top") if pos_el is not None else "top"
+        body_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        cmd = r"\underline" if pos_val == "bot" else r"\overline"
+        return f"{cmd}{{{body_s}}}"
+
+    if tag == "borderBox":
+        body_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        return rf"\boxed{{{body_s}}}"
+
+    if tag == "groupChr":
+        gpr = _find_child(el, "groupChrPr")
+        gch = _get_omml_attr(_find_child(gpr, "chr"), "val", "\u23df") if gpr is not None else "\u23df"
+        body_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        if gch == "\u23de":
+            return rf"\overbrace{{{body_s}}}"
+        if gch == "\u23df":
+            return rf"\underbrace{{{body_s}}}"
+        return body_s
+
+    if tag == "limUpp":
+        e_el = _find_child(el, "e")
+        lim_s = _convert_omml_elem(_find_child(el, "lim")).strip()
+        content_nodes = [c for c in (e_el if e_el is not None else []) if not _local_tag(c).endswith("Pr")]
+        if len(content_nodes) == 1 and _local_tag(content_nodes[0]) == "groupChr":
+            base_s = _convert_omml_elem(content_nodes[0]).strip()
+            return f"{base_s}^{{{lim_s}}}"
+        base_s = _convert_omml_elem(e_el).strip()
+        return rf"\overset{{{lim_s}}}{{{base_s}}}"
+
+    if tag == "limLow":
+        e_el = _find_child(el, "e")
+        lim_s = _convert_omml_elem(_find_child(el, "lim"), in_substack=True).strip()
+        content_nodes = [c for c in (e_el if e_el is not None else []) if not _local_tag(c).endswith("Pr")]
+        if len(content_nodes) == 1 and _local_tag(content_nodes[0]) == "groupChr":
+            base_s = _convert_omml_elem(content_nodes[0]).strip()
+            return f"{base_s}_{{{lim_s}}}"
+        base_s = _convert_omml_elem(e_el).strip()
+        bare_base = base_s.lstrip("\\")
+        if bare_base in _LIM_FUNCS:
+            return f"\\{bare_base}_{{{lim_s}}}"
+        return rf"\underset{{{lim_s}}}{{{base_s}}}"
+
+    if tag == "func":
+        fname_s = _convert_omml_elem(_find_child(el, "fName")).strip()
+        arg_s = _convert_omml_elem(_find_child(el, "e")).strip()
+        bare = fname_s.lstrip("\\")
+        if fname_s.startswith("\\"):
+            fn_tex = fname_s
+        elif bare in _FUNCS:
+            fn_tex = f"\\{bare}"
+        else:
+            fn_tex = rf"\operatorname{{{fname_s}}}"
+        return f"{fn_tex} {arg_s}".strip()
+
+    if tag == "eqArr":
+        rows = [_convert_omml_elem(r).strip() for r in _findall_children(el, "e")]
+        rows = [r for r in rows if r]
+        if not rows:
+            return ""
+        if in_substack:
+            return r"\substack{" + r" \\ ".join(rows) + "}"
+        return r"\begin{aligned} " + r" \\ ".join(rows) + r" \end{aligned}"
+
+    # Fallback: recurse into any child elements
+    fallback_parts = [_convert_omml_elem(ch, in_substack=in_substack) for ch in el]
+    return _join_latex_tokens([p for p in fallback_parts if p])
+
+
+def _convert_matrix_elem(mat_el, env_name: str) -> str:
+    rows_tex: List[str] = []
+    for mr in _findall_children(mat_el, "mr"):
+        cells = [_convert_omml_elem(cell).strip() for cell in _findall_children(mr, "e")]
+        rows_tex.append(" & ".join(cells))
+    return rf"\begin{{{env_name}}} " + r" \\ ".join(rows_tex) + rf" \end{{{env_name}}}"
+
+
+def _join_latex_tokens(parts: List[str]) -> str:
+    """Join LaTeX fragments cleanly while preventing adjacent `\\cmd` + alpha collisions."""
+    out: List[str] = []
+    for p in parts:
+        if not p:
+            continue
+        if out:
+            prev = out[-1]
+            if (
+                prev
+                and re.search(r"\\[a-zA-Z]+$", prev)
+                and p[0].isalpha()
+            ):
+                out.append(" ")
+        out.append(p)
+    joined = "".join(out)
+    joined = re.sub(r"[ \t]{2,}", " ", joined)
+    return joined.strip()
+
+
+def omml_to_latex(omml_element_or_xml: Union[str, etree._Element, ET.Element]) -> str:
+    """Convert an ISO/IEC 29500 Word OMML `<m:oMath>` or `<m:oMathPara>` XML tree/string back to LaTeX."""
+    if omml_element_or_xml is None:
+        return ""
+    if isinstance(omml_element_or_xml, (bytes, bytearray)):
+        omml_element_or_xml = omml_element_or_xml.decode("utf-8", errors="replace")
+    if isinstance(omml_element_or_xml, str):
+        raw = omml_element_or_xml.strip()
+        if not raw:
+            return ""
+        try:
+            el = ET.fromstring(raw)
+        except ET.ParseError:
+            # Handle bare fragments referencing m: or w: prefixes without namespace declarations
+            wrapped = (
+                f'<root xmlns:m="{OMML_NS}" xmlns:w="{W_NS}">{raw}</root>'
+            )
+            root = ET.fromstring(wrapped)
+            el = root[0] if len(root) else root
+    else:
+        el = omml_element_or_xml
+
+    res = _convert_omml_elem(el)
+    return res.strip()

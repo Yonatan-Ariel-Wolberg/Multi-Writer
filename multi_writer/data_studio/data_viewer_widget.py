@@ -56,7 +56,7 @@ from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write
 from ..ui.theme import get_theme_tokens, normalize_theme_mode
 from .dataset import TabularDataset, TabularDataLoader, ColumnMetadata, safe_eval_arithmetic
-from .table_exporter import TableExporter
+from .table_exporter import TableExporter, TableFormatSpec
 from .plotter import (
     JOURNAL_WIDTH_PRESETS_MM,
     PlotConfig,
@@ -69,6 +69,7 @@ from .publication_plotter import (
     PublicationPlotConfig,
     PublicationPlotterEngine,
     ReferenceLineSpec,
+    format_figure_caption_markup,
 )
 from .story_analytics import StoryAnalyticsExtractor
 from .stat_engine import (
@@ -1229,6 +1230,34 @@ class DataStudioWidget(QWidget):
         wrangle_bar.addStretch()
         tbl_layout.addLayout(wrangle_bar)
 
+        # Dedicated LOT Short Heading + Full Detailed Table Caption Controls
+        table_cap_bar = QHBoxLayout()
+        table_cap_bar.setSpacing(6)
+        table_cap_bar.addWidget(QLabel("LOT Short Heading:"))
+        self.txt_table_short_caption = QLineEdit()
+        self.txt_table_short_caption.setPlaceholderText("Concise List of Tables (LOT) heading")
+        self.txt_table_short_caption.setToolTip("Short heading used in Word LOT (TC field), LaTeX \\caption[Short]{...}, and Markdown <!-- lot: ... -->")
+        self.txt_table_short_caption.textChanged.connect(lambda _t="": self._on_caption_input_changed())
+        table_cap_bar.addWidget(self.txt_table_short_caption)
+
+        table_cap_bar.addWidget(QLabel("Full Table Caption:"))
+        self.txt_table_full_caption = QLineEdit()
+        self.txt_table_full_caption.setPlaceholderText("Full detailed table caption for manuscript body")
+        self.txt_table_full_caption.setToolTip("Detailed table caption emitted in LaTeX, Markdown, and Word exports")
+        self.txt_table_full_caption.textChanged.connect(lambda _t="": self._on_caption_input_changed())
+        table_cap_bar.addWidget(self.txt_table_full_caption)
+
+        self.btn_copy_table_latex = QPushButton("📋 Copy Table Markup")
+        self.btn_copy_table_latex.setToolTip("Copy LaTeX table markup with \\caption[LOT Short Heading]{Full Detailed Table Caption}")
+        self.btn_copy_table_latex.clicked.connect(lambda _checked=False: self.copy_table_markup("latex"))
+        table_cap_bar.addWidget(self.btn_copy_table_latex)
+
+        self.btn_export_table_docx = QPushButton("📝 Export Table .docx")
+        self.btn_export_table_docx.setToolTip("Export native booktabs Word .docx table with LOT TC field and full caption")
+        self.btn_export_table_docx.clicked.connect(lambda _checked=False: self._on_export_table_docx_dialog())
+        table_cap_bar.addWidget(self.btn_export_table_docx)
+        tbl_layout.addLayout(table_cap_bar)
+
         self.grid = QTableWidget()
         self.grid.setAlternatingRowColors(True)
         self.grid.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
@@ -1305,6 +1334,18 @@ class DataStudioWidget(QWidget):
         self.txt_subtitle.setPlaceholderText("Optional subtitle (supports LaTeX $...$)")
         self.txt_subtitle.textChanged.connect(self._on_plot_config_changed)
         form.addRow("Subtitle:", self.txt_subtitle)
+
+        self.txt_fig_short_caption = QLineEdit()
+        self.txt_fig_short_caption.setPlaceholderText("Concise List of Figures (LOF) heading")
+        self.txt_fig_short_caption.setToolTip("Short heading for LaTeX \\caption[Short]{Full}, Markdown <!-- lof: ... -->, and Word TC field")
+        self.txt_fig_short_caption.textChanged.connect(self._on_plot_config_changed)
+        form.addRow("LOF Short Heading:", self.txt_fig_short_caption)
+
+        self.txt_fig_full_caption = QLineEdit()
+        self.txt_fig_full_caption.setPlaceholderText("Full detailed figure caption for manuscript body")
+        self.txt_fig_full_caption.setToolTip("Detailed caption emitted in LaTeX, Markdown, and Word TC metadata")
+        self.txt_fig_full_caption.textChanged.connect(self._on_plot_config_changed)
+        form.addRow("Full Figure Caption:", self.txt_fig_full_caption)
 
         self.txt_ref_lines = QLineEdit()
         self.txt_ref_lines.setPlaceholderText("y=0.05:Threshold; x=1.0:Null; y=0.2..0.8:Band")
@@ -1420,6 +1461,11 @@ class DataStudioWidget(QWidget):
         self.btn_plot_insert = QPushButton("📊 Insert Plot into Manuscript")
         self.btn_plot_insert.clicked.connect(lambda _checked=False: self._on_insert_plot_to_editor())
         shelf_layout.addWidget(self.btn_plot_insert)
+
+        self.btn_copy_fig_markup = QPushButton("📋 Copy Figure Markup (LOF)")
+        self.btn_copy_fig_markup.setToolTip("Copy LaTeX figure markup with \\caption[LOF Short Heading]{Full Detailed Figure Caption}")
+        self.btn_copy_fig_markup.clicked.connect(lambda _checked=False: self.copy_figure_markup("latex"))
+        shelf_layout.addWidget(self.btn_copy_fig_markup)
 
         self.btn_pin_plot = QPushButton("📌 Pin Plot to Asset Shelf")
         self.btn_pin_plot.setToolTip("Save this visualization to the Figures & Tables Shelf for easy 1-click insertion anytime")
@@ -2036,6 +2082,10 @@ class DataStudioWidget(QWidget):
             "txt_search",
             "txt_title",
             "txt_subtitle",
+            "txt_fig_short_caption",
+            "txt_fig_full_caption",
+            "txt_table_short_caption",
+            "txt_table_full_caption",
             "txt_ref_lines",
             "txt_annotations",
             "txt_wb_formula",
@@ -2089,6 +2139,9 @@ class DataStudioWidget(QWidget):
         for attr in (
             "btn_arc",
             "btn_pov",
+            "btn_copy_table_latex",
+            "btn_export_table_docx",
+            "btn_copy_fig_markup",
             "btn_save_pdf",
             "btn_open_mpl_code",
             "btn_toggle_composer",
@@ -2283,6 +2336,8 @@ class DataStudioWidget(QWidget):
             "palette": self._safe_combo_text("cb_palette", "Tableau10"),
             "title": self._safe_line_text("txt_title", "Dynamic Visual Analytics"),
             "subtitle": self._safe_line_text("txt_subtitle", ""),
+            "short_caption": self._safe_line_text("txt_fig_short_caption", ""),
+            "caption": self._safe_line_text("txt_fig_full_caption", ""),
             "ref_lines": self._safe_line_text("txt_ref_lines", ""),
             "annotations": self._safe_line_text("txt_annotations", ""),
             "show_grid": self._safe_check_state("chk_grid", True),
@@ -2311,6 +2366,8 @@ class DataStudioWidget(QWidget):
             "filter_text": self._safe_line_text("txt_search", ""),
             "dataset": self.dataset.to_dict() if self.dataset is not None else None,
             "plot_config": plot_config,
+            "table_short_caption": self._safe_line_text("txt_table_short_caption", ""),
+            "table_full_caption": self._safe_line_text("txt_table_full_caption", ""),
             "last_math_report": getattr(self, "_last_math_report", ""),
             "workbook": self._serialize_workbook(),
             "knime_steps": [dict(s) for s in self._knime_steps],
@@ -2343,6 +2400,8 @@ class DataStudioWidget(QWidget):
         for key, attr in (
             ("title", "txt_title"),
             ("subtitle", "txt_subtitle"),
+            ("short_caption", "txt_fig_short_caption"),
+            ("caption", "txt_fig_full_caption"),
             ("ref_lines", "txt_ref_lines"),
             ("annotations", "txt_annotations"),
         ):
@@ -2478,6 +2537,8 @@ class DataStudioWidget(QWidget):
                 "palette": "Tableau10",
                 "title": "Dynamic Visual Analytics",
                 "subtitle": "",
+                "short_caption": "",
+                "caption": "",
                 "ref_lines": "",
                 "annotations": "",
                 "show_grid": True,
@@ -2485,6 +2546,12 @@ class DataStudioWidget(QWidget):
                 "log_x": False,
                 "log_y": False,
             })
+            for cap_attr in ("txt_table_short_caption", "txt_table_full_caption"):
+                w_cap = getattr(self, cap_attr, None)
+                if w_cap is not None:
+                    w_cap.blockSignals(True)
+                    w_cap.setText("")
+                    w_cap.blockSignals(False)
 
             if hasattr(self, "plot_preview"):
                 self.plot_preview.setHtml("")
@@ -2574,6 +2641,17 @@ class DataStudioWidget(QWidget):
             plot_cfg = data.get("plot_config")
             if isinstance(plot_cfg, dict):
                 self._apply_plot_config(plot_cfg)
+
+            for key_c, attr_c in (
+                ("table_short_caption", "txt_table_short_caption"),
+                ("table_full_caption", "txt_table_full_caption"),
+            ):
+                val_c = data.get(key_c)
+                w_c = getattr(self, attr_c, None)
+                if isinstance(val_c, str) and w_c is not None:
+                    w_c.blockSignals(True)
+                    w_c.setText(val_c)
+                    w_c.blockSignals(False)
 
             filter_text = data.get("filter_text")
             if isinstance(filter_text, str):
@@ -3247,6 +3325,8 @@ class DataStudioWidget(QWidget):
             agg_func=self.cb_agg.currentText().lower(),
             title=self.txt_title.text().strip() or "Visual Analytics",
             subtitle=self._safe_line_text("txt_subtitle", "").strip(),
+            short_caption=self._safe_line_text("txt_fig_short_caption", "").strip(),
+            caption=self._safe_line_text("txt_fig_full_caption", "").strip(),
             palette=self.cb_palette.currentText().lower().replace("-", "_"),
             show_grid=self.chk_grid.isChecked(),
             show_labels=self.chk_labels.isChecked(),
@@ -3313,18 +3393,184 @@ class DataStudioWidget(QWidget):
         if file_path:
             self.load_file(file_path)
 
+    def _on_caption_input_changed(self) -> None:
+        if not getattr(self, "_is_restoring", False) and not getattr(self, "_is_populating", False):
+            self._mark_dirty()
+
+    def _get_table_caption_pair(self) -> tuple:
+        """Read LOT short heading and full detailed table caption safely (mock/headless-tolerant)."""
+        w_short = getattr(self, "txt_table_short_caption", None)
+        w_full = getattr(self, "txt_table_full_caption", None)
+        short_cap = w_short.text().strip() if (w_short is not None and hasattr(w_short, "text")) else ""
+        full_cap = w_full.text().strip() if (w_full is not None and hasattr(w_full, "text")) else ""
+        return short_cap, full_cap
+
+    def _get_figure_caption_pair(self) -> tuple:
+        """Read LOF short heading and full detailed figure caption safely (mock/headless-tolerant)."""
+        w_short = getattr(self, "txt_fig_short_caption", None)
+        w_full = getattr(self, "txt_fig_full_caption", None)
+        short_cap = w_short.text().strip() if (w_short is not None and hasattr(w_short, "text")) else ""
+        full_cap = w_full.text().strip() if (w_full is not None and hasattr(w_full, "text")) else ""
+        return short_cap, full_cap
+
+    def get_table_export_markup(
+        self,
+        fmt: str = "latex",
+        *,
+        max_rows: Optional[int] = 25,
+        output_path: Optional[str] = None,
+    ) -> Any:
+        """Generate LaTeX, Markdown, or native DOCX table export wired to LOT Short Heading & Full Caption inputs."""
+        if not self.dataset:
+            return "" if fmt != "docx" else b""
+        short_cap, full_cap = self._get_table_caption_pair()
+        eff_caption = full_cap or f"{self.dataset.name} Summary"
+        label = f"tab:{self.dataset.name.lower().replace(' ', '_')}"
+        spec = TableFormatSpec(
+            short_caption=short_cap,
+            caption=full_cap,
+            label=label,
+        )
+        mode = str(fmt or "latex").strip().lower()
+        if mode in ("markdown", "md"):
+            if short_cap or full_cap:
+                return TableExporter.export_markdown(
+                    self.dataset,
+                    max_rows=max_rows,
+                    spec=spec,
+                    caption=full_cap or None,
+                    short_caption=short_cap or None,
+                )
+            return TableExporter.to_markdown(self.dataset, max_rows=max_rows)
+        if mode in ("docx", "word"):
+            return TableExporter.export_docx(
+                self.dataset,
+                output_path=output_path,
+                spec=spec,
+                caption=eff_caption,
+                short_caption=short_cap or None,
+                max_rows=max_rows,
+            )
+        return TableExporter.export_latex(
+            self.dataset,
+            max_rows=max_rows,
+            caption=eff_caption,
+            label=label,
+            spec=spec,
+            short_caption=short_cap or None,
+        )
+
+    def get_figure_caption_markup(
+        self,
+        fmt: str = "latex",
+        *,
+        image_path: Optional[str] = None,
+        label: Optional[str] = None,
+    ) -> Any:
+        """Generate LaTeX, Markdown, or Word TC figure markup wired to LOF Short Heading & Full Figure Caption inputs."""
+        slug = self._safe_combo_text("cb_chart_type", "bar").lower().replace(" ", "_")
+        short_cap, full_cap = self._get_figure_caption_pair()
+        title_fallback = self._safe_line_text("txt_title", "").strip() or "Visual Analytics Plot"
+        eff_full = full_cap or title_fallback
+        eff_label = label if label is not None else f"fig:plot_{slug}"
+        eff_path = image_path if image_path is not None else f"figures/plot_{slug}.png"
+        return format_figure_caption_markup(
+            short_caption=short_cap,
+            full_caption=eff_full,
+            label=eff_label,
+            image_path=eff_path,
+            fmt=fmt,
+        )
+
+    @staticmethod
+    def _copy_to_clipboard_headless_safe(text: str) -> bool:
+        """Copy text to system clipboard when a Qt GUI app is active; safe no-op in headless mode."""
+        if not QT_AVAILABLE or QtWidgets is None:
+            return False
+        try:
+            app = QtWidgets.QApplication.instance()
+            if app is not None and hasattr(app, "clipboard"):
+                cb = app.clipboard()
+                if cb is not None:
+                    cb.setText(str(text))
+                    return True
+        except Exception as exc:
+            log_suppressed(logger, "Clipboard copy skipped in headless environment", exc)
+        return False
+
+    def copy_table_markup(self, fmt: str = "latex") -> str:
+        """Build table export markup using LOT Short Heading + Full Table Caption and copy to clipboard."""
+        markup = str(self.get_table_export_markup(fmt=fmt) or "")
+        self._last_copied_table_markup = markup
+        if markup:
+            self._copy_to_clipboard_headless_safe(markup)
+        return markup
+
+    def copy_figure_markup(self, fmt: str = "latex") -> Any:
+        """Build figure export markup using LOF Short Heading + Full Figure Caption and copy to clipboard."""
+        markup = self.get_figure_caption_markup(fmt=fmt)
+        self._last_copied_figure_markup = markup
+        if isinstance(markup, str) and markup:
+            self._copy_to_clipboard_headless_safe(markup)
+        elif isinstance(markup, dict):
+            self._copy_to_clipboard_headless_safe(str(markup.get("caption_paragraph_xml", "")))
+        return markup
+
+    def _on_export_table_docx_dialog(self) -> Optional[str]:
+        if not self.dataset:
+            return None
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Native Word Table (.docx)",
+            f"{self.dataset.name.lower().replace(' ', '_')}.docx",
+            "Word Documents (*.docx)",
+        )
+        if not file_path:
+            return None
+        try:
+            out = self.get_table_export_markup(fmt="docx", max_rows=None, output_path=file_path)
+            if hasattr(self, "isVisible") and self.isVisible():
+                QMessageBox.information(self, "Exported Word Table", f"Saved native Word .docx table:\n{file_path}")
+            return str(out)
+        except Exception as exc:
+            log_suppressed(logger, f"Failed exporting Word table to {file_path}", exc)
+            QMessageBox.critical(self, "DOCX Table Export Error", f"Failed to export Word table:\n{exc}")
+            return None
+
     def _on_insert_as_markdown(self):
         if not self.dataset:
             return
-        md_table = TableExporter.to_markdown(self.dataset, max_rows=25)
+        w_short = getattr(self, "txt_table_short_caption", None)
+        w_full = getattr(self, "txt_table_full_caption", None)
+        short_cap = w_short.text().strip() if (w_short is not None and hasattr(w_short, "text")) else ""
+        full_cap = w_full.text().strip() if (w_full is not None and hasattr(w_full, "text")) else ""
+        if short_cap or full_cap:
+            md_table = TableExporter.to_markdown(
+                self.dataset,
+                max_rows=25,
+                caption=full_cap or None,
+                short_caption=short_cap or None,
+            )
+        else:
+            md_table = TableExporter.to_markdown(self.dataset, max_rows=25)
         self.insert_markdown_requested.emit(md_table)
 
     def _on_insert_as_latex(self):
         if not self.dataset:
             return
-        caption = f"{self.dataset.name} Summary"
+        w_short = getattr(self, "txt_table_short_caption", None)
+        w_full = getattr(self, "txt_table_full_caption", None)
+        short_cap = w_short.text().strip() if (w_short is not None and hasattr(w_short, "text")) else ""
+        full_cap = w_full.text().strip() if (w_full is not None and hasattr(w_full, "text")) else ""
+        caption = full_cap or f"{self.dataset.name} Summary"
         label = f"tab:{self.dataset.name.lower().replace(' ', '_')}"
-        latex_table = TableExporter.to_latex(self.dataset, max_rows=25, caption=caption, label=label)
+        latex_table = TableExporter.to_latex(
+            self.dataset,
+            max_rows=25,
+            caption=caption,
+            label=label,
+            short_caption=short_cap or None,
+        )
         self.insert_latex_requested.emit(latex_table)
 
     def _on_insert_plot_to_editor(self):
@@ -3357,17 +3603,38 @@ class DataStudioWidget(QWidget):
         except Exception as exc:
             log_suppressed(logger, f"600-DPI companion PNG export failed for {png_full_path}", exc)
 
-        caption = self.txt_title.text().strip() or "Visual Analytics Plot"
+        short_cap, full_cap = self._get_figure_caption_pair()
+        caption = full_cap or self.txt_title.text().strip() or "Visual Analytics Plot"
         label = f"fig:plot_{slug}"
 
-        md_fig = TableauPlotterEngine.to_markdown_figure(f"figures/{svg_filename}", caption, label)
-        latex_fig = TableauPlotterEngine.to_latex_figure(
-            latex_rel_path,
-            caption,
-            label,
-            prefer_pdf=False,
-            base_dir=base_dir,
-        )
+        if short_cap or full_cap:
+            md_fig = str(
+                format_figure_caption_markup(
+                    short_caption=short_cap,
+                    full_caption=caption,
+                    label=label,
+                    image_path=f"figures/{svg_filename}",
+                    fmt="markdown",
+                )
+            )
+            latex_fig = str(
+                format_figure_caption_markup(
+                    short_caption=short_cap,
+                    full_caption=caption,
+                    label=label,
+                    image_path=latex_rel_path,
+                    fmt="latex",
+                )
+            )
+        else:
+            md_fig = TableauPlotterEngine.to_markdown_figure(f"figures/{svg_filename}", caption, label)
+            latex_fig = TableauPlotterEngine.to_latex_figure(
+                latex_rel_path,
+                caption,
+                label,
+                prefer_pdf=False,
+                base_dir=base_dir,
+            )
 
         # Unified insert seam: when MainWindow binds insert_plot_requested, emit ONCE so active
         # editor receives the right format without double-inserting or hijacking Markdown users to LaTeX.
@@ -3792,6 +4059,8 @@ class DataStudioWidget(QWidget):
             return
         from .asset_shelf import ShelfAsset
         title = self.txt_title.text().strip() or "Visual Analytics Plot"
+        w_full = getattr(self, "txt_fig_full_caption", None)
+        full_cap = w_full.text().strip() if (w_full is not None and hasattr(w_full, "text")) else ""
         chart_slug = self.cb_chart_type.currentText().lower().replace(' ', '_')
         asset_id = f"plot_{chart_slug}_{str(uuid.uuid4())[:6]}"
         filename = f"{asset_id}.svg"
@@ -3813,7 +4082,7 @@ class DataStudioWidget(QWidget):
         asset = ShelfAsset(
             id=asset_id,
             title=title,
-            caption=f"{title} ({self.cb_chart_type.currentText()})",
+            caption=full_cap or f"{title} ({self.cb_chart_type.currentText()})",
             label=f"fig:{chart_slug}",
             asset_type="figure_svg",
             file_path=rel_path,
@@ -3835,11 +4104,21 @@ class DataStudioWidget(QWidget):
         name = self.dataset.name or "Dataset"
         table_slug = name.lower().replace(' ', '_').replace('-', '_')
         asset_id = f"tab_{table_slug}_{str(uuid.uuid4())[:6]}"
-        latex_code = TableExporter.to_latex(self.dataset, max_rows=30, caption=f"{name} Summary", label=f"tab:{table_slug}")
+        w_short = getattr(self, "txt_table_short_caption", None)
+        w_full = getattr(self, "txt_table_full_caption", None)
+        short_cap = w_short.text().strip() if (w_short is not None and hasattr(w_short, "text")) else ""
+        full_cap = w_full.text().strip() if (w_full is not None and hasattr(w_full, "text")) else ""
+        latex_code = TableExporter.to_latex(
+            self.dataset,
+            max_rows=30,
+            caption=full_cap or f"{name} Summary",
+            label=f"tab:{table_slug}",
+            short_caption=short_cap or None,
+        )
         asset = ShelfAsset(
             id=asset_id,
-            title=f"Table: {name}",
-            caption=f"Tabular summary for {name}",
+            title=short_cap or f"Table: {name}",
+            caption=full_cap or f"Tabular summary for {name}",
             label=f"tab:{table_slug}",
             asset_type="table_latex",
             file_path="",
@@ -5127,3 +5406,7 @@ class DataStudioWidget(QWidget):
 
     def _on_run_local_script_clicked(self):
         self.run_local_script(blocking=not PYQT_AVAILABLE)
+
+
+# Public alias matching module filename (`data_viewer_widget.py`)
+DataViewerWidget = DataStudioWidget

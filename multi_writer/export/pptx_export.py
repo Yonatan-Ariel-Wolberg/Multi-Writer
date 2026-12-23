@@ -71,6 +71,7 @@ _logger = get_logger("export.pptx_export")
 A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+P14_NS = "http://schemas.microsoft.com/office/powerpoint/2010/main"
 ASVG_NS = "http://schemas.microsoft.com/office/drawing/2016/SVG/main"
 PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
@@ -112,6 +113,15 @@ VALID_LAYOUTS: Tuple[str, ...] = (
     "blank",
 )
 
+VALID_TRANSITIONS: Tuple[str, ...] = (
+    "none",
+    "fade",
+    "push",
+    "wipe",
+    "cut",
+    "split",
+)
+
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _JPEG_MAGIC = b"\xff\xd8\xff"
 _SUPPORTED_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".svg"})
@@ -122,6 +132,14 @@ _FENCE_OPEN_RE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[ \t]*(?P<lang>[^\s`~
 _SLIDE_RULE_RE = re.compile(r"^[ \t]*---+[ \t]*$")
 _HEADING_RE = re.compile(r"^[ \t]*(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
 _LAYOUT_COMMENT_RE = re.compile(r"<!--\s*layout\s*:\s*([a-zA-Z0-9_\-]+)\s*-->", re.IGNORECASE)
+_TRANSITION_COMMENT_RE = re.compile(
+    r"<!--\s*transition\s*:\s*([a-zA-Z0-9_\-]+)(?:\s+(\d+)\s*ms)?\s*-->",
+    re.IGNORECASE,
+)
+_BULLET_REVEAL_COMMENT_RE = re.compile(
+    r"<!--\s*bullet[_\s-]?reveal\s*:\s*(true|false|1|0|yes|no)\s*-->",
+    re.IGNORECASE,
+)
 _NOTES_COMMENT_RE = re.compile(r"<!--\s*(?:speaker\s+)?notes?\s*:(.*?)-->", re.IGNORECASE | re.DOTALL)
 _NOTE_LINE_RE = re.compile(r"^[ \t]*(?:>[ \t]*)?(?:Speaker[ \t]+)?Notes?[ \t]*:[ \t]*(.*)$", re.IGNORECASE)
 _MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\n]+)\)")
@@ -149,6 +167,9 @@ class SlideItem:
     image_path: str = ""
     table_data: Optional[List[List[str]]] = None
     subtitle: str = ""
+    transition: str = "none"  # "none" | "fade" | "push" | "wipe" | "cut" | "split"
+    transition_ms: int = 500
+    bullet_reveal: bool = False
 
     def __post_init__(self) -> None:
         self.title = str(self.title or "")
@@ -164,6 +185,15 @@ class SlideItem:
                 for row in self.table_data
                 if isinstance(row, (list, tuple))
             ]
+        trans_norm = str(self.transition or "none").strip().lower()
+        self.transition = trans_norm if trans_norm in VALID_TRANSITIONS else "none"
+        try:
+            ms_val = int(self.transition_ms)
+        except (TypeError, ValueError) as exc:
+            log_suppressed(_logger, "Invalid slide transition_ms coerced to 500", exc)
+            ms_val = 500
+        self.transition_ms = max(100, min(10000, ms_val))
+        self.bullet_reveal = bool(self.bullet_reveal)
 
 
 # ==============================================================================
@@ -1387,6 +1417,128 @@ def _build_content_types_xml(
     )
 
 
+def _count_xml_paragraphs(paragraphs_xml: str) -> int:
+    """Count emitted DrawingML `<a:p>` elements inside a text body."""
+    if not paragraphs_xml:
+        return 0
+    return paragraphs_xml.count("<a:p>") + paragraphs_xml.count("<a:p ")
+
+
+def _transition_speed_token(transition_ms: int) -> str:
+    """Map millisecond duration to ECMA-376 `<p:transition spd>` token (`fast`/`med`/`slow`)."""
+    ms = max(100, min(10000, int(transition_ms)))
+    if ms <= 350:
+        return "fast"
+    if ms <= 850:
+        return "med"
+    return "slow"
+
+
+def _build_transition_xml(transition: str, transition_ms: int = 500) -> str:
+    """Emit spec-compliant OOXML `<p:transition>` XML for a slide (empty string for `'none'`)."""
+    kind = str(transition or "none").strip().lower()
+    if kind not in VALID_TRANSITIONS or kind == "none":
+        return ""
+    ms = max(100, min(10000, int(transition_ms)))
+    spd = _transition_speed_token(ms)
+    inner_map: Dict[str, str] = {
+        "fade": "<p:fade/>",
+        "push": '<p:push dir="l"/>',
+        "wipe": '<p:wipe dir="r"/>',
+        "cut": "<p:cut/>",
+        "split": '<p:split orient="horz" dir="out"/>',
+    }
+    inner_xml = inner_map[kind]
+    return (
+        f'<p:transition xmlns:p14="{P14_NS}" spd="{spd}" p14:dur="{ms}" advClick="1">'
+        f"{inner_xml}"
+        f"</p:transition>"
+    )
+
+
+def _build_bullet_reveal_timing_xml(targets: Sequence[Tuple[int, int]]) -> str:
+    """Emit spec-compliant OOXML `<p:timing>` click-triggered bullet-by-bullet reveal XML.
+
+    Generates `<p:tnLst>` clickEffect appear animations per paragraph index `<p:pRg st="i" end="i"/>`
+    alongside `<p:bldLst><p:bldP spid="..." grpId="0" build="p"/></p:bldLst>`.
+    """
+    valid_targets = [(int(spid), max(1, int(pcount))) for spid, pcount in targets if int(spid) > 0]
+    if not valid_targets:
+        valid_targets = [(2, 1)]
+
+    next_cid = 3
+    click_pars: List[str] = []
+    bld_items: List[str] = []
+
+    for spid, pcount in valid_targets:
+        bld_items.append(f'<p:bldP spid="{spid}" grpId="0" build="p"/>')
+        for p_idx in range(pcount):
+            c_outer = next_cid
+            c_mid = next_cid + 1
+            c_click = next_cid + 2
+            c_set = next_cid + 3
+            next_cid += 4
+            click_pars.append(
+                f"<p:par>"
+                f'<p:cTn id="{c_outer}" fill="hold">'
+                f'<p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>'
+                f"<p:childTnLst>"
+                f"<p:par>"
+                f'<p:cTn id="{c_mid}" fill="hold">'
+                f'<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+                f"<p:childTnLst>"
+                f"<p:par>"
+                f'<p:cTn id="{c_click}" presetID="1" presetClass="entr" presetSubtype="0" '
+                f'fill="hold" grpId="0" nodeType="clickEffect">'
+                f'<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+                f"<p:childTnLst>"
+                f"<p:set>"
+                f"<p:cBhvr>"
+                f'<p:cTn id="{c_set}" dur="1" fill="hold">'
+                f'<p:stCondLst><p:cond delay="0"/></p:stCondLst>'
+                f"</p:cTn>"
+                f"<p:tgtEl>"
+                f'<p:spTgt spid="{spid}">'
+                f'<p:txEl><p:pRg st="{p_idx}" end="{p_idx}"/></p:txEl>'
+                f"</p:spTgt>"
+                f"</p:tgtEl>"
+                f"<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst>"
+                f"</p:cBhvr>"
+                f'<p:to><p:strVal val="visible"/></p:to>'
+                f"</p:set>"
+                f"</p:childTnLst>"
+                f"</p:cTn>"
+                f"</p:par>"
+                f"</p:childTnLst>"
+                f"</p:cTn>"
+                f"</p:par>"
+                f"</p:childTnLst>"
+                f"</p:cTn>"
+                f"</p:par>"
+            )
+
+    return (
+        f"<p:timing>"
+        f"<p:tnLst>"
+        f"<p:par>"
+        f'<p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
+        f"<p:childTnLst>"
+        f'<p:seq concurrent="1" nextAc="seek">'
+        f'<p:cTn id="2" dur="indefinite" nodeType="mainSeq">'
+        f'<p:childTnLst>{"".join(click_pars)}</p:childTnLst>'
+        f"</p:cTn>"
+        f'<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
+        f'<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
+        f"</p:seq>"
+        f"</p:childTnLst>"
+        f"</p:cTn>"
+        f"</p:par>"
+        f"</p:tnLst>"
+        f'<p:bldLst>{"".join(bld_items)}</p:bldLst>'
+        f"</p:timing>"
+    )
+
+
 def _split_two_columns(text: str) -> Tuple[str, str]:
     """Split body Markdown into `(left_column, right_column)` for `two_column` slides."""
     if not text.strip():
@@ -1618,6 +1770,26 @@ class PptxExporter:
                 explicit_layout = cand_lay
             chunk = _LAYOUT_COMMENT_RE.sub("", chunk).strip()
 
+        slide_transition = "none"
+        slide_transition_ms = 500
+        m_trans = _TRANSITION_COMMENT_RE.search(chunk)
+        if m_trans:
+            cand_trans = m_trans.group(1).strip().lower()
+            if cand_trans in VALID_TRANSITIONS:
+                slide_transition = cand_trans
+            if m_trans.group(2):
+                try:
+                    slide_transition_ms = max(100, min(10000, int(m_trans.group(2))))
+                except ValueError as exc:
+                    log_suppressed(_logger, "Invalid transition ms in Markdown comment", exc)
+            chunk = _TRANSITION_COMMENT_RE.sub("", chunk).strip()
+
+        slide_bullet_reveal = False
+        m_rev = _BULLET_REVEAL_COMMENT_RE.search(chunk)
+        if m_rev:
+            slide_bullet_reveal = m_rev.group(1).strip().lower() in ("true", "1", "yes")
+            chunk = _BULLET_REVEAL_COMMENT_RE.sub("", chunk).strip()
+
         notes_parts: List[str] = []
 
         # 1. Extract <!-- notes: ... --> outside code fences
@@ -1743,6 +1915,9 @@ class PptxExporter:
             image_path=image_path,
             table_data=table_data,
             subtitle=subtitle,
+            transition=slide_transition,
+            transition_ms=slide_transition_ms,
+            bullet_reveal=slide_bullet_reveal,
         )
 
     @staticmethod
@@ -1800,6 +1975,10 @@ class PptxExporter:
             parts: List[str] = []
             if slide.layout in ("two_column", "blank") or (slide.layout == "title" and idx > 0):
                 parts.append(f"<!-- layout: {slide.layout} -->")
+            if slide.transition != "none":
+                parts.append(f"<!-- transition: {slide.transition} {slide.transition_ms}ms -->")
+            if slide.bullet_reveal:
+                parts.append("<!-- bullet_reveal: true -->")
 
             if slide.title:
                 if slide.layout == "title":
@@ -2167,6 +2346,30 @@ class PptxExporter:
         )
 
         shapes: List[str] = []
+        body_anim_targets: List[Tuple[int, int]] = []
+        fallback_text_sid: Optional[int] = None
+
+        def _append_body_shape(
+            name: str,
+            x: int,
+            y: int,
+            cx: int,
+            cy: int,
+            md_text: str,
+            *,
+            base_size_pt: float,
+        ) -> None:
+            sid = _next_sid()
+            p_xml = _build_body_paragraphs_xml(md_text, theme_spec, base_size_pt=base_size_pt)
+            shapes.append(
+                _build_text_shape_xml(
+                    sid, name, x, y, cx, cy, p_xml, ph_type="body",
+                )
+            )
+            p_cnt = _count_xml_paragraphs(p_xml)
+            if p_cnt > 0:
+                body_anim_targets.append((sid, p_cnt))
+
         margin_x = int(round(slide_w * 0.055))
         content_w = slide_w - 2 * margin_x
         footer_y = slide_h - 365760
@@ -2183,9 +2386,11 @@ class PptxExporter:
                 f'{_build_runs_xml(slide.title or "Presentation", font_h, font_m, 40.0, text_hex, accent_hex, text_hex, force_bold=True)}'
                 f'</a:p>'
             )
+            t_sid = _next_sid()
+            fallback_text_sid = fallback_text_sid or t_sid
             shapes.append(
                 _build_text_shape_xml(
-                    _next_sid(), "Title", margin_x + 182880, title_y, content_w - 182880, title_h,
+                    t_sid, "Title", margin_x + 182880, title_y, content_w - 182880, title_h,
                     title_p, ph_type="ctrTitle", anchor="b",
                 )
             )
@@ -2209,13 +2414,14 @@ class PptxExporter:
                     )
                 )
             if prose_md:
-                shapes.append(
-                    _build_text_shape_xml(
-                        _next_sid(), "Content", margin_x + 182880, int(round(slide_h * 0.72)),
-                        content_w - 182880, int(round(slide_h * 0.18)),
-                        _build_body_paragraphs_xml(prose_md, theme_spec, base_size_pt=14.0),
-                        ph_type="body",
-                    )
+                _append_body_shape(
+                    "Content",
+                    margin_x + 182880,
+                    int(round(slide_h * 0.72)),
+                    content_w - 182880,
+                    int(round(slide_h * 0.18)),
+                    prose_md,
+                    base_size_pt=14.0,
                 )
             if visual_media:
                 r_rid, s_rid, iw, ih, descr = visual_media
@@ -2237,9 +2443,11 @@ class PptxExporter:
                         f'{_build_runs_xml(slide.title, font_h, font_m, 28.0, text_hex, accent_hex, text_hex, force_bold=True)}'
                         f'</a:p>'
                     )
+                    t_sid = _next_sid()
+                    fallback_text_sid = fallback_text_sid or t_sid
                     shapes.append(
                         _build_text_shape_xml(
-                            _next_sid(), "Title", margin_x, header_y, content_w, header_h,
+                            t_sid, "Title", margin_x, header_y, content_w, header_h,
                             title_p, ph_type="title", anchor="ctr",
                         )
                     )
@@ -2272,9 +2480,11 @@ class PptxExporter:
                     f'{_build_runs_xml(slide.title, font_h, font_m, 24.0, text_hex, accent_hex, text_hex, force_bold=True)}'
                     f'</a:p>'
                 )
+                t_sid = _next_sid()
+                fallback_text_sid = fallback_text_sid or t_sid
                 shapes.append(
                     _build_text_shape_xml(
-                        _next_sid(), "Title", margin_x, margin_x, content_w, 548640, title_p, ph_type="title",
+                        t_sid, "Title", margin_x, margin_x, content_w, 548640, title_p, ph_type="title",
                     )
                 )
                 content_top = margin_x + 640080
@@ -2288,13 +2498,7 @@ class PptxExporter:
                 right_x = margin_x + col_w + gap
                 if visual_media or table_data or code_blocks:
                     if prose_md:
-                        shapes.append(
-                            _build_text_shape_xml(
-                                _next_sid(), "ColumnLeft", left_x, content_top, col_w, avail_h,
-                                _build_body_paragraphs_xml(prose_md, theme_spec, base_size_pt=16.0),
-                                ph_type="body",
-                            )
-                        )
+                        _append_body_shape("ColumnLeft", left_x, content_top, col_w, avail_h, prose_md, base_size_pt=16.0)
                     if visual_media:
                         r_rid, s_rid, iw, ih, descr = visual_media
                         px, py, pcx, pcy = _fit_box_emu(iw, ih, right_x, content_top, col_w, avail_h)
@@ -2306,21 +2510,9 @@ class PptxExporter:
                         shapes.append(_build_code_card_xml(_next_sid(), right_x, content_top, col_w, avail_h, code, theme_spec, lang))
                 else:
                     left_md, right_md = _split_two_columns(prose_md)
-                    shapes.append(
-                        _build_text_shape_xml(
-                            _next_sid(), "ColumnLeft", left_x, content_top, col_w, avail_h,
-                            _build_body_paragraphs_xml(left_md, theme_spec, base_size_pt=16.0),
-                            ph_type="body",
-                        )
-                    )
+                    _append_body_shape("ColumnLeft", left_x, content_top, col_w, avail_h, left_md, base_size_pt=16.0)
                     if right_md:
-                        shapes.append(
-                            _build_text_shape_xml(
-                                _next_sid(), "ColumnRight", right_x, content_top, col_w, avail_h,
-                                _build_body_paragraphs_xml(right_md, theme_spec, base_size_pt=16.0),
-                                ph_type="body",
-                            )
-                        )
+                        _append_body_shape("ColumnRight", right_x, content_top, col_w, avail_h, right_md, base_size_pt=16.0)
 
             elif layout == "figure":
                 fig_h = avail_h if not prose_md else int(round(avail_h * 0.78))
@@ -2331,13 +2523,7 @@ class PptxExporter:
                 if prose_md:
                     cap_y = content_top + fig_h + 91440 if visual_media else content_top
                     cap_h = max(457200, avail_h - (cap_y - content_top))
-                    shapes.append(
-                        _build_text_shape_xml(
-                            _next_sid(), "Content", margin_x, cap_y, content_w, cap_h,
-                            _build_body_paragraphs_xml(prose_md, theme_spec, base_size_pt=14.0),
-                            ph_type="body",
-                        )
-                    )
+                    _append_body_shape("Content", margin_x, cap_y, content_w, cap_h, prose_md, base_size_pt=14.0)
 
             elif layout == "table":
                 tbl_h = avail_h if not prose_md else int(round(avail_h * 0.72))
@@ -2346,13 +2532,7 @@ class PptxExporter:
                 if prose_md:
                     note_y = content_top + tbl_h + 91440 if table_data else content_top
                     note_h = max(457200, avail_h - (note_y - content_top))
-                    shapes.append(
-                        _build_text_shape_xml(
-                            _next_sid(), "Content", margin_x, note_y, content_w, note_h,
-                            _build_body_paragraphs_xml(prose_md, theme_spec, base_size_pt=14.0),
-                            ph_type="body",
-                        )
-                    )
+                    _append_body_shape("Content", margin_x, note_y, content_w, note_h, prose_md, base_size_pt=14.0)
 
             else:
                 # "title_content" or "blank": intelligently balance prose + visual/table/code
@@ -2362,13 +2542,7 @@ class PptxExporter:
                     if visual_media:
                         left_w = int(round(content_w * 0.48))
                         right_w = content_w - left_w - gap
-                        shapes.append(
-                            _build_text_shape_xml(
-                                _next_sid(), "Content", margin_x, content_top, left_w, avail_h,
-                                _build_body_paragraphs_xml(prose_md, theme_spec, base_size_pt=16.0),
-                                ph_type="body",
-                            )
-                        )
+                        _append_body_shape("Content", margin_x, content_top, left_w, avail_h, prose_md, base_size_pt=16.0)
                         r_rid, s_rid, iw, ih, descr = visual_media
                         px, py, pcx, pcy = _fit_box_emu(iw, ih, margin_x + left_w + gap, content_top, right_w, avail_h)
                         shapes.append(_build_picture_xml(_next_sid(), "Picture 1", descr, px, py, pcx, pcy, r_rid, s_rid))
@@ -2376,13 +2550,7 @@ class PptxExporter:
                         top_h = int(round(avail_h * 0.42))
                         bot_y = content_top + top_h + 137160
                         bot_h = max(914400, avail_h - top_h - 137160)
-                        shapes.append(
-                            _build_text_shape_xml(
-                                _next_sid(), "Content", margin_x, content_top, content_w, top_h,
-                                _build_body_paragraphs_xml(prose_md, theme_spec, base_size_pt=16.0),
-                                ph_type="body",
-                            )
-                        )
+                        _append_body_shape("Content", margin_x, content_top, content_w, top_h, prose_md, base_size_pt=16.0)
                         if table_data:
                             shapes.append(_build_table_frame_xml(_next_sid(), margin_x, bot_y, content_w, bot_h, table_data, theme_spec))
                         elif code_blocks:
@@ -2398,13 +2566,7 @@ class PptxExporter:
                     lang, code = code_blocks[0]
                     shapes.append(_build_code_card_xml(_next_sid(), margin_x, content_top, content_w, avail_h, code, theme_spec, lang))
                 elif prose_md:
-                    shapes.append(
-                        _build_text_shape_xml(
-                            _next_sid(), "Content", margin_x, content_top, content_w, avail_h,
-                            _build_body_paragraphs_xml(prose_md, theme_spec, base_size_pt=17.5),
-                            ph_type="body",
-                        )
-                    )
+                    _append_body_shape("Content", margin_x, content_top, content_w, avail_h, prose_md, base_size_pt=17.5)
 
         # Subtle footer slide counter (except on blank slides)
         if layout != "blank":
@@ -2422,6 +2584,12 @@ class PptxExporter:
                 )
             )
 
+        transition_xml = _build_transition_xml(slide.transition, slide.transition_ms)
+        timing_xml = ""
+        if slide.bullet_reveal:
+            eff_targets = body_anim_targets or ([(fallback_text_sid, 1)] if fallback_text_sid else [(2, 1)])
+            timing_xml = _build_bullet_reveal_timing_xml(eff_targets)
+
         slide_xml = (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<p:sld xmlns:a="{A_NS}" xmlns:r="{R_NS}" xmlns:p="{P_NS}">'
@@ -2435,6 +2603,8 @@ class PptxExporter:
             f'</p:spTree>'
             f'</p:cSld>'
             f'<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>'
+            f'{transition_xml}'
+            f'{timing_xml}'
             f'</p:sld>'
         )
         return slide_xml, _build_rels_xml(slide_rels)
@@ -2587,9 +2757,43 @@ class PptxExporter:
         table_data: Optional[List[List[str]]] = None
         has_picture = False
 
+        # Parse OOXML <p:transition> and <p:timing> for lossless round-trip
+        parsed_transition = "none"
+        parsed_transition_ms = 500
+        trans_el = slide_root.find(f"{{{P_NS}}}transition")
+        if trans_el is not None:
+            for t_child in list(trans_el):
+                t_local = t_child.tag.split("}", 1)[-1].lower()
+                if t_local in VALID_TRANSITIONS and t_local != "none":
+                    parsed_transition = t_local
+                    break
+            raw_dur = trans_el.attrib.get(f"{{{P14_NS}}}dur") or trans_el.attrib.get("dur")
+            if raw_dur:
+                try:
+                    parsed_transition_ms = max(100, min(10000, int(raw_dur)))
+                except ValueError as exc:
+                    log_suppressed(_logger, "Failed parsing transition p14:dur", exc)
+            else:
+                spd_map = {"fast": 250, "med": 500, "slow": 1000}
+                parsed_transition_ms = spd_map.get(str(trans_el.attrib.get("spd", "med")).lower(), 500)
+
+        parsed_bullet_reveal = False
+        timing_el = slide_root.find(f"{{{P_NS}}}timing")
+        if timing_el is not None:
+            bld_p = timing_el.find(f".//{{{P_NS}}}bldP")
+            p_rg = timing_el.find(f".//{{{P_NS}}}pRg")
+            if (bld_p is not None and bld_p.attrib.get("build", "p") == "p") or p_rg is not None:
+                parsed_bullet_reveal = True
+
         sp_tree = slide_root.find(f"{{{P_NS}}}cSld/{{{P_NS}}}spTree")
         if sp_tree is None:
-            return SlideItem(title=f"Slide {slide_idx}", speaker_notes=notes_text)
+            return SlideItem(
+                title=f"Slide {slide_idx}",
+                speaker_notes=notes_text,
+                transition=parsed_transition,
+                transition_ms=parsed_transition_ms,
+                bullet_reveal=parsed_bullet_reveal,
+            )
 
         for child in list(sp_tree):
             local = child.tag.split("}", 1)[-1]
@@ -2703,6 +2907,9 @@ class PptxExporter:
             image_path="",
             table_data=table_data,
             subtitle=subtitle,
+            transition=parsed_transition,
+            transition_ms=parsed_transition_ms,
+            bullet_reveal=parsed_bullet_reveal,
         )
 
     @staticmethod
@@ -2977,13 +3184,19 @@ class PptxExporter:
             else:
                 body_content = f'{_prose_html(prose_md)}{visual_html}{table_html}{code_html}'
 
+            fx_badges: List[str] = []
+            if slide.transition != "none":
+                fx_badges.append(f"Transition: {slide.transition} ({slide.transition_ms}ms)")
+            if slide.bullet_reveal:
+                fx_badges.append("Click Bullet Reveal")
+            fx_suffix = f" · {' · '.join(fx_badges)}" if fx_badges else ""
             inner_html = (
                 f'{header_html}'
                 f'<div style="padding:14px 22px 24px 22px;font-size:13px;line-height:1.45;">'
                 f'{body_content}'
                 f'</div>'
                 f'<div style="text-align:right;padding:4px 16px 10px 16px;font-size:10px;color:{spec["muted"]};">'
-                f'{slide_num} / {total_slides} ({html_mod.escape(aspect)} · {html_mod.escape(slide.layout)})'
+                f'{slide_num} / {total_slides} ({html_mod.escape(aspect)} · {html_mod.escape(slide.layout)}{html_mod.escape(fx_suffix)})'
                 f'</div>'
             )
 
@@ -3001,11 +3214,13 @@ class PptxExporter:
 __all__ = [
     "ASVG_NS",
     "A_NS",
+    "P14_NS",
     "P_NS",
     "R_NS",
     "SVG_CONTENT_TYPE",
     "SVG_EXT_URI",
     "VALID_LAYOUTS",
+    "VALID_TRANSITIONS",
     "SlideItem",
     "PptxExporter",
 ]

@@ -129,6 +129,14 @@ jobs:
               print(f"MIRROR OK: {root_rel} == {docs_rel} ({h1[:16]}...)")
           PYEOF
 
+      - name: Verify Modular Offline Web Studio Build Parity (build_web_studio.py --check)
+        run: |
+          python scripts/build_web_studio.py --check
+
+      - name: Verify Zero-GPL SBOM & License Hygiene Gate (audit_zero_gpl_sbom.py --check)
+        run: |
+          python scripts/audit_zero_gpl_sbom.py --check
+
       - name: Commercial License & Trusted Model Gate
         shell: bash
         run: |
@@ -272,7 +280,11 @@ jobs:
             tests/test_waveH_visual_screenshots.py \
             tests/test_waveJ_pagenum_tables.py \
             tests/test_waveJ_svg_annotator_pdfa.py \
-            tests/test_waveJ_vault_spell_plugins.py -v
+            tests/test_waveJ_vault_spell_plugins.py \
+            tests/test_waveK_math_code_fonts.py \
+            tests/test_waveK_tex_dictation_grammar.py \
+            tests/test_waveK_slides_dbg_etl_ops.py \
+            tests/test_waveK_i18n_live.py -v
           if [ -f tests/test_v130_full_integration.py ]; then
             xvfb-run -a python -m unittest tests/test_v130_full_integration.py -v
           fi
@@ -313,7 +325,11 @@ jobs:
             tests/test_waveH_visual_screenshots.py \
             tests/test_waveJ_pagenum_tables.py \
             tests/test_waveJ_svg_annotator_pdfa.py \
-            tests/test_waveJ_vault_spell_plugins.py; do
+            tests/test_waveJ_vault_spell_plugins.py \
+            tests/test_waveK_math_code_fonts.py \
+            tests/test_waveK_tex_dictation_grammar.py \
+            tests/test_waveK_slides_dbg_etl_ops.py \
+            tests/test_waveK_i18n_live.py; do
             echo "=== Standalone PySide6 isolation run: $f ==="
             xvfb-run -a python -m unittest "$f" -v || exit 1
           done
@@ -408,6 +424,11 @@ jobs:
       - name: Verify Reproducible Lockfile Parity (requirements.lock)
         run: |
           python scripts/verify_lockfile.py
+
+      - name: Verify Offline Web Studio Determinism & Zero-GPL SBOM Gate
+        run: |
+          python scripts/build_web_studio.py --check
+          python scripts/audit_zero_gpl_sbom.py --check
 
       - name: Run Bandit SAST Check (multi_writer, multiwriter, scripts & installer_gui.py)
         run: |
