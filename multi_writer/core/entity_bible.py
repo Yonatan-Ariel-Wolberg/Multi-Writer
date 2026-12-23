@@ -1,25 +1,28 @@
 """
-Multi-Writer — World-Building Entity Bible, Dialogue & Hierarchy Engine
-======================================================================
+Multi-Writer — CastBook: Entity Bible, Dialogue Tracker & Hierarchy Engine
+==============================================================================
 Module:       multi_writer.core.entity_bible
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (integrates with core.recovery.atomic_write)
+Layer:        Core — CastBook / QuillBinder
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only; integrates with `core.recovery.atomic_write`
 
 Purpose:
-    Implements four offline narrative-intelligence subsystems: (1) `EntityBible`
-    for world-building profiles and alias-aware occurrence counting, (2)
-    `DialogueTracker` for multi-style quote extraction and speaker attribution,
-    (3) `ManuscriptStructureEngine` for 4-tier Arc/Act/Chapter/Scene parsing,
-    and (4) `LocalSystemLanguageManager` for local OS proofing dictionary discovery.
+    Implements CastBook's four offline narrative-intelligence subsystems:
+    (1) `EntityBible` for character/location/item profiles and alias-aware
+    occurrence counting, (2) `DialogueTracker` for multi-style quote extraction
+    and speaker attribution, (3) `ManuscriptStructureEngine` for 4-tier
+    Arc/Act/Chapter/Scene parsing, and (4) `LocalSystemLanguageManager` for
+    local OS dictionary discovery.
 
-Key Invariants & Design Notes:
-    - `world_bible.json` is persisted atomically via `atomic_write`.
-    - Occurrence scanning compiles a single longest-first alternation regex per
-      entity with non-word boundaries so overlapping full names and sub-aliases
-      (e.g., "Alex Vance" vs. "Vance") are never double-counted.
-    - Structural parsing preserves preamble prose before headings or directly
-      under Arc/Act headings by wrapping it into an implicit "Opening" scene.
+Security & Rootless Invariants:
+    - Strictly offline pure-stdlib engine; persists `world_bible.json`
+      atomically via SafeLedger `atomic_write`.
+    - Longest-first non-word-boundary regex alternation prevents double-counting
+      overlapping entity aliases; structural parsing preserves preamble prose.
+
+Key Exports:
+    - `EntityProfile`, `EntityBible`, `DialogueLine`, `DialogueTracker`,
+      `StructuredNode`, `ManuscriptStructureEngine`, `LocalSystemLanguageManager`
 """
 
 import os

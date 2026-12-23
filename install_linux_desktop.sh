@@ -1,10 +1,27 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer Linux Desktop Integration Script
-# Creates or cleanly removes the system launcher, icon, and file associations.
-# Usage:
-#   ./install_linux_desktop.sh             Install desktop launcher and icon
-#   ./install_linux_desktop.sh --uninstall Remove desktop launcher and icon
+# Multi-Writer — CareKit: Rootless Linux XDG Desktop Integration Script
+# ==============================================================================
+# Script:       install_linux_desktop.sh
+# Layer / Role: Packaging & Setup — CareKit Linux Desktop Integrator
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, cp, mkdir, rm; optional update-desktop-database,
+#               gtk-update-icon-cache
+#
+# Purpose:
+#   Installs or cleanly removes the per-user XDG `.desktop` launcher, hicolor
+#   application icon, and MIME file associations for Multi-Writer:
+#     ./install_linux_desktop.sh             # Install launcher & icon
+#     ./install_linux_desktop.sh --uninstall # Remove launcher & icon
+#
+# Security & Rootless Invariants:
+#   - 100% rootless: writes strictly inside `$HOME/.local/share/applications`,
+#     `$HOME/.local/share/icons/hicolor`, and `$HOME/Desktop`.
+#   - Never modifies `/usr/share` or requires elevated system privileges.
+#
+# Key Exports / Entrypoints:
+#   - CLI flags: default (install), `--uninstall`
+#   - Shell helpers: `refresh_desktop_caches`
 # ==============================================================================
 set -euo pipefail
 

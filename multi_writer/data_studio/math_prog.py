@@ -1,27 +1,25 @@
 """
-Multi-Writer — Mathematical Programming & Linear Algebra Engine
-======================================================================
+Multi-Writer — StatLens: Mathematical Programming & Linear Algebra Engine
+==============================================================================
 Module:       multi_writer.data_studio.math_prog
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (math, dataclasses, typing); optional scipy.optimize.linprog (HiGHS)
+Layer:        Data Studio — StatLens Numerical Core
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (math, dataclasses, typing); optional
+              `scipy.optimize.linprog` (HiGHS)
 
 Purpose:
-    Provides offline linear algebra, linear programming, nonlinear optimization,
-    root finding, and numerical calculus primitives for the Multi-Writer Data
-    Studio. Supplies MatrixEngine, SimplexLPSolver, and OptimizeEngine used by
-    stat_engine for OLS/HC1/IRLS normal equations, PCA eigendecomposition, and
-    financial IRR solving.
+    Provides offline linear algebra (`MatrixEngine`), linear programming
+    (`SimplexLPSolver`), and nonlinear optimization / root-finding / numerical
+    calculus (`OptimizeEngine`) backing StatLens OLS/HC1/IRLS normal equations,
+    PCA eigendecomposition, and IRR solvers.
 
-Key Invariants & Design Notes:
-    - Modified Gram-Schmidt QR, partial-pivoting LU/Gauss-Jordan, and O(n)
-      Jacobi similarity rotations prioritize numerical stability over raw speed
-      without requiring NumPy or BLAS.
-    - SimplexLPSolver delegates to SciPy HiGHS when available and falls back to
-      an exact pure-Python Two-Phase Primal Simplex with Bland's anti-cycling
-      rule and explicit infeasibility/unboundedness detection.
-    - Pure offline numerical computation with zero eval()/exec() and zero
-      direct PyQt6 UI imports.
+Security & Rootless Invariants:
+    - Strictly offline pure-Python numerical algorithms (Modified Gram-Schmidt
+      QR, partial-pivoting LU, Jacobi rotations, Two-Phase Simplex with Bland's
+      anti-cycling rule) with zero dynamic code evaluation and zero GUI imports.
+
+Key Exports:
+    - `MatrixEngine`, `SimplexLPSolver`, `OptimizeEngine`
 """
 
 import math

@@ -1,29 +1,30 @@
 """
-Multi-Writer — Chronology Engine, Writing Log & Frequency Analyzer
-======================================================================
+Multi-Writer — ArcBoard & ProsePulse: Chronology, Writing Log & Frequency Engine
+==============================================================================
 Module:       multi_writer.core.chronology
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (integrates with core.project and core.recovery)
+Layer:        Core — ArcBoard / ProsePulse
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only; integrates with `core.{project,recovery}`
 
 Purpose:
     Combines four offline manuscript-management engines: (1) atomic extended
-    project metadata hydration/persistence (`extended_metadata.json`), (2) an
-    Aeon Timeline-style multi-lane chronology engine with character age math,
-    paradox auditing, and offline HTML/SVG rendering (`chronology.json`), (3)
-    a daily writing-log streak and deadline planner (`writing_log.json`), and
-    (4) a Manuskript-style lexical & n-gram repetition heatmap analyzer.
+    project metadata hydration/persistence (`extended_metadata.json`), (2)
+    ArcBoard multi-lane chronology with character age math, paradox auditing,
+    and offline SVG rendering (`chronology.json`), (3) ProsePulse daily writing
+    streaks & deadline tracking (`writing_log.json`), and (4) lexical & n-gram
+    repetition frequency heatmaps.
 
-Key Invariants & Design Notes:
-    - Extended metadata persists in a dedicated sidecar (`extended_metadata.json`)
-      via `atomic_write`, keeping `binder.json`/`project.json` backward-compatible
-      and never mutating `project._dirty` during read-only hydration.
-    - Proleptic Gregorian day calculation uses Howard Hinnant's algorithm outside
-      years 1..9999 so BCE historical dates and distant sci-fi eras sort and
-      audit cleanly without hitting Python `datetime.date` range limits.
-    - Spatial double-booking uses half-open interval overlap for positive-duration
-      events so back-to-back scenes never trigger false overlaps, while SVG lane
-      rendering applies post-projection collision shifting to prevent card overlap.
+Security & Rootless Invariants:
+    - Strictly offline and rootless; persists sidecar JSON atomically via
+      SafeLedger `atomic_write` without mutating `project._dirty` on read.
+    - Uses Howard Hinnant's proleptic Gregorian day math for BCE and far-future
+      dates, half-open interval overlap checks, and deterministic SVG layout.
+
+Key Exports:
+    - `hydrate_project_metadata`, `get_item_custom_metadata`,
+      `persist_project_metadata`, `parse_chronology_date`
+    - `TimelineEvent`, `CharacterBirthRecord`, `ChronologyEngine`,
+      `WritingLogTracker`, `WordFrequencyAnalyzer`
 """
 
 import html

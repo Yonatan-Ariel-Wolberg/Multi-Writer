@@ -1,22 +1,22 @@
 """
-Multi-Writer — yWriter 7 & 8 Compatibility Re-Export Shim
-======================================================================
+Multi-Writer — CastBook: `.yw7`/`.yw8` Compatibility Re-Export Shim
+==============================================================================
 Module:       multi_writer.core.ywriter_importer
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (delegates to multi_writer.core.ywriter_io)
+Layer:        Core — CastBook (`.yw7`/`.yw8` Compatibility Shim)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only; delegates to `multi_writer.core.ywriter_io`
 
 Purpose:
     Preserves legacy import paths (`multi_writer.core.ywriter_importer`) for
-    callers and test suites migrating to the consolidated `ywriter_io` engine.
-    Re-exports `YWriterIO`, `YWriterImporter`, and `YWriterExporter` without
-    duplicating XML parsing or serialization logic.
+    callers migrating to `multi_writer.core.ywriter_io`, re-exporting
+    `YWriterIO`, `YWriterImporter`, and `YWriterExporter`.
 
-Key Invariants & Design Notes:
-    - Pure re-export facade with explicit `__all__`; introduces zero runtime
-      state, side effects, or additional dependencies.
-    - All XXE/DOCTYPE protections and atomic write guarantees live in
-      `multi_writer.core.ywriter_io`.
+Security & Rootless Invariants:
+    - Pure re-export shim with zero runtime state or side effects; inherits
+      full XXE/DOCTYPE rejection and atomic write guards from `ywriter_io`.
+
+Key Exports:
+    - `YWriterIO`, `YWriterImporter`, `YWriterExporter`
 """
 
 # Maintain backwards-compatible public symbol surface for legacy imports

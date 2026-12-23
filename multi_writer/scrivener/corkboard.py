@@ -1,28 +1,25 @@
 """
-Multi-Writer — Scrivener Index Card Corkboard View
-======================================================================
+Multi-Writer — QuillBinder: Index Card Corkboard View
+==============================================================================
 Module:       multi_writer.scrivener.corkboard
-Layer:        Scrivener
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
-              multi_writer.core.project
+Layer:        Narrative — QuillBinder Corkboard UI
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
+              `multi_writer.core.project`
 
 Purpose:
-    Renders child Binder items of a selected folder as interactive visual
-    index cards (IndexCardWidget) inside a responsive zoomable grid
-    (CorkboardView), supporting inline synopsis editing, diagonal status
-    stamps, status/label filtering, and drag-and-drop reordering synced to
-    Binder order.
+    Renders child QuillBinder items of a selected folder as interactive visual
+    index cards (`IndexCardWidget`) inside a zoomable grid (`CorkboardView`)
+    with inline synopsis editing, status stamps, label filtering, and
+    drag-and-drop reordering synchronized to Binder order.
 
-Key Invariants & Design Notes:
-    - PySide6-first via qt_compat with zero direct PyQt6 imports and full
-      headless fallback shims.
-    - Escapes titles/stamps/tooltips via html.escape and uses plain-text
-      synopsis editors to prevent HTML injection; debounces synopsis saves
-      (400 ms) and flushes pending edits before folder switches; isolates
-      card drags with a dedicated MIME type.
-    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
-      `get_theme_tokens()`, propagating `mode` into every IndexCardWidget.
+Security & Rootless Invariants:
+    - LGPLv3 `PySide6`-first via `qt_compat` with headless stubs; escapes card
+      titles/stamps/tooltips via `html.escape`, uses plain-text synopsis boxes,
+      debounces saves (400 ms), and isolates drags with a dedicated MIME type.
+
+Key Exports:
+    - `IndexCardWidget`, `CorkboardView`
 """
 
 import html

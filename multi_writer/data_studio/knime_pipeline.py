@@ -1,29 +1,30 @@
 """
-Multi-Writer — KNIME-Style Visual DAG Data Pipeline Engine
-======================================================================
+Multi-Writer — DataLoom: Visual DAG Data Cleaning & ETL Pipeline Engine
+==============================================================================
 Module:       multi_writer.data_studio.knime_pipeline
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Data Studio — DataLoom ETL Engine
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only
 
 Purpose:
-    Implements a modular, node-based Directed Acyclic Graph (DAG) workflow
-    engine (``KnimePipeline``, ``PipelineNode``) with 11 production data-prep
-    and modeling nodes: CSV ingestion, row/column filtering, math formulas,
-    normalization, group-by aggregation, relational joins, missing-value
-    imputation, deduplication, string transforms, and OLS linear regression.
+    Implements DataLoom's modular Directed Acyclic Graph (DAG) workflow engine
+    (`KnimePipeline`, `PipelineNode`) with reproducible data-prep and modeling
+    nodes: CSV ingestion, row/column filtering, formulas, normalization,
+    group-by aggregation, joins, pivots, imputation, deduplication, regex
+    extraction, and OLS linear regression.
 
-Key Invariants & Design Notes:
-    - ``KnimePipeline.execute`` validates acyclicity via Kahn's topological sort
-      and raises ``ValueError`` on cycles before executing downstream nodes.
-    - ``LinearRegressionNode`` filters ``(x, y)`` observations in lockstep so
-      missing, boolean, or non-finite values in either column never misalign
-      feature-target pairs during OLS fitting.
-    - ``JoinerNode`` explicitly populates the unified key column on unmatched
-      right/full-outer rows so outer-join keys are preserved rather than nulled.
-    - ``MissingValueHandlerNode`` restricts mean/median imputation strictly to
-      numeric columns (via ``ds.col_types``) and excludes ``bool``/non-finite
-      entries so text columns are never overwritten with numeric fill values.
+Security & Rootless Invariants:
+    - Strictly offline pure-stdlib engine; validates acyclicity via Kahn's
+      topological sort (`ValueError` on cycles) before executing any node.
+    - Enforces lockstep finite numeric filtering in regression/imputation and
+      preserves outer-join keys cleanly without mutating source tables.
+
+Key Exports:
+    - `KnimePipeline`, `PipelineNode`, `CSVReaderNode`, `ColumnFilterNode`,
+      `ComputeColumnNode`, `DuplicateRemoverNode`, `GroupByAggregatorNode`,
+      `JoinerNode`, `LinearRegressionNode`, `MathFormulaNode`,
+      `MergeColumnsNode`, `MissingValueHandlerNode`, `NormalizerNode`,
+      `PivotWideNode`, `RegexExtractNode`, `RowFilterNode`
 """
 
 import ast

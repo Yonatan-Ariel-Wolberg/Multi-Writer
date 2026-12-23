@@ -1,23 +1,31 @@
 r"""
-Multi-Writer — Overleaf Project Loader, Zip-Bomb Guard & Label Resolver
-======================================================================
+Multi-Writer — Typeset Studio: Multi-File LaTeX Project Loader & Zip-Bomb Guard
+==============================================================================
 Module:       multiwriter.parser.overleaf_project
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os, re, stat, zipfile, tempfile, dataclasses); multiwriter.parser.bib_resolver
+Layer:        Dual-Engine Compiler — Typeset Studio Project Loader (`.tex`/`.zip`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`os`, `re`, `stat`, `zipfile`, `tempfile`,
+              `dataclasses`); `multiwriter.parser.bib_resolver`
 
 Purpose:
-    Loads Overleaf `.zip` archives, multi-file LaTeX project directories, and
-    standalone `.tex` entrypoints; expands nested `\input`/`\include` trees and
-    `\afterpage` wrappers; collects bibliography, nomenclature, and graphics
-    search paths; and resolves label/TOC/LOF/LOT metadata from `.aux` or AST.
+    Loads multi-file LaTeX `.zip` archives, directories, and standalone `.tex`
+    files; expands nested `\input`/`\include` trees and `\afterpage` wrappers;
+    collects bibliography, nomenclature, and graphics search paths; and
+    resolves label/TOC/LOF/LOT metadata from `.aux` or AST.
 
-Key Invariants & Design Notes:
-    - Coerces all `os.PathLike` arguments via `os.fspath` so both `str` and
-      `pathlib.Path` inputs work seamlessly across dual-engine APIs.
-    - Hardens `.zip` extraction (`safe_extract_zip`) against Zip Slip, archive
-      symlinks, excessive file counts, and both header-declared and streamed
-      decompression-ratio Zip Bombs.
+Security & Rootless Invariants:
+    - Hardens `.zip` extraction (`safe_extract_zip`) fail-closed against
+      Zip-Slip traversal, symlink entries, excessive file counts, and both
+      header-declared and streamed decompression-ratio Zip-Bombs.
+    - Coerces all `os.PathLike` inputs cleanly via `os.fspath` and guards
+      recursive `\input` expansion against cycles.
+
+Key Exports:
+    - `is_chapter_based_documentclass`, `parse_graphics_paths`,
+      `OverleafProject`, `safe_extract_zip`, `find_main_tex`,
+      `strip_latex_comments`, `unwrap_afterpage`, `expand_tex_inputs`,
+      `extract_nomenclature`, `parse_aux_labels`, `build_ast_metadata`,
+      `load_overleaf_project`
 """
 
 import logging

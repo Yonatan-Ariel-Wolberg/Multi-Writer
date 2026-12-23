@@ -1,15 +1,31 @@
+﻿# ==============================================================================
+# Multi-Writer — CareKit: Windows 10/11 One-Command Self-Certification Verifier
 # ==============================================================================
-# Multi-Writer Windows 10/11 One-Command Self-Certification Verifier
-# ==============================================================================
-# Exercises:
-#   1. Python >= 3.9 runtime + stdlib crypto/sqlite availability
-#   2. CipherGate (600k PBKDF2-HMAC-SHA256 + RFC 5869 HKDF-SHA256 + ProjectVault
-#      roundtrip & 1-bit tamper rejection + ProjectPasswordGate lifecycle)
-#   3. SafeLedger WAL crash-recovery test (mid-write failure -> bit-exact rollback)
-#   4. install.ps1 -DryRun verification
-#   5. uninstall.ps1 -DryRun verification
-#   6. uninstaller_gui.py --cli --dry-run --json verification
-# Outputs a structured JSON pass/fail certification report.
+# Script:       scripts/verify_windows.ps1
+# Layer / Role: Verification & Operations — CareKit / CipherGate / SafeLedger
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: Windows PowerShell 5.1+ / PowerShell 7+, Python >= 3.9 stdlib
+#
+# Purpose:
+#   Executes an isolated, hermetic 6-check self-certification suite on Windows
+#   and writes a deterministic UTF-8 JSON pass/fail report:
+#     1. Python >= 3.9 runtime + SQLite PRAGMA & PBKDF2 stdlib verification
+#     2. CipherGate (600k PBKDF2-HMAC-SHA256, RFC 5869 HKDF-SHA256 Test Case 1,
+#        ProjectVault roundtrip + 1-bit tamper rejection, ProjectPasswordGate)
+#     3. SafeLedger WAL mid-write crash injection & bit-exact rollback check
+#     4. install.ps1 -DryRun verification (0 disk writes)
+#     5. uninstall.ps1 -DryRun verification (sentinel preserved untouched)
+#     6. uninstaller_gui.py --cli --dry-run --json contract check
+#
+# Security & Rootless Invariants:
+#   - 100% rootless user-space execution (zero elevation, zero machine registry
+#     writes); all temporary files are created under a GUID-scoped temp folder
+#     and deleted deterministically in the `finally` block.
+#   - Uses `python -B` and `PYTHONDONTWRITEBYTECODE=1` to keep repo clean.
+#
+# Key Exports / Entrypoints:
+#   - Parameters: `-ReportPath <path.json>`, `-Python <python.exe>`
+#   - Functions:  `Add-CheckResult`, `Resolve-PythonExecutable`
 # ==============================================================================
 param(
     [string]$ReportPath = "",
@@ -23,6 +39,7 @@ if (-not $ReportPath) {
     $ReportPath = Join-Path $RepoRoot "windows_verification_report.json"
 }
 
+# GUID-scoped scratch directory ensures isolated dry-run prefixes and guaranteed cleanup.
 $TempWork = Join-Path ([System.IO.Path]::GetTempPath()) ("mw_win_verify_" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $TempWork -Force | Out-Null
 

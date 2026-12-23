@@ -1,31 +1,25 @@
 """
-Multi-Writer — Cross-Editor Template Gallery Dialog (Document, Table & Figure Presets)
-======================================================================
+Multi-Writer — FormCast, TabulaPress & VectorPlot: Template Gallery Dialog
+==============================================================================
 Module:       multi_writer.ui.template_gallery_dialog
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: multi_writer.core.template_library, multi_writer.ui.{headless_qt,theme}
+Layer:        Desktop UI — FormCast / TabulaPress / VectorPlot Gallery
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: `multi_writer.core.template_library`,
+              `multi_writer.ui.{headless_qt,theme}`
 
 Purpose:
-    Provides the unified 3-tab modal `TemplateGalleryDialog` covering:
-    1. Document Templates (35+ structured templates across Journals & Academic,
-       Technical Writing & Manuals, Fiction & Screenwriting, Non-Fiction & Books,
-       and Professional & Correspondence) with live search, category filter,
-       format preview switcher (Markdown / Word, LaTeX, Scrivener Binder),
-       synchronized active-document apply, and New Project scaffolding.
-    2. Table Templates (7 publication presets: Booktabs, ThreePartTable, Longtable,
-       TabularX, SidewaysTable, Clinical Table 1, Comparison Matrix) with
-       LaTeX / Markdown preview and one-click insertion.
-    3. Figure Templates (7 publication presets: Single, 1x2, 1x3, 2x2, figure*,
-       wrapfigure, sidewaysfigure) with LaTeX / Markdown preview and insertion.
+    Provides the unified 3-tab modal `TemplateGalleryDialog` browsing all 50
+    FormCast document templates (with live Markdown, LaTeX, and QuillBinder
+    previews + project scaffolding), TabulaPress publication table presets,
+    and VectorPlot multi-panel figure presets.
 
-Key Invariants & Design Notes:
-    - Full 3-theme parity (Warm Paper Light, Midnight Slate Dark, Book Sepia)
-      via `get_theme_tokens(dark=..., mode=...)`.
-    - All `QPushButton.clicked` lambdas accept `_checked=False` for real PySide6
-      signal-signature safety.
-    - Dual-mode compatible with real PySide6/PyQt6 and `headless_qt` stubs.
-    - Zero silent `except ...: pass` handlers.
+Security & Rootless Invariants:
+    - 100% offline, LGPLv3 `PySide6`-first via `headless_qt` stubs, full
+      3-theme parity (`get_theme_tokens()`), `_checked=False` Qt6 signal-safe
+      lambdas, and explicit error logging everywhere.
+
+Key Exports:
+    - `TemplateGalleryDialog`
 """
 
 from typing import Any, Dict, List, Optional

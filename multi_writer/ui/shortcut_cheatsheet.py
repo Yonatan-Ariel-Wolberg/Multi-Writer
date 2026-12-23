@@ -1,32 +1,25 @@
 """
-Multi-Writer — Interactive Searchable Keyboard Shortcut Cheat-Sheet (F1 / Ctrl+?)
-======================================================================
+Multi-Writer — Studio Shell: Searchable Keyboard Shortcut Cheat-Sheet (F1)
+==============================================================================
 Module:       multi_writer.ui.shortcut_cheatsheet
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (typing); multi_writer.core.logging_utils;
-              multi_writer.ui.{headless_qt, qt_compat, theme};
-              lazy multi_writer.core.i18n & multi_writer.ui.accessibility
+Layer:        Desktop UI — Keyboard Ergonomics & Reference Modal
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`typing`); `multi_writer.core.logging_utils`,
+              `multi_writer.ui.{headless_qt,qt_compat,theme}`; lazy `i18n` &
+              `accessibility`
 
 Purpose:
-    Provides an instant, searchable `ShortcutCheatSheetDialog` (`F1` / `Ctrl+?`)
-    documenting Multi-Writer's real keyboard shortcuts (`SHORTCUT_CATALOG`,
-    >= 45 entries across 7 structured workflow categories):
-      1. File & Project
-      2. Navigation & Focus
-      3. Writing & Formatting
-      4. Code, Math & Symbols
-      5. Data, SQL & Notebooks
-      6. Collaboration, Git & Review
-      7. Export, Print & Security
+    Provides an instant searchable `ShortcutCheatSheetDialog` (`F1` / `Ctrl+?`)
+    documenting 45+ live studio keyboard shortcuts across 7 structured workflow
+    categories with 3-theme parity and 6-locale live i18n compatibility.
 
-Key Invariants & Design Notes:
-    - 100% offline, MIT, zero external network dependencies, zero GPL imports.
-    - Dual-mode compatible with real PySide6 `QTableWidget` and clean headless
-      table stubs for offscreen/CI unit testing.
-    - Full 3-theme parity (`light`, `dark`, `sepia`) and live 6-locale
-      compatibility via `retranslate_widget_tree`.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Strictly offline, MIT, zero network calls, LGPLv3 `PySide6`-first with
+      clean headless table stubs and explicit error logging everywhere.
+
+Key Exports:
+    - `SHORTCUT_CATEGORIES`, `SHORTCUT_CATALOG`, `filter_shortcuts`,
+      `ShortcutCheatSheetDialog`
 """
 
 from __future__ import annotations

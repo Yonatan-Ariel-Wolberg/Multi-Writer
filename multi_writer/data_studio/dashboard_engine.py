@@ -1,25 +1,24 @@
 """
-Multi-Writer — Reactive Offline KPI Dashboard Engine
-======================================================================
+Multi-Writer — MetricBoard: Reactive Offline KPI Dashboard Engine
+==============================================================================
 Module:       multi_writer.data_studio.dashboard_engine
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Data Studio — MetricBoard
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only
 
 Purpose:
-    Provides an offline Superset/Shiny-inspired reactive dashboard model
-    (``ReactiveDashboard``, ``KpiCard``, ``ControlSlice``) over ``TabularDataset``.
-    Re-evaluates slice filters and dependent KPI targets whenever control values
-    change, and renders a self-contained HTML dashboard with zero CDN dependencies.
+    Provides MetricBoard's offline reactive KPI dashboard model
+    (`ReactiveDashboard`, `KpiCard`, `ControlSlice`) over `TabularDataset`,
+    re-evaluating slice filters and KPI metrics dynamically and emitting
+    self-contained zero-CDN HTML dashboards.
 
-Key Invariants & Design Notes:
-    - All dynamic fields (dashboard title, KPI titles/formatted values/deltas,
-      slice names/options, table headers, and cell contents) are sanitized via
-      ``html.escape`` to eliminate XSS in rendered HTML dashboards.
-    - Slider slice filtering explicitly excludes ``bool`` values before
-      ``float()`` coercion because ``bool`` subclasses ``int`` in Python.
-    - Pure-Python rendering embeds inline CSS and previews up to 20 filtered rows
-      so generated HTML files work identically in offline browsers and Qt views.
+Security & Rootless Invariants:
+    - Strictly offline pure-stdlib engine with zero CDN links; escapes every
+      dynamic title, KPI metric, slice option, and table cell via `html.escape`.
+    - Excludes `bool` instances prior to numeric slider comparisons.
+
+Key Exports:
+    - `KpiCard`, `ControlSlice`, `ReactiveDashboard`
 """
 
 import html

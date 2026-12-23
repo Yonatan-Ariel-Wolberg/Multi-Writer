@@ -1,25 +1,33 @@
 """
-Multi-Writer — Offline Overleaf-Compatible LaTeX Editor & Compiler Studio
-======================================================================
+Multi-Writer — Typeset Studio: Offline LaTeX Editor & Hardened Compiler Studio
+==============================================================================
 Module:       multi_writer.editors.latex_editor
-Layer:        Editors
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (gzip, os, re, shutil, subprocess, tempfile); optional PySide6 via qt_compat
+Layer:        Editors — Typeset Studio (`.tex`/`.ltx`/`.zip`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (gzip, os, re, shutil, subprocess, tempfile);
+              optional LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Provides the full offline Overleaf-compatible LaTeX authoring studio:
-    40+ package catalog, symbol/math toolbar, publication templates, real-time
-    diagnostics drawer, KaTeX-compatible HTML preview, SyncTeX PDF navigation,
-    and hardened local TeX compilation (`pdflatex`/`xelatex`/`lualatex`/`tectonic`).
+    Provides Typeset Studio's offline multi-file LaTeX authoring workspace:
+    40+ package catalog, symbol/math toolbar, FormCast LaTeX templates,
+    real-time diagnostics drawer, offline math preview, SyncTeX navigation,
+    and hardened local PDF compilation (`pdflatex`/`xelatex`/`lualatex`/
+    `tectonic` + zero-TeX native fallback).
 
-Key Invariants & Design Notes:
-    - Hardens local `OfflinePDFCompiler` invocations with `-no-shell-escape`,
-      `--` end-of-options separator, sanitized `job_name`, and paranoid
-      `openin_any=p`/`openout_any=p` environment variables.
-    - Places `hyperref` last in `LaTeXPreambleManager.get_default_preamble()`
-      and maintains exact index parity across `MATH_TOOL_ENTRIES`.
-    - Coalesces rapid keystrokes via a 300 ms single-shot `render_timer` while
-      preserving dual headless/Qt API parity.
+Security & Rootless Invariants:
+    - Hardens local TeX invocations with `-no-shell-escape`, `--` end-of-
+      options separator, sanitized `job_name`, `shell=False`, and paranoid
+      `openin_any=p` / `openout_any=p` environment variables.
+    - Keeps `hyperref` last in default preambles and maintains headless Qt
+      parity via LGPLv3 `PySide6`-first `qt_compat`.
+
+Key Exports:
+    - `extract_latex_citation_keys`, `normalize_biblatex_citations`,
+      `LaTeXLibraryCatalog`, `DiagnosticIssue`, `LaTeXDiagnosticsEngine`,
+      `LaTeXTemplateLibrary`, `CompileResult`, `OfflinePDFCompiler`,
+      `LaTeXPreambleManager`, `TableCorrectionEngine`, `FigureGenerator`,
+      `LaTeXStructureItem`, `LaTeXStructureParser`, `TeXLogInspector`,
+      `LaTeXWizards`, `LaTeXAutoCompleteEngine`
 """
 
 import gzip

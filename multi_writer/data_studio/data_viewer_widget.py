@@ -1,40 +1,29 @@
 """
-Multi-Writer — Data Studio Interactive GUI Workspace Widget
-======================================================================
+Multi-Writer — Data Studio: Interactive Multi-Module Analytics Workspace Widget
+==============================================================================
 Module:       multi_writer.data_studio.data_viewer_widget
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib; optional PySide6 / PyQt6 via ui.qt_compat;
-              optional external Rscript binary for opt-in R script execution
+Layer:        Data Studio — GridCalc / VectorPlot / StatLens / MetricBoard /
+              DataLoom / TabulaPress Workspace UI
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib; optional LGPLv3 `PySide6` via `ui.qt_compat`;
+              optional local `Rscript` binary for opt-in R execution
 
 Purpose:
-    Implements ``DataStudioWidget``, the central 7-tab interactive workspace
-    combining a spreadsheet grid editor, Tableau-style SVG visual analytics
-    builder, statistical/mathematical programming console (R/Stata/Statistica/
-    Biostats/Excel/LP), multi-sheet Calc workbook, reactive KPI dashboard,
-    KNIME DAG pipeline runner, and opt-in isolated Python/R script runner.
-    Integrates directly with Markdown, LaTeX, Word (.docx), and the Asset Shelf.
+    Implements `DataStudioWidget`, the central interactive workspace uniting
+    GridCalc spreadsheet editing, VectorPlot SVG analytics, StatLens
+    statistical/optimization analysis, MetricBoard KPI dashboards, DataLoom
+    DAG pipelines, and an opt-in isolated local Python/R script runner,
+    integrated with InkFlow, Typeset Studio, Folio Canvas, and Asset Shelf.
 
-Key Invariants & Design Notes:
-    - Qt compatibility flows exclusively through ``ui.qt_compat`` (zero direct
-      ``PyQt6`` imports) with full ``_DummyWidget`` headless shims so tests and
-      non-GUI workflows can instantiate and exercise all tabs without a display.
-    - Filtered-row edits map visible grid rows back to canonical dataset indices
-      via ``_filtered_row_indices`` and ``_map_grid_row_to_dataset`` so editing,
-      inserting, or deleting rows under an active search query mutates the exact
-      backing row without index corruption.
-    - Zero ``eval()``/``exec()``: Math/Stats parameters use ``ast.literal_eval``
-      and ``safe_eval_arithmetic``; local Python/R execution is opt-in only,
-      runs in an isolated ``tempfile`` directory via ``subprocess.run``, and
-      never executes untrusted code in-process.
-    - Re-entrancy flags (``_is_populating``, ``_is_restoring``) and Qt
-      ``blockSignals`` prevent spurious dirty-state flips and recursive redraws
-      during programmatic grid updates and project workspace restoration.
-    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
-      ``get_theme_tokens()``, renders inline SVG/dashboards through
-      ``QWebEngineView`` or ``QtSvg`` instead of stripping shapes in
-      ``QTextBrowser``, and executes local Python/R scripts on a cancellable
-      air-gapped ``QThread`` worker with automatic ``TemporaryDirectory`` cleanup.
+Security & Rootless Invariants:
+    - Routes all Qt access through LGPLv3 `PySide6`-first `ui.qt_compat` with
+      complete headless shims; zero in-process dynamic code evaluation
+      (opt-in scripts run in an isolated `TemporaryDirectory` subprocess).
+    - Maps filtered grid rows canonically to backing dataset indices and guards
+      programmatic refreshes with re-entrancy flags (`_is_populating`).
+
+Key Exports:
+    - `DataStudioWidget`
 """
 
 import os

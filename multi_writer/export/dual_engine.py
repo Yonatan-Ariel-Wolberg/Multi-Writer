@@ -1,16 +1,24 @@
 """
-Multi-Writer — Unified Dual-Engine LaTeX PDF & Word DOCX Compiler Facade
-======================================================================
+Multi-Writer — Typeset Studio & Folio Canvas: Dual-Engine Compiler Facade
+==============================================================================
 Module:       multi_writer.export.dual_engine
-Layer:        Exporters
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: multiwriter.compiler, multiwriter.auditor.openxml_compliance
+Layer:        Exporters — Typeset Studio <-> Folio Canvas Bridge
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: `multiwriter.compiler`, `multiwriter.auditor.openxml_compliance`
 
 Purpose:
-    Provides the single canonical internal entry point for `multi_writer` UI
-    modules (`main_window.py`, `compile_dialog.py`) to invoke the dual-engine
-    LaTeX AST / OOXML / OMML compiler and compliance auditor without scattering
-    cross-package `multiwriter` imports across UI controllers.
+    Exposes the single canonical entry point for `multi_writer` UI controllers
+    to invoke the dual-engine LaTeX PDF <-> native ISO/IEC 29500 `.docx`
+    compiler, TeX engine discovery, and OpenXML compliance auditor.
+
+Security & Rootless Invariants:
+    - Pure facade keeping cross-package `multiwriter` coupling centralized;
+      inherits full hardened `-no-shell-escape` and Zip-Bomb guards from
+      `multiwriter.compiler`.
+
+Key Exports:
+    - `audit_openxml_compliance`, `compile_overleaf_docx`,
+      `discover_tex_engines`, `dual_compile_and_certify`
 """
 
 from multiwriter.auditor.openxml_compliance import audit_openxml_compliance

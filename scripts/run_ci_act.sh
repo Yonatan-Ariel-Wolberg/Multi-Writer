@@ -1,11 +1,26 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — Local GitHub Actions Runner via nektos/act (Podman / Docker)
+# Multi-Writer — CareKit: Local CI Workflow Runner via nektos/act (Rootless)
 # ==============================================================================
-# License: MIT (100% Commercial-Safe)
+# Script:       scripts/run_ci_act.sh
+# Layer / Role: Local CI & Verification — CareKit
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, nektos/act, rootless Podman socket (preferred) or Docker
 #
-# Executes `.github/workflows/ci.yml` locally using `nektos/act` over a
-# rootless Podman socket (preferred on HPC/Linux) or Docker daemon socket.
+# Purpose:
+#   Executes `.github/workflows/ci.yml` locally using `nektos/act` over a
+#   rootless Podman or Docker Unix socket so CI jobs can be validated offline
+#   or without consuming cloud CI minutes.
+#
+# Security & Rootless Invariants:
+#   - Prefers rootless user-space Podman sockets (`$XDG_RUNTIME_DIR/podman/podman.sock`)
+#     and never requests elevated host privileges.
+#   - `--dry-run` prints the resolved `DOCKER_HOST` and `act` invocation cleanly
+#     without launching containers.
+#
+# Key Exports / Entrypoints:
+#   - CLI flags: `--job <name>`, `--event <push|workflow_dispatch>`,
+#                `--platform <image>`, `--socket <path>`, `--dry-run`, `-h|--help`
 # ==============================================================================
 
 set -euo pipefail

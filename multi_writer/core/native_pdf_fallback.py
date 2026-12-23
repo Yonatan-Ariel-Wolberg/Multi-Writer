@@ -1,33 +1,40 @@
-"""
-Multi-Writer — Zero-TeX Standalone Pure-Python PDF 1.4 Generator
-======================================================================
+r"""
+Multi-Writer — PressForge & Typeset Studio: Zero-TeX Pure-Python PDF 1.4 Engine
+==============================================================================
 Module:       multi_writer.core.native_pdf_fallback
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — PressForge / Typeset Studio (Zero-TeX PDF Fallback)
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (dataclasses, datetime, os, re, typing, zlib);
               multi_writer.core.{logging_utils,recovery}
 
 Purpose:
-    Generates 100% standards-compliant `%PDF-1.4` multi-page documents from
-    Markdown completely offline with ZERO TeX, LibreOffice, or third-party
-    libraries required:
-      - Automatic multi-page pagination with widow/orphan heading protection
-        and accurate Helvetica/Courier proportional width wrapping
-      - Structured typography: H1..H4 headings, paragraphs, unordered/ordered
-        lists, blockquotes, fenced code blocks, and horizontal rules
-      - Authentic Booktabs-style ruled tables (`\\toprule` 1.2pt, bold header,
-        `\\midrule` 0.6pt, clean vertical-rule-free rows, `\\bottomrule` 1.2pt,
-        and automatic header repetition across page breaks)
-      - Academic Roman (`i, ii, iii, ...`) frontmatter vs Arabic (`1, 2, 3, ...`)
-        mainmatter section page numbering — rendered both visibly in page footers
-        AND structurally in the PDF `/PageLabels` number tree
-      - Clickable hierarchical PDF `/Outlines` bookmark tree (`/Dest [page /XYZ]`)
-        for instant navigation across all headings
+    Generates 100% standards-compliant `%PDF-1.4` multi-page documents directly
+    from Markdown completely offline with zero external TeX engines or office
+    suites required:
+      - Multi-page pagination with widow/orphan heading guards and proportional
+        Helvetica/Courier line wrapping.
+      - Structured typography: H1..H4 headings, paragraphs, lists, blockquotes,
+        fenced code blocks, horizontal rules, and TabulaPress-style Booktabs
+        tables (`\toprule` 1.2 pt, `\midrule` 0.6 pt, `\bottomrule` 1.2 pt,
+        with automatic header repetition across page breaks).
+      - Academic Roman (`i, ii, ...`) frontmatter vs Arabic (`1, 2, ...`)
+        mainmatter pagination emitted both in footers and structurally in PDF
+        `/PageLabels`.
+      - Clickable hierarchical PDF `/Outlines` bookmark tree (`/Dest [page /XYZ]`).
 
-Key Invariants & Design Notes:
-    - Produces exact byte-accurate `xref` tables, `trailer`, `startxref`, and `%%EOF`.
-    - Zero external dependencies, zero network calls, zero `eval`/`exec`.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Strictly offline, rootless, pure-stdlib: zero external executables, zero
+      network calls, zero dynamic code evaluation, and atomic SafeLedger writes.
+    - Every emitted PDF begins with `%PDF-1.4` plus the ISO 32000 binary marker
+      and terminates with exact 20-byte `xref` offsets, `trailer`, `startxref`,
+      and `%%EOF`.
+    - All control characters are stripped prior to WinAnsi/UTF-16BE string
+      encoding to prevent PDF syntax injection.
+
+Key Exports:
+    - `PAGE_SIZES`
+    - `markdown_to_native_pdf_bytes`
+    - `write_native_pdf`
 """
 
 from __future__ import annotations
@@ -139,6 +146,7 @@ def _pdf_escape_str(text: str) -> bytes:
     raw = _sanitize_winansi(text).encode("cp1252", errors="replace")
     out = bytearray(b"(")
     for b in raw:
+        # Escape PDF literal string delimiters and emit 3-digit octal for non-ASCII WinAnsi bytes.
         if b in (ord("\\"), ord("("), ord(")")):
             out.append(ord("\\"))
             out.append(b)
@@ -157,6 +165,7 @@ def _pdf_unicode_str(text: str) -> bytes:
         clean.encode("ascii")
         return _pdf_escape_str(clean)
     except UnicodeEncodeError:
+        # ISO 32000-1 §7.9.2.2: Unicode text strings begin with UTF-16BE BOM (FE FF).
         utf16 = b"\xfe\xff" + clean.encode("utf-16-be")
         return b"<" + utf16.hex().upper().encode("ascii") + b">"
 
@@ -383,6 +392,8 @@ class _NativePdfComposer:
         self.headings: List[_HeadingAnchor] = []
         self._current_mode: str = initial_mode
         self._mode_counters: Dict[str, int] = {"roman": 0, "arabic": 0}
+        # PDF user space has its origin at bottom-left, so the vertical cursor
+        # starts near the top margin and decrements downward toward margin_b.
         self._y: float = page_h - self.margin_t
         self._new_page(mode=initial_mode)
 
@@ -746,6 +757,8 @@ class _NativePdfComposer:
         for nid in node_ids:
             children_of[nid] = []
 
+        # Monotonic heading-level stack attaches each heading to the nearest
+        # preceding lower-level ancestor (e.g. H2 -> H1, H3 -> H2, H1 -> root).
         stack: List[Tuple[int, int]] = [(0, outlines_id)]  # (heading_level, obj_id)
         for h, nid in zip(headings, node_ids):
             while len(stack) > 1 and stack[-1][0] >= h.level:
@@ -799,17 +812,21 @@ class _NativePdfComposer:
             + f" /CreationDate ({now_pdf}) >>".encode("ascii")
         )
 
-        # Serialize PDF 1.4 with exact byte-offset cross-reference table
+        # Serialize PDF 1.4 with exact byte-offset cross-reference table:
+        # 4 high-bit comment bytes signal binary payload per ISO 32000-1 §7.5.2.
         out = bytearray()
         out.extend(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
         offsets: Dict[int, int] = {}
         total_objs = next_id  # 1 .. next_id-1
         for oid in range(1, total_objs):
+            # Capture exact 0-based byte offset BEFORE writing `oid 0 obj` for the xref table.
             offsets[oid] = len(out)
             out.extend(f"{oid} 0 obj\n".encode("ascii"))
             out.extend(objects[oid])
             out.extend(b"\nendobj\n")
 
+        # ISO 32000-1 §7.5.4: every xref entry MUST be exactly 20 bytes
+        # (`10-digit offset` + ` ` + `5-digit gen` + ` ` + `n|f` + ` \n`).
         xref_offset = len(out)
         out.extend(f"xref\n0 {total_objs}\n".encode("ascii"))
         out.extend(b"0000000000 65535 f \n")

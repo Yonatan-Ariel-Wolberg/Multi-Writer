@@ -1,32 +1,39 @@
 """
-Multi-Writer — FlowSketch SmartArt Visual Gallery (Pure-Python Vector SVG)
-======================================================================
+Multi-Writer — FlowSketch: SmartArt Visual Gallery (Pure-Python Vector SVG)
+==============================================================================
 Module:       multi_writer.export.flowsketch_smartart
-Layer:        Exporters
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Exporters — FlowSketch (Publication Vector Diagrams)
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (dataclasses, html, math, re, typing,
               xml.etree.ElementTree); multi_writer.core.logging_utils
 
 Purpose:
-    Converts simple Markdown bullet-outline text into 9 publication-grade,
+    Converts Markdown bullet-outline text into 9 publication-grade,
     zoom-infinite vector SVG SmartArt diagrams completely offline with 4
-    publication palettes (`okabe_ito`, `viridis`, `academic_navy`, `monochrome`):
+    colorblind-aware publication palettes (`okabe_ito`, `viridis`,
+    `academic_navy`, `monochrome`):
       1. `chevron_process`   — Interlocking chevron arrows with numbered badges
       2. `circular_cycle`    — Circular node ring with curved SVG arc arrows
       3. `pyramid`           — Stacked proportional triangle/trapezoid tiers
-      4. `inverted_funnel`   — Attrition/discovery funnel with proportional tiers & counts
+      4. `inverted_funnel`   — Attrition/discovery funnel with proportional tiers
       5. `venn_diagram`      — Overlapping translucent 2-set & 3-set Venn circles
-      6. `matrix_2x2`        — Styled 2x2 quadrant / SWOT matrix with accents & axes
+      6. `matrix_2x2`        — Styled 2x2 quadrant / SWOT matrix with accents
       7. `radial_hub`        — Central hub with radial spoke nodes & connectors
-      8. `concentric_target` — Concentric target rings with crisp leader callouts
+      8. `concentric_target` — Concentric target rings with leader callouts
       9. `pillar_cards`      — Vertical accent-bar SmartArt pillar/list cards
 
-Key Invariants & Design Notes:
-    - 100% pure Python stdlib, zero external binaries, zero network calls.
-    - Every output SVG is self-contained (`xmlns`, `viewBox`, sans-serif stack),
-      XSS-escaped (`html.escape(..., quote=True)` + XML 1.0 control stripping),
-      and strictly validated via `xml.etree.ElementTree.fromstring()`.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Strictly offline, rootless, pure-stdlib: zero external binaries, zero
+      network calls, and zero dynamic code evaluation.
+    - Every emitted SVG strips illegal XML 1.0 control bytes and lone UTF-16
+      surrogates, XSS-escapes all text/attributes (`html.escape(..., quote=True)`),
+      and passes a fail-closed `xml.etree.ElementTree.fromstring()` check.
+    - Width and height viewBox bounds are clamped (`480..2400` / `200..2400`).
+
+Key Exports:
+    - `SMARTART_PALETTES`, `SMARTART_LAYOUT_SPECS`, `SmartArtItem`
+    - `parse_smartart_outline`, `list_smartart_layouts`,
+      `list_smartart_palettes`, `render_smartart_svg`
 """
 
 from __future__ import annotations
@@ -374,6 +381,7 @@ def _contrast_text(hex_color: str) -> str:
     """Choose dark slate or crisp white text using WCAG 2.1 relative luminance."""
     r, g, b = _hex_to_rgb(hex_color)
 
+    # Piecewise sRGB gamma-expansion (IEC 61966-2-1) before ITU-R BT.709 luminance weighting.
     def _lin(v: int) -> float:
         c = v / 255.0
         return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
@@ -439,6 +447,8 @@ def _svg_text_block(
         return ""
     step = font_size * line_height
     if vertical_center:
+        # Shift baseline by +0.35em so multi-line <tspan> blocks center visually on y
+        # without relying on dominant-baseline (inconsistently supported in vector converters).
         start_y = y - ((len(lines) - 1) * step) / 2.0 + (font_size * 0.35)
     else:
         start_y = y

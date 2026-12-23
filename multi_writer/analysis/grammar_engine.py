@@ -1,28 +1,30 @@
 """
-Multi-Writer — Pure-MIT Morphological & Syntactic Offline Grammar Engine
-======================================================================
+Multi-Writer — StyleGuard: Pure-MIT Morphological & Syntactic Grammar Engine
+==============================================================================
 Module:       multi_writer.analysis.grammar_engine
-Layer:        Analysis
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Analysis — StyleGuard
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (bisect, dataclasses, json, re, urllib.error,
               urllib.parse, urllib.request)
 
 Purpose:
-    Provides ``OfflineGrammarEngine`` and ``GrammarIssue`` implementing a
-    100% pure-MIT, zero-GPL, offline morphological, syntactic, phonetic,
-    homophone, delimiter, dialect-consistency (``en_GB`` / ``en_US``), and
-    mechanical grammar checker with deterministic 1-click ``apply_safe_fixes``
-    and an opt-in strictly loopback-only local LanguageTool HTTP bridge.
+    Implements `OfflineGrammarEngine` and `GrammarIssue`, providing StyleGuard's
+    100% pure-MIT, offline morphological, syntactic, phonetic, homophone,
+    delimiter, dialect-consistency (`en_GB` / `en_US`), and mechanical grammar
+    checker with deterministic 1-click `apply_safe_fixes` and an opt-in
+    strictly loopback-only local LanguageTool HTTP bridge.
 
-Key Invariants & Design Notes:
-    - Air-gap enforcement: remote LanguageTool URLs are strictly rejected with
-      ``ValueError``; only ``127.0.0.1``, ``localhost``, and ``::1`` are ever
-      permitted when ``allow_local_lt=True``.
-    - Exact character offsets & 1-indexed line numbers preserved across
-      Markdown/LaTeX markup masking so editor highlights and ``apply_safe_fixes``
-      never drift.
-    - Zero GPL/AGPL dependencies, zero ``eval``/``exec``, and zero silent
-      ``except ...: pass`` blocks.
+Security & Rootless Invariants:
+    - Air-gap & SSRF guard: non-loopback LanguageTool URLs fail closed with
+      `ValueError`; only `127.0.0.1`, `localhost`, and `::1` are allowed when
+      `allow_local_lt=True`.
+    - Markup masking preserves exact character offsets and 1-based line numbers
+      so inline highlights and `apply_safe_fixes` never corrupt prose or math.
+    - Zero GPL/AGPL dependencies, zero dynamic code evaluation, and explicit
+      error logging on all fallback paths.
+
+Key Exports:
+    - `GrammarIssue`, `OfflineGrammarEngine`
 """
 
 from __future__ import annotations

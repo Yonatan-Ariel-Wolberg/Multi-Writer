@@ -1,37 +1,29 @@
 """
-Multi-Writer — Local-First Visual Git Collaboration Panel
-======================================================================
+Multi-Writer — ChronoDiff: Hardened Local-First Visual Git Panel
+==============================================================================
 Module:       multi_writer.ui.git_collab_panel
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (subprocess, os, re, html, difflib, dataclasses);
-              multi_writer.core.{logging_utils, security, i18n};
-              multi_writer.ui.{headless_qt, qt_compat, theme, accessibility}
+Layer:        Desktop UI — ChronoDiff Local Git Integration
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`subprocess`, `os`, `re`, `html`, `difflib`,
+              `dataclasses`); `multi_writer.core.{logging_utils,security,i18n}`;
+              `multi_writer.ui.{headless_qt,qt_compat,theme,accessibility}`
 
 Purpose:
-    Provides a 100% offline, strictly local visual Git collaboration engine
-    (`LocalGitService`) and Qt panel (`GitCollabPanel`) for manuscript version
-    control inside Multi-Writer:
-      - `LocalGitService`: pure-stdlib `subprocess` wrapper supporting ONLY
-        strictly local Git commands (`init`, `status`, `diff`, `stage`,
-        `unstage`, `commit`, `log`, `branches`, `create_branch`,
-        `checkout_branch`, `revert_file`). Never auto-pushes or contacts
-        remotes!
-      - Hardened against flag injection (`-rf`, `--exec=...`) and symlink /
-        path traversal escapes: validates every file path strictly inside
-        `repo_root` via `os.path.realpath`, rejects any leading `-` flag-like
-        path component or branch name, uses `shell=False`, and always passes
-        `--` before path arguments.
-      - `GitCollabPanel(QWidget)`: clean visual UI featuring a branch bar with
-        branch selector + `+ Branch`, modified/untracked file list with
-        Stage/Unstage checkboxes, color-coded unified diff preview, commit
-        message input + `Commit Locally`, and a recent local commit history
-        table — fully themed across Light, Dark, and Book Sepia via
-        `apply_theme(theme_name)`.
+    Provides ChronoDiff's strictly local Git engine (`LocalGitService`) and
+    visual 3-theme collaboration panel (`GitCollabPanel`) supporting local
+    `init`, `status`, `diff`, `stage`, `unstage`, `commit`, `log`, branching,
+    and revert with color-coded diff previews.
 
-Key Invariants & Design Notes:
-    - Runs identically under real PySide6/PyQt6 and headless CI stub mode.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Strictly offline local Git only: never auto-pushes or contacts remotes.
+    - Defeats argument/flag injection (`-rf`, `--exec=...`) and symlink/path
+      traversal via `os.path.realpath` containment, leading-`-` rejection,
+      `shell=False`, and mandatory `--` separators before file arguments.
+    - Runs identically under LGPLv3 `PySide6` (`qt_compat`) and headless stubs.
+
+Key Exports:
+    - `GitCommandError`, `GitSecurityError`, `GitFileStatus`, `GitCommitInfo`,
+      `LocalGitService`, `GitCollabPanel`, `render_diff_html`
 """
 
 from __future__ import annotations

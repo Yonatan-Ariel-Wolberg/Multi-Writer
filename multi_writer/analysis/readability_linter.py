@@ -1,33 +1,27 @@
 """
-Multi-Writer — Hemingway / ProWritingAid / Vale Readability & Style Linter
-======================================================================
+Multi-Writer — StyleGuard & ProsePulse: Readability & Custom Style Rule Linter
+==============================================================================
 Module:       multi_writer.analysis.readability_linter
-Layer:        Analysis
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (bisect, dataclasses, json, os, re) + multi_writer.analysis.stats + multi_writer.core.recovery
+Layer:        Analysis — StyleGuard / ProsePulse
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (bisect, dataclasses, json, os, re);
+              `multi_writer.analysis.stats`, `multi_writer.core.recovery`
 
 Purpose:
-    Implements Multi-Writer's clean-room readability and prose-style linter
-    (`ReadabilityStyleLinter`), combining Hemingway-style sentence difficulty
-    highlights, ProWritingAid prose diagnostics, and Vale-style per-project
-    rules (`<project>/style_rules.json`). Emits exact-offset, color-coded
-    `StyleHighlight` spans across 8 built-in categories plus custom preferred
-    terminology and banned-phrase rules.
+    Implements StyleGuard's clean-room readability and prose-style linter
+    (`ReadabilityStyleLinter`) supporting sentence difficulty diagnostics,
+    passive/adverb/filler/cliché detection, bidirectional `en-GB`/`en-US`
+    spelling locks, acronym first-use ordering, and per-project rulebooks
+    (`<project>/style_rules.json`) emitted as exact-offset `StyleHighlight` spans.
 
-Key Invariants & Design Notes:
-    - Offset-Preserving Masking & O(log L) Line Lookup: Code blocks, HTML/LaTeX
-      comments, math, structural commands, URLs, and emails are blanked to
-      same-length spaces (keeping newlines), and `bisect_right` maps raw buffer
-      offsets to 1-based line numbers without rescanning text.
-    - Plausible Acronym First-Use Order: Verifies expansion plausibility across
-      forward `Full Term (ACR)`, reverse `ACR (Full Term)`, and LaTeX glossary
-      forms, enforcing positional first-use ordering locally and across optional
-      `full_project_text`.
-    - Bidirectional Spelling Lock: `UK_TO_US_SPELLING` is derived directly from
-      `US_TO_UK_SPELLING` so `en-GB` (including `en-ZA`) and `en-US` locks stay
-      symmetric while preserving original capitalization.
-    - Atomic Persistence: Project rule saves write via `atomic_write` to avoid
-      partial or corrupted `style_rules.json` files.
+Security & Rootless Invariants:
+    - 100% offline pure-stdlib engine with zero network calls.
+    - Offset-preserving markup masking + `O(log L)` `bisect_right` line lookup
+      keeps highlight spans 1:1 with raw editor text.
+    - Project rule saves write atomically via SafeLedger `atomic_write`.
+
+Key Exports:
+    - `StyleHighlight`, `ReadabilityStyleLinter`
 """
 
 from bisect import bisect_right

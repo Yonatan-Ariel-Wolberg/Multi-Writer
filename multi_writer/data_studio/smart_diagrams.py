@@ -1,36 +1,29 @@
 """
-Multi-Writer — Pure-MIT Vector Smart Diagrams Engine (Microsoft SmartArt Alternative)
-=====================================================================================
+Multi-Writer — FlowSketch: Pure-MIT Vector Smart Diagrams Engine
+==============================================================================
 Module:       multi_writer.data_studio.smart_diagrams
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Data Studio — FlowSketch Diagrams
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (dataclasses, io, math, os, re, struct, tempfile,
               typing, xml.etree.ElementTree, xml.sax.saxutils, zlib);
-              optional Pillow / cairosvg / multiwriter.docx_engine.svg_vector
-              for 600-DPI PNG rasterization and Word `<asvg:svgBlip>` embedding.
+              optional Pillow / `cairosvg` / `multiwriter.docx_engine.svg_vector`
 
 Purpose:
-    Generates publication-grade, 100% offline vector SVG Smart Diagrams across
-    7 canonical visual families without any proprietary or copyleft dependency:
-      1. ``process_chevron`` — Linear interlocking workflow chevrons
-      2. ``cycle``           — Circular iterative loop with directional arcs
-      3. ``hierarchy``       — Top-down organizational / phylogenetic tree
-      4. ``pyramid``         — Tiered funnel / priority hierarchy pyramid
-      5. ``venn``            — 2- or 3-set overlapping circles with intersections
-      6. ``matrix_2x2``      — 4-quadrant strategic matrix with axis poles
-      7. ``timeline``        — Chronological milestone track with callout stems
+    Generates 100% offline vector SVG Smart Diagrams across 7 canonical
+    families (`process_chevron`, `cycle`, `hierarchy`, `pyramid`, `venn`,
+    `matrix_2x2`, `timeline`) with Okabe-Ito palettes, 600-DPI `pHYs` PNG
+    export, and native `<asvg:svgBlip>` SlideCraft (`.pptx`) / Folio Canvas
+    (`.docx`) embedding helpers.
 
-Key Invariants & Design Notes:
-    - High-contrast Okabe-Ito colorblind-safe palette by default, plus curated
-      editorial light, midnight dark, and book sepia themes.
-    - Every user string (titles, subtitles, labels, details, axis labels,
-      intersection annotations) is strictly sanitized against XML 1.0 control
-      bytes and XML-escaped (zero XSS / script injection risk).
-    - Every generated SVG is guaranteed well-formed (`ET.fromstring` valid).
-    - 600-DPI PNG export guarantees a valid PNG `pHYs` chunk encoding exact
-      600 DPI (`23622` pixels/meter) for print & OOXML fidelity.
-    - Direct `<asvg:svgBlip>` integration helpers for both PowerPoint (`.pptx`)
-      and Microsoft Word (`.docx`).
+Security & Rootless Invariants:
+    - Strictly offline pure-stdlib SVG synthesis: strips illegal XML 1.0
+      control bytes, XML-escapes every user string, and validates well-formed
+      XML via `ET.fromstring()` before returning.
+
+Key Exports:
+    - `DIAGRAM_METADATA`, `DIAGRAM_TYPES`, `PALETTES`, `SVG_NS`,
+      `SmartDiagramEngine`, `SmartDiagramSpec`, `export_smart_diagram_png`,
+      `list_smart_diagram_types`, `render_smart_diagram`
 """
 
 from __future__ import annotations

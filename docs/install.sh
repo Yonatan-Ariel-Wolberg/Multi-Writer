@@ -1,16 +1,31 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer Automated One-Line Installer (macOS & Linux, Rootless, Fail-Closed)
-# Usage:
-#   curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash
-# Optional flags:
-#   --source          Explicitly install from GitHub source into an isolated .venv
-#                     (required for Intel macOS x86_64 or Linux aarch64/ARM64)
-#   --prefix <dir>    Custom rootless per-user installation directory
-#   --no-shortcuts    Skip Desktop and Applications menu shortcut creation
-#   --dry-run         Print exact planned actions without downloading or modifying disk
-#   --skip-checksum   Bypass mandatory fail-closed SHA256SUMS.txt verification
-#                     (NOT recommended)
+# Multi-Writer — CareKit: Rootless Fail-Closed macOS & Linux Installer
+# ==============================================================================
+# Script:       install.sh (byte-identical mirror: docs/install.sh)
+# Layer / Role: Packaging & Setup — CareKit Automated Installer
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, curl, tar, sha256sum / shasum; optional python3 (>= 3.9)
+#
+# Purpose:
+#   Downloads, verifies, and installs Multi-Writer into per-user space on macOS
+#   and Linux, optionally building from source into an isolated `.venv`:
+#     curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash
+#
+# Security & Rootless Invariants:
+#   - 100% rootless per-user installation (`~/Applications`,
+#     `~/.local/share/multi-writer`, `~/.local/bin`); never requires elevated
+#     administrator privileges or writes outside `$HOME` / custom `--prefix`.
+#   - Fail-closed SHA-256 verification against `SHA256SUMS.txt` prior to
+#     extracting any release archive (override requires explicit `--skip-checksum`).
+#   - Rejects unsafe control characters, root/home prefixes, and architecture
+#     mismatches before mutating disk; `--dry-run` performs zero disk writes.
+#
+# Key Exports / Entrypoints:
+#   - CLI flags: `--source`, `--prefix <dir>`, `--no-shortcuts`, `--dry-run`,
+#                `--skip-checksum`, `-h|--help`
+#   - Shell helpers: `shell_quote_single`, `escape_desktop_arg`,
+#                    `verify_checksum`, `check_binary_arch_compat`
 # ==============================================================================
 set -euo pipefail
 
@@ -27,10 +42,12 @@ DRY_RUN=0
 NO_SHORTCUTS=0
 CUSTOM_PREFIX=""
 
+# POSIX single-quote escaping: protects custom paths against shell metacharacter injection.
 shell_quote_single() {
     printf "'%s'" "${1//\'/\'\\\'\'}"
 }
 
+# Freedesktop .desktop Exec= argument quoting (escapes \, ", $, and backticks).
 escape_desktop_arg() {
     local s="$1"
     s="${s//\\/\\\\}"
@@ -113,6 +130,8 @@ trap cleanup EXIT
 
 UNINSTALL_URL="https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh"
 
+# Fail-closed SHA-256 verifier: refuses extraction if SHA256SUMS.txt is unreachable,
+# lacks a 64-hex digest for the artifact, lacks a local hasher, or mismatches.
 verify_checksum() {
     local file_path="$1"
     local artifact_name="$2"

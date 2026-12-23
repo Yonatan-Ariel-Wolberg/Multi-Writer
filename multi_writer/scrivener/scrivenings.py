@@ -1,25 +1,25 @@
 """
-Multi-Writer — Scrivenings Composite Multi-Scene Editing Engine & View
-======================================================================
+Multi-Writer — QuillBinder: Composite Multi-Scene Editing Engine & View
+==============================================================================
 Module:       multi_writer.scrivener.scrivenings
-Layer:        Scrivener
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat
+Layer:        Narrative — QuillBinder Composite Editor
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`
 
 Purpose:
-    Combines multiple child scenes from a Binder folder into a single
-    continuous editable document (ScriveningsEngine + ScriveningsEditor)
-    delimited by resilient HTML comment markers, then decomposes user edits
-    atomically back into individual scene files on disk.
+    Combines child scenes from a QuillBinder folder into one continuous
+    editable view (`ScriveningsEngine`, `ScriveningsEditor`) delimited by
+    resilient HTML comment markers, decomposing edits atomically back to
+    individual scene files on disk.
 
-Key Invariants & Design Notes:
-    - PySide6-first via qt_compat with zero direct PyQt6 imports and headless
-      dummy-widget shims for automated testing.
-    - Zero-loss decomposition: scene titles escape `"`, `<!--`, and `-->` so
-      comment markers never break; deleted end markers rescue text up to the
-      next start marker; preamble, inter-scene, and trailing prose outside
-      markers is preserved in `unattributed`; duplicate IDs append instead of
-      overwriting; saving with 0 matched markers leaves disk files untouched.
+Security & Rootless Invariants:
+    - LGPLv3 `PySide6`-first via `qt_compat` with headless stubs.
+    - Zero-loss decomposition: escapes comment delimiters in titles, rescues
+      prose on missing end markers, preserves `unattributed` outer prose, and
+      refuses disk writes when zero scene markers match.
+
+Key Exports:
+    - `ScriveningsEngine`, `ScriveningsEditor`
 """
 
 import html

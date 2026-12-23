@@ -1,22 +1,24 @@
 """
-Multi-Writer — Multi-Modal PDF <-> DOCX Parity Auditor
-======================================================================
+Multi-Writer — Typeset Studio & Folio Canvas: PDF <-> `.docx` Parity Auditor
+==============================================================================
 Module:       multiwriter.auditor.pdf_docx_parity
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os, re, zipfile, xml.etree.ElementTree); pypdf
+Layer:        Dual-Engine Compiler — Cross-Modal Parity Certification
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`os`, `re`, `zipfile`, `xml.etree.ElementTree`);
+              `pypdf` (BSD-3)
 
 Purpose:
-    Cross-audits a compiled Overleaf LaTeX PDF against its paired native Word
+    Cross-audits a compiled Typeset Studio PDF against its paired Folio Canvas
     `.docx` to certify structural, textual, numerical, and typographic parity
     across word counts, figure/table numbers, equations, and raw LaTeX leakage.
 
-Key Invariants & Design Notes:
-    - Enforces hard failure gates on word-count ratio drift outside `[0.80, 1.20]`,
-      missing numbered figures or tables, leaked raw LaTeX commands, and
-      unresolved `??` / `[fig:...]` cross-reference markers.
-    - Separately tracks DOCX prose vs DOCX table numeric precision against the
-      PDF so vector figure-axis labels rasterized into PNGs do not mask real drift.
+Security & Rootless Invariants:
+    - Strictly offline and read-only; fails closed on word-ratio drift outside
+      `[0.80, 1.20]`, missing figures/tables, leaked raw LaTeX commands, or
+      unresolved `??` cross-references while separating prose vs table numerals.
+
+Key Exports:
+    - `audit_pdf_docx_parity`
 """
 
 import logging

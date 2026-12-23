@@ -1,28 +1,27 @@
 """
-Multi-Writer — Optional Local LibreOffice (`soffice`) 1:1 Print Preview Bridge
-======================================================================
+Multi-Writer — Folio Canvas: Optional Local `soffice` 1:1 Print Preview Bridge
+==============================================================================
 Module:       multi_writer.editors.libreoffice_bridge
-Layer:        Editors
-License:      MIT (Commercial-Safe, Clean-Room Open Source; invokes optional
-              user-installed MPLv2 LibreOffice strictly as an external subprocess)
-Dependencies: Python stdlib (os, pathlib, re, shutil, subprocess, sys, tempfile, typing);
-              optional pypdf; optional local `soffice` / `pdftoppm` / `gs`
+Layer:        Editors — Folio Canvas Print-Preview Subprocess Bridge
+License:      MIT — Commercial-Safe, Rootless Open Source (invokes optional
+              user-installed MPLv2 `soffice` strictly as an external subprocess)
+Dependencies: Python stdlib (os, pathlib, re, shutil, subprocess, sys,
+              tempfile, typing); optional `pypdf`, local `soffice`/`pdftoppm`/`gs`
 
 Purpose:
-    Provides an isolated, 100% offline local subprocess bridge to LibreOffice
-    (`soffice`) for 1:1 DOCX-to-PDF print-layout preview and optional PDF page
-    rasterization to PNG via local `pdftoppm` or Ghostscript (`gs`).
+    Provides an isolated, 100% offline local subprocess bridge to user-
+    installed `soffice` for 1:1 `.docx`-to-PDF print-layout previews and
+    optional PDF page rasterization via local `pdftoppm` or Ghostscript (`gs`).
 
-Key Invariants & Design Notes:
-    - Always runs LibreOffice with an isolated temporary user profile
-      (`-env:UserInstallation=file://<tmp_profile>`) and cleans it up in a
-      `finally` block so it never conflicts with or locks a user's open
-      LibreOffice desktop session.
-    - Strictly local subprocess execution (`shell=False`, zero network calls,
-      zero shell interpolation).
-    - Degrades gracefully with an informative unavailable notice when `soffice`,
-      `pdftoppm`, or `gs` is not installed.
-    - Zero silent `except ...: pass` blocks (all recoveries use `log_suppressed`).
+Security & Rootless Invariants:
+    - Always isolates runs under an ephemeral `-env:UserInstallation=file://`
+      profile cleaned in `finally:` so open desktop sessions are never locked.
+    - Strictly `shell=False` local execution, zero network calls, explicit
+      error logging via `log_suppressed`, and graceful fallback when absent.
+
+Key Exports:
+    - `detect_libreoffice`, `build_soffice_convert_command`,
+      `render_docx_to_pdf_1to1`, `render_pdf_pages_to_png`, `LibreOfficeBridge`
 """
 
 from __future__ import annotations

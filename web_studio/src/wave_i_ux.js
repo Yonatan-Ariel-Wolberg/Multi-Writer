@@ -1,3 +1,30 @@
+/* ============================================================================
+ * Multi-Writer Web Studio — Workspace Focus Presets, Welcome Hub & Shortcuts
+ * ============================================================================
+ * Module:       web_studio/src/wave_i_ux.js
+ * Layer / Role: Web Studio (Focus Presets, Full-Screen Mode & Shortcut Guide)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+ & DOM / localStorage APIs (zero external CDNs)
+ *
+ * Purpose:
+ *   Implements curated workspace focus presets (`academic_latex`,
+ *   `novel_scrivener`, `data_sql_notebooks`, `office_suite`, `full_studio`),
+ *   collapsible hero / full-screen focus mode, Quick-Start Welcome Hub
+ *   templates, offline readiness telemetry, and the searchable keyboard
+ *   shortcut cheat-sheet modal (`?`).
+ *
+ * Security & Rootless Invariants:
+ *   - 100% offline client-side DOM state: zero external network requests,
+ *     zero dynamic code evaluation, and zero premature HTML script-close tokens.
+ *   - All persisted UI preferences use safe `localStorage` wrappers that
+ *     degrade cleanly in restricted or sandboxed browser contexts.
+ *
+ * Key Exports (Studio Scope):
+ *   - `WEB_FOCUS_PRESETS`, `WEB_WELCOME_STARTER_TEMPLATES`,
+ *     `WEB_SHORTCUT_CATALOG`, `ALL_WEB_STUDIO_TABS`, `ALL_WEB_WORKSPACES`
+ *   - `applyWebFocusPreset`, `getActiveWebFocusPreset`, `setWebFullScreenFocus`,
+ *     `toggleWebFullScreenFocus`, `openWebWelcomeHub`, `getWebOfflineReadinessStatus`
+ * ============================================================================ */
 /* @PART:WAVE_I_TEST_DEFS */
                 ,
                 { id: 58, run: () => {

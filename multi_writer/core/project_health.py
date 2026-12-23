@@ -1,18 +1,25 @@
 """
-Multi-Writer — Read-Only Project Health & Integrity Self-Check
-======================================================================
+Multi-Writer — CareKit & SafeLedger: Read-Only Project Health Self-Check
+==============================================================================
 Module:       multi_writer.core.project_health
-Layer:        Core Storage & Diagnostics
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os, re, pathlib); multi_writer.core.{recovery, knowledge_graph};
-              multi_writer.export.dual_engine
+Layer:        Core — CareKit / SafeLedger Diagnostics
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (os, re, pathlib); `multi_writer.core.{recovery,
+              knowledge_graph}`, `multi_writer.export.dual_engine`
 
 Purpose:
     Performs a fast, strictly read-only integrity audit of a Multi-Writer
-    project workspace covering Binder backing files, orphaned files, advisory
-    lock state, pending crash-recovery drafts, snapshot footprint, unresolved
-    `[[Wikilinks]]`, missing BibTeX citation keys, local TeX/Typst engine
-    availability, and Strict Air-Gap status.
+    project covering QuillBinder backing files, orphaned files, advisory locks,
+    pending SafeLedger recovery drafts, snapshot footprint, unresolved
+    `[[Wikilinks]]`, missing CiteVault citation keys, local TeX/Typst engine
+    readiness, and Strict Air-Gap status.
+
+Security & Rootless Invariants:
+    - 100% read-only, offline, and rootless: never creates, modifies, or
+      deletes any project file during inspection.
+
+Key Exports:
+    - `run_project_health_check`, `format_health_report_markdown`
 """
 
 import json

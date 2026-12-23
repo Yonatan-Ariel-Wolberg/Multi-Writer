@@ -1,28 +1,26 @@
 """
-Multi-Writer — Reference Library & Citation Audit Tab UI
-======================================================================
+Multi-Writer — CiteVault: Reference Library & Citation Audit Tab UI
+==============================================================================
 Module:       multi_writer.references.ui_tab
-Layer:        References
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
-              multi_writer.references.manager
+Layer:        References — CiteVault Workspace UI (`.bib`/`.ris`/`.sqlite`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
+              `multi_writer.references.manager`
 
 Purpose:
-    Implements the full Zotero/Mendeley/JabRef-style Reference Library tab
-    with live search, multi-style bibliography previews, an editable raw
-    BibTeX inspector, manuscript-wide citation auditing, PDF annotation
-    extraction into Research Notes, and opt-in DOI/PMID/arXiv/ISBN lookup.
+    Implements CiteVault's Reference Library tab (`ReferenceLibraryTab`) with
+    live search, multi-style CSL previews, editable BibTeX inspection,
+    project-wide citation auditing, PageLens PDF annotation extraction, and
+    strictly opt-in DOI/PMID/arXiv/ISBN metadata lookup.
 
-Key Invariants & Design Notes:
-    - Air-gap safety by default: `chk_allow_network` starts unchecked and both
-      UI handlers and `fetch_identifier_metadata` enforce explicit opt-in
-      before performing any external HTTPS query.
-    - PySide6-first via qt_compat with zero direct PyQt6 imports and dynamic
-      headless widget shims; all library updates persist atomically via
-      ReferenceManager.save().
-    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
-      `get_theme_tokens()`, locks table cells with `NoEditTriggers`, and
-      auto-focuses the Audit & Notes tab whenever audit/PDF/lookup runs.
+Security & Rootless Invariants:
+    - Air-gap safe by default: `chk_allow_network` starts unchecked and both
+      UI handlers and `fetch_identifier_metadata` require explicit opt-in.
+    - LGPLv3 `PySide6`-first via `qt_compat` with headless stubs, SafeLedger
+      atomic library saves, and 3-theme editorial parity.
+
+Key Exports:
+    - `ReferenceLibraryTab`
 """
 
 import os

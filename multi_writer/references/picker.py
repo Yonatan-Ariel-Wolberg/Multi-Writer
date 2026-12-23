@@ -1,23 +1,25 @@
 """
-Multi-Writer — Quick Citation Picker Dialog
-======================================================================
+Multi-Writer — CiteVault: Quick Citation Picker Dialog
+==============================================================================
 Module:       multi_writer.references.picker
-Layer:        References
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
-              multi_writer.references.manager
+Layer:        References — CiteVault Editor Integration
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
+              `multi_writer.references.manager`
 
 Purpose:
-    Implements the modal quick-citation picker dialog triggered from the main
-    editor to search the project's ReferenceManager library and insert a
-    formatted citation key (Pandoc Markdown, LaTeX, or inline APA).
+    Implements CiteVault's modal quick-citation picker dialog
+    (`CitationPickerDialog`) for searching the local reference library and
+    inserting Pandoc Markdown, LaTeX, or inline APA citations directly into
+    active editors.
 
-Key Invariants & Design Notes:
-    - PySide6-first via qt_compat with zero direct PyQt6 imports and headless
-      dummy widgets so dialog filtering and signal emission can be unit-tested
-      without an X11/Wayland display server.
-    - Stores raw citekeys in Qt.ItemDataRole.UserRole rather than parsing
-      display labels, preventing breakage on titles containing brackets.
+Security & Rootless Invariants:
+    - LGPLv3 `PySide6`-first via `qt_compat` with full headless widget stubs;
+      stores raw citekeys in `Qt.ItemDataRole.UserRole` so bracketed titles
+      never corrupt inserted keys.
+
+Key Exports:
+    - `CitationPickerDialog`
 """
 
 from typing import Optional

@@ -1,24 +1,29 @@
 """
-Multi-Writer — Centralized LGPLv3 PySide6-First Qt Compatibility Layer
-======================================================================
+Multi-Writer — Studio Shell: Centralized LGPLv3 PySide6-First Qt Compatibility
+==============================================================================
 Module:       multi_writer.ui.qt_compat
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (importlib, os); optional PySide6 (LGPLv3) or legacy PyQt6
+Layer:        Desktop UI — Commercial-Safe Qt6 Binding Bridge
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`importlib`, `os`); optional `PySide6` (LGPLv3)
 
 Purpose:
-    Centralizes all Qt6 imports, `Signal`/`Slot` normalization, license
-    introspection, and offscreen WebEngine safety guards so the entire desktop
-    UI and editor stack runs seamlessly on LGPLv3 `PySide6`, legacy `PyQt6`, or
-    pure headless CLI/CI environments.
+    Centralizes all Qt6 imports, `Signal`/`Slot` normalization, binding
+    license introspection (`is_commercial_safe_qt`), and offscreen WebEngine
+    safety guards (`can_use_webengine`) so the entire desktop studio runs
+    seamlessly on LGPLv3 `PySide6` or pure headless CLI/CI environments.
 
-Key Invariants & Design Notes:
-    - Enforces strict binding resolution order: `PySide6` (LGPLv3 commercial-safe
-      with `--onedir` dynamic linking) -> legacy `PyQt6` (GPLv3, excluded from
-      release builds) -> pure-Python headless signal/slot descriptors.
-    - `can_use_webengine()` blocks Chromium `QWebEngineView` instantiation under
-      `QT_QPA_PLATFORM=offscreen|minimal|minimalegl` or `MW_DISABLE_WEBENGINE=1`
-      to prevent headless GPU/sandbox crashes in CI and SSH sessions.
+Security & Rootless Invariants:
+    - Resolves commercial-safe LGPLv3 `PySide6` first (dynamically linked in
+      `--onedir` distributions) and falls back cleanly to pure-Python headless
+      signal/slot descriptors when Qt is absent.
+    - Blocks Chromium `QWebEngineView` under offscreen/minimal QPA platforms
+      or `MW_DISABLE_WEBENGINE=1` to prevent headless GPU/sandbox crashes.
+
+Key Exports:
+    - `QtWidgets`, `QtCore`, `QtGui`, `QtWebEngineWidgets`, `QtWebEngineCore`,
+      `Signal`, `pyqtSignal`, `Slot`, `pyqtSlot`, `QT_AVAILABLE`,
+      `PYQT_AVAILABLE`, `WEBENGINE_AVAILABLE`, `QT_BINDING`, `QT_LICENSE`,
+      `detect_qt_binding`, `is_offscreen_webengine_blocked`
 """
 
 from __future__ import annotations

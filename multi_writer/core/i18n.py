@@ -1,49 +1,34 @@
 """
-Multi-Writer — Offline JSON i18n, Live Widget Retranslation & RTL Engine
-======================================================================
+Multi-Writer — Offline 6-Locale i18n, Live Widget Retranslation & RTL Engine
+==============================================================================
 Module:       multi_writer.core.i18n
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — Localization & BiDi RTL Infrastructure
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (json, os, re, tempfile, threading, typing);
-              optional Qt layout & widget bridge
+              optional LGPLv3 PySide6 widget bridge via `qt_compat`
 
 Purpose:
-    Provides a 100% offline, local-first internationalization (i18n), live Qt
-    widget-tree retranslation, persistent locale preference, and Right-to-Left
-    (RTL) layout engine for Multi-Writer:
-      - Comprehensive built-in UI translation catalogs (200+ keys) across 6
-        locales with 100% key parity:
-          * `en` — English (LTR)
-          * `es` — Español (LTR)
-          * `fr` — Français (LTR)
-          * `de` — Deutsch (LTR)
-          * `ar` — العربية (RTL)
-          * `he` — עברית (RTL)
-      - English-phrase lookup (`translate_ui_text`) normalizing whitespace,
-        preserving Qt `&` mnemonics, trailing `...` / `:` / dropdown arrows /
-        shortcut suffixes `(Ctrl+...)`, and leading icon/glyph prefixes.
-      - Reversible, idempotent recursive Qt widget-tree retranslator
-        (`retranslate_widget_tree`) updating menus, nested submenus, actions,
-        workspace tabs, docks, toolbars, buttons, group boxes, labels, and
-        panels exposing `retranslate_ui()` across BOTH real PySide6/PyQt6 and
-        headless CI stubs while caching original English text in
-        `_mw_i18n_orig_*` for 100% lossless round-trip restoration.
-      - Community JSON language-pack loader (`load_locale_json(path)`),
-        supporting both flat `{key: translation}` dictionaries and structured
-        `{"locale": "...", "name": "...", "rtl": true|false, "strings": {...}}`
-        packs with size and schema validation.
-      - Atomic local locale preference persistence (`save_locale_preference` /
-        `load_locale_preference`) storing `{"locale": resolved}` in
-        `~/.config/Multi-Writer/locale.json` (or explicit `config_path`).
-      - Automatic Qt layout direction switcher (`apply_qt_layout_direction`)
-        setting `Qt.LayoutDirection.RightToLeft` / `LeftToRight` seamlessly in
-        both real PySide6/PyQt6 and headless CI stub environments.
+    Provides Multi-Writer's 100% offline internationalization (i18n), reversible
+    live Qt widget-tree retranslation (`retranslate_widget_tree`), community
+    JSON language-pack loader (`load_locale_json`), persistent locale config
+    (`~/.config/Multi-Writer/locale.json`), and automatic Right-to-Left (RTL)
+    layout switching across 6 built-in locales (`en`, `es`, `fr`, `de`, `ar`,
+    `he`) with 200+ parity-verified keys.
 
-Key Invariants & Design Notes:
-    - Zero external network requests, zero cloud translation services.
-    - Thread-safe active locale state with safe fallback chain:
-      requested locale -> active locale -> English (`en`) -> explicit `default` -> `key`.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Zero external translation APIs or network calls; bounded JSON load caps
+      (`MAX_LOCALE_JSON_BYTES`, `MAX_LOCALE_PREF_BYTES`) and atomic user-space
+      preference saves.
+    - Thread-safe active locale state with lossless English restoration
+      (`_mw_i18n_orig_*`) across both LGPLv3 `PySide6` and headless CI stubs.
+
+Key Exports:
+    - `BUILTIN_CATALOGS`, `DEFAULT_RTL_LOCALES`, `LOCALE_DISPLAY_NAMES`,
+      `MAX_LOCALE_JSON_BYTES`, `MAX_LOCALE_PREF_BYTES`
+    - `I18nManager`, `normalize_locale_code`, `get_i18n_manager`, `t`,
+      `set_locale`, `get_locale`, `is_rtl`, `load_locale_json`,
+      `translate_ui_text`, `get_default_locale_config_path`,
+      `save_locale_preference`
 """
 
 from __future__ import annotations

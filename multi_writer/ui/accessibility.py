@@ -1,36 +1,27 @@
 """
-Multi-Writer — Qt Accessibility Metadata & Coverage Audit Engine
-======================================================================
+Multi-Writer — CareKit: Qt Accessibility Metadata & Coverage Audit Engine
+==============================================================================
 Module:       multi_writer.ui.accessibility
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (re, typing); multi_writer.core.logging_utils;
-              multi_writer.ui.{qt_compat, headless_qt}
+Layer:        Desktop UI — Accessibility & Screen-Reader Compliance
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`re`, `typing`); `multi_writer.core.logging_utils`;
+              `multi_writer.ui.{qt_compat,headless_qt}`
 
 Purpose:
-    Ensures screen-reader compatibility and keyboard navigation clarity across
-    Multi-Writer's Qt widget hierarchy by:
-      1. `apply_accessibility_metadata(root_widget)`: traverses interactive Qt
-         widgets (`QPushButton`, `QToolButton`, `QCheckBox`, `QLineEdit`,
-         `QComboBox`, `QTabWidget`, `QTextEdit`, `QPlainTextEdit`,
-         `QTextBrowser`, `QTreeWidget`, `QTableWidget`, `QListWidget`,
-         `QSpinBox`) and populates meaningful `accessibleName` and
-         `accessibleDescription` derived from tooltip, placeholder text, label
-         text, active tab titles, or humanized `objectName` without overwriting
-         explicitly authored labels.
-      2. `audit_widget_accessibility(root_widget)`: inspects a widget subtree
-         and returns structured coverage telemetry (`total_widgets`,
-         `named_widgets`, `described_widgets`, `fully_accessible_widgets`,
-         `name_coverage_pct`, `description_coverage_pct`, `coverage_pct`,
-         `missing_names`, `missing_descriptions`, `by_widget_type`).
+    Populates screen-reader `accessibleName` and `accessibleDescription`
+    metadata across interactive Qt widget hierarchies without overwriting
+    authored labels (`apply_accessibility_metadata`) and computes structured
+    accessibility coverage telemetry (`audit_widget_accessibility`).
 
-Key Invariants & Design Notes:
-    - Works identically under real PySide6/PyQt6 (`findChildren(QWidget)` and
-      native `setAccessibleName`/`setAccessibleDescription`) AND headless CI
-      stub widgets (attribute/container graph traversal + headless accessors).
-    - Cycle-safe traversal (`seen` object-id set) guarantees termination on
-      arbitrary parent/child widget graphs.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Cycle-safe widget traversal (`seen` object-id set) runs identically under
+      LGPLv3 `PySide6` (`qt_compat`) and headless CI stubs with explicit error
+      logging everywhere.
+
+Key Exports:
+    - `TRACKED_WIDGET_CLASS_NAMES`, `get_accessible_name`,
+      `get_accessible_description`, `set_accessible_metadata`,
+      `apply_accessibility_metadata`, `audit_widget_accessibility`
 """
 
 from __future__ import annotations

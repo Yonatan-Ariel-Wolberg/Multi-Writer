@@ -1,38 +1,27 @@
 """
-Multi-Writer — Native Scrivener 2/3 (.scriv / .scrivx + RTF) Importer & Exporter
-======================================================================
+Multi-Writer — QuillBinder: `.scriv` / `.scrivx` & RTF Bidirectional I/O Engine
+==============================================================================
 Module:       multi_writer.core.scrivener_io
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (optional `defusedxml` for hardened XML parsing)
+Layer:        Core — QuillBinder (`.scriv` / `.rtf` Compatibility)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only; optional `defusedxml` for hardened XML parse
 
 Purpose:
-    Provides a 100% offline, pure-Python MIT implementation of:
-      1. Lossless bidirectional RTF 1.x <-> Markdown conversion
-         (`rtf_to_markdown`, `markdown_to_rtf`) with nested brace-group state
-         stacks, destination skipping (`\\fonttbl`, `\\colortbl`, `\\stylesheet`,
-         `\\info`, `\\header`, `\\footer`, `\\*\\...`), cp1252/latin-1 hex
-         escapes (`\\'xx`), signed 16-bit & surrogate-pair Unicode escapes
-         (`\\uN?` with `\\ucN` skip tracking), and typographic symbols.
-      2. Native Scrivener 2 (`Files/Docs/<ID>.rtf`, `<ID>_synopsis.txt`,
-         `<ID>_notes.rtf`) and Scrivener 3 (`Files/Data/<UUID>/content.rtf`,
-         `synopsis.txt`, `notes.rtf`) `.scriv` bundle import via
-         `ScrivenerImporter.import_scriv()`.
-      3. Standards-compliant Scrivener 3 `.scriv` bundle export via
-         `ScrivenerExporter.export_scriv()` using `atomic_write` for every file.
+    Provides a 100% offline, pure-Python MIT bidirectional RTF 1.x <-> Markdown
+    converter (`rtf_to_markdown`, `markdown_to_rtf`) and native `.scriv` v2/v3
+    bundle importer (`ScrivenerImporter`) and exporter (`ScrivenerExporter`)
+    supporting binder hierarchy, synopses, notes, and UTF-16/CP1252 RTF escapes.
 
-Key Invariants & Design Notes:
-    - Strict `os.path.realpath()` + `os.path.commonpath()` containment guard
-      on every `.scrivx`, UUID, and numeric ID path lookup rejects `../`,
-      absolute paths, NUL bytes, and symlink escapes before any disk read.
-    - XML parsing prefers `defusedxml` when installed and otherwise explicitly
-      rejects `<!DOCTYPE` / `<!ENTITY` declarations to prevent XXE and Billion
-      Laughs entity-expansion attacks.
-    - Pre-flight tree validation runs before mutating `project` so a hostile
-      `.scrivx` bundle never leaves partial items behind.
-    - Export is strictly read-only on `project` (`update_cache=False`) and
-      persists every file atomically via `atomic_write`.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Strict `os.path.realpath()` + `os.path.commonpath()` containment rejects
+      `../`, absolute paths, NUL bytes, and symlink escapes before disk reads.
+    - XML parsing prefers `defusedxml` and rejects `<!DOCTYPE`/`<!ENTITY`
+      declarations fail-closed to prevent XXE and entity-expansion attacks.
+    - Export is read-only on `project` and writes every file via `atomic_write`.
+
+Key Exports:
+    - `rtf_to_markdown`, `markdown_to_rtf`, `ScrivenerImporter`,
+      `ScrivenerExporter`
 """
 
 from __future__ import annotations

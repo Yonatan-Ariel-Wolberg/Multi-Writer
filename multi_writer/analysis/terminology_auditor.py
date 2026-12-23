@@ -1,33 +1,28 @@
-"""
-Multi-Writer — Cross-Chapter Acronym, Spelling, Hyphenation & Label Auditor
-======================================================================
+r"""
+Multi-Writer — StyleGuard: Cross-Chapter Terminology, Acronym & Label Auditor
+==============================================================================
 Module:       multi_writer.analysis.terminology_auditor
-Layer:        Manuscript Analysis
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (collections, re, typing), multi_writer.core.logging_utils
+Layer:        Analysis — StyleGuard
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (collections, re, typing);
+              `multi_writer.core.logging_utils`
 
 Purpose:
-    Scans an entire Multi-Writer project (or ordered list of chapter texts) in
-    manuscript reading order to detect cross-chapter academic & editorial
-    inconsistencies that single-file spellcheckers miss:
-      1. Acronym lifecycle issues (undefined acronyms, used-before-definition,
-         and redundant multi-chapter re-expansions), including frontmatter
-         abbreviations tables, `\\nomenclature`, `\\acro`, and `\\newacronym`.
-      2. Mixed UK / US spelling drift across chapters (e.g. analyse vs analyze,
-         modelling vs modeling, colour vs color, paediatric vs pediatric) with
-         full LaTeX command/environment stripping.
-      3. Hyphenation drift (e.g. copy-number vs copy number) using single-pass
-         O(N) token indexing and grammatical role matching so standard
-         compound-modifier vs noun-phrase contrasts are not false-flagged.
-      4. Cross-chapter LaTeX `\\label{}` duplicates and dangling `\\ref{}` /
-         `\\eqref{}` / `\\autoref{}` / `\\cref{}` links.
+    Scans a complete Multi-Writer project in manuscript reading order to detect
+    cross-chapter inconsistencies missed by single-file linters:
+      1. Acronym lifecycle (undefined, used-before-definition, redundant
+         multi-chapter re-expansions across tables, `\nomenclature`, `\acro`).
+      2. Mixed UK / US spelling drift across chapters after LaTeX stripping.
+      3. Hyphenation drift via single-pass `O(N)` lexical/bigram indexing.
+      4. Cross-chapter LaTeX `\label{}` duplicates and dangling `\ref{}` /
+         `\eqref{}` / `\autoref{}` / `\cref{}` references.
 
-Key Invariants & Design Notes:
-    - 100% pure-Python stdlib, zero external dependencies, strictly read-only.
-    - Single-pass O(N) lexical & bigram scanning (no O(H * N) regex rescans).
-    - Strips Markdown fenced code blocks, LaTeX `%` comments, single-line and
-      multi-line `verbatim`/`lstlisting`/`minted`/`comment`/math environments,
-      and LaTeX command/styling arguments prior to lexical scanning.
+Security & Rootless Invariants:
+    - 100% pure-Python stdlib, read-only, strictly offline, and linear-time
+      `O(N)` scanning (ReDoS-resistant, zero external executables).
+
+Key Exports:
+    - `audit_project_terminology`, `format_terminology_report_markdown`
 """
 
 import math

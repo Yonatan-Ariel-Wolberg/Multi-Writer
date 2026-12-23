@@ -1,28 +1,23 @@
 """
-Multi-Writer — Offline Interactive Plotly & Charting Engine
-======================================================================
+Multi-Writer — VectorPlot & MetricBoard: Pure-Python SVG/HTML Charting Engine
+==============================================================================
 Module:       multi_writer.data_studio.plotly_engine
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Data Studio — VectorPlot / MetricBoard
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (math, html, typing)
 
 Purpose:
-    Renders standalone interactive SVG/HTML charts and LaTeX TikZ/pgfplots
-    code snippets directly in pure Python for the Multi-Writer Data Studio.
-    Enables offline visualization previews and one-click Overleaf/Markdown
-    exports without relying on browser CDNs or external plotting libraries.
+    Renders 20 standalone offline SVG/HTML interactive chart families and
+    LaTeX TikZ/PGFPlots snippets directly in pure Python for VectorPlot and
+    MetricBoard previews without external browser CDNs.
 
-Key Invariants & Design Notes:
-    - 100% offline SVG/HTML output with zero external script or CDN fetches;
-      user-supplied titles, chart labels, and SVG <title> tooltips are escaped
-      via html.escape() to prevent HTML/SVG markup injection.
-    - All 20 SUPPORTED_CHARTS render genuine data-driven SVG geometry with
-      zero placeholder stub text.
-    - Geometry guards (max(1, n), max(1e-6, span), zero-value bar baseline
-      handling, genuine numeric scatter X coordinates, SVG large-arc flags,
-      and [0, 1] alpha clamping) prevent division-by-zero and invalid SVG
-      paths on degenerate, all-zero, negative, or single-point datasets.
-    - Zero eval()/exec() and zero direct PyQt6 UI imports.
+Security & Rootless Invariants:
+    - 100% offline pure-stdlib rendering: zero external scripts/CDNs, zero
+      dynamic code evaluation, zero GUI imports, and strict `html.escape()` on
+      all labels and `<title>` tooltips with zero-span geometry clamping.
+
+Key Exports:
+    - `PlotlyEngine`
 """
 
 import html

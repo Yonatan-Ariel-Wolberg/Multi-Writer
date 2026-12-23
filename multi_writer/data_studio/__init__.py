@@ -1,36 +1,35 @@
 """
 Multi-Writer — Data Studio Package Root & Lazy Public API
-======================================================================
+==============================================================================
 Module:       multi_writer.data_studio
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Data Studio — GridCalc / LabBench / QueryForge / DataLoom /
+              StatLens / VectorPlot / FlowSketch / TabulaPress / MetricBoard
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (submodules loaded lazily via PEP 562)
 
 Purpose:
-    Public entry point for the offline Data Studio and statistical/mathematical
-    programming subsystem (Excel/TSV/CSV dataset viewer, editor integration,
-    Tableau-style visual analytics, multi-sheet Calc workbooks, reactive
-    dashboards, KNIME-style DAG pipelines, and R/Stata/Statistica/Excel engines).
-    Eagerly exposes only the lightweight tabular core while deferring heavy
-    analytical, visualization, and Qt GUI modules until first attribute access.
+    Public entry point for Multi-Writer's offline Data Studio subsystem
+    (GridCalc multi-sheet `.xlsx`/`.csv`/`.tsv` workbooks, VectorPlot
+    publication figures, FlowSketch diagrams, TabulaPress Booktabs tables,
+    MetricBoard reactive dashboards, DataLoom visual DAG pipelines, StatLens
+    statistical/optimization engines, QueryForge SQLite, and LabBench
+    notebooks). Eagerly exposes only the lightweight tabular core while
+    deferring heavy analytical, plotting, and Qt GUI imports via PEP 562.
 
-Key Invariants & Design Notes:
-    - PEP 562 module-level ``__getattr__`` / ``__dir__`` cache each resolved
-      symbol into ``globals()`` on first access, keeping cold imports free of
-      Qt, Plotly, SciPy, or NumPy overhead.
-    - ``__all__`` stays synchronized with ``_LAZY_EXPORTS`` plus the three
-      eagerly imported ``dataset`` primitives so wildcard imports and IDE
-      completion remain accurate.
+    Note: For large-scale production analytics beyond lightweight offline
+    workflows, pair with open-source DuckDB / Polars, SciPy / statsmodels,
+    Matplotlib / Vega-Lite, and reproducible notebooks.
 
-Deprecation & Production Analytics Notice:
-    The pure-Python analytical, spreadsheet, and visual-pipeline modules in this package
-    (``calc_workbook``, ``knime_pipeline``, ``dashboard_engine``, ``plotly_engine``,
-    ``math_prog``, and ``stat_engine``) are retained for lightweight offline use and
-    backward compatibility with existing APIs. For large-scale, reproducible, or
-    publication-critical production analytics, prefer industry-standard open-source
-    tooling such as DuckDB / Polars (tabular SQL & Arrow), SciPy / statsmodels
-    (statistics & optimization), Matplotlib / Vega-Lite (publication vector plots),
-    and Quarto / Jupyter (reproducible literate notebooks).
+Security & Rootless Invariants:
+    - PEP 562 `__getattr__` / `__dir__` keep cold imports fast and free of
+      eager Qt, SciPy, or NumPy overhead; `__all__` mirrors `_LAZY_EXPORTS`.
+
+Key Exports:
+    - `TabularDataset`, `TabularDataLoader`, `ColumnMetadata`, `TableExporter`,
+      `TableauPlotterEngine`, `PlotConfig`, `StoryAnalyticsExtractor`,
+      `ShelfAsset`, `ShelfAssetManager`, `FigureTableAssetShelfDock`,
+      `MatrixEngine`, `SimplexLPSolver`, `OptimizeEngine`, `RLibrary`,
+      `StataEngine`, `StatisticaEngine`
 """
 
 import importlib

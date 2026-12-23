@@ -1,25 +1,30 @@
 """
-Multi-Writer — Context Entity Tracker & Air-Gapped Offline AI Dock
-======================================================================
+Multi-Writer — LocalMuse & CastBook: Context Tracker & Offline AI Dock
+==============================================================================
 Module:       multi_writer.ui.assistant_pane
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (threading); multi_writer.ai/analysis; optional PySide6 via qt_compat
+Layer:        Desktop UI — LocalMuse / CastBook Assistant Dock
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`threading`); `multi_writer.{ai,analysis}`;
+              optional LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Implements the right-hand `LocalContextDock` (live character/location/
-    organization extraction) and `AntigravityDock` (air-gapped offline AI
-    assistant featuring thermal-safe Eco-Mode Ollama, Modular Offline AI Skills,
-    zero-RAM heuristic review, and strictly opt-in Cloud Gemini support).
+    Implements the right-hand `LocalContextDock` (CastBook live entity
+    extraction) and `AntigravityDock` (LocalMuse air-gapped offline AI dock
+    with 16 GB RAM Turbo-Eco `mistral.rs`/Ollama/Zero-LLM backends, 65 auto-
+    routed skills, custom `<project>/ai_skills/*.md` editor, and strictly
+    opt-in remote mode).
 
-Key Invariants & Design Notes:
-    - Defaults strictly to pure Apache-2.0 US/European offline models
-      (`DEFAULT_LOCAL_MODEL = smollm2:1.7b`) bound to `127.0.0.1:11434` with
-      zero outbound network traffic unless Cloud mode is explicitly opted in.
-    - Stores optional Cloud API keys via OS keyring (`_KEYRING_SERVICE`) or
-      in-memory session state only (never mutating global process env vars).
-    - Cancels background `QThread` workers cooperatively via `requestInterruption()`
-      + `threading.Event` and tracks retired workers until completion.
+Security & Rootless Invariants:
+    - Defaults strictly to local MIT/Apache-2.0 models (`smollm2:1.7b`) bound
+      to `127.0.0.1` with zero outbound traffic unless explicitly opted in.
+    - Keeps optional API credentials in OS keyring or ephemeral memory only;
+      sanitizes assistant HTML/Markdown and cancels `QThread` workers cleanly.
+
+Key Exports:
+    - `escape_assistant_html`, `sanitize_assistant_markdown`,
+      `EntityAnalysisWorker`, `LocalContextDock`, `LocalOfflineReviewWorker`,
+      `OllamaActionWorker`, `OfflineSkillWorker`, `CustomSkillDialog`,
+      `AntigravityReviewWorker`, `AntigravityDock`
 """
 
 import html as _html

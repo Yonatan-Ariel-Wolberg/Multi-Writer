@@ -1,28 +1,33 @@
 """
-Multi-Writer — Unified Statistical, Econometric & Biostatistics Engine
-======================================================================
+Multi-Writer — StatLens: Statistical, Econometric & Biostatistics Engine
+==============================================================================
 Module:       multi_writer.data_studio.stat_engine
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (math, random, typing, dataclasses); internal dataset, math_prog; optional scipy.stats
+Layer:        Data Studio — StatLens
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (math, random, typing, dataclasses); internal
+              `dataset`, `math_prog`; optional `scipy.stats`
 
 Purpose:
-    Provides an offline pure-Python statistical computing suite spanning exact
-    probability distributions, R-style OLS/ANOVA/t-tests, Excel lookup and
-    financial formulas, Stata HC1 robust regression, Statistica Six Sigma/PCA,
-    and clinical biostatistics (non-parametric tests, FDR control, IRLS GLMs,
-    Kaplan-Meier survival, log-rank, VIF, bootstrap CI, and ROC/PR calibration).
+    Provides StatLens's offline pure-Python statistical computing suite:
+    exact probability distributions (`StatDistributions`), OLS/ANOVA/t-tests,
+    HC1 robust regression, Six Sigma/PCA, financial formulas, non-parametric
+    tests, Clopper-Pearson exact CIs, BH/Bonferroni FDR adjustment, IRLS
+    logistic/Poisson GLMs, Kaplan-Meier survival, log-rank, VIF, bootstrap
+    CIs, and ROC/PR calibration.
 
-Key Invariants & Design Notes:
-    - Exact Student-t, F, and Chi-Square CDFs are evaluated via regularized
-      incomplete beta and gamma functions using modified Lentz's continued
-      fraction (3e-14 convergence tolerance, fpmin=1e-300 zero-pivot guard).
-    - Regression, hypothesis testing, and IRLS GLM routines enforce paired
-      None/NaN/Inf filtering, perfect-fit zero-RSS/zero-SE edge guards, step
-      damping, and Levenberg-Marquardt ridge fallback on near-singular Hessian
-      matrices.
-    - Pure offline numerical execution with optional scipy.stats parity hooks,
-      zero eval()/exec(), and zero direct PyQt6 UI imports.
+Security & Rootless Invariants:
+    - Strictly offline numerical execution with modified Lentz continued-
+      fraction convergence guards (`fpmin=1e-300`), paired NaN/Inf filtering,
+      Levenberg-Marquardt ridge fallback, zero dynamic code evaluation, and
+      zero GUI imports.
+
+Key Exports:
+    - `StatDistributions`, `LinearRegressionResult`, `RLibrary`, `ExcelEngine`,
+      `StataEngine`, `StatisticaEngine`
+    - `mann_whitney_u`, `wilcoxon_signed_rank`, `kruskal_wallis`,
+      `fisher_exact_2x2`, `clopper_pearson_ci`, `adjust_pvalues`,
+      `logistic_regression_irls`, `poisson_regression_irls`, `kaplan_meier`,
+      `log_rank_test`
 """
 
 import math

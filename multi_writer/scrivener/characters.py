@@ -1,27 +1,24 @@
 """
-Multi-Writer — Character & World-Building Dossier Studio
-======================================================================
+Multi-Writer — CastBook: Character & World-Building Dossier Studio Tab
+==============================================================================
 Module:       multi_writer.scrivener.characters
-Layer:        Scrivener
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
-              multi_writer.core.project
+Layer:        Narrative — CastBook Workspace UI
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
+              `multi_writer.core.project`
 
 Purpose:
-    Provides the Character & Location Dossier Studio tab for editing structured
-    character sheets, narrative roles, goals, internal flaws, biographies, and
-    relationships backed directly by Markdown Binder items (`character` and
-    `location` types).
+    Provides CastBook's Character & Location Dossier Studio tab
+    (`CharacterDossierTab`) for editing structured dossiers, narrative roles,
+    goals, internal flaws, biographies, and relationships backed by Markdown
+    QuillBinder items (`character` and `location` types).
 
-Key Invariants & Design Notes:
-    - PySide6-first via qt_compat with zero direct PyQt6 imports and headless
-      dummy-widget shims for automated testing.
-    - Parses Markdown dossiers flexibly across Novel templates, yWriter
-      imports, and native sheets; autosaves or prompts before switching
-      entities and resets role widgets cleanly so character roles never leak
-      onto Location sheets.
-    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
-      `get_theme_tokens()`.
+Security & Rootless Invariants:
+    - LGPLv3 `PySide6`-first via `qt_compat` with headless stubs, clean widget
+      state resets across entity switches, and 3-theme parity (`get_theme_tokens()`).
+
+Key Exports:
+    - `CharacterDossierTab`
 """
 
 import re

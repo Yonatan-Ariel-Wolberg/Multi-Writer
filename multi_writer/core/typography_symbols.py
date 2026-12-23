@@ -1,19 +1,30 @@
 """
-Multi-Writer — Commercial-Safe Typography, Font Scale & 530+ Symbol Catalog
-======================================================================
+Multi-Writer — InkFlow / Folio Canvas / Typeset Studio: Typography & 536 Symbols
+==============================================================================
 Module:       multi_writer.core.typography_symbols
-Layer:        Core / Shared Editor Services
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (dataclasses, re, typing); multi_writer.ui.headless_qt;
-              multi_writer.utils.syntax_highlighter
+Layer:        Core — Shared Typography, Fonts & Symbol Catalog
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (dataclasses, re, typing);
+              `multi_writer.ui.headless_qt`, `multi_writer.utils.syntax_highlighter`
 
 Purpose:
     Provides the shared SIL OFL 1.1 / Apache-2.0 commercial-safe font catalog
-    (including Hebrew & Rashi script SIL OFL typefaces), the full 8-72 pt
-    typographic scale with custom size parsing, the unified 530+ 15-category
-    scientific/mathematical/editorial/Hebrew/Niqqud/Rashi symbol catalog, and
-    headless-safe `SymbolPickerDialog` and `CodeBlockDialog` UI widgets for all
-    three desktop editors (Markdown, DOCX, LaTeX).
+    (including 4 Hebrew & Rashi script SIL OFL typefaces), the 8–72 pt scale
+    with custom size parser, the unified 536-symbol 15-category catalog
+    (including Hebrew, Niqqud & Rashi script), and headless-safe
+    `SymbolPickerDialog` / `CodeBlockDialog` widgets for all three editors.
+
+Security & Rootless Invariants:
+    - Strictly offline, commercial-safe SIL OFL / MIT catalogs, XSS-escaped
+      HTML/OOXML Rashi spans, and headless-safe Qt compatibility via `qt_compat`.
+
+Key Exports:
+    - `FontCatalogEntry`, `SIL_OFL_FONT_CATALOG`, `get_font_families`,
+      `get_font_entry`, `FONT_SIZE_SCALE_PT`, `FONT_SIZE_LABELS`,
+      `format_font_size_label`, `parse_custom_font_size`
+    - `SYMBOL_CATEGORIES`, `SymbolEntry`, `SYMBOL_CATALOG`, `RASHI_FONT_STACK`,
+      `DOTTED_CIRCLE`, `format_rashi_html_span`, `format_rashi_docx_run_xml`,
+      `search_symbols`
 """
 
 from __future__ import annotations

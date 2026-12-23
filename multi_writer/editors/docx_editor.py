@@ -1,22 +1,26 @@
 """
-Multi-Writer — Microsoft Word (.docx) Rich Editor & Paginated Preview
-======================================================================
+Multi-Writer — Folio Canvas & FormCast: Rich `.docx` Editor & Mail Merge
+==============================================================================
 Module:       multi_writer.editors.docx_editor
-Layer:        Editors
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os, re, html); optional PySide6 via qt_compat; docx_export; entity_bible
+Layer:        Editors — Folio Canvas / FormCast (`.docx`/`.odt` Compatibility)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (os, re, html); optional LGPLv3 `PySide6` via
+              `qt_compat`; `docx_export`, `entity_bible`
 
 Purpose:
-    Provides a ribbon-equipped Microsoft Word (.docx) authoring tab with
-    paginated paper preview, bidirectional `.docx` import/export, track-changes
-    formatting, footnotes, tables, and local readability diagnostics.
+    Provides Folio Canvas's ribbon-equipped rich layout editor (`DocxEditorTab`),
+    paginated preview (`WordPreviewRenderer`), bidirectional `.docx` WYSIWYG
+    conversion, FormCast batch mail-merge dialog (`MailMergeDialog`), tracked
+    changes, footnotes, tables, and local readability diagnostics.
 
-Key Invariants & Design Notes:
-    - Uses `multi_writer.ui.qt_compat` (PySide6-first LGPLv3) with complete
-      headless widget stubs so document actions, readability dialogs, and
-      footnote numbering run identically without a display server.
-    - Computes next footnote indices via `max(existing) + 1` (strictly +1 per
-      insert) and safely handles empty documents in readability statistics.
+Security & Rootless Invariants:
+    - Uses LGPLv3 `PySide6`-first `qt_compat` with full headless stubs so
+      document operations, footnotes (`max + 1`), and mail merge run cleanly
+      without a display server or network access.
+
+Key Exports:
+    - `markdown_to_wysiwyg_html`, `wysiwyg_html_to_markdown`,
+      `WordPreviewRenderer`, `MailMergeDialog`, `DocxEditorTab`
 """
 
 import csv

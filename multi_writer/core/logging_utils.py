@@ -1,25 +1,26 @@
 """
-Multi-Writer — Rootless Structured Local Rotating Logger
-======================================================================
+Multi-Writer — CareKit: Rootless Structured Local Rotating Logger
+==============================================================================
 Module:       multi_writer.core.logging_utils
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (logging, os, sys, tempfile)
+Layer:        Core — CareKit Telemetry-Free Logging
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (logging, os, sys, tempfile)
 
 Purpose:
-    Provides a centralized, rootless, 100% offline rotating file logger so
-    suppressed exceptions in persistence, UI, export, and offline AI layers
-    are recorded cleanly for diagnostics instead of failing silently.
+    Provides Multi-Writer's centralized rotating local file logger and
+    `log_suppressed()` helper so recoverable exceptions across persistence, UI,
+    export, and LocalMuse layers are recorded cleanly instead of failing silently.
 
-Key Invariants & Design Notes:
-    - Writes strictly to user-writable per-OS log directories (never Program
-      Files or system directories):
-        * Windows: `%LOCALAPPDATA%\\Multi-Writer\\logs\\multi_writer.log`
-        * macOS:   `~/Library/Logs/Multi-Writer/multi_writer.log`
-        * Linux:   `~/.local/state/multi-writer/multi_writer.log`
-      with automatic fallback to `tempfile.gettempdir()` when read-only.
-    - Bounded disk footprint: `RotatingFileHandler` capped at 2 MiB x 3 backups.
-    - Zero network telemetry, zero PII/manuscript-prose emission.
+Security & Rootless Invariants:
+    - Strictly rootless user-writable paths (`%LOCALAPPDATA%\\Multi-Writer\\logs`,
+      `~/Library/Logs/Multi-Writer`, `~/.local/state/multi-writer`) with
+      `tempfile.gettempdir()` fallback on read-only filesystems.
+    - Bounded 2 MiB x 3 backup rotation, zero network telemetry, and zero raw
+      manuscript prose or PHI emission.
+
+Key Exports:
+    - `get_default_log_dir`, `get_log_file_path`, `configure_logging`,
+      `get_logger`, `log_suppressed`
 """
 
 import logging

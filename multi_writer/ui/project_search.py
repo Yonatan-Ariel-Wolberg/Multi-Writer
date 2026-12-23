@@ -1,21 +1,23 @@
 """
-Multi-Writer — Project-Wide Search & Atomic Replace Dialog
-======================================================================
+Multi-Writer — Atlas Explorer & QuillBinder: Project-Wide Search & Replace
+==============================================================================
 Module:       multi_writer.ui.project_search
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (re); multi_writer.core.project; multi_writer.ui.theme; optional PySide6 via qt_compat
+Layer:        Desktop UI — Project-Wide Search & Atomic Replace
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`re`); `multi_writer.core.project`,
+              `multi_writer.ui.theme`; optional LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Provides the pure-Python project search/replace engine and Qt dialog that
-    scans all non-trash Binder chapters, synopses, and notes in deterministic
-    DFS order and persists replacements atomically through `MultiWriterProject`.
+    Provides the pure-Python project search/replace engine (`search_project`,
+    `replace_in_project`) and modal dialog (`ProjectSearchDialog`) scanning
+    all non-trash QuillBinder chapters, synopses, and notes in DFS order.
 
-Key Invariants & Design Notes:
-    - Strictly excludes the Trash folder and all Trash descendants (`is_descendant`)
-      so deleted drafts never pollute search hits or get silently modified.
-    - Persists every replacement through `project.save_text()` + `project.save()`
-      to preserve atomic writes, word counts, and version attribution.
+Security & Rootless Invariants:
+    - Strictly excludes Trash and Trash descendants (`is_descendant`) and
+      persists replacements atomically via `project.save_text()` / `save()`.
+
+Key Exports:
+    - `search_project`, `replace_in_project`, `ProjectSearchDialog`
 """
 
 import re

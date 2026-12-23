@@ -1,43 +1,47 @@
 """
-Multi-Writer — OmniSync / ChronoDiff Zero-Cloud Multi-Author Collaboration
-======================================================================
+Multi-Writer — OmniSync & ChronoDiff: Zero-Cloud Multi-Author Collaboration
+==============================================================================
 Module:       multi_writer.core.collab_merge
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — OmniSync / ChronoDiff / CipherGate
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (dataclasses, datetime, difflib, hashlib, hmac, io,
               json, os, re, secrets, time, typing, zipfile);
               multi_writer.core.{logging_utils,recovery,vault_privacy}
 
 Purpose:
-    Provides three 100% offline, zero-cloud co-authoring primitives:
-      1. `three_way_merge_markdown(base, local, remote, local_label, remote_label)`:
-         Paragraph-level diff3 merge that automatically combines non-overlapping
-         and convergent edits cleanly while emitting explicit CriticMarkup
-         conflict blocks (`{>>CONFLICT ...<<}`) ONLY when both sides modify the
-         same paragraph differently.
-      2. Signed & Optionally Encrypted Offline Review Bundles (`.mwreview`):
-         - `export_review_bundle(...)`: packages `manifest.json` (ProofSeal
-           SHA-256 digests of every component + bundle digest + reviewer metadata
-           + ISO-8601 UTC timestamp), `manuscript.md`, and `review_notes.json`
-           into a portable ZIP archive, optionally encrypted with `ProjectVault`
-           (`.mwvault` / `MWVAULT1` authenticated AEAD / Encrypt-then-MAC).
-         - `import_and_merge_review_bundle(...)`: decrypts (if encrypted), guards
-           against Zip-Slip/Zip-Bombs, verifies EVERY SHA-256 digest in constant
-           time before merging, and runs `three_way_merge_markdown()`.
-      3. `LanPairingSession`:
-         PIN-paired local LAN co-authoring session generating a CSPRNG 6-digit
-         pairing PIN (`secrets.randbelow(1_000_000)`), deriving an ephemeral
-         HMAC session key via PBKDF2-HMAC-SHA256, verifying peer handshakes in
-         constant time with replay/skew guards, and executing 3-way merges on
-         authenticated incoming sync payloads.
+    Provides three 100% offline, zero-cloud co-authoring primitives for InkFlow,
+    OmniSync, and ChronoDiff:
+      1. `three_way_merge_markdown(...)`: paragraph-level diff3 merge that
+         automatically combines non-overlapping and convergent edits cleanly
+         while emitting explicit CriticMarkup conflict blocks
+         (`{>>CONFLICT ...<<}`) only when both sides alter the same region
+         differently.
+      2. Signed & optionally encrypted offline review bundles (`.mwreview`):
+         `export_review_bundle(...)`, `verify_review_bundle(...)`, and
+         `import_and_merge_review_bundle(...)` package `manifest.json`
+         (ProofSeal SHA-256 digests + canonical bundle seal), `manuscript.md`,
+         and `review_notes.json` inside a ZIP archive optionally wrapped by
+         CipherGate (`ProjectVault` `.mwvault` / `MWVAULT1`).
+      3. `LanPairingSession`: PIN-paired local LAN co-authoring session with
+         CSPRNG 6-digit pairing PIN, PBKDF2-HMAC-SHA256 ephemeral key
+         derivation, domain-separated HMAC subkeys, replay/skew guards, and
+         authenticated 3-way Markdown merging.
 
-Key Invariants & Design Notes:
-    - Zero cloud servers, zero external network calls, zero telemetry.
-    - Any 1-bit tamper in `.mwreview` manifest, manuscript, review notes, or
-      encrypted vault envelope fails closed with `ReviewBundleTamperError` /
-      `ReviewBundleError` before any merge occurs.
-    - All cryptographic comparisons use `hmac.compare_digest`.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Strictly offline and rootless: zero cloud relays, zero external network
+      calls, zero telemetry, and atomic user-space file writes (`0o600`).
+    - Any 1-bit tamper or unsigned member injection in `.mwreview` bundles
+      fails closed with `ReviewBundleTamperError` / `ReviewBundleError` prior
+      to merge; Zip-Slip, symlink entries, and Zip-Bombs are rejected.
+    - All digest and MAC checks use constant-time `hmac.compare_digest`.
+    - All recoverable exceptions log explicitly via `log_suppressed`.
+
+Key Exports:
+    - `ReviewBundleError`, `ReviewBundleTamperError`
+    - `MergeConflict`, `MergeResult`, `ReviewBundleMergeResult`
+    - `three_way_merge_markdown`, `export_review_bundle`,
+      `verify_review_bundle`, `import_and_merge_review_bundle`
+    - `LanPairingSession`
 """
 
 from __future__ import annotations
@@ -157,11 +161,15 @@ def _extract_edit_hunks(
     Equal-cardinality multi-paragraph `replace` blocks are split per paragraph so
     an edit to paragraph k does not falsely conflict with a separate edit to paragraph k+1.
     """
+    # autojunk=False prevents SequenceMatcher from ignoring repeated Markdown
+    # headings or blank-block separators when aligning long manuscripts.
     matcher = difflib.SequenceMatcher(None, base_paras, side_paras, autojunk=False)
     hunks: List[Tuple[int, int, List[str]]] = []
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             continue
+        # Decompose equal-cardinality multi-paragraph replacements into 1-to-1
+        # paragraph hunks so adjacent non-overlapping edits auto-merge cleanly.
         if tag == "replace" and (i2 - i1) == (j2 - j1) and (i2 - i1) > 1:
             for offset in range(i2 - i1):
                 hunks.append((i1 + offset, i1 + offset + 1, [side_paras[j1 + offset]]))
@@ -172,12 +180,16 @@ def _extract_edit_hunks(
 
 def _spans_overlap(a1: int, a2: int, b1: int, b2: int) -> bool:
     """Standard diff3 overlap predicate over half-open base spans (including point insertions)."""
+    # Two pure insertions conflict only when anchored at the exact same gap.
     if a1 == a2 and b1 == b2:
         return a1 == b1
+    # A pure insertion conflicts with a modification/deletion only if strictly inside it
+    # (boundary insertions before/after a modified paragraph remain independent).
     if a1 == a2:
         return b1 < a1 < b2
     if b1 == b2:
         return a1 < b1 < a2
+    # Standard half-open interval intersection [a1, a2) ∩ [b1, b2) != ∅.
     return a1 < b2 and b1 < a2
 
 
@@ -303,6 +315,11 @@ def three_way_merge_markdown(
                 ir += 1
                 expanded = True
 
+        # Diff3 resolution matrix over the unified base span [span_start, span_end):
+        #   - loc == rem: convergent edit (or both unchanged) -> emit once cleanly
+        #   - loc == base: only remote changed -> auto-merge remote
+        #   - rem == base: only local changed -> auto-merge local
+        #   - otherwise: true divergent conflict -> wrap in CriticMarkup markers
         base_slice = base_p[span_start:span_end]
         loc_slice = _apply_hunks_in_span(base_p, span_start, span_end, group_l)
         rem_slice = _apply_hunks_in_span(base_p, span_start, span_end, group_r)
@@ -448,9 +465,12 @@ def _read_safe_review_zip_bytes(zip_bytes: bytes) -> Dict[str, bytes]:
             )
         for info in infos:
             raw_name = info.filename
+            # Reject POSIX symlink archive entries (S_IFLNK = 0o120000 in upper 16 bits)
+            # to prevent symlink-escape attacks during inspection or extraction.
             unix_mode = (info.external_attr >> 16) & 0o170000
             if unix_mode == 0o120000:
                 raise ReviewBundleError(f"Symlink entry {raw_name!r} rejected.", error_code="MW-E008")
+            # Normalize path separators and block Zip-Slip traversal, drive prefixes, and NUL bytes.
             norm = raw_name.replace("\\", "/")
             if (
                 "\x00" in norm
@@ -461,11 +481,13 @@ def _read_safe_review_zip_bytes(zip_bytes: bytes) -> Dict[str, bytes]:
                 raise ReviewBundleError(f"Unsafe archive entry path {raw_name!r} rejected.", error_code="MW-E008")
             if info.is_dir():
                 continue
+            # Reject case-insensitive duplicate names to prevent manifest-vs-payload ambiguity on Windows/macOS.
             low = norm.lower()
             if low in seen_lower:
                 raise ReviewBundleError(f"Duplicate archive entry {raw_name!r} rejected.", error_code="MW-E008")
             seen_lower.add(low)
 
+            # Stream in 64 KiB chunks so a Zip-Bomb aborts mid-stream before exhausting RAM.
             chunks: List[bytes] = []
             member_read = 0
             with zf.open(info, "r") as src:
@@ -782,6 +804,8 @@ class LanPairingSession:
 
     @staticmethod
     def _derive_key(pin: str, salt: bytes, iterations: int) -> bytes:
+        # Domain-prefix the PBKDF2 salt so LAN pairing keys cannot collide with
+        # CipherGate vault keys even if an author reuses a secret across subsystems.
         return hashlib.pbkdf2_hmac(
             "sha256",
             pin.encode("utf-8"),
@@ -792,6 +816,8 @@ class LanPairingSession:
 
     @staticmethod
     def _subkey(master_key: bytes, domain: bytes) -> bytes:
+        # HMAC-based subkey domain separation ensures handshake-auth proofs
+        # are cryptographically disjoint from sync-payload MAC keys.
         return hmac.new(master_key, domain, hashlib.sha256).digest()
 
     def _record_and_check_nonce(self, nonce_hex: str, now_ts: float) -> bool:

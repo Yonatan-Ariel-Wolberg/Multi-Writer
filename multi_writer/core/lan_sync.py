@@ -1,41 +1,36 @@
 """
-Multi-Writer — Encrypted Zero-Cloud Local-Network (LAN) Peer Sync
-======================================================================
+Multi-Writer — OmniSync & CipherGate: Encrypted Zero-Cloud LAN Peer Sync
+==============================================================================
 Module:       multi_writer.core.lan_sync
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — OmniSync / CipherGate
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (socket, threading, hmac, hashlib, json, base64,
               secrets, ipaddress, struct, datetime); optional `cryptography`
-              for AES-256-GCM (automatic authenticated HMAC-SHA256 + SHA-256
-              CTR fallback when `cryptography` is not installed)
+              for AES-256-GCM (automatic stdlib Encrypt-then-MAC fallback)
 
 Purpose:
     Enables zero-cloud, encrypted peer-to-peer manuscript synchronization over
-    loopback (`127.0.0.1` / `::1`) or private local-area networks (RFC1918):
-      - Ephemeral high-entropy pairing passphrases (`generate_pairing_code()`).
-      - Authenticated encryption on every document/control frame:
-          * Primary cipher: PBKDF2-HMAC-SHA256 + AES-256-GCM + outer HMAC-SHA256
-            verified via constant-time `hmac.compare_digest`.
-          * Pure-stdlib fallback: PBKDF2-HMAC-SHA256 + domain-separated
-            HMAC-SHA256 (Encrypt-then-MAC) + SHA-256 CTR XOR stream cipher with
-            strict constant-time `hmac.compare_digest`.
-          * ZERO unauthenticated cleartext document traffic ever crosses the wire.
-      - Strict bind validation (`validate_bind_host`) allowing ONLY loopback or
-        RFC1918 private LAN addresses (refusing `0.0.0.0` and public internet
-        interfaces unless explicitly overridden via `allow_public=True`).
-      - Signed document state envelopes `{doc_id, title, content, sha256, author,
-        timestamp}` with SHA-256 payload integrity checks and non-destructive
-        conflict detection (conflicting edits NEVER silently overwrite local text;
-        both the preserved local version and incoming peer copy are retained).
-      - Clean socket/thread shutdown (`LanSyncServer.stop()`) guaranteeing zero
-        orphan threads or lingering file descriptors.
+    loopback (`127.0.0.1`/`::1`) or RFC1918 private LANs using ephemeral
+    pairing passphrases, authenticated encrypted wire frames, SHA-256 signed
+    document envelopes, and non-destructive conflict preservation.
 
-Key Invariants & Design Notes:
-    - Zero cloud relay, zero external internet servers, zero background telemetry.
-    - Every frame is bounded by `MAX_FRAME_BYTES` (16 MiB) to block memory DoS.
-    - Wrong pairing passphrase or tampered ciphertext/MAC raises `PermissionError`
-      and is rejected cleanly before any state mutation occurs.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Zero cloud relays or public internet traffic: `validate_bind_host`
+      permits only loopback or RFC1918 private LAN addresses (blocking `0.0.0.0`
+      and public IPs unless `allow_public=True` is explicit).
+    - Every wire frame is authenticated (AES-256-GCM or domain-separated
+      Encrypt-then-MAC verified via constant-time `hmac.compare_digest`) and
+      bounded by `MAX_FRAME_BYTES` (16 MiB); wrong passphrase or tampered frame
+      fails closed with `PermissionError`.
+    - Clean socket/thread shutdown (`LanSyncServer.stop()`) leaves zero orphans.
+
+Key Exports:
+    - `PROTOCOL_VERSION`, `MAX_FRAME_BYTES`, `LanBindSecurityError`
+    - `generate_pairing_code`, `is_private_lan_host`, `validate_bind_host`,
+      `is_aesgcm_available`, `encrypt_frame`, `decrypt_frame`,
+      `compute_content_sha256`, `make_document_envelope`,
+      `verify_document_envelope`, `send_wire_frame`, `recv_wire_frame`
+    - `LanSyncServer`, `LanSyncClient`
 """
 
 from __future__ import annotations

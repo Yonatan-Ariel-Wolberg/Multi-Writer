@@ -1,24 +1,29 @@
 """
-Multi-Writer — Crash Recovery Journal & Atomic Disk I/O Engine
-======================================================================
+Multi-Writer — SafeLedger: WAL Crash Recovery Journal & Atomic Disk I/O Engine
+==============================================================================
 Module:       multi_writer.core.recovery
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only
+Layer:        Core — SafeLedger Durability & Recovery
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only
 
 Purpose:
-    Provides POSIX/Windows crash-safe file persistence (`atomic_write` and
-    `atomic_write_bytes`) plus `CrashRecoveryJournal`, an emergency rolling
-    journal that preserves unsaved drafts across power loss, OS reboots, or
-    unexpected application termination.
+    Provides POSIX/Windows crash-safe atomic persistence (`atomic_write`,
+    `atomic_write_bytes`), the rolling `CrashRecoveryJournal` for unsaved
+    drafts, and the Write-Ahead Transaction Journal (`WalProjectTransaction`,
+    `recover_project_wal`) with verify-before-overwrite and startup rollback.
 
-Key Invariants & Design Notes:
-    - All atomic writes follow the durable sequence: same-directory temp file
-      -> flush + `os.fsync()` -> permission preservation -> `os.replace()` ->
-      parent-directory `fsync()` so partial writes can never corrupt targets.
-    - Journal clearing requires an explicit `committed=True` flag, and corrupt
-      journal JSON is quarantined to a timestamped sidecar file rather than
-      overwritten so salvageable prose is never destroyed.
+Security & Rootless Invariants:
+    - Durable write protocol: same-directory temp file -> flush + `os.fsync()`
+      -> permission preservation -> `os.replace()` -> directory `fsync()`.
+    - Multi-file mutations persist fsynced pre-images and an `IN_PROGRESS` WAL
+      journal before modifying live targets, rolling back LIFO on crash.
+    - Corrupt journal JSON is quarantined rather than discarded; orphaned
+      `.tmp.*` fragments are swept cleanly on recovery.
+
+Key Exports:
+    - `atomic_write`, `atomic_write_bytes`, `CrashRecoveryJournal`,
+      `WalTransactionError`, `sweep_orphaned_temp_files`,
+      `WalProjectTransaction`, `recover_project_wal`
 """
 
 import os
@@ -601,6 +606,8 @@ class WalProjectTransaction:
         if self._rolled_back:
             raise WalTransactionError("Cannot commit a WAL transaction that has already been rolled back.")
 
+        # WAL durability invariant: write and fsync the IN_PROGRESS journal + pre-images
+        # BEFORE touching any live manuscript file, then apply each mutation atomically.
         journal_doc = self.prepare()
         applied = 0
         for op in self._operations:
@@ -617,7 +624,8 @@ class WalProjectTransaction:
                     f"Simulated mid-write crash after {applied}/{len(self._operations)} WAL step(s)."
                 )
 
-        # Mark journal COMMITTED atomically before pruning backups + journal
+        # Atomic state transition: flip journal status to COMMITTED before removing
+        # pre-image backups so a power loss mid-cleanup never triggers false rollback.
         journal_doc["status"] = "COMMITTED"
         journal_doc["committed_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         atomic_write(self.journal_path, json.dumps(journal_doc, indent=2, sort_keys=True) + "\n")
@@ -730,6 +738,8 @@ def recover_project_wal(project_root: str) -> Dict[str, Any]:
 
         if status == "IN_PROGRESS":
             rollback_ok = True
+            # Replay undo entries in strict LIFO (reverse) order so chained writes/deletes
+            # restore the exact pre-transaction filesystem state bit-for-bit.
             for entry in reversed(entries):
                 if not isinstance(entry, dict):
                     continue

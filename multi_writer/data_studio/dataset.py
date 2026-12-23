@@ -1,34 +1,27 @@
 """
-Multi-Writer — Core Tabular Dataset Model & Zero-Dependency I/O
-======================================================================
+Multi-Writer — GridCalc & DataLoom: Core Tabular Dataset Model & Safe I/O
+==============================================================================
 Module:       multi_writer.data_studio.dataset
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Data Studio — GridCalc / DataLoom / QueryForge Core Model
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (csv, zipfile, xml.etree, sqlite3, ast);
-              optional pyarrow or duckdb for Parquet loading
+              optional `pyarrow` or `duckdb` for `.parquet` loading
 
 Purpose:
-    Defines the canonical in-memory ``TabularDataset`` model, column statistics
-    metadata (``ColumnMetadata``), bounded arithmetic evaluator
-    (``safe_eval_arithmetic``), and zero-dependency ``TabularDataLoader`` for
-    CSV, TSV, OpenXML ``.xlsx``, read-only SQLite, and optional Parquet files.
-    Serves as the foundational data container shared across every Data Studio
-    engine, plotter, exporter, and GUI tab.
+    Defines the canonical in-memory `TabularDataset`, `ColumnMetadata`, bounded
+    arithmetic evaluator `safe_eval_arithmetic`, and zero-dependency
+    `TabularDataLoader` for `.csv`, `.tsv`, `.xlsx`, read-only SQLite, and
+    optional `.parquet` files shared across all Data Studio engines.
 
-Key Invariants & Design Notes:
-    - Zero ``eval()``/``exec()``: ``safe_eval_arithmetic`` parses via
-      ``ast.parse(mode="eval")`` allowing only finite numeric constants and
-      ``+ - * /``, explicitly blocking ``**`` exponentiation DoS, deep ASTs,
-      and boolean literals.
-    - Sampled type inference inspects up to 2,000 evenly-spaced non-empty rows
-      (with sparse-column fallback) in O(min(N, 2000)) per column, checking
-      ``bool`` before ``int``/``float`` so boolean columns are never misclassified
-      as numeric.
-    - OpenXML ``.xlsx`` reading guards against Zip Slip path traversal and Zip
-      Bombs (50 MiB member cap, 200x ratio limit); ``.xlsx`` writing encodes
-      booleans with ``t="b"`` and numeric ``1``/``0`` and commits via atomic I/O.
-    - SQLite access enforces strict ``mode=ro`` URI connections and validates
-      table names against ``sqlite_master`` before quoting to prevent SQL injection.
+Security & Rootless Invariants:
+    - Zero dynamic code evaluation: `safe_eval_arithmetic` parses finite
+      arithmetic ASTs while blocking `**` DoS, deep trees, and bool literals.
+    - `.xlsx` reading enforces Zip-Slip and Zip-Bomb (50 MiB / 200x) guards;
+      SQLite loads strictly via `?mode=ro` URI and `sqlite_master` validation.
+
+Key Exports:
+    - `safe_eval_arithmetic`, `ColumnMetadata`, `TabularDataset`,
+      `TabularDataLoader`
 """
 
 import os

@@ -1,9 +1,9 @@
 """
-Multi-Writer — PageLens Commercially-Safe Pure-Python PDF Toolkit & Annotator
-======================================================================
+Multi-Writer — PageLens: Commercially-Safe Pure-Python PDF Toolkit & Annotator
+==============================================================================
 Module:       multi_writer.references.pdf_toolkit
-Layer:        References (PageLens <-> CiteVault)
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        References — PageLens <-> CiteVault / ShieldScan
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (zlib, re, io, os, json, math, uuid, datetime,
               dataclasses, typing); multi_writer.core.{logging_utils,recovery,security};
               optional BSD-3 `pypdf` interoperability when installed.
@@ -12,33 +12,46 @@ Purpose:
     Provides a 100% offline, rootless, commercially-safe pure-Python PDF
     manipulation, annotation, watermarking, and POPIA/blind-review metadata
     scrubbing engine for Multi-Writer's PageLens toolkit:
-      1. `merge_pdfs` — Merges 2+ PDFs cleanly into a single multi-page PDF,
-         preserving all pages, content streams, resources, and annotations
-         with clean sequential object-ID renumbering.
+      1. `merge_pdfs` — Merges 2+ PDFs into a single multi-page PDF with
+         collision-free sequential object-ID renumbering.
       2. `split_pdf` & `split_pdf_into_chunks` — Extracts 1-indexed page
          selections/ranges (e.g. `"1,3-5"`, `[1, 3, 4]`) or fixed-size chunks.
-      3. `reorder_delete_rotate_pages` — Reorders pages, deletes omitted pages,
-         and applies ISO 32000 `/Rotate` angles (`0`, `90`, `180`, `270`).
-      4. `add_pdf_annotations` & `extract_pdf_annotations` — Adds standard
-         ISO 32000 `/Annots` sticky notes (`/Subtype /Text`) and highlights
-         (`/Subtype /Highlight` with `/QuadPoints` and `/C` RGB colour), and
-         extracts/exports them to JSON, Markdown, and CiteVault highlight format.
-      5. `stamp_pdf` — Overlays diagonal semi-transparent watermark text,
-         running headers, footers, and `"Page X of Y"` numbering without
-         modifying or corrupting existing page content streams.
-      6. `edit_pdf_metadata` & `scrub_pdf_metadata` — Updates `/Info` fields
-         or completely scrubs `/Info`, `/Metadata` XMP streams, `/PieceInfo`,
-         and residual objects for POPIA and double-blind peer review.
-      7. Atomic, symlink-safe convenience file wrappers using `atomic_write`,
+      3. `reorder_delete_rotate_pages` — Reorders, omits, and rotates pages via
+         ISO 32000 `/Rotate` angles (`0`, `90`, `180`, `270`).
+      4. `add_pdf_annotations` & `extract_pdf_annotations` — Emits and exports
+         ISO 32000 `/Annots` sticky notes (`/Text`) and highlights (`/Highlight`
+         with `/QuadPoints` and `/C` RGB) to JSON, Markdown, and CiteVault.
+      5. `stamp_pdf` — Overlays diagonal watermarks, running headers, footers,
+         and `"Page X of Y"` numbering without corrupting existing streams.
+      6. `edit_pdf_metadata` & `scrub_pdf_metadata` — Updates `/Info` or
+         rebuilds the live object graph to scrub `/Info`, XMP `/Metadata`,
+         `/PieceInfo`, and residual unreferenced objects for blind review.
+      7. Symlink-safe atomic file wrappers via `atomic_write`,
          `atomic_write_bytes`, and `PathSecurity.safe_join`.
 
-Key Invariants & Design Notes:
-    - Zero GPL/AGPL dependencies, zero Qt imports, zero `eval`/`exec`, zero
-      silent `except: pass` blocks, zero network access.
-    - Fail-closed rejection of encrypted PDFs (`/Encrypt`) via `PdfToolkitError`.
-    - Enforces `<= 100 MiB` input size limit and bounded FlateDecode expansion.
-    - Every emitted PDF is verified to start with `%PDF-` and terminate cleanly
-      with a byte-accurate `xref` table, `trailer`, `startxref`, and `%%EOF`.
+Security & Rootless Invariants:
+    - Zero GPL/AGPL dependencies, zero GUI imports, zero dynamic code
+      evaluation, zero network access, and explicit error logging everywhere.
+    - Fail-closed rejection of encrypted PDFs (`/Encrypt`) via `PdfEncryptionError`.
+    - Enforces `<= 100 MiB` input limit, bounded FlateDecode expansion & ratio
+      guards, object-graph recursion limits, and `xref`/`startxref`/`%%EOF`
+      output self-validation.
+
+Key Exports:
+    - `PdfToolkitError`, `PdfEncryptionError`, `PdfSizeLimitError`,
+      `PdfValidationError`, `PdfAnnotation`
+    - `get_toolkit_capabilities`, `validate_pdf_bytes`, `parse_page_spec`
+    - `merge_pdfs`, `split_pdf`, `split_pdf_into_chunks`,
+      `reorder_delete_rotate_pages`, `add_pdf_annotations`,
+      `extract_pdf_annotations`, `annotations_to_citevault_highlights`,
+      `export_annotations_json`, `export_annotations_markdown`, `stamp_pdf`
+    - `get_pdf_metadata`, `edit_pdf_metadata`, `scrub_pdf_metadata`,
+      `extract_pdf_text_pages`, `get_pdf_info`
+    - Atomic file wrappers (`merge_pdf_files`, `split_pdf_file`,
+      `split_pdf_file_into_chunks`, `reorder_delete_rotate_pdf_file`,
+      `annotate_pdf_file`, `extract_pdf_annotations_from_file`,
+      `export_pdf_annotations_file`, `stamp_pdf_file`,
+      `edit_pdf_metadata_file`, `scrub_pdf_file`)
 """
 
 from __future__ import annotations
@@ -677,6 +690,8 @@ def _safe_flate_decompress(
     max_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES,
 ) -> bytes:
     """Decompress a FlateDecode stream with strict size and zip-bomb ratio ceilings."""
+    # Streaming max_length guard aborts decompression before a crafted zlib bomb
+    # can allocate gigabytes; secondary ratio guard catches sparse-zero payloads.
     decomp = zlib.decompressobj()
     try:
         out = decomp.decompress(compressed, max_bytes + 1)
@@ -1239,6 +1254,9 @@ class _PdfBuilder:
         if val is None or isinstance(val, (bool, int, float, PdfName, PdfString)):
             return val
         if isinstance(val, PdfRef):
+            # Re-point self-references to the newly allocated target page ID, and
+            # memoize source-object -> target-object IDs per document BEFORE recursing
+            # so cyclic PDF object references terminate cleanly without duplication.
             if val.obj_num == src_page_id:
                 return new_page_ref
             doc_key = id(src_doc)
@@ -1485,6 +1503,8 @@ class _PdfBuilder:
         out.extend(f"%PDF-{self.version}\n".encode("ascii"))
         out.extend(b"%\xe2\xe3\xcf\xd3\n")
 
+        # Emit sequential indirect objects while recording each exact 0-based byte
+        # offset for ISO 32000-1 §7.5.4 fixed-width 20-byte xref table entries.
         total_objs = self._next_id  # IDs are 1 .. total_objs - 1
         offsets: Dict[int, int] = {}
         for oid in range(1, total_objs):

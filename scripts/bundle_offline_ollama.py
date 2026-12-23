@@ -1,36 +1,36 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — Offline Ollama Runtime & Model Bundle Builder
-======================================================================
+Multi-Writer — LocalMuse & CareKit: Offline Local AI Runtime Bundle Builder
+==============================================================================
 Module:       scripts/bundle_offline_ollama.py
-Layer:        Packaging & Scripts
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (urllib, hashlib, logging, zipfile, tarfile, subprocess, socket, json)
+Layer:        Packaging & Supply Chain — LocalMuse / CareKit
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (urllib, hashlib, logging, zipfile, tarfile,
+              subprocess, socket, json)
 
 Purpose:
-    Builds a self-contained, rootless, air-gapped portable Ollama bundle for
-    Windows, macOS, or Linux by downloading a pinned official portable Ollama
-    release (`PINNED_OLLAMA_VERSION`), verifying its SHA-256 digest fail-closed
-    against Ollama's published `sha256sum.txt` / pinned checksum map, stripping
-    multi-GB GPU runtimes in `--cpu-only-eco` mode, pre-packing a pure
-    Apache-2.0 US/European model (`smollm2:1.7b`), and writing
-    `BUNDLE_MANIFEST.json`.
+    Builds a self-contained, rootless, air-gapped portable local AI runtime
+    bundle (Ollama MIT runtime + Apache-2.0 `smollm2:1.7b` model weights) for
+    Windows, macOS, or Linux with `--cpu-only-eco` GPU stripping and a
+    reproducible `BUNDLE_MANIFEST.json`.
 
-Key Invariants & Design Notes:
-    - Strictly rootless and stdlib-only: requires zero administrator privileges
-      and zero third-party Python packages so CI release runners work cleanly.
-    - Supply-chain pinned & fail-closed: NEVER fetches floating upstream latest
-      endpoints; resolves exclusively against `PINNED_OLLAMA_VERSION` (or an explicit
-      `vX.Y.Z` `--ollama-version` tag) and verifies archive SHA-256 fail-closed
-      before extraction or execution unless `--allow-unverified-dev` is explicit.
-    - Enforces Zip-Slip, Tar path-traversal, and symlink/hardlink escape guards
-      BEFORE skipping or extracting any archive member.
-    - Streams `.tar.zst` archives via `zstd -dc` (draining trailing tar zero
-      blocks to avoid SIGPIPE) with automatic fallback to Python 3.14+ stdlib
-      `compression.zstd`, `zstandard`, or `tar --zstd` pre-listing.
-    - Restricts bundled catalog metadata to pure Apache-2.0 US/European models
-      (`smollm2`, `granite3.1-dense`) and binds temporary `ollama serve` strictly
-      to an ephemeral `127.0.0.1` loopback port.
+Security & Rootless Invariants:
+    - Strictly rootless, stdlib-only, and pinned to `PINNED_OLLAMA_VERSION`
+      (never fetches floating `latest` URLs).
+    - Fail-closed SHA-256 verification against published `sha256sum.txt` prior
+      to extraction unless `--allow-unverified-dev` is explicit.
+    - Enforces Zip-Slip, Tar path-traversal, and symlink/hardlink guards prior
+      to extracting any entry; binds temporary staging server to `127.0.0.1`.
+
+Key Exports:
+    - `validate_ollama_version_tag`, `get_ollama_tag_api_url`,
+      `get_ollama_download_base`, `get_ollama_sha256sum_url`,
+      `compute_file_sha256`, `parse_sha256sum_manifest`,
+      `fetch_release_sha256_manifest`, `verify_downloaded_archive_sha256`
+    - `detect_platform`, `should_strip_for_cpu_eco`,
+      `validate_safe_archive_member`, `map_member_to_bundle_relpath`,
+      `resolve_ollama_release_asset`, `download_file`,
+      `extract_zip_archive_safe`, `extract_ollama_archive_safe`
 """
 
 import argparse

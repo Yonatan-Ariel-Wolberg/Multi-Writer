@@ -1,221 +1,246 @@
-# Multi-Writer 🖋️📄
-> **Offline Academic & Creative Writing Studio and Dual-Engine LaTeX PDF ↔ Native Microsoft Word (DOCX) Framework**
-> *Uniting Overleaf (LaTeX), Scrivener (Binder & Corkboard), Plottr (Visual Timeline), yWriter 7/8 (Scene Metadata), ISO/IEC 29500 Microsoft Word (`.docx`), and Zotero / Mendeley BibTeX.*
+# Multi-Writer v1.4.0
+
+> **Offline-First Academic, Scientific, Technical & Creative Writing Studio and Dual-Engine LaTeX PDF ↔ Native ISO/IEC 29500 `.docx` Framework**
+> *32 proprietary offline modules, 65 auto-routed `LocalMuse` AI skills, 50 `FormCast` templates, 536/506 cross-editor symbols (including Hebrew, Niqqud & Rashi script), 9 `FlowSketch` SmartArt layouts, 7 `VectorPlot` physical print presets (Business Card → ISO A0 Poster), pure-Python `PageLens` PDF Toolkit, bidirectional multiline `<m:eqArr>` OMML equations, and 100% rootless user-space security.*
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![CI Matrix & Security Gate](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/actions/workflows/ci.yml/badge.svg)](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/actions/workflows/ci.yml)
+[![Tests: 1,110/1,110 PASS](https://img.shields.io/badge/Tests-1%2C110%2F1%2C110%20PASS-brightgreen.svg)](#testing--verification)
 [![OpenXML ISO/IEC 29500](https://img.shields.io/badge/OpenXML-ISO%2FIEC%2029500-green.svg)](https://www.iso.org/standard/71691.html)
-[![Commercial-Ready: MIT + LGPLv3 + Apache-2.0](https://img.shields.io/badge/License-MIT%20%2B%20LGPLv3%20%2B%20Apache--2.0-brightgreen.svg)](THIRD_PARTY_NOTICES.md)
-[![Supply Chain: SLSA + SBOM + ClamAV](https://img.shields.io/badge/Supply%20Chain-SLSA%20%2B%20SPDX%20SBOM%20%2B%20ClamAV-0ea5e9.svg)](SECURITY.md)
-[![GitHub Pages](https://img.shields.io/badge/Web%20Studio-Live%20PWA-indigo.svg)](https://yonatan-ariel-wolberg.github.io/Multi-Writer/)
+[![Zero-GPL Commercial-Safe: MIT + LGPLv3 + Apache-2.0](https://img.shields.io/badge/License-MIT%20%2B%20LGPLv3%20%2B%20Apache--2.0-brightgreen.svg)](THIRD_PARTY_NOTICES.md)
+[![Rootless & Air-Gapped](https://img.shields.io/badge/Security-Rootless%20%7C%20600k%20PBKDF2%20%7C%20WAL-0ea5e9.svg)](docs/SECURITY_ROOTLESS_AND_TROUBLESHOOTING.md)
+[![Web Studio PWA](https://img.shields.io/badge/Web%20Studio-Offline%20PWA-indigo.svg)](https://yonatan-ariel-wolberg.github.io/Multi-Writer/)
 
-Multi-Writer is an offline-first writing, compilation, and auditing framework designed for doctoral researchers, academics, and long-form authors who require reproducible, mathematically verified formatting across both LaTeX PDF and native Microsoft Word (`.docx`) alongside local project management.
-
----
-
-## 🏛️ Repository Architecture & Licensing
-
-Multi-Writer consists of three cleanly bounded components:
-
-1. **Core Dual-Engine Framework (`multiwriter/`, MIT License):**
-   - Balanced-brace LaTeX AST parser, math extractor, BibTeX resolver, and hardened TeX compiler (`-norc`, `-no-shell-escape`, `--`).
-   - Native ISO/IEC 29500 Microsoft Word `.docx` generator (`python-docx` + `lxml`) with native OMML equations (`<m:oMath>`), repeating booktabs table headers (`<w:tblHeader/>`), anti-row-split (`<w:cantSplit/>`), and automatic landscape sections for wide tables.
-   - Automated OpenXML compliance and LaTeX PDF ↔ Word DOCX parity auditors (`multiwriter audit`, `multiwriter parity`, `multiwriter dual`).
-2. **Commercial-Ready Python Desktop Studio (`multi_writer/`, MIT core + LGPLv3 `PySide6` GUI):**
-   - Scrivener-style hierarchical Binder, Corkboard, Outliner, and Scrivenings views; Plottr timeline matrix; yWriter 7/8 `.yw7` XML I/O; Zotero/Mendeley read-only SQLite + BibTeX reference manager; AES-256-GCM encrypted project vaults; offline statistical/spreadsheet analytics; and a Modular Offline Ollama Skill Engine (7 built-in + custom per-project skills).
-   - **Commercial License Cleanliness (`LGPLv3` / `MIT` / `Apache-2.0`):** Official desktop distributions link dynamically against **PySide6 / Qt 6 (LGPLv3)** via PyInstaller `--onedir` (excluding `PyQt6` completely) and ship [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) alongside the executable. An optional legacy `[pyqt6]` extra remains available for developer machines via `multi_writer/ui/qt_compat.py` fallback, but is never shipped in official releases.
-3. **Next-Gen Cross-Platform Architecture (`nextgen/` + `docs/` Web PWA — 100% Permissive MIT / Apache-2.0):**
-   - Built on **Tauri v2 + C++20/Rust native core + TypeScript UI** with zero GPL/LGPL/AGPL dependencies, cleanly targeting **macOS, Windows, Linux, Android, iOS / iPadOS, and Web PWA**.
-   - See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full technical details.
+Multi-Writer is a **100% offline-first, air-gapped, strictly rootless** writing, analytics, publishing, and document-engineering workstation built for doctoral candidates, researchers, engineers, clinicians, policy authors, and novelists. It unifies long-form manuscript drafting, reproducible dual-engine `.tex` PDF ↔ native ISO/IEC 29500 `.docx` compilation, tabular/statistical computation, publication-grade multi-scale vector graphics, bibliographic & PDF management, and RAM-capped local AI inside a single zero-telemetry studio.
 
 ---
 
-## 🌟 Core Capabilities
+## Documentation Suite
 
-### 1. Precision Academic Dual-Engine (`multiwriter`)
-- **Strict ISO/IEC 29500 OpenXML:** Emits clean native Word XML without fragile floating frames (`<w:framePr>`).
-- **Academic Booktabs Tables:** Repeating headers across page breaks (`<w:tblHeader/>`), anti-row-split (`<w:cantSplit/>`), and automatic landscape orientation for wide tables.
-- **Native OMML Equations:** Converts LaTeX math into native Word OMML (`<m:oMath>` / `<m:oMathPara>`).
-- **Hardened Dual Compilation:** Runs `latexmk`/`pdflatex` safely (`-norc -no-shell-escape --`) alongside OpenXML and PDF-vs-DOCX parity certification.
-
-### 2. Creative & Long-Form Manuscript Studio (`multi_writer`)
-- **Scrivener Mode:** Hierarchical Binder tree, Corkboard index cards, Outliner, Inspector metadata, and snapshot diffs.
-- **Plottr Narrative Matrix:** Multi-track chapter-vs-plotline timeline matrix with structural templates and persistent JSON storage.
-- **yWriter 7/8 Interoperability:** Import and export `.yw7` XML project files with Goal, Conflict, Outcome, and POV tracking.
-- **Reference & Vault Security:** Read-only Zotero/Mendeley SQLite integration, BibTeX formatting, and AES-256-GCM `.mwvault` encryption.
-- **Offline Data Studio:** Calc-compatible spreadsheet engine, statistical tests, Simplex LP, matrix algebra, and KNIME-style DAG nodes.
+| Document | Scope |
+|---|---|
+| **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | System architecture, 3-pillar layout (`multiwriter/`, `multi_writer/`, `web_studio/`), Dual-Engine & multiline `<m:eqArr>` OMML pipeline, `OmniSync` & `SafeLedger` WAL design, `LocalMuse` Turbo-Eco architecture, and honest `nextgen/` prototype status |
+| **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** | End-to-end author manual: rootless installation & clean uninstall, Focus Presets & themes, writing/narrative/data/research/AI workflows, Hebrew/Niqqud/Rashi picker, `FlowSketch` SmartArt, `VectorPlot` Business Card → ISO A0, and `PageLens` PDF Toolkit |
+| **[docs/MODULES_REFERENCE.md](docs/MODULES_REFERENCE.md)** | Complete encyclopedia of all **32** proprietary modules mapped to live source paths, all **65** `LocalMuse` skills (Suites A–K), all **50** `FormCast` templates, all **15** symbol categories & **4** SIL OFL Hebrew fonts, **9** `FlowSketch` layouts, and **7** `VectorPlot` media |
+| **[docs/CLI_AND_API_REFERENCE.md](docs/CLI_AND_API_REFERENCE.md)** | Full CLI flag reference (`multiwriter`, `multi-writer`, `doctor`, installers, uninstallers, build/audit scripts) and programmatic Python API cookbook |
+| **[docs/SECURITY_ROOTLESS_AND_TROUBLESHOOTING.md](docs/SECURITY_ROOTLESS_AND_TROUBLESHOOTING.md)** | Rootless enforcement, `CipherGate`, `SafeLedger`, `ShieldScan`, `CareKit` (`MW-E001`–`MW-E020`), supply-chain verification, and operational troubleshooting |
+| **[docs/CRYPTO_SECURITY_SPEC.md](docs/CRYPTO_SECURITY_SPEC.md)** | Formal cryptographic specification (`MWVAULT1` binary format, 600,000-iteration PBKDF2-HMAC-SHA256, RFC 5869 HKDF-SHA256, AES-256-GCM AEAD, NIST/RFC test vectors, threat model) |
+| **[SECURITY.md](SECURITY.md)** & **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** | Vulnerability disclosure, SLSA/SBOM/ClamAV download verification, and commercial LGPLv3/MIT/Apache-2.0/BSD license attributions |
 
 ---
 
-## 💻 Cross-Platform Distribution & Web PWA
+## Proprietary 32-Module Suite
 
-### Web Studio (PWA — Desktop, iPadOS, iOS, Android)
-Visit **[yonatan-ariel-wolberg.github.io/Multi-Writer/](https://yonatan-ariel-wolberg.github.io/Multi-Writer/)** to use the interactive browser playground with local auto-save persistence (`localStorage`) and registered Service Worker offline caching. On iOS/iPadOS and Android, use **Add to Home Screen** to install the Web PWA directly.
+All Multi-Writer capabilities are organized into **32** proprietary modules across five workspaces (file extensions below indicate import/export format compatibility only):
 
-### Desktop Releases (Windows, macOS, Linux)
-Pre-built commercial-ready PyInstaller `--onedir` desktop packages (**LGPLv3 `PySide6`** dynamic linking + `THIRD_PARTY_NOTICES.md` — both **Lean Installers** and **All-in-One Offline-AI Bundles** with portable MIT Ollama + pure Apache-2.0 **`smollm2:1.7b`** pre-packed) and `SHA256SUMS.txt` checksums are published on [GitHub Releases](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases):
-- **Windows (x64):** `Multi-Writer-Setup.exe` (lean Inno Setup wizard), `Multi-Writer-Windows.zip` (lean portable), or `Multi-Writer-Windows-OfflineAI.zip` (All-in-One Offline AI Bundle — SmolLM2 1.7B, Apache-2.0)
-- **macOS:** `Multi-Writer-macOS.zip` (lean `.app` bundle) or `Multi-Writer-macOS-OfflineAI.zip` (All-in-One Offline AI `.app` Bundle — SmolLM2 1.7B, Apache-2.0)
-- **Linux (x64):** `Multi-Writer-Linux.tar.gz` (lean binary), `Multi-Writer-Linux-OfflineAI.tar.gz` (All-in-One Offline AI Bundle — SmolLM2 1.7B, Apache-2.0), or automated installer (`install.sh`)
+### 1. Core Writing & Publishing (8 Modules)
+- **`InkFlow`** — Markdown, plain-text, and CriticMarkup drafting with slash commands, typewriter sprint mode, and live preview (`.md`, `.txt`).
+- **`Folio Canvas`** — Rich paginated WYSIWYG editing with styles, section breaks, Roman/Arabic page numbering, tracked changes, and pure-Python legacy OLE2 import (`.docx`, `.odt`, `.rtf`, `.doc`, `.dot`).
+- **`Typeset Studio`** — Multi-file LaTeX editing, syntax/log diagnostics, SyncTeX bidirectional navigation, dual-engine PDF ↔ ISO/IEC 29500 `.docx` compilation, bidirectional multiline `<m:eqArr>` OMML equation parity, and air-gap TeX cache packs (`.tex`, `.ltx`, `.zip`).
+- **`QuillBinder`** — Hierarchical manuscript binder, index-card corkboard, metadata outliner, scrivenings view, smart collections, and project compiler (`.scriv` compatible).
+- **`SlideCraft`** — Presentation deck builder with transitions, speaker notes, pacing estimates, and embedded vector graphics (`.pptx`, Beamer `.tex`, HTML).
+- **`PressForge`** — Reflowable EPUB 3 export and structural validation, PDF/A-2b preflight, zero-TeX native PDF 1.4 writer, and print paperback spine/cover calculator (`.epub`, `.pdf`).
+- **`SceneScript`** — Screenplay and stageplay authoring, Fountain parsing, and scene/beat breakdown (`.fountain`).
+- **`FormCast`** — **50** built-in Fiction & Non-Fiction templates across **5** categories (plus **7** table templates and **7** figure templates) and batch CSV/JSON Mail Merge.
 
-One-line installers (PEP 668 isolated `.venv` fallback + `SHA256SUMS.txt` verification):
+### 2. Long-Form Narrative & Fiction (4 Modules)
+- **`ArcBoard`** — Multi-track chapter-vs-plotline visual timeline matrix with 6 structural templates (Three-Act, Save the Cat 15-Beat, Hero's Journey 12-Stage, Seven-Point, Story Circle, IMRaD/Thesis Arc) and chronology timeline.
+- **`FractalPlan`** — Guided 10-step iterative narrative architecture wizard from one-sentence premise to scene-level beats.
+- **`CastBook`** — Character dossiers, locations, items, entity occurrence tracking, dialogue attribution, and scene cards (`.yw7` compatible).
+- **`ProsePulse`** — Readability metrics, word-frequency telemetry, tension/pacing curves, writing-log streaks, and deadline scheduler.
+
+### 3. Data, Computation & Publication Visuals (9 Modules)
+- **`GridCalc`** — Sparse multi-sheet spreadsheet formula engine (AST-sandboxed, zero `eval`/`exec`) with dynamic spill arrays and export (`.xlsx`, `.csv`, `.tsv`).
+- **`LabBench`** — Offline persistent Python and R interactive notebook cells, reactive widgets, step debugger, and SVG + 600-DPI PNG figure capture (`.ipynb`).
+- **`QueryForge`** — Safe read-only SQLite browser, schema inspector, and optional DuckDB Parquet SQL studio (`.sqlite`, `.db`).
+- **`DataLoom`** — Visual DAG data-cleaning and reproducible ETL pipeline builder (joins, filters, normalizers, group-by aggregations, safe math formulas).
+- **`StatLens`** — Non-parametric and parametric hypothesis testing (Mann–Whitney U, Wilcoxon, Kruskal–Wallis, Fisher exact, Clopper–Pearson exact CI, multiple-testing adjustment), IRLS logistic/Poisson regression, matrix algebra, and Simplex LP optimization.
+- **`VectorPlot`** — Multi-panel publication figure composer with **7** physical medium presets spanning **Business Card (`85 × 55 mm`) → ISO A0 Conference Poster (`841 × 1,189 mm`)**, Type-42 vector fonts (zero Type-3 bitmaps), optical legibility auditor, effective raster DPI verifier, and SVG annotation canvas.
+- **`FlowSketch`** — **9** native geometric SVG SmartArt layouts (`chevron_process`, `circular_cycle`, `pyramid`, `inverted_funnel`, `venn_diagram`, `matrix_2x2`, `radial_hub`, `concentric_target`, `pillar_cards`) across **4** accessible palettes, plus **7** smart diagram families and offline Mermaid rendering.
+- **`TabulaPress`** — Publication table builder emitting `booktabs`, `tabularx`, `longtable`, landscape `sidewaystable`, merged cells, and repeating Word `<w:tblHeader/>` / `<w:cantSplit/>` XML.
+- **`MetricBoard`** — Interactive offline multi-chart KPI cards, control slices, and research dashboards.
+
+### 4. Research, Language & Offline AI (4 Modules)
+- **`CiteVault`** — Bibliographic reference library, BibTeX/RIS import and Mendeley export cleaning, deduplication, 6 built-in offline CSL styles (`apa`, `nature`, `vancouver`, `ieee`, `chicago`, `harvard`), citation-key auditing, and opt-in metadata lookup (`.bib`, `.ris`, `.sqlite`).
+- **`PageLens`** — Pure-Python commercially-safe PDF Toolkit (`MIT`, zero GPL/AGPL dependencies): merge, split, chunk, reorder/delete/rotate pages, `/Text` & `/Highlight` annotations with `CiteVault` highlight sync, diagonal watermarks & headers/footers/`Page X of Y` stamps, metadata edit & deep privacy scrubbing, plus local PDF reader with optional OCR hook (`.pdf`).
+- **`StyleGuard`** — Offline spelling, grammar, 8-category readability linter, cross-chapter terminology/acronym auditor, and UK/US dialect consistency checks.
+- **`LocalMuse`** — 100% air-gapped, RAM-capped offline AI assistant featuring **65** auto-routed skills across **11 suites (Suites A–K)** + custom per-project `<project>/ai_skills/*.md`, **16 GB RAM Turbo-Eco** (`q8_0` KV cache, `keep_alive=3m`, Flash Attention), 3-tier backend auto-selection (**`mistral.rs`** / **Ollama** / **Zero-LLM** deterministic engine), and full **project-jailed interaction** (CriticMarkup tracked edits + snapshot undo).
+
+### 5. Security, Sync, Versioning & Operations (7 Modules)
+- **`Atlas Explorer`** — Path-traversal-jailed nested project file tree with automatic format routing across **26** supported extensions.
+- **`OmniSync`** — Real-time synchronization across `InkFlow`, `Folio Canvas`, `Typeset Studio`, and `QuillBinder`, plus 3-way Markdown merge, tamper-evident `.mwreview` review bundles, and PIN-paired private LAN sync.
+- **`ChronoDiff`** — Side-by-side manuscript diff viewer, rolling snapshots, and hardened local Git integration panel.
+- **`CipherGate`** — **600,000-iteration PBKDF2-HMAC-SHA256** + **RFC 5869 HKDF-SHA256** domain-separated project password lock (`.mw_access.gate.json` with 3-attempt free window & exponential lockout up to 300 s) and `MWVAULT1` AES-256-GCM / stdlib CTR+HMAC `.mwvault` encryption (see [docs/CRYPTO_SECURITY_SPEC.md](docs/CRYPTO_SECURITY_SPEC.md)).
+- **`SafeLedger`** — Write-Ahead Transaction Journal (`.mw_journal.wal.json`), `fsync` + `os.replace` atomic saves, automatic mid-write crash rollback, orphan `.tmp` sweeper, and verified project backups.
+- **`ShieldScan`** — Pre-export privacy/secret/PII scanner (`PrivacyPreflightScanner`), phishing/homograph link detector (`scan_phishing_and_scam_links`), `StrictAirGapPolicy` (`127.0.0.1` loopback-only + discard proxy `http://127.0.0.1:9`), `HTMLSanitizer`, `PathSecurity`, and SHA-256 plugin verification.
+- **`CareKit`** — Offline system doctor (`python3 -m multi_writer.core.doctor`), **20** structured error codes (`MW-E001`–`MW-E020`), rootless privilege refusal guard (`enforce_rootless_unprivileged`), zero-admin optional runtime guide, and guided Install / Uninstall Wizards.
+
+---
+
+## Verified Key Capabilities at a Glance
+
+| Capability Area | Verified Live Specification |
+|---|---|
+| **Dual-Engine Equation Parity** | Bidirectional inline (`$...$`, `\(...\)`), single-line display (`$$...$$`, `\[...\]`, `equation`), and multiline (`align`, `align*`, `aligned`, `gather`, `gather*`, `split`, `multline`, `flalign`, `subequations`, `cases`, `pmatrix`, `bmatrix`) native Word `<m:eqArr>` + `<m:aln/>` + `<m:oMathPara>` round-trip (`LaTeX ↔ DOCX`) |
+| **`LocalMuse` Offline AI** | **65** built-in auto-routed skills across **11 suites (A–K)** + custom `<project>/ai_skills/*.md`; **16 GB RAM Turbo-Eco** (`kv_cache_type="q8_0"`, `keep_alive="3m"`, `OLLAMA_FLASH_ATTENTION=1`); backends: `mistral.rs` (`127.0.0.1:1234`) → `Ollama` (`127.0.0.1:11434`) → built-in **Zero-LLM** deterministic engine; full project-jailed `ManuscriptInteraction` |
+| **`FormCast` Templates** | **50** templates across **5** categories (18 Journals & Academic, 7 Technical & Manuals, 9 Fiction & Screenwriting, 7 Non-Fiction & Books, 9 Professional & Correspondence) + **7** table & **7** figure templates + CSV/JSON Mail Merge |
+| **Symbols, Hebrew & Fonts** | **536** Python symbols / **506** Web Studio symbols across **15** categories — including **Hebrew Letters & Punctuation** (32), **Hebrew Vowelisation (Niqqud & Vocalised)** (64), and **Hebrew Rashi Script (27 Letters)** (27) — plus **31** Python / **30** Web Studio SIL OFL 1.1 fonts including **4 SIL OFL Hebrew fonts** (`Noto Rashi Hebrew`, `Noto Serif Hebrew`, `Frank Ruhl Libre`, `Ezra SIL`) |
+| **`FlowSketch` SmartArt & Diagrams** | **9** native geometric SVG SmartArt layouts across **4** palettes (`okabe_ito`, `viridis`, `academic_navy`, `monochrome`) + **7** `SmartDiagramEngine` families + offline Mermaid renderer |
+| **`VectorPlot` Multi-Scale Print** | **7** physical medium presets from **Business Card (`85 × 55 mm`, 3 mm bleed)** to **ISO A0 Poster (`841 × 1,189 mm`, 3 mm bleed)** with SVG physical scaling, crop/bleed marks, optical font/stroke auditing, and pure-stdlib PNG/JPEG/GIF/BMP effective DPI checker |
+| **`PageLens` PDF Toolkit** | 100% pure-Python stdlib (`MIT`, 0 GPL/AGPL libs): merge, split, chunk, reorder/delete/rotate, `/Text` & `/Highlight` annotations (`CiteVault` sync), watermarks/headers/footers/`Page X of Y`, metadata edit & deep privacy scrub, fail-closed `/Encrypt` refusal, `<= 100 MiB` cap |
+| **Workspace Ergonomics** | **5** Focus Presets, **3** themes (`light`, `dark`, `sepia`), **6** built-in UI locales (`en`, `es`, `fr`, `de`, `ar`, `he` with RTL), **56** keyboard shortcuts across **7** categories, **26** universal import extensions (incl. pure-Python OLE2 `.doc`/`.dot`) |
+| **Web Studio Offline PWA** | Deterministic zero-CDN single-file build (`scripts/build_web_studio.py` → byte-identical `docs/index.html` & `index.html`, Service Worker `sw.js`, zero `eval`/`new Function`, 100% client-side `CipherGate` & offline tools) |
+| **Quality & Compliance** | **1,110 / 1,110 PASS** unit & integration tests (`0` failed, `0` errored, `0` skipped); **0** GPL/AGPL/PyQt6 violations across **27** CycloneDX 1.5 SBOM components |
+
+---
+
+## Rootless Installation & Clean Uninstall (Zero Admin Privileges)
+
+Multi-Writer is **strictly rootless**: installers write exclusively to user-owned directories (`~/.local`, `~/Applications`, `%LOCALAPPDATA%`), refuse system-wide privilege elevation (`CareKit` enforces `enforce_rootless_unprivileged`), and **fail closed by default** on `SHA256SUMS.txt` verification.
+
+### 1. Automated Rootless Installers (macOS, Linux & Windows)
 ```bash
-# macOS / Linux
+# macOS & Linux (fail-closed SHA-256 verification; installs under ~/.local or ~/Applications)
 curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash
+
+# Preview planned actions without writing to disk:
+bash install.sh --dry-run
+
+# Custom user-space directory or isolated Python .venv source build (e.g., Intel macOS / Linux ARM64):
+bash install.sh --source --prefix "$HOME/.local/opt/multi-writer"
 ```
+
 ```powershell
-# Windows (PowerShell)
+# Windows 10/11 PowerShell (rootless HKCU / %LOCALAPPDATA%, zero UAC elevation)
 irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
+
+# Dry-run preview or custom user-space directory:
+.\install.ps1 -DryRun
+.\install.ps1 -FromSource -Prefix "$env:LOCALAPPDATA\Multi-Writer-Custom"
 ```
 
----
+### 2. Graphical & CLI Setup Wizard (`installer_gui.py`)
+```bash
+# Launch guided LGPLv3 PySide6 / tkinter Setup Wizard
+python3 installer_gui.py
 
-## 🤖 Offline Eco-Mode AI (`smollm2:1.7b`, Apache-2.0) & Modular Skill Engine
+# Headless / terminal interactive Setup Wizard
+python3 installer_gui.py --cli
+```
 
-Multi-Writer ships with a **100% air-gapped, commercial-safe, thermal-safe local AI assistant** powered by pure **Apache-2.0** US/European open-weight models and full project-wide context across all Binder chapters, synopses, Character & World Bible dossiers, Plottr timelines, Reference Library entries, Data Studio datasets, and Figures/Tables assets.
-
-### Lean Installer vs. All-in-One Offline-AI Bundle
-
-| Distribution | Included Runtime & Weights | Approximate Size | Internet Required | Admin / `sudo` Required |
-|---|---|---|---|---|
-| **Lean Installer** (`Setup.exe` / `Windows.zip` / `macOS.zip` / `Linux.tar.gz`) | Built-in pure-Python heuristic editorial assistant + 7 deterministic AI skill pre-checks + optional one-time model pull | ~120–180 MB | None (optional opt-in once if pulling a local model) | None (100% rootless) |
-| **All-in-One Offline-AI Bundle** (`*-OfflineAI.zip` / `*-OfflineAI.tar.gz`) | Multi-Writer (LGPLv3 `PySide6`) + portable CPU-only **Ollama** (MIT) + pre-packed **`smollm2:1.7b`** (Hugging Face, Apache-2.0) | ~1.25 GB | **Zero — works air-gapped out of the box** | None (100% rootless) |
-
-### 100% Pure Apache-2.0 US/European Commercial-Safe Model Catalog
-- **`smollm2:1.7b`** *(Default Pre-Bundled)* — **Hugging Face (USA/France)** • ~1.05 GB disk • ~1.5 GB RAM • **Apache-2.0** (commercial-safe)
-- **`smollm2:360m`** — **Hugging Face (USA/France)** • ~270 MB disk • ~500 MB RAM • **Apache-2.0** (ultra-minimal hardware)
-- **`granite3.1-dense:2b`** — **IBM (USA)** • ~1.5 GB disk • ~1.9 GB RAM • **Apache-2.0** (enterprise & academic prose)
-
-### 7 Built-In + Custom Per-Project Offline AI Skills
-Each built-in skill combines a compact (<220-token) 1B-optimized system prompt, targeted project-module slicing, and a **fast deterministic Python pre-check** so even 360M/1.7B models deliver sharp, grounded, zero-hallucination feedback (with structured pure-Python fallback when Ollama is unloaded):
-1. **`academic_rigor_style`** — Academic Rigor & British/Plain-English Style (passive chains, dense sentences, acronym first-use, hedging)
-2. **`latex_biblatex_auditor`** — LaTeX & BibLaTeX Auditor (`\parencite`/`\parencites`/`\textcites`, `\label`/`\ref`, `booktabs`, equation balance)
-3. **`cross_chapter_continuity`** — Cross-Chapter Continuity & Consistency (names, terminology, hyphenation, recurring numbers across Binder + Bible + Plottr)
-4. **`data_figures_citations`** — Data, Figures & Citations Alignment (prose vs. Data Studio tables/stats, Asset Shelf labels, Reference Library)
-5. **`conciseness_bloat_trimmer`** — Conciseness & Bloat Trimmer (long sentences >35 words, filler phrases, nominalisations, repetition)
-6. **`creative_scene_craft`** — Creative Scene Craft (yWriter Goal-Conflict-Outcome, POV discipline, dialogue ratio, pacing)
-7. **`executive_summarizer`** — Executive & Chapter Summarizer (progress briefs, abstracts, ready-to-paste Corkboard synopses)
-- **Custom Per-Project Skills (`<project>/ai_skills/*.md`):** Define unlimited domain-specific Markdown skills with YAML-like frontmatter (`name`, `description`, `scope`, `temperature`, `modules`) saved atomically alongside your manuscript.
-
-### Hardware Thermal Safety & Air-Gap Guarantees
-- **Cool & Quiet CPU Eco Defaults:** Caps CPU usage to **2 threads** (clamped `1..4`), `num_ctx=2048`, `num_predict=512`, `cpu_eco_mode=True` (`num_gpu=0` to avoid heating laptop GPUs), and runs the managed Ollama daemon at low OS priority (`BELOW_NORMAL_PRIORITY_CLASS` on Windows, `nice +10` on POSIX).
-- **Zero Idle RAM Bloat:** Automatically unloads model weights after **2 minutes** (`keep_alive=2m`), provides one-click **Unload & Cool Down** (`keep_alive=0`), and cleanly shuts down its managed daemon when Multi-Writer exits.
-- **Strict Loopback Air-Gap:** Binds strictly to `127.0.0.1:11434`, sets `DO_NOT_TRACK=1` and `OLLAMA_NOHISTORY=1`, injects loopback discard proxies (`HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:9`) during serve, and keeps optional Cloud Gemini disabled unless explicitly opted in.
-- **Reproducible Offline Bundle Builder:** Build your own CPU-only air-gapped `ollama_bundle/` locally using Python 3 stdlib only:
-  ```bash
-  python3 scripts/bundle_offline_ollama.py --out-dir ollama_bundle --model smollm2:1.7b --cpu-only-eco
-  ```
-
----
-
-## 🚀 Quick Start (Python CLI & Studio)
-
-### Installation (PEP 517 / `pyproject.toml`)
+### 3. Python Developer / Editable Installation (PEP 517 `.venv`)
 ```bash
 git clone https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer.git
 cd Multi-Writer
 python3 -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
 
-# Core MIT dual-engine CLI (python-docx, pypdf, Pillow, lxml)
+# Core MIT Dual-Engine CLI (python-docx, pypdf, Pillow, lxml)
 pip install -e .
 
-# Commercial-safe desktop GUI (LGPLv3 PySide6 + PySide6-Addons dynamic linking)
+# Commercial-safe Desktop Studio GUI (LGPLv3 PySide6 + PySide6-Addons dynamic linking)
 pip install -e ".[gui]"
 
-# Optional legacy developer fallback ONLY (GPLv3 PyQt6 — excluded from official releases)
-pip install -e ".[pyqt6]"
+# Optional scientific analytics (numpy, scipy, pandas, matplotlib, seaborn, duckdb, plotly)
+pip install -e ".[analytics]"
 
-# Optional: numerical analytics (numpy, scipy, duckdb, plotly) or dev tools
-pip install -e ".[analytics,dev]"
+# Full commercial-safe bundle (GUI + security + analytics)
+pip install -e ".[full]"
 ```
 
-### 1. Academic LaTeX ↔ Word DOCX CLI
+### 4. Clean Manuscript-Safe Uninstall (`uninstall.sh`, `uninstall.ps1`, `uninstaller_gui.py`)
+Every uninstaller removes binaries, shortcuts, caches, and offline AI runtime caches cleanly while **preserving user manuscripts in `Documents/Multi-Writer Projects` by default**:
+
 ```bash
-# Build native ISO/IEC 29500 Word DOCX from LaTeX
-multiwriter build main.tex -o output.docx --bib references.bib --title "Doctoral Thesis"
+# macOS & Linux — preview first, then uninstall
+bash uninstall.sh --dry-run
+bash uninstall.sh --yes
+# Optional: preserve preferences (--keep-config) or remove manuscripts (--purge-user-data)
 
-# Compile Overleaf ZIP to both PDF and DOCX + run strict audits
-multiwriter dual thesis_overleaf.zip -o build_out --stem Thesis --dpi 300
+# Cross-platform 4-Step Graceful Uninstall Wizard (GUI or CLI JSON preview)
+python3 uninstaller_gui.py
+python3 uninstaller_gui.py --cli --dry-run --json
+```
 
-# Audit OpenXML compliance
+```powershell
+# Windows PowerShell — preview first, then uninstall
+powershell -ExecutionPolicy Bypass -File uninstall.ps1 -DryRun
+powershell -ExecutionPolicy Bypass -File uninstall.ps1 -Yes
+```
+
+---
+
+## Quick Start
+
+### Dual-Engine Academic CLI (`multiwriter`)
+```bash
+# Build native ISO/IEC 29500 .docx from Overleaf .zip, LaTeX directory, or .tex file
+multiwriter build main.tex -o output.docx --bib references.bib --title "Doctoral Thesis" --dpi 300
+
+# Compile BOTH LaTeX PDF and native .docx from the same source and certify structural/numerical parity
+multiwriter dual thesis_project.zip -o build_out --stem Thesis --pdf-engine auto --dpi 300
+
+# Audit native OpenXML compliance (0 floating frames, repeating headers, OMML blocks, font consistency)
 multiwriter audit output.docx
 
-# Verify structural & textual parity between LaTeX PDF and Word DOCX
-multiwriter parity main.pdf output.docx
+# Verify PDF <-> DOCX word, vocabulary, figure, table, and numeric parity
+multiwriter parity build_out/Thesis.pdf build_out/Thesis.docx
+
+# Inspect and verify 100% offline air-gap TeX compilation readiness
+multiwriter tex-cache inspect
+multiwriter tex-cache verify --strict
 ```
 
-### 2. Launch the Optional Desktop GUI
+### Launch Desktop Studio & `CareKit` System Doctor
 ```bash
-python3 run.py
-# or after `pip install -e ".[gui]"`:
-multi-writer
+# Launch Multi-Writer Desktop Studio (optional project directory)
+python3 run.py /path/to/my_project
+# or via installed console script:
+multi-writer /path/to/my_project
+
+# Run offline CareKit diagnostics & zero-admin optional runtime install guide
+python3 -m multi_writer.core.doctor --guide
 ```
+
+### Offline Web Studio PWA
+Open **[yonatan-ariel-wolberg.github.io/Multi-Writer/](https://yonatan-ariel-wolberg.github.io/Multi-Writer/)** in any modern desktop, tablet, or mobile browser, or open the locally built `docs/index.html` directly. Zero external CDN calls are made; the registered Service Worker (`sw.js`) caches the studio for full air-gapped offline use.
 
 ---
 
-### Clean Uninstall / Removal
-Multi-Writer can be completely removed at any time without leaving stray shortcuts, desktop entries, caches, offline AI model caches (`ollama_models` / `ollama_bundle`), or Windows registry keys. **By default, your manuscripts in `Documents/Multi-Writer Projects` are preserved safely.**
+## Testing & Verification
 
-- **Windows (Settings or PowerShell):**
-  - Uninstall cleanly via **Settings → Apps → Installed Apps → Multi-Writer** (or Start Menu → *Uninstall Multi-Writer*), **or** run the 1-line uninstaller:
-  ```powershell
-  irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex
-  # Optional: also remove user manuscripts in Documents\Multi-Writer Projects
-  powershell -ExecutionPolicy Bypass -File uninstall.ps1 -PurgeUserData
-  ```
-- **macOS & Linux (1-line or local command):**
-  ```bash
-  # Local command installed by install.sh:
-  ~/.local/bin/uninstall-multi-writer
-
-  # Or 1-line remote uninstaller:
-  curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash
-
-  # Optional: also delete manuscripts in ~/Documents/Multi-Writer Projects
-  bash uninstall.sh --purge-user-data --yes
-
-  # Linux desktop entry only:
-  ./install_linux_desktop.sh --uninstall
-  ```
-- **Python Setup Wizard CLI:**
-  ```bash
-  python3 installer_gui.py --uninstall --yes
-  ```
-
----
-
-## 🛡️ Security, Supply-Chain Verification & Release Immutability
-
-Multi-Writer enforces verifiable software supply-chain security from commit through end-user installation (see [SECURITY.md](SECURITY.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)):
-
-- **Rootless Zero-Admin Installers & Fail-Closed `SHA256SUMS.txt`:** `install.ps1` (Windows `HKCU` / `%LOCALAPPDATA%`) and `install.sh` (macOS `~/Applications` / Linux `~/.local`) require zero admin/`sudo` privileges and **fail closed by default** if `SHA256SUMS.txt` is unreachable, missing an entry, or fails digest matching (explicit `-SkipChecksum` / `--skip-checksum` opt-out required to bypass).
-- **Air-Gapped Apache-2.0 `smollm2:1.7b` Offline AI:** Binds strictly to `127.0.0.1:11434` with loopback discard proxies (`http://127.0.0.1:9`), `DO_NOT_TRACK=1`, and **0 B outbound telemetry**.
-- **Commercial LGPLv3 `PySide6` Compliance:** Official desktop distributions link dynamically against LGPLv3 `PySide6` (`--onedir`), strictly exclude GPLv3 `PyQt6`, and bundle both [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [SECURITY.md](SECURITY.md).
-- **ClamAV Malware-Scanned Releases:** Every release archive and installer is scanned with fresh ClamAV definitions (`clamscan`) before release checksums are finalized.
-- **SLSA Build Provenance Attestation:** Every release artifact, SBOM, and `SHA256SUMS.txt` is cryptographically attested via `actions/attest-build-provenance` and independently verifiable:
-  ```bash
-  gh attestation verify Multi-Writer-Linux.tar.gz -R Yonatan-Ariel-Wolberg/Multi-Writer
-  gh attestation verify Multi-Writer-Setup.exe -R Yonatan-Ariel-Wolberg/Multi-Writer
-  ```
-- **SPDX 2.3 SBOM & Release Immutability:** Every release publishes `Multi-Writer-sbom.spdx.json` alongside `SHA256SUMS.txt` under least-privilege CI (`permissions: contents: read`), paired with `.github/CODEOWNERS`, `bandit` SAST, `pip-audit` CVE gating, and GitHub Immutable Releases guidance in [SECURITY.md](SECURITY.md).
-
----
-
-## 🧪 Test Suite & Computational Performance Telemetry
-Run the full Python unit test suite:
+Run the full unit & integration test suite (**1,110 / 1,110 PASS**, `0` failed, `0` errored, `0` skipped):
 ```bash
-python3 -m unittest discover -s tests -v
+QT_QPA_PLATFORM=offscreen PYTHONPATH=. python3 -m unittest discover -s tests -p "test_*.py"
 ```
-Run the computational performance regression suite or generate a Markdown telemetry report (automatically uses `denet` when installed, with stdlib `resource`+`tracemalloc` fallback):
+
+Verify Zero-GPL commercial compliance (CycloneDX 1.5 SBOM, 27 inventoried components, 0 violations) and deterministic Web Studio build integrity:
 ```bash
-python3 -m unittest tests/test_computational_performance.py -v
+python3 scripts/audit_zero_gpl_sbom.py --check
+python3 scripts/build_web_studio.py --check
+```
+
+Run computational performance & memory telemetry (`denet` when installed, stdlib `resource`+`tracemalloc` fallback):
+```bash
 python3 scripts/benchmark_denet.py --quick --markdown-summary
 ```
 
+Run cross-OS self-certification scripts (`CipherGate`, `SafeLedger` WAL crash recovery, dry-run install/uninstall):
+```bash
+# macOS / Linux (supports --simulate-os darwin --dry-run)
+bash scripts/verify_macos.sh --dry-run
+
+# Windows PowerShell
+powershell -ExecutionPolicy Bypass -File scripts/verify_windows.ps1
+```
+
 ---
 
-## 📄 License & Commercial Compliance
-Core `multiwriter`, `multi_writer` Python modules, Web PWA, and the `nextgen/` Tauri v2 + C++20/Rust + TypeScript architecture are released under the **MIT License** — see [LICENSE](LICENSE). Official desktop releases link dynamically against **PySide6 / Qt 6 (LGPLv3)** via PyInstaller `--onedir` and bundle pure **Apache-2.0** AI weights (`smollm2:1.7b`) + **MIT** Ollama — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for complete LGPLv3, Apache-2.0, MIT, and BSD attribution, and [SECURITY.md](SECURITY.md) for verification instructions.
+## License, Supply-Chain Security & Commercial Compliance
+
+- **Core Codebase (`multiwriter/`, `multi_writer/`, Web Studio PWA, `nextgen/` prototype):** Released under the **MIT License** ([LICENSE](LICENSE)).
+- **Official Desktop GUI (`PySide6` / `PySide6-Addons` / Qt 6):** Dynamically linked under **LGPLv3** via PyInstaller `--onedir` (LGPLv3 §4(d)(1) replaceable shared libraries). GPLv3 `PyQt6` is strictly excluded from official builds and audited by `scripts/audit_zero_gpl_sbom.py --check`.
+- **Supply-Chain Integrity & Malware Scanning:** Every release artifact is scanned with **ClamAV**, ships a signed **SPDX** bill of materials (`Multi-Writer-sbom.spdx.json`), publishes `SHA256SUMS.txt` checksums (verified automatically by the rootless installers unless explicitly bypassed via `--skip-checksum` on Unix or `-SkipChecksum` on PowerShell), and supports GitHub build provenance verification via `gh attestation verify`. See [SECURITY.md](SECURITY.md) for the vulnerability disclosure and verification guide.
+- **Offline AI Stack:** Commercially-safe open runtimes (`mistral.rs` MIT/Apache-2.0, portable `Ollama` MIT) and verified US/EU permissive open-weight models (`smollm2:1.7b`, `smollm2:360m`, `granite3.1-dense:2b`, `phi4-mini`, `mistral:7b-instruct`, `mistral-nemo:12b`).
+- Full third-party legal notices and verbatim license texts live in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `licenses/`.
 
 Created by **Yonatan Ariel Wolberg**.

@@ -1,22 +1,24 @@
 r"""
-Multi-Writer — Pure-Python Offline LaTeX Math HTML Renderer
-======================================================================
+Multi-Writer — Typeset Studio & InkFlow: Pure-Python Offline LaTeX Math Renderer
+==============================================================================
 Module:       multi_writer.editors.latex_math
-Layer:        Editors
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Editors — Typeset Studio / InkFlow Math Preview
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (re, html, typing)
 
 Purpose:
-    Extracts LaTeX display/inline math environments (`equation`, `align`,
+    Extracts LaTeX display and inline math environments (`equation`, `align`,
     `cases`, matrices, `$$...$$`, `\[...\]`, `$...$`, `\(...\)`) and renders
-    them into styled HTML fragments plus syntax diagnostics without external JS.
+    them into styled offline HTML fragments plus syntax diagnostics with zero
+    external JavaScript CDNs.
 
-Key Invariants & Design Notes:
-    - HTML-escapes all untrusted TeX input UP FRONT inside `_convert_tex_math`
-      (tracking `_already_escaped` across recursive calls) so malicious HTML
-      tags inside `$...$` or `$$...$$` cannot inject XSS into preview panes.
-    - Assigns deterministic sequential equation numbers `(1)`, `(2)`, ... across
-      numbered `\begin{equation}` environments in document order.
+Security & Rootless Invariants:
+    - HTML-escapes all untrusted TeX inputs up front inside `_convert_tex_math`
+      (tracking `_already_escaped` across recursion) to defeat XSS inside
+      `$...$`/`$$...$$`; assigns deterministic sequential equation numbers.
+
+Key Exports:
+    - `LaTeXMathRenderer`
 """
 
 import re

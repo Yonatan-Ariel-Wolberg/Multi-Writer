@@ -1,38 +1,41 @@
 """
-Multi-Writer — Air-Gapped Local AI Client, Ollama Runtime & Project Context
-======================================================================
+Multi-Writer — LocalMuse: Air-Gapped Local AI Client, Runtime & Context Engine
+==============================================================================
 Module:       multi_writer.ai.offline_ai
-Layer:        AI Engine
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (urllib, subprocess, socket, ipaddress, threading) + multi_writer.core.{entity_bible, security}; lazy import of multi_writer.ai.skills
+Layer:        AI Engine — LocalMuse
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (urllib, subprocess, socket, ipaddress,
+              threading); `multi_writer.core.{entity_bible,security}`;
+              lazy import of `multi_writer.ai.skills`
 
 Purpose:
-    Implements Multi-Writer's rootless, air-gapped Ollama runtime manager
-    (`ManagedOllamaRuntime`), whole-project BM25 context aggregator
-    (`ProjectContextBuilder`), and local AI / heuristic analysis engine
-    (`OfflineAIEngine`). Powers editorial manuscript review, cross-module
-    project Q&A, modular offline skills (`run_skill`), entity extraction,
-    structural splitting, and dialogue speaker attribution with automatic
-    pure-Python heuristic fallback when no local inference server is running.
+    Implements LocalMuse's rootless, air-gapped local LLM runtime orchestration
+    (`ManagedOllamaRuntime`, `mistral.rs` OpenAI-compatible client, and
+    Zero-LLM heuristic fallback), whole-project BM25 context aggregator
+    (`ProjectContextBuilder`), and offline editorial engine (`OfflineAIEngine`).
 
-Key Invariants & Design Notes:
-    - Strict Loopback & Air-Gap Security: `validate_endpoint_url` permits only
-      `http`/`https` loopback endpoints unless `allow_remote=True` is explicitly
-      enabled; managed `ollama serve` binds loopback only, sets `DO_NOT_TRACK=1`,
-      and routes outbound HTTP/HTTPS/ALL proxies to discard port `127.0.0.1:9`.
-    - Commercial Model Provenance: Curated catalog (`SAFE_OFFLINE_MODELS`) ships
-      Apache-2.0 US/European compact models only (`smollm2:1.7b`, `smollm2:360m`,
-      `granite3.1-dense:2b`) and excludes all untrusted third-party models.
-    - Thermal & Eco-Mode Resource Caps: Clamps `num_thread` (1..4), `num_ctx`
-      (512..4096), `num_predict` (64..2048), defaults `num_gpu=0`, runs child
-      daemons at low OS priority with `OLLAMA_NUM_PARALLEL=1`, and auto-unloads
-      weights after `keep_alive` (`2m`) or immediately via `keep_alive=0`.
-    - Bounded Context & Trash Isolation: `ProjectContextBuilder` skips Trash
-      subtrees, ranks chapters/research via Okapi BM25, and proportionally
-      redistributes character budgets so 100k-word projects fit `num_ctx=2048`.
-    - Child-Only Lifecycle & Thread Safety: `ManagedOllamaRuntime` serializes
-      daemon lifecycle calls with an `RLock`, registers `atexit` cleanup, and
-      terminates strictly its own child process (never an external daemon).
+Security & Rootless Invariants:
+    - Strict SSRF loopback enforcement: `validate_endpoint_url` permits only
+      `127.0.0.1` / `localhost` / `::1` unless `allow_remote=True` is explicit;
+      `_NoRedirectHandler` refuses all HTTP 30x redirects and `ProxyHandler({})`
+      eliminates proxy leakage; managed local daemons set `DO_NOT_TRACK=1`.
+    - Commercial-safe US/EU open-weight catalog (`SAFE_OFFLINE_MODELS`: MIT /
+      Apache-2.0 models such as `smollm2:1.7b`, `smollm2:360m`,
+      `granite3.1-dense:2b`, `phi4-mini`, `mistral:7b-instruct`).
+    - 16 GB RAM Turbo-Eco caps (`q8_0` KV cache, bounded `num_thread`/`num_ctx`,
+      `keep_alive`, low OS priority, `RLock` lifecycle safety, child-only stop).
+    - Project-jailed context excludes Trash subtrees and enforces numeric
+      grounding (`audit_ai_response_numbers`).
+
+Key Exports:
+    - `build_safe_ai_opener`, `build_strict_loopback_no_redirect_opener`,
+      `detect_system_memory_gb`, `check_ram_budget_for_tier`,
+      `recommend_safe_model_tier`, `detect_local_ai_backend`
+    - `LocalAIConfig`, `AIAnalysisResult`, `ManagedOllamaRuntime`,
+      `ProjectContextBuilder`, `build_full_project_context`, `OfflineAIEngine`
+    - `audit_ai_response_numbers`, `build_tracked_change_patch`,
+      `collect_troubleshooting_context`, `analyze_full_manuscript_mapreduce`,
+      `run_zero_llm_editorial_audit`
 """
 
 import atexit
@@ -175,6 +178,8 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """
 
     def _block_redirect(self, req, fp, code, msg, headers, newurl=None):
+        # Always close the 30x response stream before raising so loopback socket FDs
+        # cannot leak under repeated hostile redirect probes.
         if fp is not None:
             try:
                 fp.close()
@@ -212,6 +217,8 @@ def _safe_loopback_no_redirect_urlopen(
     Opens a strictly loopback-only AI endpoint URL with zero redirect following and proxy
     isolation while preserving compatibility with unittest `urllib.request.urlopen` mocks.
     """
+    # Enforce SSRF loopback boundary BEFORE opening any socket (even under test mocks)
+    # so non-loopback hosts, DNS rebinding URLs, and invalid schemes fail closed.
     OfflineAIEngine.validate_endpoint_url(req.full_url, allow_remote=False)
     try:
         safe_timeout = float(timeout)

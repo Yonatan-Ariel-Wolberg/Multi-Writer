@@ -1,31 +1,24 @@
 """
-Multi-Writer — Unified Single-Pass Proofreading & Writing Quality Facade
-======================================================================
+Multi-Writer — StyleGuard & ProsePulse: Unified Single-Pass Proofreading Facade
+==============================================================================
 Module:       multi_writer.analysis.writing_quality
-Layer:        Analysis
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib + internal grammar, readability_linter, nlp_context,
-              terminology_auditor, stats, and editors.spellcheck
+Layer:        Analysis — StyleGuard / ProsePulse
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib; `multi_writer.analysis.{grammar,readability_linter,
+              nlp_context,terminology_auditor,stats}`, `multi_writer.editors.spellcheck`
 
 Purpose:
-    Consolidates Multi-Writer's five offline editorial analysis engines
-    (``grammar.py``, ``readability_linter.py``, ``nlp_context.py``,
-    ``terminology_auditor.py``, and ``spellcheck.py``) behind ONE clean,
-    deterministic, strictly offline API: ``WritingQualityEngine.audit_document``.
+    Consolidates StyleGuard's five offline editorial analysis engines behind a
+    single deterministic API (`WritingQualityEngine.audit_document`) calibrated
+    for `academic_gb`, `academic_us`, and `creative` profiles with overlapping
+    issue deduplication into one offset-sorted stream.
 
-Key Invariants & Design Notes:
-    - Strictly offline by default (never downloads LanguageTool JARs or makes
-      network requests).
-    - Supports three calibrated editorial profiles: ``"academic_gb"`` (British/
-      South African academic English), ``"academic_us"`` (American academic
-      English), and ``"creative"`` (fiction/narrative prose with scene entity
-      extraction and tighter pacing thresholds).
-    - Deduplicates overlapping hits reported by both ``OfflineGrammarChecker``
-      and ``ReadabilityStyleLinter`` (such as passive voice and clichés at the
-      same character offset) so UI highlighters and AI skills receive one
-      clean, offset-sorted ``issues`` stream.
-    - Callable both on an instance (``WritingQualityEngine(project_root=...).audit_document(...)``)
-      and directly on the class (``WritingQualityEngine.audit_document(...)``).
+Security & Rootless Invariants:
+    - Strictly offline and read-only by default (zero external downloads or
+      network calls; callable both as an instance and class facade).
+
+Key Exports:
+    - `WritingQualityEngine`, `audit_document`
 """
 
 from __future__ import annotations

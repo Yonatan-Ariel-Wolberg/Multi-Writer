@@ -1,36 +1,34 @@
 """
-Multi-Writer — Commercial-Ready Zero-Telemetry Ops & Offline License Engine
-===========================================================================
+Multi-Writer — CareKit & ShieldScan: Zero-Telemetry Ops & Offline License Engine
+==============================================================================
 Module:       multi_writer.core.commercial_ops
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — CareKit / ShieldScan
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (base64, datetime, hashlib, hmac, importlib.metadata,
               io, json, os, platform, re, sys, zipfile);
-              multi_writer.core.{logging_utils,recovery,vault_privacy}
+              `multi_writer.core.{logging_utils,recovery,vault_privacy}`
 
 Purpose:
-    Provides two 100% offline, zero-telemetry operational primitives designed
-    for institutional, clinical-research, and commercial deployments:
-      1. ``export_sanitized_diagnostics_zip()`` — Collects anonymized local
-         runtime metadata (OS, Python version, optional package versions,
-         RAM/CPU summary, Qt binding info, recent logs), sanitizes EVERY text
-         and JSON payload through ``PrivacyPreflightScanner`` to guarantee 0 PHI,
-         0 ``/home/`` / ``/Users/`` / ``C:\\Users\\`` paths, 0 Luhn-valid South
-         African IDs, 0 ``PAT``/``SUBJ``/``MRN``/``SAMPLE``/``CASE`` IDs, 0 API
-         tokens, and 0 unredacted emails/phones, and writes an atomic ZIP
-         archive containing a SHA-256 ``MANIFEST.json``.
-      2. ``OfflineLicenseVerifier`` — Pure-MIT offline HMAC-SHA256 cryptographic
-         license-key generator & verifier (``MW-PRO-<payload>.<hmac>``) with
-         expiry & tier checks, strictly **disabled by default**
-         (``OSS_MODE = True`` -> always returns ``licensed=True,
-         edition="Open-Source MIT"``) with zero network calls and zero telemetry.
+    Provides two 100% offline, zero-telemetry operational primitives for
+    institutional and commercial deployments:
+      1. `export_sanitized_diagnostics_zip()`: collects anonymized runtime
+         metadata, scrubs every payload through ShieldScan's
+         `PrivacyPreflightScanner` (zero PHI, zero personal filesystem paths,
+         zero Luhn-valid IDs, zero credentials), and writes an atomic ZIP with
+         a SHA-256 `MANIFEST.json`.
+      2. `OfflineLicenseVerifier`: pure-MIT offline HMAC-SHA256 license key
+         verifier disabled by default (`OSS_MODE = True` -> always returns
+         `licensed=True, edition="Open-Source MIT"`).
 
-Key Invariants & Design Notes:
-    - Zero external network calls, zero telemetry beacons, zero silent
-      ``except ...: pass`` handlers.
-    - Fail-closed privacy assertion inside ``export_sanitized_diagnostics_zip()``:
-      every emitted text/JSON archive member is re-scanned by
-      ``PrivacyPreflightScanner.scan_text()`` before ZIP packaging.
+Security & Rootless Invariants:
+    - Zero external network calls, zero telemetry beacons, explicit error
+      logging everywhere, and atomic `0o600` output writes.
+    - Fail-closed privacy assertion re-scans every emitted archive member via
+      `PrivacyPreflightScanner.scan_text()` prior to ZIP finalization.
+
+Key Exports:
+    - `OfflineLicenseVerifier`, `export_sanitized_diagnostics_zip`,
+      `sanitize_text_for_diagnostics`
 """
 
 from __future__ import annotations

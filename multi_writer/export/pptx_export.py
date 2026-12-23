@@ -1,44 +1,30 @@
 r"""
-Multi-Writer — Pure-Python MIT OOXML PowerPoint (.pptx) Export & Import Engine
-======================================================================
+Multi-Writer — SlideCraft: Pure-Python MIT OOXML `.pptx` Export & Import Engine
+==============================================================================
 Module:       multi_writer.export.pptx_export
-Layer:        Exporters
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (base64, dataclasses, datetime, html, io, os,
-              re, struct, tempfile, typing, xml.etree.ElementTree, zipfile, zlib);
-              optional multiwriter.docx_engine.svg_vector (600-DPI SVG->PNG
-              fallback rasterizer) and multi_writer.export.mermaid_renderer
-              (offline Mermaid->SVG vector compilation).
+Layer:        Exporters — SlideCraft (ISO/IEC 29500 `.pptx`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (`base64`, `dataclasses`, `datetime`, `html`,
+              `io`, `os`, `re`, `struct`, `tempfile`, `typing`,
+              `xml.etree.ElementTree`, `zipfile`, `zlib`); optional
+              `multiwriter.docx_engine.svg_vector`, `mermaid_renderer`
 
 Purpose:
-    Provides a zero-dependency, offline ISO/IEC 29500 PresentationML (.pptx)
-    deck compiler, Markdown<->Slides converter, and `.pptx` importer compatible
-    with Microsoft PowerPoint 2016+/365, LibreOffice Impress, and WPS Office:
-      1. Emits standards-compliant OOXML ZIP packages with `[Content_Types].xml`,
-         `_rels/.rels`, `docProps/{core,app}.xml`, `ppt/presentation.xml`,
-         `ppt/theme/theme1.xml`, `ppt/slideMasters/slideMaster1.xml`,
-         `ppt/slideLayouts/slideLayout1.xml`, `ppt/notesMasters/notesMaster1.xml`,
-         per-slide `ppt/slides/slide{N}.xml` + `.rels`, and per-slide
-         `ppt/notesSlides/notesSlide{N}.xml` + `.rels`.
-      2. Supports 6 slide layouts (`title`, `title_content`, `two_column`,
-         `figure`, `table`, `blank`), 3 curated editorial themes
-         (`academic_light`, `midnight_dark`, `editorial_sepia`), 16:9 and 4:3
-         aspect ratios, bulleted/numbered lists, bold/italic/inline-code runs,
-         monospace fenced code blocks, and native styled `<a:tbl>` tables.
-      3. Embeds PNG/JPEG/SVG images and fenced ```mermaid diagrams with paired
-         600-DPI PNG fallback + native `<asvg:svgBlip>` vector SVG parts
-         (`image/svg+xml`) under strict `os.path.realpath` containment checks
-         whenever `base_dir` is provided.
-      4. Imports existing `.pptx` decks ordered strictly by `presentation.xml`
-         `<p:sldIdLst>`, recovering titles, subtitles, bullets/paragraphs,
-         `<a:tbl>` tables, and per-slide `notesSlide*.xml` speaker notes.
+    Provides SlideCraft's zero-dependency ISO/IEC 29500 PresentationML (`.pptx`)
+    deck compiler, Markdown <-> Slides converter, and `.pptx` importer with 6
+    layouts, 3 themes, 16:9/4:3 ratios, `<a:tbl>` tables, speaker notes, and
+    paired 600-DPI PNG + native `<asvg:svgBlip>` vector SVG embedding.
 
-Key Invariants & Design Notes:
-    - Zero external dependencies required; all XML parts are sanitized against
-      illegal XML 1.0 control bytes and verified well-formed.
-    - Crash-safe atomic writes via `multi_writer.core.recovery.atomic_write_bytes`.
-    - Zero silent `except ...: pass` handlers; recovered failures are recorded
-      through `multi_writer.core.logging_utils.log_suppressed`.
+Security & Rootless Invariants:
+    - Pure-stdlib offline XML emitter sanitizing XML 1.0 control bytes,
+      enforcing `os.path.realpath` containment on local images when `base_dir`
+      is given, writing atomically via SafeLedger `atomic_write_bytes`, and
+      logging all recoverable fallbacks via `log_suppressed`.
+
+Key Exports:
+    - `ASVG_NS`, `A_NS`, `P14_NS`, `P_NS`, `R_NS`, `SVG_CONTENT_TYPE`,
+      `SVG_EXT_URI`, `VALID_LAYOUTS`, `VALID_TRANSITIONS`
+    - `SlideItem`, `PptxExporter`
 """
 
 from __future__ import annotations

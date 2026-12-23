@@ -1,3 +1,41 @@
+/* ============================================================================
+ * Multi-Writer Web Studio — CareKit, CipherGate, ShieldScan & FlowSketch
+ * ============================================================================
+ * Module:       web_studio/src/wave_n_wizards_security.js
+ * Layer / Role: Web Studio (CareKit Wizards, CipherGate, ShieldScan, FlowSketch)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+, WebCrypto (`crypto.subtle`) with pure-JS
+ *               SHA-256/PBKDF2 fallback (zero external CDNs or network calls)
+ *
+ * Purpose:
+ *   Provides browser-side security, wizard, and diagram subsystems for the
+ *   offline Web Studio:
+ *     1. LabBench strict `.ipynb` HTML output sanitizer (allowlist tags/attrs).
+ *     2. CareKit rootless Setup & Uninstall Wizard (safe OS command & script
+ *        generator for Windows, macOS, and Linux).
+ *     3. Direct Insert Image modal with SVG sanitization & LOF/caption builder.
+ *     4. CipherGate client-side 600k PBKDF2-HMAC-SHA256 project password lock
+ *        (WebCrypto + pure-JS fallback for file:// contexts).
+ *     5. ShieldScan offline phishing/homograph link scanner & CareKit Doctor.
+ *     6. FlowSketch 9-layout SmartArt vector SVG renderer & VectorPlot presets.
+ *
+ * Security & Rootless Invariants:
+ *   - 100% offline: zero external network requests, zero dynamic code
+ *     evaluation, and zero premature HTML script-close tokens.
+ *   - Single-quote POSIX and PowerShell escaping neutralizes shell injection
+ *     in custom `--prefix` / `-Prefix` paths; root/home prefixes fail closed.
+ *   - Constant-time string comparison (`wnConstantTimeEqual`) avoids timing
+ *     side channels when verifying CipherGate password digests.
+ *
+ * Key Exports (Studio Scope):
+ *   - `sanitizeNotebookHtmlOutput`, `wnShellQuoteSingle`,
+ *     `wnPowerShellQuoteSingle`, `wnValidateInstallPrefix`,
+ *     `buildWizardCommand`, `buildWizardScript`
+ *   - `wnConstantTimeEqual`, `wnSha256Bytes`, `wnHmacSha256Bytes`,
+ *     `wnPbkdf2Sha256HexSync`, `deriveProjectGateHash`,
+ *     `enableWebProjectGate`, `lockWebProjectGate`, `unlockWebProjectGate`
+ *   - `WN_ERROR_CATALOG`, `WN_SMARTART_PALETTES`, `WN_SMARTART_LAYOUTS`
+ * ============================================================================ */
 /* @PART:WAVE_N_TEST_DEFS */
                 ,
                 { id: 72, run: () => {
@@ -206,6 +244,8 @@
         const WN_NB_STRIP_BLOCKS_RE = /<(script|style|iframe|frame|frameset|object|embed|applet|svg|math|form|template)\b[\s\S]*?<\/\1[\s\S]*?>/gi;
 
         function sanitizeNotebookHtmlOutput(rawHtml) {
+            // Strip HTML comments and iteratively remove dangerous active-content blocks
+            // (up to 6 passes) to defeat nested obfuscation such as nested tag smuggling.
             let text = String(rawHtml == null ? "" : rawHtml)
                 .replace(/<!--[\s\S]*?-->/g, "");
             for (let pass = 0; pass < 6; pass++) {
@@ -213,6 +253,7 @@
                 if (next === text) break;
                 text = next;
             }
+            // Strip any unclosed trailing active-content tag through end of fragment.
             text = text.replace(/<(script|style|iframe|object|embed|svg)\b[\s\S]*$/i, "");
 
             return text.replace(/<(\/?)\s*([A-Za-z][A-Za-z0-9:-]*)([^>]*)>/g, (_full, slash, rawTag, rawRest) => {
@@ -249,10 +290,14 @@
             fromSource: false
         };
 
+        // POSIX single-quote escaping: wrap in '...' and replace internal ' with '\''
+        // so metacharacters (;, $, `, |, &&) are treated strictly as literal characters.
         function wnShellQuoteSingle(str) {
             return "'" + String(str == null ? "" : str).replace(/'/g, "'\\''") + "'";
         }
 
+        // PowerShell literal-string quoting: wrap in '...' and double internal single quotes
+        // so `$()`, backticks, and semicolons cannot execute during command invocation.
         function wnPowerShellQuoteSingle(str) {
             return "'" + String(str == null ? "" : str).replace(/'/g, "''") + "'";
         }
@@ -674,6 +719,8 @@
             return _wnBytesToHex(buf);
         }
 
+        // Constant-time digest comparison: XOR-accumulates length and every character
+        // without early-exit branching to avoid timing-oracle leakage on gate hashes.
         function wnConstantTimeEqual(a, b) {
             const sa = String(a || "");
             const sb = String(b || "");
@@ -685,6 +732,8 @@
             return diff === 0;
         }
 
+        // Pure-JS FIPS 180-4 SHA-256 fallback used when WebCrypto crypto.subtle is
+        // unavailable (for example, when opening the air-gapped HTML via file://).
         function wnSha256Bytes(msgBytes) {
             const msg = msgBytes instanceof Uint8Array ? msgBytes : utf8ToBytes(String(msgBytes || ""));
             const bitLen = msg.length * 8;

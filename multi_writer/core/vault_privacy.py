@@ -1,38 +1,39 @@
 """
-Multi-Writer — AES-256-GCM Project Vault & Pre-Export Privacy / PHI Gate
-======================================================================
+Multi-Writer — CipherGate & ShieldScan: Project Vault, Password Gate & PHI Scan
+==============================================================================
 Module:       multi_writer.core.vault_privacy
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — CipherGate / ShieldScan
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (hashlib, hmac, io, json, os, re, secrets, struct,
-              zipfile, datetime); multi_writer.core.{logging_utils,recovery,security};
-              optional `cryptography` for AES-256-GCM (automatic authenticated
-              Encrypt-then-MAC SHA-256 CTR + HMAC-SHA256 fallback)
+              zipfile, datetime); `multi_writer.core.{logging_utils,recovery,security}`;
+              optional `cryptography` for AES-256-GCM (stdlib EtM fallback)
 
 Purpose:
-    Provides two 100% offline privacy & security engines for research, clinical,
-    and literary manuscripts:
-      1. `ProjectVault`: Portable `.mwvault` authenticated binary archive format
-         (`MWVAULT1` header + version + cipher + iterations + salt + nonce +
-         authenticated ciphertext) supporting single files and full project
-         directories with PBKDF2-HMAC-SHA256 (600,000 iterations), AES-256-GCM
-         (or Encrypt-then-MAC SHA-256 CTR + HMAC-SHA256 fallback), atomic
-         writes (`atomic_write_bytes`), Zip-Slip / Zip-Bomb protection, and
-         strict fail-closed rejection (`VaultError`, subclass of `ValueError`)
-         on wrong passphrases or any 1-bit header/tag/ciphertext tamper.
-      2. `PrivacyPreflightScanner`: Strictly read-only pre-export scanner that
-         detects Luhn-valid South African 13-digit ID numbers (YYMMDD + Luhn),
-         clinical/research participant & sample IDs (`PAT`, `SUBJ`, `MRN`,
-         `SAMPLE`, `CASE`), personal filesystem paths (`/home/`, `/Users/`, `C:\\Users\\`,
-         `/spaces/`), leaked secrets/API keys/private key blocks, and
-         unredacted emails/phones — ALWAYS redacting every finding so raw
-         secrets/IDs NEVER appear verbatim in logs or reports.
+    Provides CipherGate and ShieldScan's offline cryptographic & privacy engines:
+      1. RFC 5869 HKDF-SHA256 (`hkdf_extract`, `hkdf_expand`, `hkdf_sha256`,
+         `derive_domain_subkeys`) for domain-separated encryption, MAC, and
+         verifier keys.
+      2. `ProjectVault` (`.mwvault` / `MWVAULT1`): 600k PBKDF2-HMAC-SHA256 +
+         AES-256-GCM (or pure-stdlib SHA-256-CTR + HMAC-SHA256 Encrypt-then-MAC)
+         file and directory encryption with atomic `0o600` writes and fail-
+         closed 1-bit tamper rejection.
+      3. `ProjectPasswordGate`: per-project salted 600k PBKDF2 lock with
+         exponential lockout backoff and zero plaintext password storage.
+      4. `PrivacyPreflightScanner` & `scan_phishing_and_scam_links`: read-only
+         pre-export PII/PHI, path, credential, and deceptive-link scanner that
+         always redacts matched secrets in reports.
 
-Key Invariants & Design Notes:
-    - Zero external cloud calls, zero telemetry, zero silent `except ...: pass`.
-    - `PrivacyPreflightScanner` never writes, creates, or mutates any target file.
-    - Every finding returned by `PrivacyPreflightScanner` enforces redaction
-      in both `redacted_match` and `message`.
+Security & Rootless Invariants:
+    - Zero external cloud calls, zero telemetry, constant-time `hmac.compare_digest`
+      for all tags/verifiers, Zip-Slip/Zip-Bomb guards, and explicit error logging.
+    - `PrivacyPreflightScanner` never mutates target files and redacts every
+      finding in both `redacted_match` and `message`.
+
+Key Exports:
+    - `VaultError`, `HKDF_SHA256_HASH_LEN`, `HKDF_SHA256_MAX_LEN`
+    - `hkdf_extract`, `hkdf_expand`, `hkdf_sha256`, `derive_domain_subkeys`
+    - `ProjectVault`, `ProjectPasswordGate`, `PrivacyPreflightScanner`,
+      `scan_phishing_and_scam_links`
 """
 
 from __future__ import annotations
@@ -114,6 +115,8 @@ def hkdf_expand(prk: bytes, info: bytes = b"", length: int = 32) -> bytes:
     if length == 0:
         return b""
 
+    # RFC 5869 §2.3 iterative HMAC-SHA256 feedback chain: T(i) = HMAC(PRK, T(i-1) || info || i),
+    # where single-byte counter `i` in 1..255 caps OKM at 255 * 32 = 8,160 bytes.
     n_blocks = (length + HKDF_SHA256_HASH_LEN - 1) // HKDF_SHA256_HASH_LEN
     okm = bytearray()
     prev = b""
@@ -244,6 +247,8 @@ class ProjectVault:
     @staticmethod
     def _derive_etm_subkeys(master_key: bytes) -> Tuple[bytes, bytes]:
         """Domain-separate independent 32-byte encryption and HMAC subkeys via RFC 5869 HKDF-Expand."""
+        # Distinct info labels prevent cross-primitive key reuse between SHA-256-CTR
+        # confidentiality encryption and HMAC-SHA256 Encrypt-then-MAC authentication.
         enc_key = hkdf_expand(master_key, b"MWVAULT1-ENC-KEY", 32)
         mac_key = hkdf_expand(master_key, b"MWVAULT1-MAC-KEY", 32)
         return enc_key, mac_key
@@ -267,6 +272,7 @@ class ProjectVault:
         out = bytearray(data_len)
         offset = 0
         counter = 0
+        # Big-endian 64-bit counter block avoids counter reuse within a 12-byte random nonce.
         while offset < data_len:
             keystream = hashlib.sha256(enc_key + nonce + counter.to_bytes(8, "big")).digest()
             end = min(offset + 32, data_len)

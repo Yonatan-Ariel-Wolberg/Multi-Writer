@@ -1,22 +1,29 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — Linux / Unix Standalone Binary Build Script (--onedir)
+# Multi-Writer — CareKit: Linux / Unix Standalone Binary Build Script (--onedir)
 # ==============================================================================
 # Script:       build_unix.sh
-# Layer:        Packaging & Scripts
-# License:      MIT (Commercial-Safe, Clean-Room Open Source)
-# Purpose:      Packages the Linux/Unix standalone Multi-Writer executable in a
-#               PyInstaller --onedir directory layout with bundled offline UI
-#               assets, application icons, LICENSE, THIRD_PARTY_NOTICES.md,
-#               SECURITY.md, licenses/, dynamic markdown/pybtex/plotly data,
-#               and the dual-engine LaTeX <-> DOCX compiler.
-# Invariants:
-#   - Strictly rootless build & output: never requires sudo or system paths.
-#   - LGPLv3 compliance: PyInstaller defaults to --onedir so PySide6 shared
-#     libraries remain dynamically linked and user-replaceable alongside the
-#     app, while PyQt6 is explicitly excluded and full license texts ship.
-#   - Uses targeted PySide6 hidden imports instead of whole-package collection
-#     to keep binary size lean while retaining WebEngine/Quick/QML dependencies.
+# Layer / Role: Packaging & Distribution — CareKit Unix Builder
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, python3 (>= 3.9), pip, pyinstaller, requirements.lock
+#
+# Purpose:
+#   Packages the Linux/Unix standalone Multi-Writer executable in a PyInstaller
+#   `--onedir` layout bundling offline UI assets, multi-resolution icons,
+#   `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, `licenses/`, dynamic
+#   markdown/pybtex/plotly data, and the dual-engine Typeset Studio <-> Folio
+#   Canvas compiler (`multiwriter`).
+#
+# Security & Rootless Invariants:
+#   - Strictly rootless user-space build & output; never requires elevated
+#     system privileges or writes to system directories.
+#   - LGPLv3 compliance: PyInstaller `--onedir` keeps LGPLv3 `PySide6` shared
+#     libraries dynamically linked and user-replaceable alongside the binary,
+#     explicitly excludes strong-copyleft Qt bindings, and ships full licenses.
+#   - Verifies mandatory legal artifacts exist before invoking PyInstaller.
+#
+# Key Exports / Entrypoints:
+#   - Output bundle: `dist/Multi-Writer/` (`--onedir` executable + LGPLv3 libs)
 # ==============================================================================
 set -euo pipefail
 

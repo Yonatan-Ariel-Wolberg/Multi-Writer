@@ -1,33 +1,29 @@
 r"""
-Multi-Writer — Native ISO/IEC 29500 Word Document Builder (DocxBuilder)
-======================================================================
+Multi-Writer — Folio Canvas: Native ISO/IEC 29500 `.docx` Builder (DocxBuilder)
+==============================================================================
 Module:       multiwriter.docx_engine.builder
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib (hashlib, os, re, subprocess, tempfile), python-docx, Pillow, optional Ghostscript (gs), multiwriter.docx_engine.*, multiwriter.parser.*, multi_writer.utils.syntax_highlighter
+Layer:        Dual-Engine Compiler — Folio Canvas OOXML Builder
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`hashlib`, `os`, `re`, `subprocess`, `tempfile`);
+              `python-docx`, Pillow, optional local Ghostscript (`gs`),
+              `multiwriter.{docx_engine,parser}.*`,
+              `multi_writer.utils.syntax_highlighter`
 
 Purpose:
-    Encapsulates all ISO/IEC 29500 OpenXML document synthesis for Multi-Writer's
-    dual-engine LaTeX-to-Word compiler. Translates parsed LaTeX AST elements
-    into publication-ready Microsoft Word (.docx) manuscripts featuring native
-    heading outlines, bookmarks and clickable cross-references, booktabs tables
-    with auto-landscape rotation, 300-DPI Ghostscript vector figures and TikZ
-    diagrams, native Word OMML display equations, syntax-highlighted code
-    listings, real Word TOC/LOF/LOT fields, and Harvard-sorted bibliographies.
+    Synthesizes publication-ready ISO/IEC 29500 `.docx` manuscripts from
+    parsed Typeset Studio LaTeX ASTs: native heading outlines, clickable
+    bookmarks/cross-references, TabulaPress Booktabs tables with auto-landscape
+    rotation, 300-DPI vector figures & TikZ diagrams, native `<m:oMathPara>` /
+    `<m:eqArr>` OMML display equations, syntax-highlighted code frames,
+    native TOC/LOF/LOT fields, and Harvard-sorted CiteVault bibliographies.
 
-Key Invariants & Design Notes:
-    - Synchronizes Normal body font size and line spacing from extracted LaTeX
-      layout geometry while enforcing <w:widowControl/>, <w:keepNext/> binding
-      for headings and figure captions, and <w:updateFields w:val="true"/> so
-      Word automatically refreshes TOC/LOF/LOT page numbers on open.
-    - Renders lstlisting, minted, and verbatim code blocks inside <w:cantSplit/>
-      1x1 shaded accent boxes tokenized via multi_writer.utils.syntax_highlighter
-      with xml:space="preserve" on every <w:t>, and applies #F1F5F9 pill shading
-      to inline \texttt/\code/\verb monospace runs.
-    - Embeds display equations and \begin{subequations} blocks in borderless
-      2-column tables pairing centered native OMML (<m:oMathPara>) with
-      right-aligned (X.Y)/(X.Ya) numbers, and caches Ghostscript 300-DPI PNG
-      conversions by SHA-256 + mtime inside a managed temporary directory.
+Security & Rootless Invariants:
+    - Enforces `<w:widowControl/>`, `<w:keepNext/>`, `<w:cantSplit/>`, and
+      `<w:updateFields w:val="true"/>`; runs optional `gs` strictly with
+      `-dSAFER`/`shell=False` and content-addressed SHA-256 temp caching.
+
+Key Exports:
+    - `DocxBuilder`
 """
 
 import hashlib

@@ -1,27 +1,26 @@
 """
-Multi-Writer — Offline Manuscript Analytics & Word-Count Charts
-======================================================================
+Multi-Writer — ProsePulse: Offline Manuscript Analytics & Word-Count Charts
+==============================================================================
 Module:       multi_writer.analysis.graphs
-Layer:        Analysis
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib (html), multi_writer.core.project,
-              multi_writer.data_studio.publication_plotter (Matplotlib/Seaborn)
+Layer:        Analysis — ProsePulse / VectorPlot
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (html), `multi_writer.core.project`,
+              `multi_writer.data_studio.publication_plotter`
 
 Purpose:
     Computes per-document word counts across active manuscript scenes and
-    chapters (`ManuscriptAnalytics`) and renders self-contained HTML charts for
-    Multi-Writer's analytics panels via ``PublicationPlotterEngine`` (with a
-    graceful zero-dependency inline SVG fallback when Matplotlib is absent and
-    an explicit empty-state page for projects without prose documents).
+    chapters (`ManuscriptAnalytics`) and renders self-contained HTML/SVG charts
+    for ProsePulse panels via `PublicationPlotterEngine` (with a zero-dependency
+    inline SVG fallback when Matplotlib is absent).
 
-Key Invariants & Design Notes:
-    - Strict Air-Gap & Zero CDN Policy: Inline Matplotlib vector SVG needs no
-      external assets, and optional Plotly exports pass ``include_plotlyjs=True``
-      (never ``'cdn'``).
-    - XSS Prevention: All chapter titles are XML/HTML-escaped cleanly before
-      injection into SVG ``<text>``/``<title>`` tags or Plotly axis labels.
-    - Honest Accounting: Excludes ``NON_MANUSCRIPT_TYPES``, trashed descendants,
-      and ``is_unused`` drafts; never fabricates placeholder bars for empty books.
+Security & Rootless Invariants:
+    - Strictly air-gapped with zero CDN URLs: inline SVG requires no external
+      assets, and optional Plotly exports embed JS locally (`include_plotlyjs=True`).
+    - All chapter titles are strictly HTML/XML-escaped before SVG injection.
+    - Excludes `NON_MANUSCRIPT_TYPES`, trashed nodes, and `is_unused` drafts.
+
+Key Exports:
+    - `ManuscriptAnalytics`
 """
 
 from __future__ import annotations

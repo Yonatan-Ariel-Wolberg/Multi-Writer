@@ -1,28 +1,38 @@
 #!/usr/bin/env python3
 r"""
-Multi-Writer — Cross-Platform Zero-GPL Graphical & CLI Setup Wizard
-======================================================================
+Multi-Writer — CareKit: Cross-Platform Zero-GPL Graphical & CLI Setup Wizard
+==============================================================================
 Module:       installer_gui.py
-Layer:        Packaging & Scripts
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Packaging & Scripts — CareKit Setup Wizard
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; optional PySide6 (LGPLv3) or stdlib tkinter
 
 Purpose:
-    Provides an interactive 100% Zero-GPL rootless setup wizard (with System
-    Doctor preflight and First-Run Workspace Setup) plus `--uninstall` mode for
-    Multi-Writer across Windows, macOS, and Linux, handling destination
-    validation, disk-space checks, dual-package copying (`multi_writer` +
-    `multiwriter`), optional isolated `.venv` provisioning, and OS shortcuts.
+    Provides an interactive 100% Zero-GPL rootless setup wizard (with CareKit
+    Doctor preflight and First-Run Workspace Setup) plus `--uninstall` mode
+    across Windows, macOS, and Linux, handling destination validation, disk-
+    space checks, dual-package copying (`multi_writer` + `multiwriter`),
+    optional isolated `.venv` provisioning, and user-space OS shortcuts.
 
-Key Invariants & Design Notes:
-    - Strictly rootless: installs into per-user directories (`%LOCALAPPDATA%\Programs`,
-      `~/Applications`, `~/.local/share/multi-writer`) without admin elevation.
-    - Strictly Zero-GPL fallback ladder: prefers LGPLv3 `PySide6`, falls back to
-      stdlib `tkinter`, then an interactive CLI wizard (zero GPL bindings).
-    - Windows `.lnk` shortcuts invoke a static PowerShell script via UTF-16LE
+Security & Rootless Invariants:
+    - Strictly rootless: installs into per-user directories
+      (`%LOCALAPPDATA%\Programs`, `~/Applications`, `~/.local/share/multi-writer`)
+      without administrator elevation.
+    - Strictly Zero-GPL UI fallback ladder: LGPLv3 `PySide6` -> stdlib `tkinter`
+      -> interactive CLI wizard (zero strong-copyleft bindings).
+    - Windows `.lnk` shortcuts invoke a static PowerShell payload via UTF-16LE
       `-EncodedCommand` reading strictly from env vars (zero string interpolation).
-    - Clean uninstallation deletes app binaries, shortcuts, and Ollama/Qt caches
-      while preserving user manuscripts unless `--purge-user-data` is explicit.
+    - Preserves user manuscripts during clean uninstall unless `--purge-user-data`
+      is explicitly requested.
+
+Key Exports:
+    - `run_preflight_doctor`, `save_first_run_workspace_config`,
+      `get_default_install_dir`, `get_free_disk_space_bytes`,
+      `estimate_required_space_bytes`, `resolve_launch_command`,
+      `create_desktop_shortcut`, `create_menu_shortcut`,
+      `perform_installation`, `perform_clean_uninstall`
+    - `InstallWorker`, `DoctorPreflightPage`, `FirstRunWorkspacePage`,
+      `WelcomePage`, `DirectoryPage`, `OptionsPage`
 """
 
 import base64

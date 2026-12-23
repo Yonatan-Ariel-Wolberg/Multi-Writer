@@ -1,31 +1,28 @@
 """
-Multi-Writer — Pure-Python Multi-Sheet Spreadsheet Workbook Engine
-======================================================================
+Multi-Writer — GridCalc: Pure-Python Multi-Sheet Spreadsheet Workbook Engine
+==============================================================================
 Module:       multi_writer.data_studio.calc_workbook
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib; optional openpyxl for native .xlsx export
+Layer:        Data Studio — GridCalc (`.xlsx`/`.ods`/`.csv`/`.tsv`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib; optional `openpyxl` for `.xlsx` interop
 
 Purpose:
-    Implements an offline LibreOffice Calc and Excel compatible multi-sheet
-    workbook engine (``CalcWorkbook``, ``CalcSheet``, ``CalcCell``) with
-    topological DAG formula recalculation, 40+ spreadsheet functions, pivot
-    tables, Goal Seek root-finding, conditional formatting, and ODS/XLSX/CSV/TSV
-    export interoperable with ``TabularDataset``.
+    Implements GridCalc's offline multi-sheet sparse workbook engine
+    (`CalcWorkbook`, `CalcSheet`, `CalcCell`) with topological DAG formula
+    recalculation, 40+ spreadsheet functions, pivot tables, Goal Seek
+    root-finding, conditional formatting, and `.ods`/`.xlsx`/`.csv`/`.tsv`
+    export interoperable with `TabularDataset`.
 
-Key Invariants & Design Notes:
-    - Zero ``eval()``/``exec()``: compound arithmetic expressions are reduced
-      through ``safe_eval_arithmetic`` after inline function/cell substitution,
-      with explicit ``**`` rejection to block exponentiation CPU/memory DoS.
-    - ``evaluate_all`` builds a cross-sheet formula dependency graph and runs
-      Kahn's topological sort in O(V + E); cyclic or downstream-of-cycle cells
-      are deterministically marked ``#CYCLE!`` without infinite recursion.
-    - Range-aligned functions (``SUMIF``, ``XLOOKUP``, ``MATCH``, ``SUMPRODUCT``,
-      ``CORREL``) pass ``preserve_none=True`` so sparse cells never shift index
-      pairing across parallel ranges.
-    - ``ROUNDUP``/``ROUNDDOWN`` use ``decimal.Decimal`` with ``ROUND_UP`` /
-      ``ROUND_DOWN`` to match Excel's round-away-from/toward-zero semantics on
-      negative numbers without binary floating-point drift.
+Security & Rootless Invariants:
+    - Zero dynamic code evaluation: arithmetic expressions parse strictly via
+      `safe_eval_arithmetic` with `**` exponentiation DoS blocked.
+    - Kahn's topological sort resolves cross-sheet dependencies in `O(V + E)`
+      and marks cyclic cells deterministically as `#CYCLE!`.
+    - Uses `decimal.Decimal` rounding and `preserve_none=True` range pairing.
+
+Key Exports:
+    - `SpillArray`, `col_to_index`, `index_to_col`, `CalcCell`, `CalcSheet`,
+      `CalcWorkbook`
 """
 
 import os

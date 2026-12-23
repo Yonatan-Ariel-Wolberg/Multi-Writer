@@ -1,28 +1,29 @@
 r"""
-Multi-Writer — Quarto Executable Chunks, Slide Decks & Typst Exporter
-======================================================================
+Multi-Writer — SlideCraft & LabBench: Executable Chunks, Beamer/HTML5 & Typst
+==============================================================================
 Module:       multi_writer.export.quarto_slides
-Layer:        Exporters
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib (re, html, os, shutil, subprocess, sys, tempfile), multi_writer.core.recovery, multi_writer.utils.syntax_highlighter
+Layer:        Exporters — SlideCraft / LabBench / Typeset Studio (`.typ`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`re`, `html`, `os`, `shutil`, `subprocess`, `sys`,
+              `tempfile`); `multi_writer.core.recovery`,
+              `multi_writer.utils.syntax_highlighter`
 
 Purpose:
-    Provides opt-in Quarto/R Markdown executable code chunk evaluation
-    ({python} and {r}), multi-format presentation deck generation (LaTeX Beamer
-    .tex and 100% offline Reveal.js-style HTML5), and a clean-room Typst (.typ)
-    exporter with optional local `typst compile` invocation.
+    Provides opt-in `{python}`/`{r}` executable code-chunk evaluation,
+    SlideCraft LaTeX Beamer (`.tex`) and zero-CDN offline HTML5 presentation
+    deck export (`SlideDeckExporter`), and clean-room Typst (`.typ`) document
+    export (`TypstExporter`) with optional local `typst compile`.
 
-Key Invariants & Design Notes:
-    - Fail-closed execution security guard: execute_code_chunks defaults
-      strictly to allow_execute=False and never spawns a subprocess unless
-      explicitly opted in; opted-in runs execute in an isolated working
-      directory with headless MPLBACKEND=Agg, --vanilla Rscript, and timeouts.
-    - Auto-flags Beamer frames containing code fences as [fragile] with lazy
-      listings/xcolor preamble injection, and produces zero-CDN offline HTML5
-      slide decks with syntax highlighting, presenter notes (S), and theme
-      toggling (T).
-    - Translates Markdown/Quarto headings, tables, figures, citations, and
-      common LaTeX math macros into Typst .typ markup persisted via atomic_write.
+Security & Rootless Invariants:
+    - Fail-closed execution guard: `execute_code_chunks` defaults strictly to
+      `allow_execute=False` and runs opted-in chunks only in an isolated temp
+      directory (`MPLBACKEND=Agg`, `--vanilla`, bounded timeout, `shell=False`).
+    - Auto-flags Beamer `[fragile]` code frames, produces zero-CDN HTML5
+      slides, and persists Typst outputs atomically via SafeLedger.
+
+Key Exports:
+    - `ExecutedChunk`, `CodeChunkExecutionResult`, `execute_code_chunks`,
+      `Slide`, `SlideDeckExporter`, `TypstExporter`
 """
 
 from __future__ import annotations

@@ -1,22 +1,28 @@
 """
-Multi-Writer — Overleaf / Markdown Split-Pane Live Editor
-======================================================================
+Multi-Writer — InkFlow: Split-Pane Live Markdown & CriticMarkup Editor
+==============================================================================
 Module:       multi_writer.editors.markdown_editor
-Layer:        Editors
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (hashlib, json, os, re); optional PySide6 via qt_compat; live_preview; spellcheck
+Layer:        Editors — InkFlow (`.md`/`.txt`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (hashlib, json, os, re); optional LGPLv3 `PySide6`
+              via `qt_compat`; `live_preview`, `spellcheck`
 
 Purpose:
-    Implements the split-pane Markdown authoring tab with live rendered preview,
-    inline spellcheck, readability overlays, slash-command & autocomplete
-    helpers, focus/typewriter modes, review comments, and LaTeX tab sync.
+    Implements InkFlow's split-pane Markdown authoring tab
+    (`OverleafMarkdownEditor`) with live rendered preview, StyleGuard inline
+    spellcheck and readability overlays, slash-command & autocomplete helpers,
+    focus/typewriter modes, review comments, and OmniSync synchronization.
 
-Key Invariants & Design Notes:
-    - Guards `QWebEngineView` behind `can_use_webengine()` (falling back to
-      `QTextBrowser` in offscreen/CI environments) and disables remote URLs,
-      popup windows, and native plugins for 100% air-gap security.
-    - Separates fast preview updates (250 ms debounce) from heavier readability
-      analytics (500 ms debounce) so typing stays responsive on long chapters.
+Security & Rootless Invariants:
+    - Strictly offline air-gap preview: guards `QWebEngineView` behind
+      `can_use_webengine()` with `QTextBrowser` fallback, disabling remote
+      URLs, popups, and plugins; debounces preview and analytics timers cleanly.
+
+Key Exports:
+    - `expand_slash_command`, `get_slash_command_candidates`,
+      `compute_focus_span`, `build_environment_snippet`,
+      `discover_project_images`, `get_completion_candidates`,
+      `OverleafMarkdownEditor`
 """
 
 import hashlib

@@ -1,24 +1,26 @@
-"""
-Multi-Writer — Visual Complex Table Builder Dialog & Pure-Python Model
-======================================================================
+r"""
+Multi-Writer — TabulaPress: Visual Complex Table Builder Dialog & Model
+==============================================================================
 Module:       multi_writer.ui.table_builder_dialog
-Layer:        Desktop UI & Table Export Engine
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (+ optional PySide6 via headless_qt / python-docx)
+Layer:        Desktop UI — TabulaPress Visual Table Designer
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib; optional LGPLv3 `PySide6` via `headless_qt`,
+              optional `python-docx`
 
 Purpose:
-    Provides an offline, interactive visual builder for publication-grade
-    complex academic tables supporting:
-      - Multi-column & multi-row merged cells (`\\multicolumn` / `\\multirow` /
-        OOXML `gridSpan` & `vMerge`)
-      - Diagonal split corner headers (`\\diagbox{Row}{Col}` / inline SVG /
-        OOXML `<w:tl2br/>`)
-      - Grouped super-headers with `\\cmidrule(lr){c1-c2}`
-      - Highlighted data rows and full-width Panel Banner rows
-      - Structured table footnotes (`\\threeparttable` + `\\tablenotes`)
-      - Live HTML preview across Light, Dark, and Book Sepia themes
-      - 1-click export to LaTeX Booktabs, Markdown, HTML, and ISO/IEC 29500
-        Word `.docx` passing `audit_openxml_compliance()`
+    Provides TabulaPress's offline visual designer (`ComplexTableBuilderDialog`)
+    and pure-Python model (`ComplexTableModel`, `TableCellSpec`) supporting
+    multi-column/multi-row merges (`\multicolumn`/`\multirow`/OOXML `gridSpan`
+    & `vMerge`), diagonal headers (`\diagbox` / `<w:tl2br/>`), grouped super-
+    headers, panel banners, footnotes, live 3-theme HTML preview, and 1-click
+    export to LaTeX Booktabs, Markdown, HTML, and ISO/IEC 29500 `.docx`.
+
+Security & Rootless Invariants:
+    - Pure-Python model works headlessly; HTML previews escape cell text cleanly
+      and emitted `.docx` tables pass `audit_openxml_compliance()`.
+
+Key Exports:
+    - `TableCellSpec`, `ComplexTableModel`, `ComplexTableBuilderDialog`
 """
 
 from __future__ import annotations

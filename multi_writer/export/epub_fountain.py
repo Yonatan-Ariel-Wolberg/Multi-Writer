@@ -1,29 +1,27 @@
 r"""
-Multi-Writer — EPUB 3 Book Builder & Fountain Screenplay Engine
-======================================================================
+Multi-Writer — PressForge & SceneScript: EPUB 3 Book & `.fountain` Engine
+==============================================================================
 Module:       multi_writer.export.epub_fountain
-Layer:        Exporters
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (zipfile, zlib, struct, html, re, textwrap, uuid, datetime), multi_writer.utils.syntax_highlighter
+Layer:        Exporters — PressForge (`.epub`) / SceneScript (`.fountain`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (`zipfile`, `zlib`, `struct`, `html`, `re`,
+              `textwrap`, `uuid`, `datetime`); `multi_writer.utils.syntax_highlighter`
 
 Purpose:
-    Implements two zero-dependency pure-Python publishing engines: a Vellum /
-    Atticus-class EPUB 3.2 book builder with ornamental chapter themes, drop
-    caps, automated frontmatter/backmatter, and multi-device trim previews,
-    plus a complete Fountain 1.1 screenplay parser with HTML preview and
-    Hollywood-standard Courier 12pt PDF-1.4 export.
+    Implements two pure-Python publishing engines completely offline:
+    PressForge's OCF 3.2 / EPUB 3.2 book builder (`Epub3Exporter`) with
+    chapter themes, drop caps, frontmatter/backmatter, and device trim preview,
+    plus SceneScript's `.fountain` 1.1 screenplay parser (`FountainParser`) and
+    Courier 12 pt PDF-1.4 exporter (`FountainExporter`).
 
-Key Invariants & Design Notes:
-    - OCF 3.2 / EPUB 3.2 compliance: writes the exact ASCII mimetype entry
-      first and uncompressed (ZIP_STORED), emits strictly valid XHTML5 chapter
-      documents with syntax-highlighted code blocks, and bundles both EPUB 3
-      nav.xhtml and legacy Kindle/EPUB 2 toc.ncx navigation manifests.
-    - Protects inline code pills prior to HTML escaping and Markdown emphasis
-      substitution so XML metacharacters and literal * or _ never produce
-      malformed XHTML inside strict e-reader validators.
-    - Enforces Academy/WGA US Letter Courier 12pt PDF-1.4 screenplay metrics
-      (612x792 pt, 12 pt leading, 7.2 pt fixed character advance, ~54 lines/page)
-      with WinAnsi text escaping and exact 10-digit xref byte-offset tables.
+Security & Rootless Invariants:
+    - Pure-stdlib, offline, rootless; writes EPUB 3.2 `mimetype` first and
+      uncompressed (`ZIP_STORED`), shields inline code before HTML escaping to
+      guarantee valid XHTML5, and emits exact 10-digit PDF-1.4 `xref` offsets.
+
+Key Exports:
+    - `Epub3Exporter`, `render_book_device_preview_html`
+    - `FountainElement`, `FountainDocument`, `FountainParser`, `FountainExporter`
 """
 
 import datetime

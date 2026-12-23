@@ -1,22 +1,25 @@
 """
-Multi-Writer — Distraction-Free Typewriter Mode & Sprint Tracker
-======================================================================
+Multi-Writer — InkFlow & ProsePulse: Distraction-Free Typewriter & Sprint Mode
+==============================================================================
 Module:       multi_writer.editors.typewriter_mode
-Layer:        Editors
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (time); optional PySide6 via multi_writer.ui.qt_compat
+Layer:        Editors — InkFlow / ProsePulse Focus & Sprint Mode
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (time); optional LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Implements the fullscreen distraction-free typewriter editor, reusable
-    center-locked vertical scrolling (`center_cursor_in_viewport`), Pomodoro
-    word-sprint velocity tracking (WPM + session goals), and four reading themes.
+    Implements Multi-Writer's fullscreen distraction-free typewriter editor
+    (`TypewriterEditorWidget`), center-locked scrolling
+    (`center_cursor_in_viewport`), Pomodoro word-sprint velocity tracking
+    (`TypewriterSprintTracker`), and four curated reading themes.
 
-Key Invariants & Design Notes:
-    - Uses `multi_writer.ui.qt_compat` (PySide6-first LGPLv3) with complete
-      headless widget/signal stubs so sprint logic and scroll centering run
-      identically in offscreen CI and live desktop sessions.
-    - Blocks `textChanged` signals around programmatic `set_text()` updates so
-      document loading never inflates sprint word counts or marks dirty state.
+Security & Rootless Invariants:
+    - Uses LGPLv3 `PySide6`-first `qt_compat` with full headless stubs and
+      blocks `textChanged` around programmatic loads so word-sprint telemetry
+      stays exact.
+
+Key Exports:
+    - `center_cursor_in_viewport`, `TypewriterSprintTracker`,
+      `TypewriterEditorWidget`
 """
 
 import time

@@ -1,30 +1,28 @@
 """
-Multi-Writer — Offline SQLite SQL Studio Engine & Interactive Panel
-======================================================================
+Multi-Writer — QueryForge: Offline Read-Only SQLite Browser & SQL Panel
+==============================================================================
 Module:       multi_writer.data_studio.sql_studio
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (sqlite3, pathlib, time, re); optional PySide6 via ui.qt_compat
+Layer:        Data Studio — QueryForge (`.sqlite`/`.db`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`sqlite3`, `pathlib`, `time`, `re`);
+              optional LGPLv3 `PySide6` via `ui.qt_compat`; optional `duckdb`
 
 Purpose:
-    Provides an offline, zero-dependency SQL Studio over both external SQLite
-    databases (``.db``, ``.sqlite``, ``.sqlite3``) and loaded in-memory
-    ``TabularDataset`` tables (CSV/TSV/Excel/JSON). Supports multi-table ``JOIN``,
-    CTEs (``WITH`` / ``WITH RECURSIVE``), window functions (``RANK() OVER``),
-    ``GROUP BY`` / ``HAVING``, and ``EXPLAIN QUERY PLAN``.
+    Provides QueryForge's offline SQL workspace (`OfflineSqlEngine`,
+    `SqlStudioPanel`) over external SQLite databases and in-memory
+    `TabularDataset` tables, supporting JOINs, recursive CTEs, window
+    functions, `EXPLAIN QUERY PLAN`, and optional read-only Parquet attachment.
 
-Key Invariants & Design Notes:
-    - **Strict Read-Only Default**: ``attach_sqlite_db(path, read_only=True)``
-      attaches external SQLite files strictly via URI ``?mode=ro`` (with
-      ``immutable=1`` fallback for read-only filesystems), enforces
-      ``PRAGMA query_only = ON``, AND installs a read-only SQLite authorizer
-      during user queries so clinical/benchmark SQLite DBs can never be mutated
-      unless the user explicitly toggles Read-Write Sandbox (``read_only=False``).
-    - **Resource Guards**: ``conn.set_progress_handler`` enforces ``timeout_sec``
-      (default 10 s) to abort runaway queries cleanly; ``fetchmany(max_rows + 1)``
-      caps memory at ``max_rows`` (default 10,000) and reports ``truncated: True``.
-    - **Qt + Headless Parity**: ``SqlStudioPanel`` flows through ``ui.qt_compat``
-      with full headless stubs and Light / Dark / Book Sepia theme support.
+Security & Rootless Invariants:
+    - Strict read-only default: attaches external SQLite DBs via URI `?mode=ro`
+      (with `immutable=1` fallback), `PRAGMA query_only = ON`, and a read-only
+      SQLite authorizer so benchmark/clinical DBs can never be mutated unless
+      explicitly unlocked (`read_only=False`).
+    - Bounded execution: `set_progress_handler` enforces `timeout_sec` and
+      `fetchmany(max_rows + 1)` caps memory footprint cleanly.
+
+Key Exports:
+    - `OfflineSqlEngine`, `SqlStudioPanel`, `attach_parquet_duckdb`
 """
 
 from __future__ import annotations

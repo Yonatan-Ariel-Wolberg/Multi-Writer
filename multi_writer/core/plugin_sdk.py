@@ -1,34 +1,30 @@
 """
-Multi-Writer — Lightweight Local Plugin SDK with Strict SHA-256 Trust Gate
-======================================================================
+Multi-Writer — CipherGate & CareKit: Local Plugin SDK with SHA-256 Trust Gate
+==============================================================================
 Module:       multi_writer.core.plugin_sdk
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — Extensibility & Trust Gate
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (dataclasses, hashlib, hmac, importlib.util, json,
-              os, re, sys); multi_writer.core.{logging_utils,recovery,security}
+              os, re, sys); `multi_writer.core.{logging_utils,recovery,security}`
 
 Purpose:
-    Provides a 100% offline, fail-closed local plugin discovery and execution
-    SDK for Multi-Writer:
-      - Discovers plugins cleanly from `~/.multi_writer/plugins/` and optional
-        `<project>/.multiwriter_plugins/` without executing any code during
-        discovery.
-      - Validates `plugin.json` manifests (`id`, `name`, `version`, `license`,
-        `capabilities` in `{"template", "chart", "exporter", "linter"}`, and
-        `entrypoint`).
-      - Enforces strict `os.path.realpath` containment so plugin manifests and
-        entrypoints can never escape their plugin root via `..` or symlinks.
-      - Enforces a **Strict Trust Gate**: project-local plugins (and untrusted
-        plugins in general) are NEVER auto-executed unless explicitly approved
-        via `trust_plugin(plugin_id, sha256)`; verifies the entrypoint file's
-        SHA-256 against the user's trust allowlist in constant time right before
-        `importlib` loading, rejecting any tampered plugin cleanly.
-      - Exposes a capability-enforced `PluginRegistry` for registering custom
-        `template`, `chart`, `exporter`, and `linter` extensions.
+    Provides a 100% offline, fail-closed local plugin discovery and capability-
+    scoped execution SDK (`PluginManager`, `PluginRegistry`) scanning
+    `~/.multi_writer/plugins/` and optional `<project>/.multiwriter_plugins/`
+    for `template`, `chart`, `exporter`, and `linter` extensions.
 
-Key Invariants & Design Notes:
-    - Zero cloud plugin marketplace, zero remote code download, zero `eval`/`exec`.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Zero remote marketplace, zero network fetches, zero dynamic code
+      evaluation, and zero code execution during plugin discovery.
+    - Strict `os.path.realpath` containment blocks `..` / symlink escapes;
+      untrusted or project-local plugins fail closed (`PluginTrustError`)
+      unless explicitly approved via `trust_plugin(plugin_id, sha256)` and
+      verified in constant time (`hmac.compare_digest`) right before load.
+
+Key Exports:
+    - `VALID_CAPABILITIES`, `PluginError`, `PluginSecurityError`,
+      `PluginTrustError`, `PluginDescriptor`, `PluginRegistry`,
+      `PluginManager`, `compute_file_sha256`, `compute_plugin_bundle_sha256`
 """
 
 from __future__ import annotations

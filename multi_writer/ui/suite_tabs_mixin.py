@@ -1,34 +1,28 @@
 """
-Multi-Writer — Suite Tabs Mixin (Slide/Notebook/SQL/Scrivener + Wave H/J Shell Wiring)
-======================================================================
+Multi-Writer — Studio Shell: Suite Tabs & Tool-Wiring Mixin
+==============================================================================
 Module:       multi_writer.ui.suite_tabs_mixin
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os, re); multi_writer.core.logging_utils;
-              multi_writer.ui.{headless_qt,theme}; lazy Wave F/G/H/J modules
+Layer:        Desktop UI — SlideCraft / LabBench / QueryForge / QuillBinder /
+              ChronoDiff / CipherGate / ShieldScan / CareKit Shell Mixin
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`os`, `re`); `multi_writer.core.logging_utils`,
+              `multi_writer.ui.{headless_qt,theme}`; lazy feature modules
 
 Purpose:
     Keeps `multi_writer/ui/main_window.py` strictly modular (< 4,500 LOC) by
-    encapsulating all Slide Studio (`.pptx`), Notebook Studio (`.ipynb`),
-    SQL Studio shortcut wiring, Scrivener (`.scriv`) import/export, Wave H
-    Local Git Collaboration Panel, Encrypted LAN Peer Sync controls, JSON
-    i18n/RTL language switching, Qt Accessibility audit/metadata pass,
-    Wave J Tools/Insert menu & Command Palette wiring (Complex Table Builder,
-    SVG Figure Annotator, PDF/A-2b & Print Preflight, Insert Page Numbering
-    Break, Encrypted Vault Lock/Unlock, Privacy & Secret Pre-Flight Scan,
-    Read Aloud Offline TTS, and Local Plugin Manager), active-document sync
-    hooks, 3-theme propagation (Light / Dark / Book Sepia), quick export
-    helpers, and clean shutdown cleanup in a dedicated mixin.
+    encapsulating SlideCraft, LabBench, QueryForge, QuillBinder `.scriv` I/O,
+    ChronoDiff local Git, OmniSync encrypted LAN sync, 6-locale i18n/RTL,
+    accessibility audits, TabulaPress complex table builder, VectorPlot SVG
+    annotator, PressForge PDF/A-2b preflight, CipherGate vaults, ShieldScan
+    privacy scans, offline TTS, and plugin manager wiring.
 
-Key Invariants & Design Notes:
-    - Uses defensive lazy imports with structured logging (`log_suppressed`) so
-      app startup stays fast and never crashes if optional modules are absent.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
-    - Preserves canonical Activity Rail workspace tab counts (`write`: 4,
-      `plan`: 4, `cite`: 1, `data`: 1, `review`: 1) by mounting Slide Studio,
-      Notebook Studio, and Local Git Collaboration into dedicated `"slides"`,
-      `"notebook"`, and `"git"` tab workspaces reachable from the Command
-      Palette, Tools menu, and API.
+Security & Rootless Invariants:
+    - Defensive lazy imports with explicit `log_suppressed` logging, 3-theme
+      propagation, clean shutdown cleanup, and preserved canonical Activity
+      Rail workspace tab counts.
+
+Key Exports:
+    - `SuiteTabsMixin`
 """
 
 from __future__ import annotations

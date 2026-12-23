@@ -1,27 +1,34 @@
 """
-Multi-Writer — Offline Reference Manager, Citation Audit & PDF Extractor
-======================================================================
+Multi-Writer — CiteVault: Offline Reference Manager, Audit & PDF Extractor
+==============================================================================
 Module:       multi_writer.references.manager
-Layer:        References
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (os, re, json, sqlite3, urllib, xml.etree) +
-              optional pybtex & pypdf; multi_writer.core.recovery
+Layer:        References — CiteVault (`.bib`/`.ris`/`.sqlite` Compatibility)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`os`, `re`, `json`, `sqlite3`, `urllib`,
+              `xml.etree`); `multi_writer.core.recovery`; optional `pybtex`,
+              `pypdf`
 
 Purpose:
-    Owns the headless bibliographic engine: ReferenceItem & ReferenceManager
-    CRUD, inverted token search, BibTeX/RIS/CSL-JSON/Zotero/Mendeley import,
-    7-style citation & bibliography formatting, manuscript-wide Pandoc and
-    LaTeX/BibLaTeX citation auditing, pypdf annotation extraction, and opt-in
-    DOI/PMID/arXiv/ISBN metadata and retraction lookup.
+    Owns CiteVault's headless bibliographic engine: `ReferenceItem` &
+    `ReferenceManager` CRUD, inverted token search, `.bib`/`.ris`/CSL-JSON and
+    read-only local SQLite library imports, 7-style citation formatting,
+    project-wide citation auditing, PDF annotation extraction, and strictly
+    opt-in DOI/PMID/arXiv/ISBN lookup.
 
-Key Invariants & Design Notes:
+Security & Rootless Invariants:
     - Strict air-gap default: `fetch_identifier_metadata` raises
-      PermissionError unless `allow_network=True` is explicitly passed, and
-      `_http_get_text` refuses non-HTTPS URLs.
-    - All JSON and BibTeX exports use atomic_write; Zotero/Mendeley SQLite
-      imports open strictly via `?mode=ro` (never read-write); citekey
-      collisions use bijective base-26 suffixes (a..z, aa..zz) so existing
-      entries are never silently overwritten.
+      `PermissionError` unless `allow_network=True` is explicit, and refuses
+      non-HTTPS URLs.
+    - All JSON/BibTeX writes use SafeLedger `atomic_write`; local SQLite
+      imports open strictly via `?mode=ro`; citekey collisions disambiguate
+      losslessly via bijective base-26 suffixes.
+
+Key Exports:
+    - `CollectionNode`, `clean_mendeley_bibtex`, `ReferenceItem`,
+      `ReferenceManager`, `extract_citation_keys_from_text`,
+      `audit_project_citations`, `extract_pdf_annotations`,
+      `format_pdf_annotations_markdown`, `classify_identifier`,
+      `fetch_identifier_metadata`
 """
 
 import difflib

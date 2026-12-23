@@ -1,42 +1,30 @@
 """
-Multi-Writer — Universal 15-Format Input Auto-Detection & Ingestion Router
-======================================================================
+Multi-Writer — PolyMorph & Atlas Explorer: Universal 15-Format Ingestion Router
+==============================================================================
 Module:       multi_writer.core.universal_import
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — Universal Multi-Format Importer
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (csv, dataclasses, html, html.parser, io, json, os,
               pathlib, re, xml.etree.ElementTree, zipfile);
-              multi_writer.core.{logging_utils,scrivener_io,security}
+              `multi_writer.core.{logging_utils,ole2_reader,scrivener_io,security}`
 
 Purpose:
-    Provides `import_any_input(path: str | Path) -> ImportedDocument` that cleanly
-    auto-detects and ingests ALL 15+ writing, academic, presentation, spreadsheet,
-    publishing, notebook, and reference formats completely offline:
-      1.  `.md` / `.markdown` / `.txt` (BOM & UTF-16 safe)
-      2.  `.tex` / `.ltx` (single-file OR multi-file `\\input`/`\\include`/`\\subfile` Overleaf tree)
-      3.  `.zip` (hardened Overleaf ZIP auto-detecting `main.tex` or root `.tex`/`.md`,
-          strictly blocking Zip-Slip, symlinks, Zip-Bombs, and XXE)
-      4.  `.docx` / `.dotx` (OOXML Word documents & templates, Zip-Bomb/XXE hardened)
-      5.  `.dot` / `.doc` (legacy binary OLE2 Word templates/documents via graceful
-          UTF-16LE/ASCII text extraction + EncryptedPackage detection)
-      6.  `.odt` / `.ott` (OASIS OpenDocument Text & Templates)
-      7.  `.scriv` (Scrivener 2/3 `.scriv` bundles, directory or zipped)
-      8.  `.pptx` / `.potx` (PowerPoint slides + speaker notes)
-      9.  `.xlsx` / `.csv` / `.tsv` (Excel workbooks + delimited tables -> Markdown tables)
-      10. `.epub` (EPUB 2/3 OPF spine order + XHTML chapters)
-      11. `.html` / `.htm` (strictly sanitized via `HTMLSanitizer` before conversion)
-      12. `.rtf` (binary-safe RTF 1.x -> Markdown with lone-surrogate sanitization)
-      13. `.ipynb` (Jupyter Notebook markdown/code/raw cells + outputs)
-      14. `.bib` (BibTeX, UTF-8 BOM safe)
-      15. `.ris` (RIS reference records, UTF-8 BOM safe)
+    Auto-detects and ingests 15+ document, academic, slide, tabular, e-book,
+    notebook, and citation formats completely offline via `import_any_input()`:
+    `.md`/`.txt`, `.tex`/`.ltx` (single or multi-file), `.zip` LaTeX archives,
+    `.docx`/`.dotx`, legacy OLE2 `.doc`/`.dot`, `.odt`/`.ott`, `.scriv`,
+    `.pptx`/`.potx`, `.xlsx`/`.csv`/`.tsv`, `.epub`, `.html`/`.htm`, `.rtf`,
+    `.ipynb`, `.bib`, and `.ris`.
 
-Key Invariants & Design Notes:
-    - 100% offline, pure-stdlib resilient (never requires optional `python-pptx`
-      or `openpyxl` to parse `.pptx`/`.potx`/`.xlsx`).
-    - Pre-flight archive guard blocks Zip-Slip, symlinks, Zip-Bombs (streamed byte
-      budgets), and XML `<!DOCTYPE`/`<!ENTITY` Billion-Laughs attacks on every
-      ZIP/OOXML/ODF/EPUB input BEFORE XML parsing.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - 100% offline, pure-stdlib resilient (zero external office binaries).
+    - Pre-flight archive guard blocks Zip-Slip, symlinks, streamed Zip-Bombs,
+      encrypted OLE2 payloads, and XML `<!DOCTYPE`/`<!ENTITY` XXE attacks
+      before XML parsing; HTML inputs pass `HTMLSanitizer`.
+
+Key Exports:
+    - `SUPPORTED_INPUT_EXTENSIONS`, `UniversalImportError`, `ImportedDocument`,
+      `detect_input_format`, `import_any_input`
 """
 
 from __future__ import annotations

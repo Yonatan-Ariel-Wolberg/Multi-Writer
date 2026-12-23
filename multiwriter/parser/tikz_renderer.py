@@ -1,22 +1,26 @@
 r"""
-Multi-Writer — Inline TikZ / PGFPlots / Forest / CircuiTikZ Renderer
-======================================================================
+Multi-Writer — Typeset Studio & FlowSketch: Inline TikZ / PGFPlots Renderer
+==============================================================================
 Module:       multiwriter.parser.tikz_renderer
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (hashlib, os, re, shutil, subprocess, tempfile); Pillow; multiwriter.parser
+Layer:        Dual-Engine Compiler — Inline Vector Diagram Renderer
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`hashlib`, `os`, `re`, `shutil`, `subprocess`,
+              `tempfile`); Pillow, `multiwriter.parser`
 
 Purpose:
     Detects inline TikZ, PGFPlots, Forest, and CircuiTikZ vector environments
-    (preserving enclosing figure captions and `\label{}` targets), compiles them
-    to 300-DPI PNGs when a local TeX engine + rasterizer is installed, and falls
-    back cleanly to structured Pillow diagram cards when offline without TeX.
+    (preserving figure captions and `\label{}` targets), compiles them to
+    300-DPI PNGs when a local TeX toolchain is present, and falls back cleanly
+    to structured Pillow diagram cards when offline without TeX.
 
-Key Invariants & Design Notes:
-    - Sandboxes external TeX compilation inside an isolated temp directory with
-      `-no-shell-escape`, paranoid `openin_any=p`/`openout_any=p`, and 60 s caps.
-    - Guarantees zero raw `\draw`/`\node` LaTeX leakage into `.docx` even when
-      no TeX toolchain is installed, using SHA-256 content-addressed PNG caching.
+Security & Rootless Invariants:
+    - Sandboxes optional local TeX execution inside an isolated temp directory
+      with `shell=False`, `-no-shell-escape`, `openin_any=p`/`openout_any=p`,
+      60 s timeouts, and SHA-256 content-addressed PNG caching.
+
+Key Exports:
+    - `extract_tikz_preamble_extras`, `detect_tikz_blocks`,
+      `render_tikz_fallback_png`, `render_tikz_block`
 """
 
 import hashlib

@@ -1,21 +1,23 @@
 """
-Multi-Writer — Inline Editor Find & Replace Bar
-======================================================================
+Multi-Writer — InkFlow & Typeset Studio: Inline Editor Find & Replace Bar
+==============================================================================
 Module:       multi_writer.ui.find_replace
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (re); multi_writer.ui.theme; optional PySide6 via qt_compat
+Layer:        Desktop UI — Inline Editor Search & Replace
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`re`); `multi_writer.ui.theme`; optional LGPLv3
+              `PySide6` via `qt_compat`
 
 Purpose:
-    Implements a compact VS Code-style inline Find & Replace widget attachable
-    to any `QPlainTextEdit`, `QTextEdit`, or headless editor stub, supporting
+    Implements a compact inline Find & Replace widget (`FindReplaceBar`)
+    attachable to `QPlainTextEdit`, `QTextEdit`, or headless editor stubs with
     match counting, wrap-around search, case sensitivity, and atomic Replace All.
 
-Key Invariants & Design Notes:
-    - Hidden by default (`setVisible(False)`) until summoned via `Ctrl+F`/`Ctrl+H`
-      and dismissible via `Esc` through a lightweight Qt `eventFilter`.
-    - Uses `multi_writer.ui.qt_compat` (PySide6-first LGPLv3) with headless
-      widget stubs so search/replace logic is 100% unit-testable offscreen.
+Security & Rootless Invariants:
+    - Hidden by default (`Ctrl+F`/`Ctrl+H` to open, `Esc` to close) and
+      LGPLv3 `PySide6`-first via `qt_compat` with full headless stubs.
+
+Key Exports:
+    - `FindReplaceBar`
 """
 
 import re

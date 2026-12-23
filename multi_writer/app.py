@@ -1,21 +1,24 @@
 """
-Multi-Writer — Desktop GUI Application Entrypoint
-======================================================================
+Multi-Writer — Desktop Studio GUI Application Entrypoint
+==============================================================================
 Module:       multi_writer.app
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (sys, os); PySide6 via multi_writer.ui.qt_compat
+Layer:        Desktop UI — Studio Application Bootstrap
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (sys, os); LGPLv3 PySide6 via `multi_writer.ui.qt_compat`
 
 Purpose:
     Bootstraps the Qt `QApplication`, registers application metadata and window
     icon, resolves an optional CLI project path argument, and launches the main
-    `MultiWriterApp` window (`multi-writer` console script entrypoint).
+    `MultiWriterApp` window (`multi-writer` console entrypoint).
 
-Key Invariants & Design Notes:
-    - Uses `multi_writer.ui.qt_compat` (PySide6-first LGPLv3 binding) and raises
-      an actionable `ImportError` if no Qt binding is available at launch.
-    - Sets `OrganizationName="MultiWriterStudio"` and `ApplicationName="Multi-Writer"`
-      to anchor `QSettings` paths aligned with the clean uninstall scripts.
+Security & Rootless Invariants:
+    - Strictly LGPLv3 `PySide6`-first via `multi_writer.ui.qt_compat` with an
+      actionable `ImportError` when no Qt runtime is installed.
+    - Anchors `QSettings` under `MultiWriterStudio` / `Multi-Writer` in user
+      space so CareKit uninstallers can cleanly preserve or purge config.
+
+Key Exports:
+    - `main`
 """
 
 import sys

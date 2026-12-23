@@ -1,24 +1,25 @@
 """
-Multi-Writer — Offline Scene Entity & Context Extractor
-======================================================================
+Multi-Writer — CastBook & ProsePulse: Offline Scene Entity & Context Extractor
+==============================================================================
 Module:       multi_writer.analysis.nlp_context
-Layer:        Analysis
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (re); optional local spacy (en_core_web_sm) if installed
+Layer:        Analysis — CastBook / ProsePulse
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (re); optional local `spacy` (`en_core_web_sm`)
 
 Purpose:
     Extracts Characters (`PERSON`), Locations (`GPE`/`LOC`/`FAC`), and
     Organizations (`ORG`) from scene drafts (`LocalEntityTracker`) to power
-    Scrivener-style creative context panels. Uses a locally installed spaCy
-    pipeline when available and transparently falls back to deterministic,
-    frequency-ranked regex NER with zero network calls.
+    CastBook and QuillBinder context panels, using a locally installed spaCy
+    model when available and falling back to deterministic frequency-ranked
+    regex NER completely offline.
 
-Key Invariants & Design Notes:
-    - Single-Attempt Lazy Probe: `_tried_spacy` caches the first spaCy load
-      attempt so absent optional packages never stall repeated editor updates.
-    - Deterministic Ranking & Capping: Fallback NER sorts candidates by
-      descending frequency with alphabetical tie-breaking prior to truncation
-      (15 characters, 10 locations, 10 organizations) for reproducible results.
+Security & Rootless Invariants:
+    - Strictly offline with zero model downloads or network calls.
+    - Single-attempt lazy spaCy probe (`_tried_spacy`) keeps live editor updates
+      fast; fallback NER sorts deterministically by frequency + lexical order.
+
+Key Exports:
+    - `LocalEntityTracker`
 """
 
 import re

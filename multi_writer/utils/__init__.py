@@ -1,20 +1,26 @@
 """
 Multi-Writer — Shared Utility Modules Package
-======================================================================
+==============================================================================
 Module:       multi_writer.utils
-Layer:        Utilities / Export Infrastructure
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python standard library only
+Layer:        Utilities — Cross-Editor Export & Syntax Infrastructure
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only
 
 Purpose:
-    Exposes shared offline utilities used across Multi-Writer's exporters and
-    document builders, including the clean-room language-specific syntax
-    highlighter (`syntax_highlighter.py`).
+    Exposes shared offline utilities used across InkFlow, Typeset Studio, Folio
+    Canvas, SlideCraft, and PressForge exporters, including the clean-room
+    multi-language syntax highlighter (`syntax_highlighter.py`).
 
-Key Invariants & Design Notes:
+Security & Rootless Invariants:
     - Zero external package dependencies and zero external CDN links.
-    - Explicit `__init__.py` ensures `setuptools.find_packages()` bundles
-      `multi_writer.utils` cleanly in wheels and source distributions.
+    - Explicit `__init__.py` guarantees clean wheel/source packaging.
+
+Key Exports:
+    - `TOKEN_TYPES`, `LIGHT_PALETTE`, `DARK_PALETTE`, `LANGUAGE_DISPLAY_NAMES`
+    - `normalize_language`, `format_language_badge`, `latex_listings_language`,
+      `latex_listings_options`, `build_latex_lstset_preamble`,
+      `escape_latex_inline_code`, `tokenize_code`, `highlight_to_html`,
+      `format_inline_code_html`
 """
 
 from .syntax_highlighter import (

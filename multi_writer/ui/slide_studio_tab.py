@@ -1,34 +1,26 @@
 r"""
-Multi-Writer — Offline Visual Slide Deck Studio Tab (.pptx / Markdown)
-======================================================================
+Multi-Writer — SlideCraft: Offline 3-Pane Visual Slide Deck Studio Tab
+==============================================================================
 Module:       multi_writer.ui.slide_studio_tab
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: multi_writer.export.pptx_export, multi_writer.ui.{headless_qt,
-              qt_compat, theme}, multi_writer.core.logging_utils
+Layer:        Desktop UI — SlideCraft Workspace UI (`.pptx` / Beamer / HTML5)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: `multi_writer.export.pptx_export`,
+              `multi_writer.ui.{headless_qt,qt_compat,theme}`,
+              `multi_writer.core.logging_utils`
 
 Purpose:
-    Provides an offline 3-pane PowerPoint / LibreOffice Impress slide deck
-    authoring studio inside Multi-Writer:
-      - Top Toolbar: Presentation Theme (`Academic Light`, `Midnight Dark`,
-        `Editorial Sepia`), Aspect Ratio (`16:9`, `4:3`), `Export .pptx`,
-        `Import .pptx`, and `Push to Manuscript`.
-      - Left Pane: Slide outline/thumbnail sorter (`QListWidget`) with
-        `+ Slide`, `Duplicate`, `Move Up`, `Move Down`, `Delete`, and
-        `Sync from Manuscript`.
-      - Center Pane: Live HTML/SVG scaled 16:9 (or 4:3) slide canvas preview
-        alongside structured Title, Subtitle, Layout selector, Image Picker,
-        and Markdown Body controls.
-      - Bottom Pane: Speaker Notes editor with live slide counter and word
-        count telemetry.
+    Provides SlideCraft's 100% offline 3-pane visual slide authoring studio
+    (`SlideDeckStudioTab`) with 16:9 / 4:3 live SVG slide canvas preview,
+    thumbnail outline sorter, speaker notes telemetry, 3 editorial presentation
+    themes, `.pptx` import/export, and bidirectional manuscript sync.
 
-Key Invariants & Design Notes:
-    - Full Light (`"light"`), Dark (`"dark"`), and Book Sepia (`"sepia"`) UI
-      theming via `apply_theme(theme_name)` using `get_theme_tokens()`.
-    - Runs identically under PySide6 (LGPLv3), PyQt6, and headless CI mode
-      via `multi_writer.ui.headless_qt` + `multi_writer.ui.qt_compat`.
-    - Zero silent `except ...: pass` handlers; recovered failures are logged
-      with `log_suppressed`.
+Security & Rootless Invariants:
+    - Strictly offline, LGPLv3 `PySide6`-first via `headless_qt`/`qt_compat`,
+      full Light/Dark/Book Sepia parity, and explicit error logging via
+      `log_suppressed`.
+
+Key Exports:
+    - `SlideDeckStudioTab`
 """
 
 from __future__ import annotations

@@ -1,24 +1,25 @@
 """
-Multi-Writer — OpenXML Style System, Bookmarks & Hyperlinks
-======================================================================
+Multi-Writer — Folio Canvas: OpenXML Style System, Bookmarks & Hyperlinks
+==============================================================================
 Module:       multiwriter.docx_engine.styles
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (re); python-docx; multiwriter.parser.latex_ast
+Layer:        Dual-Engine Compiler — Folio Canvas Styles & Navigation
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`re`); `python-docx`; `multiwriter.parser.latex_ast`
 
 Purpose:
     Registers semantic ISO/IEC 29500 paragraph styles (`Normal`, `Heading 1-4`,
     `Title`, `Subtitle`, `Caption`, `TableNote`, `Bibliography`, `TOCEntry`,
-    `CodeBlock`, `CalloutQuote`, `EquationText`), native Word bookmarks, and
+    `CodeBlock`, `CalloutQuote`, `EquationText`), native OOXML bookmarks, and
     clickable internal/external `<w:hyperlink>` runs.
 
-Key Invariants & Design Notes:
-    - Enforces uniform body typography (`Normal` Calibri 11pt) and segregates
-      table footnotes/captions into dedicated styles to satisfy the #38 body
-      font-consistency audit gate.
-    - Injects explicit `<w:outlineLvl>` and `keep_with_next` on Heading 1-4 for
-      Word Navigation Pane hierarchy and restricts external hyperlinks to safe
-      schemes (`http`, `https`, `ftp`, `mailto`).
+Security & Rootless Invariants:
+    - Restricts external `<w:hyperlink>` targets strictly to safe URL schemes
+      (`http`, `https`, `ftp`, `mailto`), emits explicit `<w:outlineLvl>` +
+      `keep_with_next` on headings, and preserves uniform `Normal` typography.
+
+Key Exports:
+    - `setup_document_styles`, `add_bookmarks_to_paragraph`,
+      `append_styled_run_or_hyperlink`
 """
 
 import hashlib

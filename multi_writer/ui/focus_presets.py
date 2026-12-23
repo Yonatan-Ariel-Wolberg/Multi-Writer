@@ -1,34 +1,31 @@
 """
-Multi-Writer — Curated Workspace Focus Presets & Persistence Engine
-======================================================================
+Multi-Writer — Studio Shell: Curated Workspace Focus Presets & Persistence
+==============================================================================
 Module:       multi_writer.ui.focus_presets
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (dataclasses, json, os, tempfile, typing);
-              multi_writer.core.logging_utils; lazy multi_writer.core.i18n
+Layer:        Desktop UI — Workspace Focus Presets
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`dataclasses`, `json`, `os`, `tempfile`, `typing`);
+              `multi_writer.core.logging_utils`; lazy `multi_writer.core.i18n`
 
 Purpose:
-    Reduces visual clutter across Multi-Writer's 14 studio tabs by offering
-    5 calm, curated workspace focus presets that filter visible tabs while
-    keeping 100% of features 1 keystroke away via Ctrl+K Command Palette or
-    by switching back to `Full Studio (All Tabs)`:
-      1. `academic_latex`     — Academic & LaTeX (6 tabs, default: LaTeX)
-      2. `novel_scrivener`    — Novel & Scrivener (6 tabs, default: Markdown)
-      3. `data_sql_notebooks` — Data, SQL & Notebooks (4 tabs, default: Data Studio)
-      4. `office_suite`       — Office Suite (5 tabs, default: Word (DOCX))
-      5. `full_studio`        — Full Studio (All Tabs) (all tabs visible)
+    Declares and applies Multi-Writer's 5 curated workspace focus presets
+    (`academic_latex`, `novel_scrivener`, `data_sql_notebooks`, `office_suite`,
+    `full_studio`) across all 14 studio tabs with 6-locale live i18n label
+    compatibility and atomic user-space config persistence.
 
-Key Invariants & Design Notes:
-    - 100% offline, zero external network dependencies, zero GPL dependencies.
-    - Fully compatible with live 6-locale UI translation (`en`, `es`, `fr`,
-      `de`, `ar` RTL, `he` RTL): matches tabs against cached
-      `_mw_i18n_orig_tabs` canonical English labels, reverse i18n catalog
-      entries, and live `tabText(idx)` labels.
-    - Applies `setTabVisible()` with safe show-before-hide ordering to prevent
-      Qt index drift and a clean dict fallback when running on minimal stubs.
-    - Atomic local JSON persistence at `~/.config/Multi-Writer/focus_preset.json`
-      with automatic fallback to `"full_studio"` on missing/corrupt files.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Strictly offline and rootless: persists preferences atomically under
+      `~/.config/Multi-Writer/focus_preset.json` with bounded config reads
+      (`MAX_FOCUS_PRESET_CONFIG_BYTES`), safe show-before-hide tab visibility,
+      and fallback to `"full_studio"` on corrupt config.
+
+Key Exports:
+    - `DEFAULT_FOCUS_PRESET_ID`, `MAX_FOCUS_PRESET_CONFIG_BYTES`,
+      `FocusPreset`, `FOCUS_PRESET_LIST`, `FOCUS_PRESETS`, `FOCUS_PRESET_IDS`
+    - `FocusPresetManager`, `get_default_focus_preset_config_path`,
+      `normalize_focus_preset_id`, `save_focus_preset`, `load_focus_preset`,
+      `save_welcome_hub_preference`, `load_welcome_hub_preference`,
+      `is_tab_visible_safe`
 """
 
 from __future__ import annotations

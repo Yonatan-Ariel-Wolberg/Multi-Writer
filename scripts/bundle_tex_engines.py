@@ -1,31 +1,35 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — Pinned & SHA-256 Verified MIT Tectonic + Apache-2.0 Typst Bundler
-======================================================================
+Multi-Writer — Typeset Studio & CareKit: Pinned Offline TeX & Typst Bundler
+==============================================================================
 Module:       scripts/bundle_tex_engines.py
-Layer:        Packaging & Scripts
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (argparse, hashlib, json, logging, os, pathlib,
-              platform, posixpath, re, shutil, stat, tarfile, tempfile, urllib, zipfile)
+Layer:        Packaging & Supply Chain — Typeset Studio / CareKit
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (argparse, hashlib, json, logging, os,
+              pathlib, platform, posixpath, re, shutil, stat, tarfile,
+              tempfile, urllib, zipfile)
 
 Purpose:
     Stages rootless, commercial-safe, zero-install offline PDF compilers into
-    Multi-Writer's `tex_bundle/` directory so bare-PC workstations compile native
-    LaTeX (via Tectonic, MIT) and Typst (Apache-2.0) PDFs without requiring
-    system-wide TeX Live, MiKTeX, or Administrator privileges.
+    `tex_bundle/` (MIT Tectonic and Apache-2.0 Typst) with a deterministic
+    `tex_bundle_manifest.json` so bare-PC workstations compile native PDFs
+    without system-wide TeX installations or administrator privileges.
 
-Key Invariants & Design Notes:
-    - 100% commercial-safe & supply-chain hardened: uses strictly pinned SemVer
-      releases (`PINNED_TECTONIC_VERSION`, `PINNED_TYPST_VERSION`) — NEVER
-      fetches floating upstream `latest` endpoints.
-    - Fail-closed SHA-256 verification before extracting or staging archives
-      (or when `--download` / `--from-local` is used) unless `--allow-unverified-dev`
-      is explicitly passed for local development.
-    - Cross-platform archive extraction (`.tar.gz`, `.tar.xz`, `.zip`) enforces
-      Zip-Slip and Tar path-traversal containment guards BEFORE inspecting or
-      extracting any archive member.
-    - Writes a deterministic `tex_bundle_manifest.json` recording pinned versions,
-      SHA-256 digests, verification status, and SPDX licenses (`MIT`, `Apache-2.0`).
+Security & Rootless Invariants:
+    - Strictly pinned SemVer releases (`PINNED_TECTONIC_VERSION`,
+      `PINNED_TYPST_VERSION`) with fail-closed SHA-256 verification before
+      extracting or staging archives (unless `--allow-unverified-dev` is set).
+    - Enforces Zip-Slip and Tar path-traversal containment before inspecting
+      or extracting any archive member; 100% rootless user-space staging.
+
+Key Exports:
+    - `get_default_tex_bundle_dir`, `detect_target_platform`,
+      `validate_engine_version`, `get_pinned_download_spec`,
+      `compute_file_sha256`, `parse_sha256sum_text`, `verify_artifact_sha256`
+    - `validate_safe_archive_member`, `extract_engine_binary_from_archive`,
+      `download_pinned_archive`, `stage_engine_binary`,
+      `discover_local_engine_artifact`, `build_dry_run_plan`,
+      `write_bundle_manifest`, `main`
 """
 
 import argparse

@@ -1,31 +1,32 @@
 """
-Multi-Writer — Interactive Paginated Print-Layout Word Canvas
-======================================================================
+Multi-Writer — Folio Canvas: Interactive Paginated Print-Layout Canvas
+==============================================================================
 Module:       multi_writer.editors.paginated_word_canvas
-Layer:        Editors
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (html, math, re, typing); multi_writer.core.security;
-              multi_writer.export.docx_export; multi_writer.ui.{headless_qt, qt_compat, theme}
+Layer:        Editors — Folio Canvas Print Layout (`.docx`/`.odt`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (html, math, re, typing);
+              `multi_writer.core.security`, `multi_writer.export.docx_export`,
+              `multi_writer.ui.{headless_qt,qt_compat,theme}`
 
 Purpose:
-    Provides a 100% offline, interactive paginated print-layout Word canvas
-    (`PaginatedWordCanvas`) and pure-Python HTML/CSS generator
-    (`build_paginated_word_html`) rendering genuine physical A4 (210mm x 297mm)
-    and US Letter (8.5in x 11in) paper sheets with drop-shadow page breaks,
-    an interactive cm/in top margin ruler with draggable margin guides, live
-    editable headers and footers with `Page X of Y` numbering, mid-document
-    Portrait <-> Landscape page orientation switches, drag-resizable figures
-    and tables, CriticMarkup Track Changes redlines, and Light / Dark / Book
-    Sepia desk framing.
+    Provides Folio Canvas's 100% offline paginated print-layout canvas
+    (`PaginatedWordCanvas`) and HTML/CSS generator (`build_paginated_word_html`)
+    rendering physical A4 and US Letter sheets with drop-shadow page breaks,
+    interactive cm/in margin rulers, Roman/Arabic `Page X of Y` headers/footers,
+    Portrait <-> Landscape section breaks, CriticMarkup redlines, and 3-theme
+    desk framing.
 
-Key Invariants & Design Notes:
-    - Uses `QWebEngineView` ONLY when `can_use_webengine()` is True; degrades
-      cleanly to a scrollable `QTextBrowser` / headless widget under
-      `QT_QPA_PLATFORM=offscreen` or headless stubs without crashing.
-    - Sanitizes all untrusted Markdown HTML/URLs through `HTMLSanitizer` and
-      `_StrictHTMLSanitizerParser.is_safe_url()` to prevent XSS injection.
-    - Zero network calls, zero `eval`/`exec`, zero direct PyQt imports, and
-      zero silent `except ...: pass` blocks.
+Security & Rootless Invariants:
+    - Sanitizes all Markdown HTML and URLs through `HTMLSanitizer` and
+      `_StrictHTMLSanitizerParser.is_safe_url()`; uses `QWebEngineView` only
+      when `can_use_webengine()` is True (clean headless/`QTextBrowser` fallback).
+    - Zero network calls, zero dynamic code evaluation, LGPLv3 `PySide6`-first.
+
+Key Exports:
+    - `PAPER_SPECS`, `MARGIN_PRESETS_MM`, `int_to_roman`, `int_to_alph`,
+      `format_page_number`, `normalize_paper_size`, `normalize_margins_mm`,
+      `analyze_paginated_document`, `build_paginated_word_html`,
+      `PaginatedWordCanvas`
 """
 
 from __future__ import annotations

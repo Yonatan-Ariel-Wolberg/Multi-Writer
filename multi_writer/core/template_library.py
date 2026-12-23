@@ -1,19 +1,25 @@
 """
-Multi-Writer — Unified Cross-Editor Template Library & Snippet Galleries
-======================================================================
+Multi-Writer — FormCast: 50-Template Cross-Editor Library & Snippet Galleries
+==============================================================================
 Module:       multi_writer.core.template_library
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (dataclasses, typing)
+Layer:        Core — FormCast / TabulaPress / VectorPlot
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (dataclasses, typing)
 
 Purpose:
-    Single source of truth for Multi-Writer's FormCast cross-editor document
-    templates (50 original MIT-licensed templates across 5 writing domains),
-    plus publication-grade LaTeX/Markdown Table and Figure template galleries.
-    Every document template provides synchronized Markdown (compatible with
-    InkFlow, Folio Canvas, Typeset Studio, and OmniSync), full compilable
-    LaTeX, and a QuillBinder hierarchical binder scaffold for
-    `MultiWriterProject`.
+    Single source of truth for FormCast's 50 original MIT-licensed document
+    templates across 5 writing domains plus publication-grade TabulaPress
+    table and VectorPlot figure galleries. Every template yields synchronized
+    InkFlow Markdown, compilable Typeset Studio LaTeX, and a QuillBinder
+    project hierarchy.
+
+Security & Rootless Invariants:
+    - 100% offline, pure-stdlib static catalog with zero network fetches,
+      zero dynamic code evaluation, and zero third-party copyrighted payloads.
+
+Key Exports:
+    - `DocumentTemplate`, `TemplateLibrary`, `TableTemplateGallery`,
+      `FigureTemplateGallery`
 """
 
 from dataclasses import dataclass, field

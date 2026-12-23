@@ -1,41 +1,29 @@
 r"""
-Multi-Writer — 100% Offline Pure-Python Mermaid-to-SVG Compiler
-======================================================================
+Multi-Writer — FlowSketch: Offline Pure-Python Mermaid-to-SVG Compiler
+==============================================================================
 Module:       multi_writer.export.mermaid_renderer
-Layer:        Exporters
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (dataclasses, hashlib, html, math, os, re,
-              shutil, subprocess, tempfile, typing, xml.etree.ElementTree);
-              optional Pillow (PIL) / rsvg-convert / inkscape / cairosvg for
-              600-DPI PNG companion rasterization; optional local `mmdc` CLI.
+Layer:        Exporters — FlowSketch Vector Diagrams
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (`dataclasses`, `hashlib`, `html`, `math`,
+              `os`, `re`, `shutil`, `subprocess`, `tempfile`, `typing`,
+              `xml.etree.ElementTree`); optional Pillow / `rsvg-convert` /
+              `cairosvg` / local `mmdc` CLI
 
 Purpose:
-    Provides an air-gap-safe, zero-network Mermaid-to-SVG rendering engine
-    capable of compiling all six core Mermaid diagram families directly into
-    crisp, publication-grade vector SVG XML (with optional local air-gapped
-    `mmdc` delegation and clean pure-Python fallback):
-      1. `flowchart` / `graph` (`TD`, `TB`, `BT`, `LR`, `RL`) with nested
-         `subgraph ... end` containers, `classDef`/`class`/`style`/`:::`,
-         multiline quoted labels, 10 node shapes, and chained/`&` edges.
-      2. `sequenceDiagram` with `participant`/`actor` aliases, arrows,
-         activation bars, `Note left/right/over`, and `loop`/`alt`/`opt` frames.
-      3. `stateDiagram-v2` / `stateDiagram` with `[*]` start/end pseudostates,
-         transitions, state descriptions, and nested composite states.
-      4. `classDiagram` with 3-compartment UML class boxes, stereotypes,
-         visibility members, and inheritance/composition/aggregation/association.
-      5. `erDiagram` with typed entity attribute tables and vector crow's-foot
-         cardinality notation (`||--o{`, `}o--||`, `||--||`, etc.).
-      6. `pie` with elliptical/circular SVG arc slices, Okabe-Ito colorblind-
-         safe palette, percentage labels, and aligned legend.
+    Compiles all six core diagram families directly into publication vector
+    SVG completely offline (`flowchart`/`graph`, `sequenceDiagram`,
+    `stateDiagram-v2`, `classDiagram`, `erDiagram`, `pie`) with Okabe-Ito
+    colorblind-safe styling and optional air-gapped local `mmdc` delegation.
 
-Key Invariants & Design Notes:
-    - Always returns well-formed XML `<svg xmlns="http://www.w3.org/2000/svg"
-      viewBox="...">...</svg>` passing `xml.etree.ElementTree.fromstring()`.
-    - Zero network calls; local `mmdc` (when explicitly available and enabled)
-      executes with proxy-cleared / download-disabled air-gap environment vars.
-    - Full XSS protection: every user label, title, and attribute is stripped
-      of illegal XML 1.0 control bytes and escaped with `html.escape(..., True)`;
-      CSS style overrides are validated against a strict safe-value allowlist.
+Security & Rootless Invariants:
+    - Zero network calls; optional local `mmdc` runs with proxy-cleared,
+      download-disabled air-gap environment variables (`shell=False`).
+    - Strips XML 1.0 control bytes, escapes all labels via `html.escape`,
+      allowlist-validates CSS overrides, and verifies well-formed XML via
+      `ET.fromstring()`.
+
+Key Exports:
+    - `MermaidRenderer`
 """
 
 from __future__ import annotations

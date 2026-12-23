@@ -1,21 +1,24 @@
 """
-Multi-Writer — Setuptools Packaging Mirror
-======================================================================
+Multi-Writer — CareKit: Setuptools Packaging Mirror
+==============================================================================
 Module:       setup.py
-Layer:        Packaging & Scripts
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Packaging & Scripts — Build Metadata
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: setuptools
 
 Purpose:
-    Mirrors the canonical PEP 621 metadata in `pyproject.toml` for legacy
-    editable installs and packaging environments that invoke `setup.py` directly,
-    exposing both the desktop GUI (`multi-writer`) and dual-engine CLI (`multiwriter`).
+    Mirrors the canonical PEP 621 metadata in `pyproject.toml` for editable
+    installs and packaging tools invoking `setup.py`, exposing both the desktop
+    studio (`multi-writer`) and dual-engine compiler CLI (`multiwriter`).
 
-Key Invariants & Design Notes:
+Security & Rootless Invariants:
     - Official `gui` and `full` extras pin LGPLv3 `PySide6` + `PySide6-Addons`
-      for commercial-safe dynamic linking; the legacy `pyqt6` extra is opt-in only.
-    - Packages both `multi_writer*` (desktop studio) and `multiwriter*` (dual-engine
-      LaTeX <-> DOCX compiler) along with offline UI assets (`ui/assets/*`).
+      for commercial-safe dynamic linking with zero strong-copyleft defaults.
+    - Bundles both `multi_writer*` and `multiwriter*` packages plus offline
+      local UI assets (`ui/assets/*`) for rootless user-space installs.
+
+Key Exports:
+    - `setup(...)` setuptools distribution specification
 """
 
 from setuptools import find_packages, setup

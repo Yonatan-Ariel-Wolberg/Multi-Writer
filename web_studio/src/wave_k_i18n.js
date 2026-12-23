@@ -1,3 +1,29 @@
+/* ============================================================================
+ * Multi-Writer Web Studio — 6-Locale Live Offline i18n & BiDi RTL Engine
+ * ============================================================================
+ * Module:       web_studio/src/wave_k_i18n.js
+ * Layer / Role: Web Studio (Offline Localization & RTL BiDi Support)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+ & DOM APIs (zero external CDNs or APIs)
+ *
+ * Purpose:
+ *   Provides a 100% offline 6-locale localization engine (`en`, `es`, `fr`,
+ *   `de`, `ar`, `he`) with automatic RTL (`dir="rtl"`) layout switching and
+ *   two-layer lossless DOM translation:
+ *     - Layer A: explicit `[data-i18n*]` attribute translation.
+ *     - Layer B: reversible visible-text phrase translation preserving leading
+ *       icon/emoji prefixes and restoring canonical English losslessly.
+ *
+ * Security & Rootless Invariants:
+ *   - Zero external translation APIs, zero network calls, zero dynamic code
+ *     evaluation, and zero premature HTML script-close tokens.
+ *   - Mutates `textContent` / safe attributes rather than injecting raw HTML.
+ *
+ * Key Exports (Studio Scope):
+ *   - `WEB_I18N_EXPANDED_ENTRIES`, `WEB_I18N_PHRASES`, `WEB_I18N_LOCALE_LIST`,
+ *     `WEB_I18N_LAYER_B_SELECTORS`
+ *   - `translateWebPhrase`
+ * ============================================================================ */
         // =====================================================================
         // Wave K: Full 6-Locale Live Offline i18n Engine (en/es/fr/de/ar/he + RTL)
         // 135+ idiomatic keys + Two-Layer Reversible DOM Translation (Layer A:

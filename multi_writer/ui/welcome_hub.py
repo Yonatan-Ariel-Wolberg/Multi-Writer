@@ -1,36 +1,25 @@
 """
-Multi-Writer — Calm Editorial Quick-Start Welcome Hub Dialog
-======================================================================
+Multi-Writer — Studio Shell: Quick-Start Welcome Hub Dialog
+==============================================================================
 Module:       multi_writer.ui.welcome_hub
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os, typing); multi_writer.core.logging_utils;
-              multi_writer.ui.{focus_presets, headless_qt, theme};
-              lazy multi_writer.core.i18n & multi_writer.ui.accessibility
+Layer:        Desktop UI — Onboarding & Quick-Start Hub
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`os`, `typing`); `multi_writer.core.logging_utils`,
+              `multi_writer.ui.{focus_presets,headless_qt,theme}`; lazy `i18n`
+              & `accessibility`
 
 Purpose:
-    Provides a distraction-free, editorial `WelcomeHubDialog` giving new and
-    returning authors immediate orientation without visual clutter:
-      - Multi-Writer offline status badge:
-        `100% Offline • Zero Telemetry • Commercial-Safe MIT`
-      - 1-click Workspace Focus Preset cards (all 5 curated presets)
-      - 5 Quick-Start Project Templates:
-          1. PhD Thesis
-          2. Journal Article
-          3. Novel Manuscript
-          4. Data & SQL Notebook
-          5. Executive Report & Slides
-      - Recent Projects quick-open list
-      - "Show on startup" checkbox
+    Provides `WelcomeHubDialog`, displaying the offline MIT privacy badge,
+    all 5 Workspace Focus Preset cards, 5 Quick-Start FormCast project
+    templates, Recent Projects list, and "Show on startup" toggle.
 
-Key Invariants & Design Notes:
-    - 100% headless-safe and real PySide6-safe via `headless_qt` + `Signal`.
-    - Emits clean signals (`preset_selected`, `template_selected`,
-      `open_recent_requested`, `show_on_startup_changed`) and supports direct
-      callback hooks.
-    - Full 3-theme parity (`light` Warm Paper, `dark` Midnight Slate, `sepia`
-      Book Sepia) and live 6-locale compatibility (`retranslate_widget_tree`).
-    - Zero silent `except ...: pass` handlers and zero external network calls.
+Security & Rootless Invariants:
+    - 100% offline, LGPLv3 `PySide6`-first via `headless_qt` stubs, full
+      3-theme parity, 6-locale live i18n compatibility, and explicit error
+      logging everywhere.
+
+Key Exports:
+    - `OFFLINE_STATUS_BADGE_TEXT`, `QUICK_START_TEMPLATES`, `WelcomeHubDialog`
 """
 
 from __future__ import annotations

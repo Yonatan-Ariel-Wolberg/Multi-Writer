@@ -1,27 +1,26 @@
 """
-Multi-Writer — Pure-Python MIT Native .xlsx Multi-Sheet Formula Exporter & Importer
-======================================================================
+Multi-Writer — GridCalc: Pure-Python MIT Native `.xlsx` Exporter & Importer
+==============================================================================
 Module:       multi_writer.data_studio.xlsx_export
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (zipfile, xml.etree.ElementTree, io, re, math)
+Layer:        Data Studio — GridCalc (ECMA-376 `.xlsx` Compatibility)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (`zipfile`, `xml.etree.ElementTree`, `io`,
+              `re`, `math`)
 
 Purpose:
-    Writes and reads standards-compliant ECMA-376 OOXML SpreadsheetML (``.xlsx``)
-    multi-sheet workbooks without ``openpyxl`` or any third-party dependency.
-    Preserves live ``<f>`` Excel formula expressions alongside cached evaluated
-    ``<v>`` values, styled bold headers, auto-sized column widths, freeze panes
-    (``ySplit="1" state="frozen"``), and ``<conditionalFormatting>`` rules.
+    Writes and reads ECMA-376 OOXML SpreadsheetML (`.xlsx`) multi-sheet
+    workbooks without third-party spreadsheet dependencies, preserving live
+    `<f>` formulas alongside cached `<v>` values, styled bold headers,
+    auto-sized widths, freeze panes, and `<conditionalFormatting>` rules.
 
-Key Invariants & Design Notes:
-    - Zero ``eval()``/``exec()`` and zero external dependencies.
-    - Every ``.xlsx`` write builds the complete OOXML ZIP archive in memory and
-      commits atomically via ``atomic_write_bytes`` so partial writes can never
-      corrupt workbooks on disk.
-    - Every ``.xlsx`` import enforces Zip-Slip path traversal checks and Zip-Bomb
-      size/compression-ratio guards before invoking ``xml.etree.ElementTree``.
-    - Strips illegal XML 1.0 control characters cleanly so arbitrary clinical or
-      scientific text never breaks XML parsing in Excel or LibreOffice Calc.
+Security & Rootless Invariants:
+    - Zero external dependencies and zero dynamic code evaluation; commits
+      `.xlsx` files atomically via `atomic_write_bytes`.
+    - Enforces Zip-Slip traversal and Zip-Bomb size/ratio guards on `.xlsx`
+      imports and strips illegal XML 1.0 control bytes cleanly.
+
+Key Exports:
+    - `XlsxExporter`
 """
 
 from __future__ import annotations

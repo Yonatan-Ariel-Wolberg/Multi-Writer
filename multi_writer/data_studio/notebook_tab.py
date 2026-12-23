@@ -1,29 +1,25 @@
 """
-Multi-Writer — Offline Jupyter (.ipynb) & RStudio Notebook Studio UI Tab
-======================================================================
+Multi-Writer — LabBench: Interactive Offline Notebook Studio UI Tab
+==============================================================================
 Module:       multi_writer.data_studio.notebook_tab
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib; multi_writer.data_studio.notebook_kernel;
-              optional PySide6 / PyQt6 via ui.qt_compat
+Layer:        Data Studio — LabBench Workspace UI (`.ipynb`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib; `multi_writer.data_studio.notebook_kernel`;
+              optional LGPLv3 `PySide6` via `ui.qt_compat`
 
 Purpose:
-    Implements ``NotebookStudioTab(QWidget)``, an offline, zero-socket
-    computational notebook workspace combining JupyterLab-style interactive
-    Python/R/SQL/Markdown cells with an RStudio-style Variable / Environment
-    Explorer dock pane and Light / Dark / Book Sepia editorial theming.
+    Implements `NotebookStudioTab(QWidget)`, LabBench's offline zero-socket
+    computational notebook workspace uniting interactive Python/R/SQL/Markdown
+    cells, a variable/environment inspector pane, and 3-theme editorial styling.
 
-Key Invariants & Design Notes:
-    - Lazy kernel startup: ``__init__`` NEVER spawns Python or R subprocesses so
-      application startup stays instant; kernels launch on first cell execution.
-    - Clean subprocess lifecycle: ``shutdown_kernels()``, ``shutdown()``, and
-      ``closeEvent()`` terminate all kernel workers and remove temporary session
-      directories cleanly without orphan processes.
-    - Full headless Qt compatibility via ``ui.qt_compat`` + structured headless
-      shims so unit tests and CI validate cell execution, environment table
-      population, and 3-theme parity with or without PySide6/X11.
-    - Zero silent ``except ...: pass`` handlers and zero in-process ``eval()``
-      or ``exec()`` calls.
+Security & Rootless Invariants:
+    - Lazy kernel startup avoids spawning subprocesses at window construction;
+      `shutdown_kernels()` and `closeEvent()` reap all child kernels cleanly.
+    - Uses LGPLv3 `PySide6`-first `ui.qt_compat` with full headless stubs,
+      zero in-process dynamic code evaluation, and explicit error logging.
+
+Key Exports:
+    - `NotebookStudioTab`
 """
 
 from __future__ import annotations

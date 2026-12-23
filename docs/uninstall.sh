@@ -1,15 +1,29 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer Clean Uninstaller (macOS & Linux)
-# Usage:
-#   curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash
-# Options:
-#   --dry-run           Preview exact paths to remove without modifying disk
-#   --keep-config       Keep user preferences in ~/.config / Library/Preferences
-#   --prefix <dir>      Also cleanly remove a custom per-user install directory
-#   --purge-user-data   Also delete manuscripts in ~/Documents/Multi-Writer Projects
-#   -y, --yes           Skip interactive confirmation prompts
-#   -h, --help          Show this help message
+# Multi-Writer — CareKit: Rootless Graceful macOS & Linux Uninstaller
+# ==============================================================================
+# Script:       uninstall.sh (byte-identical mirror: docs/uninstall.sh)
+# Layer / Role: Packaging & Setup — CareKit Clean Uninstaller
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, rm, mkdir, grep (POSIX core utilities)
+#
+# Purpose:
+#   Gracefully removes Multi-Writer application binaries, wrappers, desktop
+#   shortcuts, offline AI bundles, and TeX cache packs from per-user space on
+#   macOS and Linux while preserving user manuscripts by default:
+#     curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash
+#
+# Security & Rootless Invariants:
+#   - 100% rootless per-user cleanup; never requires elevated privileges.
+#   - `validate_safe_prefix` refuses `/`, `$HOME`, empty, or newline-tainted
+#     `--prefix` arguments before any removal runs.
+#   - User manuscripts in `~/Documents/Multi-Writer Projects` remain untouched
+#     unless `--purge-user-data` is explicitly passed; `--dry-run` mutates nothing.
+#
+# Key Exports / Entrypoints:
+#   - CLI flags: `--dry-run`, `--keep-config`, `--prefix <dir>`,
+#                `--purge-user-data`, `-y|--yes`, `-h|--help`
+#   - Shell helpers: `validate_safe_prefix`
 # ==============================================================================
 set -euo pipefail
 

@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — Desktop Studio Convenience Launcher
-======================================================================
+Multi-Writer — CareKit: Desktop Studio Convenience Launcher
+==============================================================================
 Module:       run.py
-Layer:        Packaging & Scripts
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (sys, os); delegates to multi_writer.app
+Layer:        Packaging & Scripts — CareKit Launcher
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (sys, os); delegates to `multi_writer.app`
 
 Purpose:
     Provides a zero-install top-level entry script (`python3 run.py [project_dir]`)
-    and PyInstaller build target that bootstraps the repository root onto
-    `sys.path` before launching the Multi-Writer desktop GUI.
+    and PyInstaller `--onedir` build target that prepends the repository root
+    to `sys.path` before launching the Multi-Writer desktop studio.
 
-Key Invariants & Design Notes:
-    - Prepends the script directory to `sys.path` so editable/source launches and
-      PyInstaller `--onedir` bundles always resolve the local `multi_writer` tree.
-    - Contains zero GUI imports at module scope so static tooling and PyInstaller
-      analysis keep startup deterministic and PySide6-first via `qt_compat`.
+Security & Rootless Invariants:
+    - Strictly rootless user-space launcher; resolves the local `multi_writer`
+      tree ahead of global site-packages without modifying system paths.
+    - Contains zero GUI imports at module scope so static analysis and
+      PyInstaller keep startup deterministic and LGPLv3 `PySide6`-first via
+      `qt_compat`.
+
+Key Exports:
+    - Delegates directly to `multi_writer.app.main`
 """
 
 import sys

@@ -1,23 +1,26 @@
 """
-Multi-Writer — Snowflake Method 6-Step Novel Blueprint Wizard
-======================================================================
+Multi-Writer — FractalPlan: Iterative Novel Blueprint & Outline Wizard
+==============================================================================
 Module:       multi_writer.core.snowflake_wizard
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (integrates with core.project and core.recovery)
+Layer:        Core — FractalPlan / QuillBinder
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only; integrates with `core.{project,recovery}`
 
 Purpose:
-    Implements Randy Ingermanson's 6-step Snowflake Method (logline, three-
-    disaster arc, character dossiers, one-page synopsis, POV character arcs,
-    and scene spreadsheet) with JSON persistence, Markdown treatment export,
-    and idempotent synchronization into a Multi-Writer project Binder.
+    Implements FractalPlan's iterative narrative blueprint engine (logline,
+    three-disaster arc, character dossiers, synopsis, POV arcs, and scene
+    sheets) with atomic JSON persistence, Markdown treatment export, and
+    idempotent synchronization into QuillBinder.
 
-Key Invariants & Design Notes:
-    - Blueprint saves use `atomic_write` to protect outline JSON from partial
-      writes on crash.
-    - `sync_to_project_binder()` matches existing chapter folders, scenes, and
-      character sheets case-insensitively so repeated syncs update dramatic
-      metadata without duplicating items or clobbering drafted scene prose.
+Security & Rootless Invariants:
+    - Strictly offline pure-stdlib engine; writes outline JSON atomically via
+      SafeLedger `atomic_write`.
+    - `sync_to_project_binder()` matches existing items case-insensitively so
+      repeated syncs update metadata without duplicating items or clobbering
+      drafted prose.
+
+Key Exports:
+    - `SnowflakeCharacter`, `SnowflakeScene`, `SnowflakeWizard`
 """
 
 import json

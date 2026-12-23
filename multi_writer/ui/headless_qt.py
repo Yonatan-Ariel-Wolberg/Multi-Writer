@@ -1,16 +1,23 @@
 """
-Multi-Writer — PySide6-First Qt Widget Facade & Headless Stub Layer
-======================================================================
+Multi-Writer — Studio Shell: PySide6-First Qt Widget Facade & Headless Stubs
+==============================================================================
 Module:       multi_writer.ui.headless_qt
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: multi_writer.ui.qt_compat (PySide6 LGPLv3 preferred; stdlib fallback)
+Layer:        Desktop UI — Qt6 / Headless Abstraction Layer
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: `multi_writer.ui.qt_compat` (LGPLv3 `PySide6` preferred; stdlib fallback)
 
 Purpose:
-    Centralizes real Qt widget imports (via `multi_writer.ui.qt_compat`) and
-    their lightweight headless stub counterparts so `main_window.py`,
-    `command_palette.py`, and `studio_dialogs.py` stay modular, clean, and
-    testable in both full GUI and headless CI environments.
+    Centralizes Qt widget imports (via `multi_writer.ui.qt_compat`) and their
+    lightweight headless stub counterparts so `main_window.py`, dialogs, and
+    mixins stay modular and 100% testable in both desktop GUI and headless CI
+    environments.
+
+Security & Rootless Invariants:
+    - Zero direct strong-copyleft Qt imports; degrades cleanly with zero X11 /
+      Wayland display server dependencies.
+
+Key Exports:
+    - Normalized Qt6 widget/dialog/layout classes & headless stubs
 """
 
 import importlib

@@ -1,30 +1,32 @@
 """
-Multi-Writer — Security, Sanitization, Path Containment & Vault Crypto
-======================================================================
+Multi-Writer — ShieldScan & CipherGate: Sanitization, Path Containment & Vault
+==============================================================================
 Module:       multi_writer.core.security
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (optional `cryptography` for AES-256-GCM vaults)
+Layer:        Core — ShieldScan / CipherGate Security Primitives
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only; optional `cryptography` for AES-256-GCM
 
 Purpose:
     Centralizes Multi-Writer's defensive security boundaries: strict allowlist
-    HTML sanitization (`HTMLSanitizer`), symlink-aware path traversal prevention
-    (`PathSecurity`), offline encrypted `.mwvault` archiving with Zip Slip and
-    Zip Bomb defenses (`VaultEncryption`), and SHA-256 integrity hashing
-    (`IntegrityAuditor`).
+    HTML sanitization (`HTMLSanitizer`), symlink-aware path containment &
+    filename sanitization (`PathSecurity`), strict air-gap policy enforcement
+    (`StrictAirGapPolicy`), offline `.mwvault` encryption (`VaultEncryption`),
+    SHA-256 integrity auditing (`IntegrityAuditor`), and offline phishing/
+    homograph link scanning (`scan_phishing_and_scam_links`).
 
-Key Invariants & Design Notes:
-    - HTML sanitization parses DOM tokens via `HTMLParser` (never fragile regex
-      stripping), drops dangerous subtrees (`script`, `svg`, `iframe`, etc.),
-      recursively decodes HTML entities before URL scheme checks, and auto-adds
-      `rel="noopener noreferrer"` on `_blank` links.
-    - `PathSecurity.safe_join()` resolves symlinks with `os.path.realpath()`
-      and compares via `os.path.commonpath()` to block sibling-prefix tricks,
-      cross-drive escapes, NUL bytes, and Windows reserved device filenames.
-    - `VaultEncryption` uses 600,000-iteration PBKDF2-HMAC-SHA256 + AES-256-GCM
-      with header AAD binding (or Encrypt-then-MAC HMAC-CTR fallback using
-      domain-separated keys and constant-time MAC verification), atomic `0o600`
-      vault writes, and streaming byte-limit enforcement during ZIP extraction.
+Security & Rootless Invariants:
+    - DOM-token HTML sanitization drops active-content subtrees, decodes HTML
+      entities prior to URL scheme checks, and sets `rel="noopener noreferrer"`.
+    - `PathSecurity.safe_join()` resolves symlinks (`realpath`) and verifies
+      containment via `commonpath()` against traversal, cross-drive escapes,
+      NUL bytes, BiDi overrides, and Windows reserved device names.
+    - `VaultEncryption` enforces 600k PBKDF2-HMAC-SHA256, header AAD / EtM
+      constant-time verification, `0o600` atomic writes, and Zip-Bomb limits.
+
+Key Exports:
+    - `SecurityError`, `AirGapBlockedError`, `StrictAirGapPolicy`,
+      `HTMLSanitizer`, `PathSecurity`, `VaultEncryption`, `IntegrityAuditor`,
+      `scan_phishing_and_scam_links`
 """
 
 import os
@@ -363,10 +365,13 @@ class PathSecurity:
         Safely joins paths, resolving symlinks via os.path.realpath() before verifying
         that the resolved target remains strictly inside the resolved base_dir.
         """
+        # Reject embedded NUL bytes before OS path calls to prevent C-API string truncation.
         for part in paths:
             if "\x00" in str(part):
                 raise SecurityError("NUL byte detected in path component.")
 
+        # Resolve symlinks on BOTH base and target prior to containment check so an
+        # in-tree symlink pointing outside base_dir cannot bypass lexical prefix checks.
         real_base = os.path.realpath(base_dir)
         joined = os.path.join(real_base, *paths)
         real_target = os.path.realpath(joined)

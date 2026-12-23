@@ -1,30 +1,31 @@
 """
-Multi-Writer — Embedded Offline Local PDF Reader & Highlight-to-Note Extractor
-======================================================================
+Multi-Writer — PageLens: Offline PDF Reader & Highlight-to-Note Extractor
+==============================================================================
 Module:       multi_writer.references.pdf_reader
-Layer:        References
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib + optional pypdf + optional local pdftoppm/gs;
-              optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat
+Layer:        References — PageLens <-> CiteVault
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib; optional `pypdf`, local `pdftoppm`/`gs`,
+              LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`
 
 Purpose:
-    Provides an embedded 100% offline local PDF reader (`LocalPdfDocument` +
-    `LocalPdfReaderWidget`) with per-page text extraction via `pypdf` (with a
-    pure-Python fallback), optional local page rasterisation via `pdftoppm` or
-    Ghostscript (`gs -dSAFER`), persistent per-reference highlights & notes
-    (`yellow`, `green`, `blue`, `pink`), search-within-PDF, and 1-click
-    "Extract Highlight -> Quote + Citation" formatting in Markdown and LaTeX.
+    Provides PageLens's embedded 100% offline local PDF reader
+    (`LocalPdfDocument`, `LocalPdfReaderWidget`) with `pypdf`/pure-Python text
+    extraction, optional local rasterization (`pdftoppm` / `gs -dSAFER`),
+    persistent highlights & margin notes, search-within-PDF, optional local
+    OCR hook, and 1-click Quote + Citation extraction into InkFlow / Typeset
+    Studio.
 
-Key Invariants & Design Notes:
-    - Strict air-gap: zero network imports, zero external URLs, zero cloud calls.
-    - All sidecar highlight persistence uses `atomic_write` from
-      `multi_writer.core.recovery`.
-    - Page image rendering invokes local `pdftoppm` or `gs -dSAFER` strictly
-      with `shell=False` and validated real file paths, cleaning temporary
-      render caches on shutdown.
-    - Supports Light, Dark, and Book Sepia (`#faf4e6` / `#f5eedf`) themes via
-      `get_theme_tokens()` and runs seamlessly under both real PySide6 and
-      headless stub mode.
+Security & Rootless Invariants:
+    - Strictly air-gapped with zero network calls; writes highlight sidecars
+      atomically via SafeLedger `atomic_write`.
+    - Invokes local `pdftoppm`/`gs -dSAFER` strictly with `shell=False` on
+      validated paths, cleans render caches on shutdown, and supports headless
+      stub execution via LGPLv3 `PySide6`-first `qt_compat`.
+
+Key Exports:
+    - `VALID_HIGHLIGHT_COLORS`, `HIGHLIGHT_COLOR_HEX`,
+      `format_highlight_quote`, `ocr_pdf_page_if_scanned`,
+      `LocalPdfDocument`, `LocalPdfReaderWidget`
 """
 
 from __future__ import annotations

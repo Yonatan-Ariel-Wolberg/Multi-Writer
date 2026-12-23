@@ -24701,6 +24701,34 @@ Leadership approved the cross-editor template library and multi-panel figure com
 
         // === BEGIN MODULAR SOURCE: web_studio/src/wave_k_catalogs.js ===
 
+/* ============================================================================
+ * Multi-Writer Web Studio — Typography, 506-Symbol & Smart Diagram Catalogs
+ * ============================================================================
+ * Module:       web_studio/src/wave_k_catalogs.js
+ * Layer / Role: Web Studio (Static Frozen Catalogs for InkFlow / Typeset Studio
+ *               / Folio Canvas / SlideCraft / FlowSketch / StyleGuard)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+ (zero external CDNs, zero runtime side effects)
+ *
+ * Purpose:
+ *   Declares immutable `Object.freeze()` static catalogs shared across all
+ *   Web Studio editors: SIL OFL 1.1 commercial-safe font stacks (including
+ *   Hebrew & Rashi script), 8–72 pt typography scale, 38 code-block language
+ *   specifications (10 pt monospace), 506 cross-editor symbols across 15
+ *   categories (incl. Hebrew, Niqqud & Rashi), 7 FlowSketch diagram families,
+ *   SlideCraft transitions, and UK/US StyleGuard spelling pairs.
+ *
+ * Security & Rootless Invariants:
+ *   - Pure frozen data definitions: zero network access, zero dynamic code
+ *     evaluation, zero DOM writes, and zero premature HTML script-close tokens.
+ *
+ * Key Exports (Studio Scope):
+ *   - `CODE_BLOCK_FONT_SIZE_PT`, `FONT_SIZE_PT_PRESETS`, `SIL_OFL_FONT_CATALOG`,
+ *     `RASHI_HEBREW_FONT_STACK`, `CODE_LANGUAGE_SPECS`
+ *   - `CROSS_EDITOR_SYMBOL_GROUPS`, `CROSS_EDITOR_SYMBOL_CATEGORIES`,
+ *     `CROSS_EDITOR_SYMBOL_CATALOG`, `SMART_DIAGRAM_FAMILIES`,
+ *     `SLIDE_TRANSITION_SPECS`, `SLIDE_REVEAL_MODES`
+ * ============================================================================ */
         // =====================================================================
         // Wave K Catalogs: SIL OFL 1.1 Fonts (incl. Hebrew & Rashi Script),
         // 8-72 pt Scale, 38 Code Languages (10 pt monospace), 506 Cross-Editor
@@ -25216,6 +25244,32 @@ Leadership approved the cross-editor template library and multi-panel figure com
 
         // === BEGIN MODULAR SOURCE: web_studio/src/wave_k_i18n.js ===
 
+/* ============================================================================
+ * Multi-Writer Web Studio — 6-Locale Live Offline i18n & BiDi RTL Engine
+ * ============================================================================
+ * Module:       web_studio/src/wave_k_i18n.js
+ * Layer / Role: Web Studio (Offline Localization & RTL BiDi Support)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+ & DOM APIs (zero external CDNs or APIs)
+ *
+ * Purpose:
+ *   Provides a 100% offline 6-locale localization engine (`en`, `es`, `fr`,
+ *   `de`, `ar`, `he`) with automatic RTL (`dir="rtl"`) layout switching and
+ *   two-layer lossless DOM translation:
+ *     - Layer A: explicit `[data-i18n*]` attribute translation.
+ *     - Layer B: reversible visible-text phrase translation preserving leading
+ *       icon/emoji prefixes and restoring canonical English losslessly.
+ *
+ * Security & Rootless Invariants:
+ *   - Zero external translation APIs, zero network calls, zero dynamic code
+ *     evaluation, and zero premature HTML script-close tokens.
+ *   - Mutates `textContent` / safe attributes rather than injecting raw HTML.
+ *
+ * Key Exports (Studio Scope):
+ *   - `WEB_I18N_EXPANDED_ENTRIES`, `WEB_I18N_PHRASES`, `WEB_I18N_LOCALE_LIST`,
+ *     `WEB_I18N_LAYER_B_SELECTORS`
+ *   - `translateWebPhrase`
+ * ============================================================================ */
         // =====================================================================
         // Wave K: Full 6-Locale Live Offline i18n Engine (en/es/fr/de/ar/he + RTL)
         // 135+ idiomatic keys + Two-Layer Reversible DOM Translation (Layer A:
@@ -25731,7 +25785,36 @@ Leadership approved the cross-editor template library and multi-panel figure com
 
         // === BEGIN MODULAR SOURCE: web_studio/src/wave_k_features.js ===
 
-// =====================================================================
+/* ============================================================================
+ * Multi-Writer Web Studio — Cross-Editor Typography, Symbols, Diagrams & Style
+ * ============================================================================
+ * Module:       web_studio/src/wave_k_features.js
+ * Layer / Role: Web Studio (InkFlow / Typeset Studio / Folio Canvas /
+ *               FlowSketch / VectorPlot / SlideCraft / StyleGuard)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+, `web_studio/src/wave_k_catalogs.js` (zero CDNs)
+ *
+ * Purpose:
+ *   Implements interactive pickers and offline engines across the Web Studio:
+ *   38-language 10 pt code blocks & inline code, SIL OFL font & 8–72 pt scale
+ *   controls (including Hebrew/Rashi script), 506-symbol 15-category picker,
+ *   VectorPlot / TabulaPress LOF/LOT caption generators, FlowSketch vector
+ *   diagram generators, StyleGuard offline grammar/spelling checks, and
+ *   SlideCraft transition controls.
+ *
+ * Security & Rootless Invariants:
+ *   - Strictly offline: zero external network requests, zero dynamic code
+ *     evaluation, XSS-escaped HTML/SVG generation, and zero premature HTML
+ *     script-close tokens.
+ *
+ * Key Exports (Studio Scope):
+ *   - `SMART_DIAGRAM_PALETTES`, `normalizeEditorMode`, `insertTextIntoEditor`
+ *   - `renderWaveKCodeBlockHtml`, `buildCodeBlockSnippet`, `searchCodeLanguages`
+ *   - `openCodeBlockPickerModal`, `selectCodeBlockLanguage`
+ * ============================================================================ */
+
+
+        // =====================================================================
         // Wave K Features: Inline Code & 38-Language 10 pt Code Blocks, SIL OFL
         // Fonts (incl. Hebrew & Rashi) & 8-72 pt Scale, 506-Symbol 15-Category
         // Cross-Editor Picker, Data Studio LOF/LOT Captions, Pure-MIT Smart
@@ -26891,7 +26974,36 @@ Leadership approved the cross-editor template library and multi-panel figure com
 
         // === END MODULAR SOURCE: web_studio/src/wave_k_features.js ===
         // === BEGIN MODULAR SOURCE: web_studio/src/wave_i_ux.js ===
-// =====================================================================
+/* ============================================================================
+ * Multi-Writer Web Studio — Workspace Focus Presets, Welcome Hub & Shortcuts
+ * ============================================================================
+ * Module:       web_studio/src/wave_i_ux.js
+ * Layer / Role: Web Studio (Focus Presets, Full-Screen Mode & Shortcut Guide)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+ & DOM / localStorage APIs (zero external CDNs)
+ *
+ * Purpose:
+ *   Implements curated workspace focus presets (`academic_latex`,
+ *   `novel_scrivener`, `data_sql_notebooks`, `office_suite`, `full_studio`),
+ *   collapsible hero / full-screen focus mode, Quick-Start Welcome Hub
+ *   templates, offline readiness telemetry, and the searchable keyboard
+ *   shortcut cheat-sheet modal (`?`).
+ *
+ * Security & Rootless Invariants:
+ *   - 100% offline client-side DOM state: zero external network requests,
+ *     zero dynamic code evaluation, and zero premature HTML script-close tokens.
+ *   - All persisted UI preferences use safe `localStorage` wrappers that
+ *     degrade cleanly in restricted or sandboxed browser contexts.
+ *
+ * Key Exports (Studio Scope):
+ *   - `WEB_FOCUS_PRESETS`, `WEB_WELCOME_STARTER_TEMPLATES`,
+ *     `WEB_SHORTCUT_CATALOG`, `ALL_WEB_STUDIO_TABS`, `ALL_WEB_WORKSPACES`
+ *   - `applyWebFocusPreset`, `getActiveWebFocusPreset`, `setWebFullScreenFocus`,
+ *     `toggleWebFullScreenFocus`, `openWebWelcomeHub`, `getWebOfflineReadinessStatus`
+ * ============================================================================ */
+
+
+        // =====================================================================
         // Wave I: Final UX Polish — Workspace Focus Presets, Collapsible Hero /
         // Full-Screen Focus Mode, Quick-Start Welcome Hub & Searchable
         // Keyboard Shortcut Cheat-Sheet (?)
@@ -27640,7 +27752,39 @@ Leadership approved the cross-editor template library and multi-panel figure com
         }
         // === END MODULAR SOURCE: web_studio/src/wave_i_ux.js ===
         // === BEGIN MODULAR SOURCE: web_studio/src/wave_l_links.js ===
-// =====================================================================
+/* ============================================================================
+ * Multi-Writer Web Studio — ShieldScan & InkFlow: Safe Hyperlink & Anchor Engine
+ * ============================================================================
+ * Module:       web_studio/src/wave_l_links.js
+ * Layer / Role: Web Studio (ShieldScan URL Guard / InkFlow / Folio Canvas /
+ *               Typeset Studio Cross-Editor Hyperlinks)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+ & DOM APIs (zero external CDNs)
+ *
+ * Purpose:
+ *   Provides linear-time `O(N)` Markdown/LaTeX/DOCX link tokenization, heading
+ *   anchor slugification and deduplication, smooth in-preview anchor navigation,
+ *   and fail-closed URL scheme validation across all Web Studio editors.
+ *
+ * Security & Rootless Invariants:
+ *   - Strictly allowlists `https:`, `http:`, `mailto:`, `ftp:`, and local `#`
+ *     anchors while blocking `javascript:`, `data:`, `vbscript:`, `file:`, and
+ *     `blob:` even when obfuscated with HTML numeric/named entities, tabs,
+ *     newlines, or mixed casing (`decodeWaveLSchemeEntities`).
+ *   - Zero network requests, zero dynamic code evaluation, and zero premature
+ *     HTML script-close tokens.
+ *
+ * Key Exports (Studio Scope):
+ *   - `WAVE_L_ALLOWED_SCHEMES`, `WAVE_L_BLOCKED_SCHEMES`,
+ *     `WAVE_L_HYPERLINK_REL_TYPE`
+ *   - `decodeWaveLSchemeEntities`, `sanitizeAnchorId`, `validateSafeLinkUrl`,
+ *     `isSafeLinkUrl`, `slugifyHeadingAnchor`, `allocateUniqueAnchor`,
+ *     `tokenizeMarkdownInlineLinks`, `renderSafeLinkHtml`,
+ *     `navigateWebPreviewAnchor`
+ * ============================================================================ */
+
+
+        // =====================================================================
         // Wave L: Clickable Hyperlinks, URLs, Bookmarks & \hyperref Engine
         // 100% offline, XSS-safe, zero dynamic code execution, O(N) tokenization
         // =====================================================================
@@ -27649,6 +27793,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
         const WAVE_L_BLOCKED_SCHEMES = Object.freeze(["javascript", "data", "vbscript", "file", "blob"]);
         const WAVE_L_HYPERLINK_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 
+        // Decode hex/decimal numeric entities, &colon;/&tab;/&newline;, and strip ASCII
+        // control/whitespace bytes before scheme prefix matching so obfuscated XSS URIs
+        // (e.g. `&#106;avascript:` or `JaVa\tScRiPt:`) are deterministically blocked.
         function decodeWaveLSchemeEntities(raw) {
             return String(raw == null ? "" : raw)
                 .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => {
@@ -28736,7 +28883,42 @@ Leadership approved the cross-editor template library and multi-panel figure com
         }
         // === END MODULAR SOURCE: web_studio/src/wave_l_links.js ===
         // === BEGIN MODULAR SOURCE: web_studio/src/wave_m2_explorer.js ===
-// =====================================================================
+/* ============================================================================
+ * Multi-Writer Web Studio — Atlas Explorer: Nested Project Files & SVG Sandbox
+ * ============================================================================
+ * Module:       web_studio/src/wave_m2_explorer.js
+ * Layer / Role: Web Studio (Atlas Explorer & ShieldScan SVG Preview Sandbox)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+, `localStorage`, optional File System Access API
+ *               (zero external CDNs)
+ *
+ * Purpose:
+ *   Implements the offline nested project directory tree side panel (`Atlas
+ *   Explorer`) supporting in-memory / `localStorage` workspaces and optional
+ *   local directory mounting via the browser File System Access API, file
+ *   extension routing to studio tabs, and sandboxed SVG preview rendering.
+ *
+ * Security & Rootless Invariants:
+ *   - Bounded filesystem traversal (`M2_MAX_FS_DEPTH = 8`, `M2_MAX_FS_FILES = 400`,
+ *     `M2_MAX_FS_FILE_BYTES = 512 KiB`) with hidden/build directory exclusion.
+ *   - Strict path normalization (`normalizeProjectRelPath`) blocks `..` traversal,
+ *     absolute roots, NUL bytes, and Windows drive prefixes.
+ *   - Strict XML allowlist SVG sanitizer (`m2SanitizeSvgAllowlistXml`) strips
+ *     active-content elements, event handlers, and unsafe URI attributes before
+ *     previewing SVGs; zero dynamic code evaluation and zero premature HTML
+ *     script-close tokens.
+ *
+ * Key Exports (Studio Scope):
+ *   - `M2_EXPLORER_STORAGE_KEY`, `M2_SKIP_DIRS`, `M2_DEFAULT_PROJECT_FILES`,
+ *     `M2_ALLOWED_SVG_TAGS`, `M2_ALLOWED_SVG_ATTRS`
+ *   - `normalizeProjectRelPath`, `routeProjectFileExtension`,
+ *     `m2SanitizeSvgAllowlistXml`, `sanitizeSvgForExplorerPreview`,
+ *     `buildNestedProjectTreeModel`, `buildProjectFilesTreeHtml`,
+ *     `setSidebarExplorerMode`, `getProjectFilesStats`
+ * ============================================================================ */
+
+
+        // =====================================================================
         // Wave M2: Overleaf / VS Code-Style Physical Project Files & Nested
         // Directory Tree Side Panel (Offline + localStorage + File System Access)
         // =====================================================================
@@ -30349,7 +30531,47 @@ Leadership approved the cross-editor template library and multi-panel figure com
         }
         // === END MODULAR SOURCE: web_studio/src/wave_m2_explorer.js ===
         // === BEGIN MODULAR SOURCE: web_studio/src/wave_n_wizards_security.js ===
-// =====================================================================
+/* ============================================================================
+ * Multi-Writer Web Studio — CareKit, CipherGate, ShieldScan & FlowSketch
+ * ============================================================================
+ * Module:       web_studio/src/wave_n_wizards_security.js
+ * Layer / Role: Web Studio (CareKit Wizards, CipherGate, ShieldScan, FlowSketch)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+, WebCrypto (`crypto.subtle`) with pure-JS
+ *               SHA-256/PBKDF2 fallback (zero external CDNs or network calls)
+ *
+ * Purpose:
+ *   Provides browser-side security, wizard, and diagram subsystems for the
+ *   offline Web Studio:
+ *     1. LabBench strict `.ipynb` HTML output sanitizer (allowlist tags/attrs).
+ *     2. CareKit rootless Setup & Uninstall Wizard (safe OS command & script
+ *        generator for Windows, macOS, and Linux).
+ *     3. Direct Insert Image modal with SVG sanitization & LOF/caption builder.
+ *     4. CipherGate client-side 600k PBKDF2-HMAC-SHA256 project password lock
+ *        (WebCrypto + pure-JS fallback for file:// contexts).
+ *     5. ShieldScan offline phishing/homograph link scanner & CareKit Doctor.
+ *     6. FlowSketch 9-layout SmartArt vector SVG renderer & VectorPlot presets.
+ *
+ * Security & Rootless Invariants:
+ *   - 100% offline: zero external network requests, zero dynamic code
+ *     evaluation, and zero premature HTML script-close tokens.
+ *   - Single-quote POSIX and PowerShell escaping neutralizes shell injection
+ *     in custom `--prefix` / `-Prefix` paths; root/home prefixes fail closed.
+ *   - Constant-time string comparison (`wnConstantTimeEqual`) avoids timing
+ *     side channels when verifying CipherGate password digests.
+ *
+ * Key Exports (Studio Scope):
+ *   - `sanitizeNotebookHtmlOutput`, `wnShellQuoteSingle`,
+ *     `wnPowerShellQuoteSingle`, `wnValidateInstallPrefix`,
+ *     `buildWizardCommand`, `buildWizardScript`
+ *   - `wnConstantTimeEqual`, `wnSha256Bytes`, `wnHmacSha256Bytes`,
+ *     `wnPbkdf2Sha256HexSync`, `deriveProjectGateHash`,
+ *     `enableWebProjectGate`, `lockWebProjectGate`, `unlockWebProjectGate`
+ *   - `WN_ERROR_CATALOG`, `WN_SMARTART_PALETTES`, `WN_SMARTART_LAYOUTS`
+ * ============================================================================ */
+
+
+        // =====================================================================
         // Wave N: CareKit Setup/Uninstall Wizard, Direct Insert Image,
         // CipherGate PBKDF2-SHA256 Password Lock, ShieldScan Phishing Scanner,
         // CareKit Offline Doctor & Strict Notebook HTML Sanitizer
@@ -30373,6 +30595,8 @@ Leadership approved the cross-editor template library and multi-panel figure com
         const WN_NB_STRIP_BLOCKS_RE = /<(script|style|iframe|frame|frameset|object|embed|applet|svg|math|form|template)\b[\s\S]*?<\/\1[\s\S]*?>/gi;
 
         function sanitizeNotebookHtmlOutput(rawHtml) {
+            // Strip HTML comments and iteratively remove dangerous active-content blocks
+            // (up to 6 passes) to defeat nested obfuscation such as nested tag smuggling.
             let text = String(rawHtml == null ? "" : rawHtml)
                 .replace(/<!--[\s\S]*?-->/g, "");
             for (let pass = 0; pass < 6; pass++) {
@@ -30380,6 +30604,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 if (next === text) break;
                 text = next;
             }
+            // Strip any unclosed trailing active-content tag through end of fragment.
             text = text.replace(/<(script|style|iframe|object|embed|svg)\b[\s\S]*$/i, "");
 
             return text.replace(/<(\/?)\s*([A-Za-z][A-Za-z0-9:-]*)([^>]*)>/g, (_full, slash, rawTag, rawRest) => {
@@ -30416,10 +30641,14 @@ Leadership approved the cross-editor template library and multi-panel figure com
             fromSource: false
         };
 
+        // POSIX single-quote escaping: wrap in '...' and replace internal ' with '\''
+        // so metacharacters (;, $, `, |, &&) are treated strictly as literal characters.
         function wnShellQuoteSingle(str) {
             return "'" + String(str == null ? "" : str).replace(/'/g, "'\\''") + "'";
         }
 
+        // PowerShell literal-string quoting: wrap in '...' and double internal single quotes
+        // so `$()`, backticks, and semicolons cannot execute during command invocation.
         function wnPowerShellQuoteSingle(str) {
             return "'" + String(str == null ? "" : str).replace(/'/g, "''") + "'";
         }
@@ -30841,6 +31070,8 @@ Leadership approved the cross-editor template library and multi-panel figure com
             return _wnBytesToHex(buf);
         }
 
+        // Constant-time digest comparison: XOR-accumulates length and every character
+        // without early-exit branching to avoid timing-oracle leakage on gate hashes.
         function wnConstantTimeEqual(a, b) {
             const sa = String(a || "");
             const sb = String(b || "");
@@ -30852,6 +31083,8 @@ Leadership approved the cross-editor template library and multi-panel figure com
             return diff === 0;
         }
 
+        // Pure-JS FIPS 180-4 SHA-256 fallback used when WebCrypto crypto.subtle is
+        // unavailable (for example, when opening the air-gapped HTML via file://).
         function wnSha256Bytes(msgBytes) {
             const msg = msgBytes instanceof Uint8Array ? msgBytes : utf8ToBytes(String(msgBytes || ""));
             const bitLen = msg.length * 8;

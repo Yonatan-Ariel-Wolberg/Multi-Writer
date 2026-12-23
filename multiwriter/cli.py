@@ -1,21 +1,25 @@
 """
-Multi-Writer — Dual-Engine Command-Line Interface
-======================================================================
+Multi-Writer — Typeset Studio & Folio Canvas: Dual-Engine CLI (`multiwriter`)
+==============================================================================
 Module:       multiwriter.cli
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (argparse, os, re, sys); multiwriter.compiler & auditor
+Layer:        Dual-Engine Compiler — Command-Line Interface
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`argparse`, `os`, `re`, `sys`);
+              `multiwriter.{compiler,auditor,tex_cache_manager}`
 
 Purpose:
-    Exposes the `multiwriter` console script with four subcommands (`build`,
-    `dual`, `audit`, `parity`) for compiling Overleaf `.zip`/directory/`.tex`
-    projects into native ISO/IEC 29500 `.docx` and certifying PDF <-> DOCX parity.
+    Exposes the `multiwriter` console CLI with five subcommands (`build`,
+    `dual`, `audit`, `parity`, `tex-cache`) for compiling `.zip`/directory/
+    `.tex` projects into ISO/IEC 29500 `.docx` and PDF, auditing parity, and
+    managing air-gap TeX cache packs.
 
-Key Invariants & Design Notes:
-    - Returns POSIX exit status `0` only when compilation or strict certification
-      gates pass, enabling deterministic CI and Makefile integration.
-    - Supports selectable `--pdf-engine` (`auto`, `latex`, `tectonic`, `docx-exact`,
-      `builtin`) and configurable `--dpi` Ghostscript vector rasterization.
+Security & Rootless Invariants:
+    - Strictly rootless, offline-capable CLI returning POSIX exit code `0`
+      only when build/certification gates pass (`--pdf-engine`, `--dpi`).
+
+Key Exports:
+    - `build_command`, `dual_command`, `audit_command`, `parity_command`,
+      `tex_cache_command`, `main`
 """
 
 import argparse

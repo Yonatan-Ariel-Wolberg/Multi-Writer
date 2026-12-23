@@ -1,24 +1,25 @@
 """
-Multi-Writer — Scrivener Project Binder Tree Widget
-======================================================================
+Multi-Writer — QuillBinder: Hierarchical Project Binder Tree Widget
+==============================================================================
 Module:       multi_writer.scrivener.binder
-Layer:        Scrivener
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
-              multi_writer.core.{project,chronology}
+Layer:        Narrative — QuillBinder Workspace UI (`.scriv` Compatible)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
+              `multi_writer.core.{project,chronology}`
 
 Purpose:
-    Implements the hierarchical Scrivener-style Project Binder tree with
-    safe drag-and-drop reparenting, Smart and Static Collections filtering,
-    document Split/Merge, bulk Status/Label metadata updates, and Trash
-    origin tracking with one-click Restore and Empty Trash actions.
+    Implements QuillBinder's hierarchical manuscript Binder tree
+    (`BinderTreeWidget`) with drag-and-drop reparenting, Smart/Static
+    Collections filtering, document Split/Merge, bulk Status/Label updates,
+    and Trash origin tracking with 1-click Restore and Empty Trash.
 
-Key Invariants & Design Notes:
-    - PySide6-first via qt_compat with zero direct PyQt6 imports and per-instance
-      descriptor signals for leak-free headless testing.
-    - Non-container items ('text') can never receive child items; intra-folder
-      downward drops compensate for source removal index shift to avoid off-by-one
-      placement; Trash moves record `trash_previous_parents` before reparenting.
+Security & Rootless Invariants:
+    - LGPLv3 `PySide6`-first via `qt_compat` with leak-free per-instance
+      headless signals; enforces container invariants (text nodes never take
+      children) and records `trash_previous_parents` before Trash moves.
+
+Key Exports:
+    - `BinderTreeWidget`
 """
 
 import time

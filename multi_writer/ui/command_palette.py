@@ -1,16 +1,23 @@
 """
-Multi-Writer — Universal Command Palette Dialog (Ctrl+K)
-======================================================================
+Multi-Writer — Studio Shell: Universal Command Palette Dialog (Ctrl+K)
+==============================================================================
 Module:       multi_writer.ui.command_palette
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: multi_writer.ui.headless_qt, multi_writer.ui.theme
+Layer:        Desktop UI — Command Palette Launcher
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: `multi_writer.ui.{headless_qt,theme}`
 
 Purpose:
-    Provides `CommandPaletteDialog`, the minimalist progressive-disclosure
-    fuzzy-search launcher (Ctrl+K) indexing all Multi-Writer workspaces,
-    editors, planning/review/AI tools, export workflows, appearance themes,
-    security locks, and active Binder documents.
+    Provides `CommandPaletteDialog`, the progressive-disclosure fuzzy-search
+    launcher (`Ctrl+K`) indexing all Multi-Writer workspaces, editors,
+    planning/review/LocalMuse tools, exporters, themes, CipherGate locks, and
+    QuillBinder documents.
+
+Security & Rootless Invariants:
+    - 100% offline, LGPLv3 `PySide6`-first via `headless_qt` stubs, and
+      3-theme aware (`get_theme_tokens()`).
+
+Key Exports:
+    - `CommandPaletteDialog`
 """
 
 from typing import Any, Dict, List, Optional, Tuple

@@ -1,24 +1,30 @@
 """
-Multi-Writer — Dual-Engine Overleaf PDF <-> Native Word DOCX Compiler
-======================================================================
+Multi-Writer — Typeset Studio & Folio Canvas: Dual-Engine PDF <-> `.docx` Compiler
+==============================================================================
 Module:       multiwriter.compiler
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (subprocess, zipfile, xml.etree, tempfile); multiwriter.parser/docx_engine/auditor
+Layer:        Dual-Engine Compiler — Orchestrator
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`subprocess`, `zipfile`, `xml.etree`, `tempfile`);
+              `multiwriter.{parser,docx_engine,auditor}`
 
 Purpose:
-    Orchestrates end-to-end compilation from a single Overleaf `.zip`, modular
-    LaTeX directory, or `.tex` entrypoint into BOTH an Overleaf-compatible PDF
-    (native TeX, bundled Tectonic, LibreOffice DOCX-exact, or pure-Python
-    PDF-1.4 fallback) and a native ISO/IEC 29500 `.docx`, certifying parity.
+    Orchestrates end-to-end compilation from a single `.zip` archive, modular
+    LaTeX directory, or `.tex` entrypoint into BOTH a typeset PDF (local TeX,
+    bundled Tectonic, `soffice` DOCX-exact, or zero-TeX pure-Python PDF-1.4
+    fallback) and a native ISO/IEC 29500 `.docx`, sharing `.aux` numbering and
+    certifying cross-modal parity.
 
-Key Invariants & Design Notes:
-    - Hardens every TeX subprocess with `openin_any=p`, `openout_any=p`,
-      `-no-shell-escape`, and strict filename metacharacter rejection.
-    - Respects empty `PATH=""` during engine discovery so bare-PC machines and
-      CI tests deterministically fall back to `docx-exact` or pure-Python `builtin`.
-    - Shares `.aux` label maps between the LaTeX PDF and Word DOCX passes when
-      a native TeX engine runs first so equation/figure/table numbering matches 1:1.
+Security & Rootless Invariants:
+    - Hardens every TeX subprocess with `shell=False`, `-no-shell-escape`,
+      paranoid `openin_any=p`/`openout_any=p`, and strict filename validation.
+    - Respects empty `PATH=""` during discovery so bare-PC workstations fall
+      back deterministically to `docx-exact` or pure-Python `builtin` PDF.
+
+Key Exports:
+    - `discover_tex_engines`, `render_docx_to_builtin_pdf`,
+      `convert_docx_to_pdf_libreoffice`, `count_latex_log_errors`,
+      `compile_overleaf_pdf`, `compile_tex_to_pdf`, `compile_overleaf_docx`,
+      `dual_compile_and_certify`
 """
 
 import glob

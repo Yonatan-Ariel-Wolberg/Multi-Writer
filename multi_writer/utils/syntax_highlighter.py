@@ -1,25 +1,29 @@
 """
-Multi-Writer — Clean-Room Offline Syntax Highlighter
-======================================================================
+Multi-Writer — InkFlow & Typeset Studio: Clean-Room Offline Syntax Highlighter
+==============================================================================
 Module:       multi_writer.utils.syntax_highlighter
-Layer:        Utilities / Export Infrastructure
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python standard library only (zero external packages, zero CDNs)
+Layer:        Utilities — Cross-Editor Syntax & Code-Block Export Engine
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (zero external packages, zero CDNs)
 
 Purpose:
-    Provides deterministic, language-specific lexical tokenization and multi-target
-    code rendering across Multi-Writer's Markdown, LaTeX, Word (.docx / OOXML),
-    Dual-Engine Overleaf, EPUB 3 (XHTML5), and offline Reveal.js HTML5 exporters.
+    Provides deterministic lexical tokenization and 10 pt monospace code-block
+    rendering across InkFlow (`.md`), Typeset Studio (`.tex`), Folio Canvas
+    (`.docx`), PressForge (`.epub` XHTML5), and SlideCraft (offline HTML5).
 
-Key Invariants & Design Notes:
-    - Lossless tokenization: concatenating ``text`` across all ``(token_type, text)``
-      tuples returned by ``tokenize_code(code, language)`` ALWAYS equals ``code`` verbatim.
-    - ReDoS-proof linear-time scanning: avoids nested-quantifier backtracking and uses
-      C-speed ``str.find`` for multi-line strings/comments (< 20 ms for 1,000 lines).
-    - Accessible light & dark palettes (``LIGHT_PALETTE``, ``DARK_PALETTE``) and strictly
-      well-formed XML/XHTML5 output safe for EPUB 3 validation and offline Reveal.js.
-    - Emits valid stock Overleaf/TeX Live ``xcolor`` + ``listings`` preambles and
-      single-pass ``\\texttt{...}`` escaping with zero double-escaping.
+Security & Rootless Invariants:
+    - Lossless tokenization invariant: concatenating `text` across all
+      `(token_type, text)` tuples from `tokenize_code()` equals input verbatim.
+    - ReDoS-proof linear-time scanning via C-speed `str.find` for multi-line
+      strings/comments; emits strictly well-formed, XSS-escaped XHTML5/LaTeX.
+
+Key Exports:
+    - `CODE_BLOCK_FONT_SIZE_PT`, `TOKEN_TYPES`, `LIGHT_PALETTE`, `DARK_PALETTE`,
+      `LANGUAGE_DISPLAY_NAMES`, `LANGUAGE_SPECS`, `SUPPORTED_LANGUAGES`
+    - `normalize_language`, `format_language_badge`, `latex_listings_language`,
+      `latex_listings_options`, `build_latex_lstset_preamble`,
+      `escape_latex_inline_code`, `format_latex_code_block`,
+      `format_latex_inline_code`, `format_markdown_code_block`
 """
 
 from __future__ import annotations

@@ -1,36 +1,40 @@
 """
-Multi-Writer — Pure-Python OLE2 Compound Binary File Format (MS-CFB) Parser
-======================================================================
+Multi-Writer — Folio Canvas: Pure-Python OLE2 Compound Binary (MS-CFB) Parser
+==============================================================================
 Module:       multi_writer.core.ole2_reader
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — Folio Canvas (Legacy `.doc`/`.dot` Compatibility)
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (dataclasses, os, re, struct, typing);
               multi_writer.core.logging_utils
 
 Purpose:
-    Implements a hardened, 100% pure-Python MS-CFB (OLE2 Compound Binary) reader
-    for legacy Microsoft Word `.doc` and `.dot` files without requiring `olefile`,
-    `antiword`, or LibreOffice:
-      - Parses the 512-byte MS-CFB header (`D0 CF 11 E0 A1 B1 1A E1`), major/minor
-        version (v3 512-byte sectors & v4 4096-byte sectors), byte order,
-        sector shifts, DIFAT + FAT chains, directory entry table (`Root Entry`,
-        `WordDocument`, `0Table`, `1Table`, `EncryptedPackage`, `EncryptionInfo`),
-        and MiniFAT + MiniStream for streams below `mini_stream_cutoff` (4096 B).
-      - Extracts Word 97-2003 text directly via `[MS-DOC]` FIB (`wIdent=0xA5EC`)
-        and Piece Table (`Clx`/`PlcPcd`, supporting both compressed CP1252 and
-        UTF-16LE pieces) with clean stream-text fallback when a stream lacks a
-        piece table.
-      - Enforces strict defensive limits against malformed/hostile binary inputs:
-          * Maximum file size cap (`MAX_OLE2_BYTES = 32 MiB`)
-          * Cycle detection (`visited` set) on EVERY DIFAT, FAT, Directory,
-            MiniFAT, and stream chain walk
-          * Strict sector-count and stream-size bounds
-          * Fail-closed rejection (`Ole2EncryptedError`) of `EncryptedPackage`,
-            `EncryptionInfo`, or Word FIB `fEncrypted` (`0x0100`) documents
+    Implements a hardened, 100% pure-Python MS-CFB (OLE2 Compound Binary)
+    container reader and `[MS-DOC]` text extractor for legacy `.doc` and `.dot`
+    files without requiring external binaries or third-party suites:
+      - Parses the 512-byte MS-CFB header (`D0 CF 11 E0 A1 B1 1A E1`), v3
+        (512 B sectors) and v4 (4,096 B sectors) geometry, DIFAT + FAT chains,
+        directory entries (`Root Entry`, `WordDocument`, `0Table`, `1Table`,
+        `EncryptedPackage`, `EncryptionInfo`), and MiniFAT + MiniStream.
+      - Decodes `[MS-DOC]` FIB (`wIdent=0xA5EC`) and `Clx`/`PlcPcd` piece
+        tables (both compressed CP1252 and UTF-16LE runs) with readable
+        stream-text fallback when a document omits a piece table.
 
-Key Invariants & Design Notes:
-    - Zero external binaries, zero network calls, zero `eval`/`exec`.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Strictly offline, rootless, pure-stdlib: zero external executables, zero
+      network calls, and zero dynamic code evaluation.
+    - Hard `MAX_OLE2_BYTES` (32 MiB) cap, `MAX_SECTOR_CHAIN` / `MAX_DIFAT_SECTORS`
+      hop ceilings, and `visited`-set cycle guards on every DIFAT, FAT, and
+      MiniFAT walk prevent infinite loops and decompression/memory exhaustion.
+    - Fails closed (`Ole2EncryptedError`) on `EncryptedPackage`,
+      `EncryptionInfo`, or FIB `fEncrypted` (`0x0100`) containers.
+    - All recoverable parser skips log explicitly via `log_suppressed`.
+
+Key Exports:
+    - `OLE2_MAGIC`, `MAX_OLE2_BYTES`, `FREESECT`, `ENDOFCHAIN`, `FATSECT`,
+      `DIFSECT`, `MAXREGSECT`
+    - `Ole2Error`, `Ole2CorruptError`, `Ole2EncryptedError`
+    - `Ole2DirectoryEntry`, `Ole2ExtractResult`, `Ole2CompoundFile`
+    - `extract_ole2_word_text`
 """
 
 from __future__ import annotations
@@ -166,6 +170,8 @@ class Ole2CompoundFile:
 
     def _parse_header(self) -> None:
         hdr = self._data[:512]
+        # MS-CFB spec: byte_order must be 0xFFFE (little-endian); major_ver 3 uses
+        # 2^9 = 512 B sectors (32-bit sizes), major_ver 4 uses 2^12 = 4096 B sectors (64-bit).
         minor_ver, major_ver, byte_order, sec_shift, mini_shift = struct.unpack_from("<5H", hdr, 24)
         if byte_order != 0xFFFE:
             raise Ole2CorruptError(f"Unsupported OLE2 byte order marker: 0x{byte_order:04X}.")
@@ -198,11 +204,13 @@ class Ole2CompoundFile:
 
         max_possible_sectors = max(0, (len(self._data) - self.sector_size) // self.sector_size + 1)
         self._max_sector_id: int = max_possible_sectors
+        # The first 109 FAT sector pointers live inline in bytes 76..511 of the header.
         self._header_difat: Tuple[int, ...] = struct.unpack_from("<109I", hdr, 76)
 
     def _read_sector(self, sector_id: int) -> bytes:
         if sector_id < 0 or sector_id > MAXREGSECT:
             raise Ole2CorruptError(f"Invalid MS-CFB sector ID: 0x{sector_id:08X}.")
+        # Sector IDs are 0-based AFTER the header sector, so physical offset is (sid + 1) * sector_size.
         offset = (sector_id + 1) * self.sector_size
         end = offset + self.sector_size
         if offset >= len(self._data):
@@ -270,6 +278,8 @@ class Ole2CompoundFile:
         total_bytes = 0
 
         while cur != ENDOFCHAIN:
+            # FAT chain security guard: reject reserved sentinels, cycles (visited set),
+            # excessive hops, and unbounded byte expansion from malicious sector tables.
             if cur in (FREESECT, FATSECT, DIFSECT) or cur > MAXREGSECT:
                 raise Ole2CorruptError(f"Invalid FAT chain pointer: 0x{cur:08X}.")
             if cur in visited:
@@ -487,6 +497,9 @@ def _extract_fib_piece_table_text(
     if w_ident != 0xA5EC:
         return None, meta
 
+    # [MS-DOC] FIB bitflags at offset 0x000A:
+    #   bit 8 (0x0100) = fEncrypted (fail-closed rejection)
+    #   bit 9 (0x0200) = fWhichTblStm (1 -> read Clx from '1Table', 0 -> '0Table')
     flags = struct.unpack_from("<H", word_doc_bytes, 0x000A)[0]
     f_encrypted = bool(flags & 0x0100)
     f_which_tbl_stm = bool(flags & 0x0200)
@@ -547,6 +560,8 @@ def _extract_fib_piece_table_text(
     if lcb_plcpcd < 16 or pos + lcb_plcpcd > len(clx) or (lcb_plcpcd - 4) % 12 != 0:
         return None, meta
 
+    # PlcPcd layout: (n_pieces + 1) uint32 character positions followed by n_pieces
+    # 8-byte Pcd descriptors -> total size = 4 + 12 * n_pieces.
     n_pieces = (lcb_plcpcd - 4) // 12
     if n_pieces <= 0 or n_pieces > MAX_PIECE_COUNT:
         return None, meta
@@ -564,6 +579,8 @@ def _extract_fib_piece_table_text(
         if char_count == 0 or char_count > MAX_OLE2_BYTES:
             continue
         pcd_off = pcd_base + i * 8
+        # [MS-DOC] FcCompressed bit 30 (0x40000000): 1 = 8-bit CP1252 stored at
+        # (fc & 0x3FFFFFFF) // 2; 0 = 16-bit UTF-16LE stored directly at raw_fc.
         fc_val = struct.unpack_from("<I", plcpcd, pcd_off + 2)[0]
         is_compressed = bool(fc_val & 0x40000000)
         raw_fc = fc_val & 0x3FFFFFFF

@@ -1,29 +1,24 @@
 """
-Multi-Writer — Pure-Python Okapi BM25 Inverted Index Search Engine
-======================================================================
+Multi-Writer — Atlas Explorer & LocalMuse: Pure-Python Okapi BM25 Indexer
+==============================================================================
 Module:       multi_writer.core.rust_accelerator
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — Full-Text BM25 Search & Context Ranking
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (collections, math, re, typing)
 
 Purpose:
-    Provides fast, deterministic, zero-dependency Okapi BM25 full-text ranked
-    search across multi-volume manuscripts and project documents using an
-    in-memory pure-Python inverted index.
+    Provides fast, deterministic, zero-dependency Okapi BM25 ranked search
+    across multi-volume manuscripts via an in-memory inverted index. Retains
+    the legacy module path `rust_accelerator.py` for import compatibility while
+    running 100% pure Python with zero external native DLL dependencies.
 
-    Note: The legacy module filename ``rust_accelerator.py`` is preserved
-    strictly for backwards-compatible import paths across existing callers and
-    tests. Multi-Writer ships 100% pure Python here with zero native FFI
-    stubs or nonexistent external DLL dependencies.
+Security & Rootless Invariants:
+    - Strictly offline, rootless, pure-stdlib; maintains O(1) term-frequency
+      lookups, evicts stale tokens on re-index, and uses Lucene positive-
+      definite IDF (`log(1 + ...)`) with denominator guards for small corpora.
 
-Key Invariants & Design Notes:
-    - Maintains O(1) per-document term-frequency lookups and O(1) incremental
-      corpus length tracking (``_total_tokens``) while evicting stale tokens on
-      re-indexing so deleted words never leak into search results or skew
-      document-frequency (DF) statistics.
-    - Uses Lucene-style positive-definite IDF (``log(1 + ...)``) and
-      denominator clamping so small corpora (including 1–2 documents or empty
-      documents) never produce negative scores or division-by-zero errors.
+Key Exports:
+    - `HighPerformanceTextIndexer`
 """
 
 from collections import Counter

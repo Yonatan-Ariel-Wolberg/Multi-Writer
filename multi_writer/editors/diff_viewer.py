@@ -1,23 +1,24 @@
 """
-Multi-Writer — Visual Side-by-Side Manuscript Diff Viewer
-======================================================================
+Multi-Writer — ChronoDiff: Visual Side-by-Side Manuscript Diff Viewer
+==============================================================================
 Module:       multi_writer.editors.diff_viewer
-Layer:        Editors
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (difflib, html, os); optional PySide6 via multi_writer.ui.qt_compat
+Layer:        Editors — ChronoDiff
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`difflib`, `html`, `os`); optional LGPLv3
+              `PySide6` via `multi_writer.ui.qt_compat`
 
 Purpose:
-    Renders theme-aware, side-by-side HTML diffs comparing project Binder
-    chapters, versioned snapshots, or external manuscript drafts using Python's
-    `difflib` with inline word-level change highlighting.
+    Renders theme-aware (Light / Dark / Book Sepia), side-by-side HTML diffs
+    comparing QuillBinder chapters, snapshots, or external manuscript drafts
+    with inline word-level change highlighting.
 
-Key Invariants & Design Notes:
-    - Guards `QWebEngineView` instantiation behind `can_use_webengine()` so
-      offscreen/headless test runs fall back cleanly to `QTextBrowser` without
-      crashing Chromium's GPU process; disables remote URLs and popup windows.
-    - Traverses Binder chapters in deterministic DFS order while excluding Trash.
-    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
-      `get_theme_tokens()` with zero hardcoded accents over Sepia.
+Security & Rootless Invariants:
+    - Strictly offline air-gap preview: guards `QWebEngineView` behind
+      `can_use_webengine()` with `QTextBrowser` fallback, disables remote URLs
+      and popups, escapes HTML cleanly, and excludes Trash in DFS traversal.
+
+Key Exports:
+    - `ManuscriptDiffViewer`
 """
 
 import difflib

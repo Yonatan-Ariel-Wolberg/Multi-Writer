@@ -1,23 +1,25 @@
 """
-Multi-Writer — Offline AI Package Entrypoint
-======================================================================
+Multi-Writer — LocalMuse: Offline AI Package Entrypoint
+==============================================================================
 Module:       multi_writer.ai
-Layer:        AI Engine
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: multi_writer.ai.offline_ai (stdlib only)
+Layer:        AI Engine — LocalMuse
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: `multi_writer.ai.offline_ai` (stdlib only)
 
 Purpose:
-    Exposes the primary offline AI orchestration classes (`OfflineAIEngine`,
-    `LocalAIConfig`, `AIAnalysisResult`) for Multi-Writer UI docks and workflows.
-    Keeps package import lightweight and headless-safe by re-exporting only the
-    core client facade without spawning daemons or importing Qt bindings.
+    Exposes the primary LocalMuse offline AI orchestration classes
+    (`OfflineAIEngine`, `LocalAIConfig`, `AIAnalysisResult`) for Multi-Writer
+    UI docks and editorial workflows while keeping package import lightweight.
 
-Key Invariants & Design Notes:
-    - Package import is strictly pure-Python and offline-safe (zero network
-      probes, subprocess spawns, or filesystem mutations at import time).
-    - Runtime management (`ManagedOllamaRuntime`), context aggregation
-      (`ProjectContextBuilder`), and skill registry (`SkillRegistry`) stay in
-      dedicated submodules to avoid circular imports across layers.
+Security & Rootless Invariants:
+    - Strictly pure-Python, offline-safe, and side-effect-free on import (zero
+      network probes, daemon spawns, or filesystem mutations).
+    - Heavy runtime management (`ManagedOllamaRuntime`), context aggregation
+      (`ProjectContextBuilder`), and skill registry (`SkillRegistry`) reside in
+      submodules to prevent circular imports.
+
+Key Exports:
+    - `OfflineAIEngine`, `LocalAIConfig`, `AIAnalysisResult`
 """
 
 from .offline_ai import OfflineAIEngine, LocalAIConfig, AIAnalysisResult

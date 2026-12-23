@@ -1,31 +1,33 @@
 r"""
-Multi-Writer — LaTeX AST Parser, Layout Extractor & Safe Macro Expander
-======================================================================
+Multi-Writer — Typeset Studio: LaTeX AST Parser, Layout & Safe Macro Expander
+==============================================================================
 Module:       multiwriter.parser.latex_ast
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib (hashlib, re, dataclasses), multiwriter.parser.bib_resolver, multiwriter.parser.math_extractor
+Layer:        Dual-Engine Compiler — Typeset Studio LaTeX AST Engine
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`hashlib`, `re`, `dataclasses`);
+              `multiwriter.parser.{bib_resolver,math_extractor}`
 
 Purpose:
-    Implements the core LaTeX Abstract Syntax Tree (AST) tokenizer, preamble
-    page-geometry extractor, bounded user-macro expander, recursive inline run
-    parser, and rich table/subfloat parser powering Multi-Writer's dual-engine
-    LaTeX-to-Word compiler. Converts modular Overleaf sources into structured
-    AST nodes and OpenXML-ready runs while preserving math, citations,
-    cross-references, figures, tables, TikZ diagrams, and code listings.
+    Implements the core LaTeX AST tokenizer, preamble page-geometry extractor,
+    bounded user-macro expander, recursive inline run parser, and rich table /
+    subfloat parser converting modular `.tex` sources into structured nodes
+    and OpenXML-ready runs with full math, citations, cross-references,
+    figures, tables, TikZ diagrams, and code listings.
 
-Key Invariants & Design Notes:
-    - Safe macro expansion (extract_user_macros / expand_user_macros) shields
-      built-in structural commands (_PROTECTED_BUILTIN_COMMANDS), caps recursion
-      depth (<=32) and expanded size against macro bombs, and never expands
-      inside macro definitions or verbatim/lstlisting/minted environments.
-    - Preserves balanced-brace argument extraction, BibLaTeX/natbib multi-group
-      citations, cleveref (\cref/\Cref) label grouping, \verb|...|/\texttt{...}
-      monospace runs, \multicolumn/\multirow booktabs/longtable grids, and
-      parent-vs-subfigure caption/label isolation.
-    - Maps arbitrary \label{...} keys via sanitize_bookmark_name to valid
-      <=40-character ISO/IEC 29500 Word bookmark names with deterministic SHA-1
-      suffixes to guarantee collision-free clickable cross-references.
+Security & Rootless Invariants:
+    - Safe macro expansion shields built-in commands, caps recursion depth
+      (`<= 32`) and output size against macro bombs, skips verbatim/code
+      environments, and maps `\label{}` keys to collision-free <= 40-char
+      ISO/IEC 29500 bookmarks with deterministic SHA-1 suffixes.
+
+Key Exports:
+    - `TableBlock`, `TikzBlock`, `extract_document_layout`,
+      `extract_user_macros`, `expand_user_macros`, `sanitize_bookmark_name`,
+      `parse_latex_to_runs`, `clean_plain_text`, `strip_nested_subfloats`,
+      `extract_subfigures`, `extract_latex_caption`,
+      `has_explicit_short_caption`, `extract_latex_short_caption`,
+      `parse_latex_table_block_rich`, `parse_latex_table_block`,
+      `parse_latex_document`
 """
 
 import hashlib

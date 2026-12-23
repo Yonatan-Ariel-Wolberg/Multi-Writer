@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — Zero-GPL / Zero-AGPL / Zero-PyQt6 CycloneDX 1.5 SBOM Auditor
-===========================================================================
-Script:       scripts/audit_zero_gpl_sbom.py
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Multi-Writer — ShieldScan & CareKit: Zero-GPL CycloneDX 1.5 SBOM Auditor
+==============================================================================
+Module:       scripts/audit_zero_gpl_sbom.py
+Layer:        Packaging & CI Security — ShieldScan / CareKit
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python 3.9+ stdlib only (argparse, ast, datetime, glob, json,
               os, pathlib, re, sys, uuid, importlib.metadata)
 
 Purpose:
-    Parses `pyproject.toml`, `requirements*.txt` (when present), and performs a
-    full Python AST import scan across `multi_writer/` & `multiwriter/` to:
-      1. Emit a standards-compliant **CycloneDX 1.5 JSON SBOM** (`--out <path>`).
-      2. Enforce a strict **Zero-Strong-Copyleft Gate** (`--check`) asserting 0
-         forbidden GPL / AGPL / PyQt6 / PyQt5 packages across shipping
-         dependencies, requirements manifests, and Python AST imports.
-         Exits 0 cleanly when compliant; exits 1 on any violation.
+    Audits `pyproject.toml`, `requirements*.txt`, and Python AST imports across
+    `multi_writer/` and `multiwriter/` to emit a CycloneDX 1.5 JSON SBOM
+    (`--out <path>`) and enforce a strict Zero-Strong-Copyleft gate (`--check`)
+    verifying zero GPL/AGPL dependencies across shipping manifests and imports.
+
+Security & Rootless Invariants:
+    - 100% read-only static AST analysis (zero code execution, zero network
+      calls, zero privileged operations); fails closed with exit code 1 on any
+      strong-copyleft license violation.
+
+Key Exports:
+    - `audit_repository`, `main`
 """
 
 from __future__ import annotations

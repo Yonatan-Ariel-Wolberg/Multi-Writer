@@ -1,28 +1,29 @@
 """
-Multi-Writer — Air-Gap Offline TeX Cache Pack Manager
-======================================================================
+Multi-Writer — Typeset Studio & CareKit: Air-Gap Offline TeX Cache Manager
+==============================================================================
 Module:       multiwriter.tex_cache_manager
-Layer:        Dual-Engine Compiler / Air-Gap Infrastructure
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (datetime, hashlib, hmac, io, json, logging,
-              os, pathlib, shutil, subprocess, tarfile, tempfile)
+Layer:        Dual-Engine Compiler — Air-Gap TeX Cache Infrastructure
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (`datetime`, `hashlib`, `hmac`, `io`, `json`,
+              `logging`, `os`, `pathlib`, `shutil`, `subprocess`, `tarfile`,
+              `tempfile`)
 
 Purpose:
-    Provides ``TexCacheManager`` for inspecting local TeX/Typst toolchains,
+    Provides `TexCacheManager` for inspecting local TeX/Typst toolchains,
     verifying air-gapped CTAN package readiness without network access, and
-    exporting/importing cryptographically verified ``.tar.gz`` offline TeX /
-    Tectonic / CTAN cache packs across air-gapped workstations.
+    exporting/importing SHA-256 verified `.tar.gz` offline TeX / Tectonic /
+    CTAN cache packs across air-gapped workstations.
 
-Key Invariants & Design Notes:
-    - 100% offline: performs zero HTTP, DNS, or external network requests.
-    - Fail-closed archive security: ``import_cache_bundle`` validates EVERY
-      archive member (rejecting path traversal ``..``, absolute paths, drive
-      prefixes, symlinks, hardlinks, special device files, and SHA-256
-      mismatches against ``MANIFEST.json``) BEFORE writing a single byte to
-      ``target_dir``.
-    - Atomic bundle creation: ``export_cache_bundle`` writes to a temporary
-      sibling file and atomically swaps via ``os.replace``.
-    - Zero silent ``except ...: pass`` blocks.
+Security & Rootless Invariants:
+    - 100% offline and rootless: zero HTTP/DNS requests; atomic `.tar.gz`
+      export via sibling temp file + `os.replace`.
+    - Fail-closed import: `import_cache_bundle` rejects `..` traversal,
+      absolute paths, drive prefixes, symlinks, hardlinks, device nodes, and
+      constant-time SHA-256 `MANIFEST.json` mismatches before writing a byte.
+
+Key Exports:
+    - `TexCacheManager`, `TEX_ENGINES`, `PRIMARY_PDF_ENGINES`,
+      `CRITICAL_CTAN_PACKAGES`, `MANIFEST_FILENAME`
 """
 
 from __future__ import annotations

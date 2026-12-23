@@ -1,37 +1,40 @@
 #!/usr/bin/env python3
 r"""
-Multi-Writer — Cross-Platform 4-Step Graceful Uninstall Wizard (Zero-GPL)
-=========================================================================
+Multi-Writer — CareKit: Cross-Platform 4-Step Graceful Uninstall Wizard
+==============================================================================
 Module:       uninstaller_gui.py
-Layer:        Packaging & Scripts
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Packaging & Scripts — CareKit Uninstall Wizard
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; optional PySide6 (LGPLv3) or stdlib tkinter
 
 Purpose:
     Provides a dedicated 4-step cross-OS Graphical & CLI Graceful Uninstall
     Wizard for Multi-Writer across Windows, macOS, and Linux:
-      1. Preflight Scan: Discovers exact installation files, shortcuts,
-         wrappers/PATH entries, caches, offline AI bundles, and Windows HKCU
-         keys — explicitly listing user manuscripts and GUARANTEEING they are
-         NEVER touched.
-      2. Dry-Run Preview & Config Policy: Shows every exact item scheduled for
-         removal, estimated reclaimable disk space, and lets the author choose
-         Keep Config vs Purge Config (plus `--dry-run` zero-mutation CLI mode).
-      3. Graceful Stop & Surgical Removal: Stops running Multi-Writer / bundled
-         Ollama processes cleanly (never self/parent) and removes ONLY planned
-         application artifacts while preserving user manuscripts 100%.
-      4. Zero-Residue Verification Checklist: Audits every targeted app path,
-         shortcut, launcher, icon, and config/registry location after removal
-         and certifies that all manuscript directories remain intact.
+      1. Preflight Scan: discovers application files, shortcuts, wrappers/PATH
+         entries, caches, offline AI bundles, and Windows HKCU entries while
+         explicitly guaranteeing user manuscripts remain untouched.
+      2. Dry-Run Preview & Config Policy: previews exact targeted paths,
+         reclaimable space, Keep Config vs Purge Config, and `--dry-run --json`.
+      3. Graceful Stop & Surgical Removal: stops running Multi-Writer / bundled
+         local AI processes cleanly (never self/parent) and removes only planned
+         application artifacts.
+      4. Zero-Residue Verification Checklist: verifies removal and certifies
+         all user manuscript directories remain intact.
 
-Key Invariants & Design Notes:
-    - 100% Zero-GPL: LGPLv3 `PySide6` -> stdlib `tkinter` -> interactive CLI.
-    - Strictly rootless: never requires `sudo` or Windows UAC elevation.
+Security & Rootless Invariants:
+    - Strictly Zero-GPL: LGPLv3 `PySide6` -> stdlib `tkinter` -> interactive CLI.
+    - Strictly rootless: never requires elevated privileges or Windows UAC.
     - Never deletes filesystem root, `$HOME`, or user manuscript folders
       (`Documents/Multi-Writer Projects`, `Multi-Writer Projects`,
       `<install_dir>/Projects`).
-    - Supports hermetic testing overrides (`home_dir`, `appdata_dir`,
-      `localappdata_dir`) without touching real host directories.
+    - Supports hermetic directory overrides for zero-mutation testing.
+
+Key Exports:
+    - `get_default_install_dir`, `scan_uninstall_footprint`,
+      `build_uninstall_plan`, `verify_zero_residue`, `execute_graceful_uninstall`
+    - `PreflightScanPage`, `DryRunAndConfigPage`, `UninstallExecutionPage`,
+      `ZeroResidueChecklistPage`, `MultiWriterUninstallWizard`
+    - `tk_gui_uninstaller`, `cli_uninstaller_wizard`, `launch_uninstaller`, `main`
 """
 
 from __future__ import annotations

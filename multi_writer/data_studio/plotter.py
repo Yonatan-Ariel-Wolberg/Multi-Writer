@@ -1,28 +1,25 @@
 """
-Multi-Writer — Tableau-Style Publication Visual Analytics Plotter
-======================================================================
+Multi-Writer — VectorPlot: Publication SVG & 600-DPI Visual Analytics Plotter
+==============================================================================
 Module:       multi_writer.data_studio.plotter
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib; internal dataset, recovery, stat_engine, table_exporter; optional cairosvg, rsvg-convert, Pillow
+Layer:        Data Studio — VectorPlot
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib; internal `dataset`, `recovery`, `stat_engine`,
+              `table_exporter`; optional `cairosvg`, `rsvg-convert`, Pillow
 
 Purpose:
     Generates publication-grade offline vector SVG figures and 600-DPI lossless
     PNG exports across 19 chart families (general analytics, biostatistics,
-    survival curves, ROC/PR calibration, faceted small multiples, and A/B/C/D
-    multi-panel layouts) plus Markdown and Overleaf LaTeX figure snippets.
+    survival, ROC/PR calibration, faceted small multiples, and A/B/C/D multi-
+    panel grids) plus InkFlow and Typeset Studio figure snippets.
 
-Key Invariants & Design Notes:
-    - Vector-first SVG output with colorblind-safe Okabe-Ito and Viridis
-      palettes, physical mm/in dimension resolution at 96 CSS DPI, and explicit
-      zero-baseline / negative-bar coordinate clamping so negative values render
-      cleanly without invalid negative SVG rect dimensions.
-    - 600-DPI PNG export cascades cairosvg -> rsvg-convert -> pure-Python
-      Pillow primitive rasterizer (embedding exact pHYs DPI metadata) and uses
-      atomic_write / atomic_write_bytes for crash-safe disk output.
-    - LaTeX figure generation defaults .svg paths to .pdf for pdflatex/Overleaf
-      compatibility and escapes captions via TableExporter.escape_latex(); zero
-      eval()/exec() and zero direct PyQt6 imports.
+Security & Rootless Invariants:
+    - Vector-first Okabe-Ito/Viridis SVG with physical-mm dimensioning,
+      exact 600-DPI `pHYs` PNG metadata, SafeLedger atomic writes, escaped
+      LaTeX captions, zero dynamic code evaluation, and zero GUI imports.
+
+Key Exports:
+    - `resolve_panel_grid`, `PlotConfig`, `TableauPlotterEngine`
 """
 
 import base64

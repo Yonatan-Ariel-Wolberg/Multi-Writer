@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — macOS .app Bundle Build Script (Host Architecture, --onedir)
+# Multi-Writer — CareKit: macOS .app Bundle Build Script (--onedir)
 # ==============================================================================
 # Script:       build_macos.sh
-# Layer:        Packaging & Scripts
-# License:      MIT (Commercial-Safe, Clean-Room Open Source)
-# Purpose:      Packages the standalone macOS Multi-Writer.app bundle for the
-#               host architecture (Apple Silicon or Intel) with native .icns
-#               icon, offline UI assets, LICENSE, THIRD_PARTY_NOTICES.md,
-#               SECURITY.md, licenses/, dynamic markdown/pybtex/plotly data,
-#               and dual-engine LaTeX <-> DOCX compiler modules.
-# Invariants:
-#   - Strictly rootless build & installation (bundles install under ~/Applications).
-#   - LGPLv3 compliance: PyInstaller --onedir (--windowed) keeps PySide6 Qt
-#     frameworks dynamically linked inside Contents/Frameworks, excludes PyQt6,
-#     and avoids fragile manual symlink rewriting inside macOS .framework trees.
-#   - Preserves QtWebEngine runtime dependencies without whole-package collection.
+# Layer / Role: Packaging & Distribution — CareKit macOS Builder
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, python3 (>= 3.9), pip, pyinstaller, requirements.lock
+#
+# Purpose:
+#   Packages the standalone macOS `Multi-Writer.app` bundle for the host
+#   architecture (arm64 or x86_64) with native `.icns` icon, offline UI assets,
+#   `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, `licenses/`, and the
+#   dual-engine Typeset Studio <-> Folio Canvas compiler.
+#
+# Security & Rootless Invariants:
+#   - Strictly rootless build & installation targeting `~/Applications`.
+#   - LGPLv3 compliance: PyInstaller `--onedir --windowed` keeps LGPLv3 PySide6
+#     frameworks dynamically linked under `Contents/Frameworks` and explicitly
+#     excludes strong-copyleft Qt bindings.
+#   - Verifies mandatory legal artifacts exist prior to packaging.
+#
+# Key Exports / Entrypoints:
+#   - Output bundle: `dist/Multi-Writer.app`
 # ==============================================================================
 set -euo pipefail
 

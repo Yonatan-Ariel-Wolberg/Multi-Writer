@@ -1,23 +1,29 @@
 """
-Multi-Writer — BibTeX / BibLaTeX Harvard Citation & Disambiguation Resolver
-======================================================================
+Multi-Writer — CiteVault & Typeset Studio: BibTeX/BibLaTeX Harvard Resolver
+==============================================================================
 Module:       multiwriter.parser.bib_resolver
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (collections, functools, itertools, os, re)
+Layer:        Dual-Engine Compiler — CiteVault Bibliographic Parser
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (`collections`, `functools`, `itertools`,
+              `os`, `re`)
 
 Purpose:
-    Parses BibTeX and BibLaTeX databases (supporting `@string` macros, `#`
-    concatenation, `crossref` inheritance, LaTeX diacritics, and brace-protected
-    corporate authors) and formats parenthetical, narrative, natbib, and full
-    Harvard reference entries with deterministic `2020a`/`2020b` disambiguation.
+    Parses `.bib` BibTeX and BibLaTeX databases (`@string` macros, `#`
+    concatenation, `crossref`, LaTeX diacritics, brace-protected corporate
+    authors) and formats parenthetical, narrative, natbib, and Harvard
+    bibliography entries with deterministic `2020a`/`2020b` disambiguation.
 
-Key Invariants & Design Notes:
-    - Maintains a bounded LRU per-`bib_db` index cache (`_BIB_DB_INDEX_CACHE`)
-      keyed by `id(bib_db)` + lightweight fingerprint (holding zero strong refs
-      to `bib_db`), turning O(C x B) peer-disambiguation scans into O(1) lookups.
-    - Precompiles all ~85 accent and parser regexes at module load with bounded
-      `@functools.lru_cache` guards and fast-path backslash checks.
+Security & Rootless Invariants:
+    - Pure-stdlib offline parser using precompiled regexes and a bounded LRU
+      index cache (zero strong refs to `bib_db`) for O(1) peer disambiguation.
+
+Key Exports:
+    - `extract_balanced_arg`, `clean_latex_accents`,
+      `assign_year_disambiguation`, `parse_bib_text`, `parse_bib_file`,
+      `lookup_bib_entry`, `format_author_name`, `format_citation_short`,
+      `format_citation_narrative`, `format_citation_alt`,
+      `format_citation_author`, `format_citation_year`,
+      `format_bibliography_entry`, `bibliography_sort_key`
 """
 
 import collections

@@ -1,29 +1,27 @@
 """
-Multi-Writer — Native OASIS ODF 1.2 (.odt) LibreOffice Writer Exporter & Importer
-=================================================================================
+Multi-Writer — Folio Canvas: Native OASIS ODF 1.2 (`.odt`) Exporter & Importer
+==============================================================================
 Module:       multi_writer.export.odt_export
-Layer:        Exporters
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (zipfile, xml.etree.ElementTree, io, os, re, html,
-              datetime, posixpath, tempfile); optional PIL/MermaidRenderer for diagrams
+Layer:        Exporters — Folio Canvas (`.odt` Compatibility)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (`zipfile`, `xml.etree.ElementTree`, `io`,
+              `os`, `re`, `html`, `datetime`, `posixpath`, `tempfile`);
+              optional Pillow / `MermaidRenderer`
 
 Purpose:
-    Provides 100% offline, pure-Python OASIS OpenDocument Format 1.2 (`.odt`)
-    export and import compatible with LibreOffice Writer, Collabora Office, and
-    Apache OpenOffice without any external paid or GPL dependencies.
+    Provides 100% offline, pure-Python OASIS OpenDocument Text 1.2 (`.odt`)
+    export and import (`OdtExporter`) supporting Portrait <-> Landscape
+    section transitions, styled tables, embedded figures, and lossless
+    Markdown round-tripping with zero external suites required.
 
-Key Invariants & Design Notes:
-    - Places `mimetype` (`application/vnd.oasis.opendocument.text`) as the FIRST
-      ZIP entry stored uncompressed (`ZIP_STORED`), followed by valid XML parts:
-      `META-INF/manifest.xml`, `meta.xml`, `styles.xml`, `content.xml`, and any
-      contained media under `Pictures/`.
-    - Maps mid-document Portrait <-> Landscape markers (`<!-- section:landscape -->`
-      and `<!-- section:portrait -->`) to native ODF 1.2 `<style:page-layout>`
-      and `<style:master-page>` definitions (`Standard` / `Landscape`) with
-      lossless Markdown round-trip on `import_odt()`.
-    - Writes archives atomically via `atomic_write_bytes()`, enforces symlink-aware
-      root containment on local images (LFI protection), and guards `import_odt()`
-      against Zip-Slip traversal and spoofed-header streaming Zip-Bombs.
+Security & Rootless Invariants:
+    - Writes `mimetype` first uncompressed (`ZIP_STORED`), commits archives
+      atomically via `atomic_write_bytes`, enforces symlink-aware LFI
+      containment on embedded images, and blocks Zip-Slip / streaming
+      Zip-Bombs during `.odt` import.
+
+Key Exports:
+    - `OdtExporter`
 """
 
 from __future__ import annotations

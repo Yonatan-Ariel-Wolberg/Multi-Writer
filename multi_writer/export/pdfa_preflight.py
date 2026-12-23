@@ -1,37 +1,31 @@
 """
-Multi-Writer — Archival PDF/A-2b, Print-Shop Cover & Visual Preflight Engine
-======================================================================
+Multi-Writer — PressForge & PageLens: PDF/A-2b, Print Cover & Visual Preflight
+==============================================================================
 Module:       multi_writer.export.pdfa_preflight
-Layer:        Exporters
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (math, os, re, shutil, subprocess, tempfile, typing);
-              pypdf (BSD-3-Clause); optional local Ghostscript CLI (`gs`)
+Layer:        Exporters — PressForge / PageLens Print Preflight
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`math`, `os`, `re`, `shutil`, `subprocess`,
+              `tempfile`, `typing`); `pypdf` (BSD-3); optional local `gs` CLI
 
 Purpose:
     Provides offline archival and print-production verification workflows:
-      1. ``convert_to_pdfa2b()``: Invokes local Ghostscript (``gs``) with
-         ``-dPDFA=2 -dBATCH -dNOPAUSE -dNOOUTERSAVE
-         -sColorConversionStrategy=UseDeviceIndependentColor -sDEVICE=pdfwrite
-         -dPDFACompatibilityPolicy=1 -dSAFER`` and atomic temp-file +
-         ``os.replace`` output, returning structured status (and graceful
-         guidance when ``gs`` is absent).
-      2. ``calculate_paperback_cover_specs()``: Exact KDP / IngramSpark
-         paperback cover spine, trim box, bleed box, safe zone, and
-         ``spine_text_allowed`` (``page_count >= 79``) calculations across
-         ``white``, ``cream``, ``color``, and ``standard_color`` paper stocks.
-      3. ``run_pdf_visual_preflight()``: Read-only ``pypdf`` audit inspecting
-         page count & size consistency, ``/Type3`` bitmap fonts, effective
-         rendered font sizes parsed from content-stream ``Tf`` operators with
-         CTM/Tm matrix scaling (flagging ``< min_font_pt``), embedded raster
-         image pixel dimensions & estimated effective DPI (flagging
-         ``< min_image_dpi``), and blank/near-empty pages.
+      1. `convert_to_pdfa2b()`: invokes local Ghostscript (`gs -dPDFA=2 -dSAFER`)
+         with atomic temp-file output for archival PDF/A-2b conversion.
+      2. `calculate_paperback_cover_specs()`: exact print-on-demand paperback
+         spine width, trim/bleed/safe boxes, and `spine_text_allowed` math.
+      3. `run_pdf_visual_preflight()`: read-only `pypdf` audit checking page
+         geometry, `/Type3` bitmap fonts, effective CTM*Tm font-size floors,
+         effective embedded raster DPI, and blank pages.
 
-Key Invariants & Design Notes:
-    - Strictly read-only on input PDFs; ``convert_to_pdfa2b`` always writes
-      atomically via sibling temporary file + ``os.replace``.
-    - PostScript pdfmark titles are strictly escaped so arbitrary user strings
-      cannot inject PostScript operators.
-    - Zero silent ``except ...: pass`` handlers and zero external network calls.
+Security & Rootless Invariants:
+    - Read-only on input PDFs; writes outputs atomically via `os.replace`,
+      strictly escapes PostScript pdfmark strings, runs `gs` with `-dSAFER`
+      and `shell=False`, and makes zero network calls.
+
+Key Exports:
+    - `PAPER_STOCK_CALIPER_IN`, `SPINE_TEXT_MIN_PAGES`, `detect_ghostscript`,
+      `convert_to_pdfa2b`, `calculate_paperback_cover_specs`,
+      `run_pdf_visual_preflight`
 """
 
 from __future__ import annotations

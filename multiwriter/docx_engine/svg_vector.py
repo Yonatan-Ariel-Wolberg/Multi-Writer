@@ -1,37 +1,30 @@
 r"""
-Multi-Writer — Native SVG Vector Pipeline for Word OOXML & LaTeX Staging
-======================================================================
+Multi-Writer — VectorPlot & Folio Canvas: Native SVG Vector Pipeline
+==============================================================================
 Module:       multiwriter.docx_engine.svg_vector
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib (hashlib, io, logging, os, re, shutil, subprocess, tempfile, xml.etree), python-docx, Pillow, optional cairosvg / rsvg-convert / inkscape / multi_writer.data_studio.plotter
+Layer:        Dual-Engine Compiler — Native Vector SVG (`<asvg:svgBlip>`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`hashlib`, `io`, `logging`, `os`, `re`, `shutil`,
+              `subprocess`, `tempfile`, `xml.etree`); `python-docx`, Pillow;
+              optional `cairosvg`, `rsvg-convert`, `inkscape`,
+              `multi_writer.data_studio.plotter`
 
 Purpose:
-    Provides end-to-end native vector SVG support across both Microsoft Word
-    (`.docx`) and LaTeX PDF (`-no-shell-escape`) targets:
-      1. `rasterize_svg_to_png()` cascades `cairosvg` -> `rsvg-convert` ->
-         `inkscape` -> `TableauPlotterEngine.export_png_600dpi()` pure-Python
-         Pillow rasterization for crisp 600-DPI lossless PNG fallbacks.
-      2. `convert_svg_to_pdf()` cascades `rsvg-convert -f pdf` ->
-         `cairosvg.svg2pdf` -> `inkscape --export-type=pdf` for true vector
-         PDF figure conversion.
-      3. `embed_svg_blip_in_docx_run()` embeds a paired 600-DPI PNG fallback
-         upgraded with an ISO/IEC 29500 / Office 2019+/365 `<asvg:svgBlip>`
-         vector SVG part (`/word/media/image_vec_<N>.svg`, `image/svg+xml`).
-      4. `prepare_svg_assets_for_latex()` scans staged `.tex` sources strictly
-         within `os.path.realpath(src_dir)` (blocking `../` and symlink LFI),
-         converts referenced `.svg` files to sibling vector `.pdf` (or 600-DPI
-         `.png` fallback), and rewrites `\includegraphics` targets so
-         `pdflatex -no-shell-escape` compiles cleanly with zero `--shell-escape`.
+    Provides end-to-end native vector SVG embedding across Folio Canvas `.docx`
+    and Typeset Studio `-no-shell-escape` LaTeX targets: 600-DPI PNG fallback
+    rasterization (`rasterize_svg_to_png`), vector PDF conversion
+    (`convert_svg_to_pdf`), ISO/IEC 29500 `<asvg:svgBlip>` embedding
+    (`embed_svg_blip_in_docx_run`), and LaTeX `.svg` staging
+    (`prepare_svg_assets_for_latex`).
 
-Key Invariants & Design Notes:
-    - Enforces strict `os.path.realpath` containment in `prepare_svg_assets_for_latex()`
-      so neither `../` path traversal nor out-of-root symlinks can read or
-      convert arbitrary host files.
-    - Respects empty `PATH=""` during CLI converter discovery (`rsvg-convert`,
-      `inkscape`) for deterministic offline/sandbox testing.
-    - Zero silent `except ...: pass` handlers; all recovered failures are
-      recorded via `log_suppressed`.
+Security & Rootless Invariants:
+    - Enforces `os.path.realpath` containment in `prepare_svg_assets_for_latex`
+      to block `../` and out-of-root symlink LFI; respects empty `PATH=""`,
+      uses `shell=False`, and logs recovered fallbacks via `log_suppressed`.
+
+Key Exports:
+    - `rasterize_svg_to_png`, `convert_svg_to_pdf`,
+      `embed_svg_blip_in_docx_run`, `prepare_svg_assets_for_latex`
 """
 
 import hashlib

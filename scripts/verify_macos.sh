@@ -1,16 +1,33 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer macOS One-Command Self-Certification Verifier
+# Multi-Writer — CareKit: macOS One-Command Self-Certification Verifier
 # ==============================================================================
-# Exercises:
-#   1. Host OS & Python >= 3.9 runtime + stdlib crypto/sqlite availability
-#   2. install.sh --dry-run verification (isolated temp HOME + custom prefix)
-#   3. uninstall.sh --dry-run verification (sentinel preserved untouched)
-#   4. CipherGate (600k PBKDF2-HMAC-SHA256 + RFC 5869 HKDF-SHA256 + ProjectVault
-#      roundtrip & 1-bit tamper rejection + ProjectPasswordGate lifecycle)
-#   5. SafeLedger WAL mid-write crash recovery verification
-#   6. uninstaller_gui.py --cli --dry-run --json verification
-# Outputs a structured JSON pass/fail report.
+# Script:       scripts/verify_macos.sh
+# Layer / Role: Verification & Operations — CareKit / CipherGate / SafeLedger
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, python3 (>= 3.9 stdlib), mktemp, uname, grep
+#
+# Purpose:
+#   Executes an isolated, read-only/hermetic 6-check self-certification suite
+#   and writes a deterministic JSON pass/fail report:
+#     1. Host OS & Python >= 3.9 runtime + SQLite PRAGMA & PBKDF2 availability
+#     2. install.sh --dry-run (isolated temp HOME + custom prefix, 0 mutations)
+#     3. uninstall.sh --dry-run (sentinel file verified untouched)
+#     4. CipherGate (600k PBKDF2-HMAC-SHA256, RFC 5869 HKDF-SHA256 Test Case 1,
+#        ProjectVault roundtrip + 1-bit tamper rejection, ProjectPasswordGate)
+#     5. SafeLedger WAL mid-write crash injection & bit-exact rollback check
+#     6. uninstaller_gui.py --cli --dry-run --json contract check
+#
+# Security & Rootless Invariants:
+#   - 100% rootless user-space execution; all probe files live inside an
+#     ephemeral `mktemp -d` directory cleaned via `trap cleanup EXIT`.
+#   - Uses `python3 -B` / `PYTHONDONTWRITEBYTECODE=1` to leave the repo clean.
+#   - Never writes to real `$HOME` or real installation directories.
+#
+# Key Exports / Entrypoints:
+#   - CLI flags: `--report <path.json>`, `--python <bin>`,
+#                `--simulate-os darwin`, `--dry-run`, `-h|--help`
+#   - Shell helpers: `cleanup()`, `record_check()`
 # ==============================================================================
 set -euo pipefail
 
@@ -89,6 +106,7 @@ if [ -z "$PYTHON_BIN" ]; then
     fi
 fi
 
+# Always isolate temp artifacts under mktemp -d and reclaim them on any exit path.
 TMP_WORK="$(mktemp -d)"
 cleanup() {
     rm -rf "$TMP_WORK"
@@ -103,6 +121,8 @@ if [ -z "$REPORT_PATH" ]; then
     fi
 fi
 
+# Optional Darwin/arm64 shim allows Linux CI runners to exercise macOS install/uninstall
+# dry-run branches deterministically without modifying host binaries.
 if [ -n "$SIMULATE_OS" ]; then
     SIM_LOWER="$(printf '%s' "$SIMULATE_OS" | tr '[:upper:]' '[:lower:]')"
     if [ "$SIM_LOWER" = "darwin" ] || [ "$SIM_LOWER" = "macos" ]; then

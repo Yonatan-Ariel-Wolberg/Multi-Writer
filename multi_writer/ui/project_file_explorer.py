@@ -1,35 +1,33 @@
 """
-Multi-Writer — Overleaf / VS Code-Style Physical Project File Explorer
-======================================================================
+Multi-Writer — Atlas Explorer: Nested Physical Project File Tree Side Panel
+==============================================================================
 Module:       multi_writer.ui.project_file_explorer
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os, pathlib, time, typing);
-              multi_writer.core.{logging_utils,security};
-              multi_writer.ui.{qt_compat,theme}
+Layer:        Desktop UI — Atlas Explorer
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`os`, `pathlib`, `time`, `typing`);
+              `multi_writer.core.{logging_utils,security}`;
+              `multi_writer.ui.{qt_compat,theme}`
 
 Purpose:
-    Implements `ProjectFileExplorerWidget` (`QWidget`) and
-    `ProjectFileExplorerDock` (`QDockWidget`) — an Overleaf / VS Code-grade
-    physical project file browser and nested directory tree side panel for
-    Multi-Writer Desktop.
+    Implements Atlas Explorer (`ProjectFileExplorerWidget`,
+    `ProjectFileExplorerDock`), the nested physical project file tree side
+    panel with extension routing to studio editors, file-type badges, live
+    filtering, 6-locale i18n/RTL support, and 3-theme parity.
 
-Key Invariants & Design Notes:
-    - PySide6-first via `multi_writer.ui.qt_compat` with complete headless
-      fallback stubs (zero `PyQt6` imports, 100% offline, zero external network).
-    - Strict symlink-aware path containment via `Path.resolve()` and
-      `Path.is_relative_to()` on every scan entry and every `create_file` /
-      `create_dir` call — blocks `../` traversal, absolute-path injection,
-      NUL bytes, and symlink escapes out of `project_root`.
-    - Automatically skips build/VCS noise directories (`.git`, `__pycache__`,
-      `.venv`, `venv`, `node_modules`, `.pytest_cache`, `.mypy_cache`,
-      `.ruff_cache`, `dist`, `build`, `.tox`, `.eggs`) and guards against
-      symlink directory cycles.
-    - Full 3-theme parity (`"light"`, `"dark"`, `"sepia"`) via
-      `get_theme_tokens()` and 6-locale live i18n (`en`, `es`, `fr`, `de`,
-      `ar`, `he`) with RTL layout support via `retranslate_ui()`.
-    - 100% headless-safe: zero blocking modal dialogs during programmatic
-      construction or API calls; zero silent `except ...: pass` blocks.
+Security & Rootless Invariants:
+    - Strict symlink-aware containment (`Path.resolve()` + `is_relative_to()`)
+      on every scan, `create_file`, and `create_dir` call blocks `../`
+      traversal, absolute-path injection, NUL bytes, and symlink escapes.
+    - Skips build/VCS noise directories, guards against symlink cycles, uses
+      LGPLv3 `PySide6`-first `qt_compat`, and keeps programmatic calls
+      100% headless-safe.
+
+Key Exports:
+    - `EXPLORER_I18N`, `EXTENSION_ROUTES`, `FILE_TYPE_BADGES`, `NOISE_DIRS`,
+      `PathTraversalError`, `ProjectFileExplorerDock`,
+      `ProjectFileExplorerWidget`, `ROLE_ABS_PATH`, `ROLE_BADGE`,
+      `ROLE_IS_DIR`, `ROLE_REL_PATH`, `ROLE_ROUTE`, `STUDIO_ROUTES`
+    - `badge_for_extension`, `is_within_root`, `resolve_safe_path`
 """
 
 from __future__ import annotations

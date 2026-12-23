@@ -1,22 +1,25 @@
 """
-Multi-Writer — Offline Markdown, LaTeX Math & Mermaid Live Preview
-======================================================================
+Multi-Writer — InkFlow: Offline Markdown, LaTeX Math & FlowSketch Live Preview
+==============================================================================
 Module:       multi_writer.editors.live_preview
-Layer:        Editors
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os, re, html); optional markdown; multi_writer.core.security; latex_math
+Layer:        Editors — InkFlow Live Preview Engine
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (os, re, html); optional `markdown`;
+              `multi_writer.core.security`, `multi_writer.editors.latex_math`
 
 Purpose:
-    Renders Markdown manuscripts with embedded LaTeX equations, `[@citekey]`
-    citation badges, and Mermaid diagrams into self-contained, zero-network
-    HTML suitable for Qt `QWebEngineView` or `QTextBrowser` preview panes.
+    Renders InkFlow Markdown manuscripts with embedded LaTeX equations,
+    `[@citekey]` CiteVault badges, and FlowSketch/Mermaid diagrams into
+    self-contained zero-network HTML for Qt preview panes.
 
-Key Invariants & Design Notes:
-    - Protects Mermaid, fenced code, and math blocks with plain alphanumeric
-      sentinel tokens BEFORE running `HTMLSanitizer.sanitize`, closing XSS
-      vectors inside math/diagram payloads without corrupting equations.
-    - Inlines the local `multi_writer/ui/assets/mermaid.min.js` script directly
-      into the HTML document so previews remain 100% air-gap offline.
+Security & Rootless Invariants:
+    - Shields fenced code, diagrams, and math with alphanumeric sentinels
+      before running `HTMLSanitizer.sanitize`, closing XSS vectors cleanly.
+    - Inlines local `multi_writer/ui/assets/mermaid.min.js` for 100% air-gap
+      rendering with zero external CDN requests.
+
+Key Exports:
+    - `PreviewRenderer`
 """
 
 import os

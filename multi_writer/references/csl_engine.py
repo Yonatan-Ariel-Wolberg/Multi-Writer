@@ -1,41 +1,26 @@
 """
-Multi-Writer — Offline CSL 1.0.2 XML Citation Engine & Local Bookmarklet Clipper
-======================================================================
+Multi-Writer — CiteVault: Offline CSL 1.0.2 XML Citation Engine & Clipper
+==============================================================================
 Module:       multi_writer.references.csl_engine
-Layer:        References
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (xml.etree.ElementTree, json, re, html, datetime, uuid);
-              optional defusedxml for hardened XML parsing
+Layer:        References — CiteVault CSL Engine
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`xml.etree.ElementTree`, `json`, `re`, `html`,
+              `datetime`, `uuid`); optional `defusedxml` for hardened XML parse
 
 Purpose:
-    Implements a 100% offline Citation Style Language (CSL 1.0.2) XML parser and
-    citation/bibliography formatter (`OfflineCslEngine`) supporting standard `.csl`
-    style sheets (`<info>`, `<macro>`, `<citation>`, `<bibliography>`, `<layout>`,
-    `<names>`, `<name>`, `<et-al>`, `<label>`, `<substitute>`, `<date>`,
-    `<date-part>`, `<text>`, `<number>`, `<group>`, `<choose>`/`<if>`/`<else-if>`/`<else>`,
-    `et-al-min`/`et-al-use-first`, `delimiter`, `prefix`/`suffix`, `quotes`,
-    `font-style`, `font-weight`, `vertical-align`), shipping built-in offline
-    CSL 1.0.2 XML definitions for:
-      - APA 7th (`apa`)
-      - Nature (`nature`)
-      - Vancouver (`vancouver`)
-      - IEEE (`ieee`)
-      - Chicago Author-Date (`chicago`)
-      - Harvard (`harvard`)
+    Implements CiteVault's 100% offline Citation Style Language (CSL 1.0.2)
+    XML parser and formatter (`OfflineCslEngine`) shipping built-in XML styles
+    for APA 7th, Nature, Vancouver, IEEE, Chicago Author-Date, and Harvard,
+    plus an offline bookmarklet clipper generator and JSON clipper importer.
 
-    Also provides an offline browser bookmarklet generator
-    (`generate_offline_bookmarklet_js`) and local JSON clipper importer
-    (`parse_bookmarklet_clipper_json`) converting offline web/article clips into
-    Multi-Writer `ReferenceItem`-compatible dictionaries.
+Security & Rootless Invariants:
+    - Strict air-gap: zero network imports or external URL fetches.
+    - Prefers `defusedxml.ElementTree` and rejects `<!DOCTYPE`/`<!ENTITY`
+      fail-closed to defeat XXE and entity-expansion payloads.
 
-Key Invariants & Design Notes:
-    - Strict air-gap: zero network imports, zero external URL fetches.
-    - Hardened XML parsing: uses `defusedxml.ElementTree` when installed, and
-      strictly rejects `<!DOCTYPE` / `<!ENTITY` declarations before parsing with
-      stdlib `xml.etree.ElementTree` to prevent XXE / entity-expansion attacks.
-    - Authentic CSL `<group>` suppression: if a `<group>` references variables or
-      macros and all variable-backed outputs are empty, static `<text value="..."/>`
-      labels inside that group are suppressed automatically.
+Key Exports:
+    - `BUILTIN_CSL_STYLES`, `OfflineCslEngine`,
+      `parse_bookmarklet_clipper_json`, `generate_offline_bookmarklet_js`
 """
 
 from __future__ import annotations

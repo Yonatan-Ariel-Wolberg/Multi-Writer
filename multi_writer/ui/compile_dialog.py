@@ -1,22 +1,26 @@
 """
-Multi-Writer — Multi-Format Manuscript Compiler & Parity Export Dialog
-======================================================================
+Multi-Writer — PressForge & Typeset Studio: Multi-Format Manuscript Compiler UI
+==============================================================================
 Module:       multi_writer.ui.compile_dialog
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os, re); multi_writer.core/export/editors; optional PySide6 via qt_compat
+Layer:        Desktop UI — PressForge / Typeset Studio / Folio Canvas Compiler
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`os`, `re`); `multi_writer.{core,export,editors}`;
+              optional LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Assembles selected Binder chapters in exact Binder order and compiles them
-    into Word (`.docx`), Overleaf `.zip`, Dual-Engine Parity (`.zip` + audited
-    `.docx`), LaTeX (`.tex`), EPUB 3, Fountain Screenplay PDF, Beamer, offline
-    Reveal.js HTML, Typst, Markdown, or standalone HTML.
+    Assembles selected QuillBinder chapters in exact Binder order and compiles
+    them to Folio Canvas `.docx`, Typeset Studio `.tex`/`.zip`, Dual-Engine
+    Parity PDF + `.docx`, PressForge `.epub`, SceneScript `.fountain` PDF,
+    SlideCraft Beamer/HTML5, Typst `.typ`, InkFlow `.md`, or offline HTML.
 
-Key Invariants & Design Notes:
-    - Keeps Quarto `{python}` / `{r}` executable code-chunk evaluation strictly
-      opt-in (`allow_execute=False` by default) to guarantee air-gap safety.
-    - Uses `multi_writer.ui.qt_compat` (PySide6-first LGPLv3) with headless
-      stubs so export assembly and dialog controls stay testable offscreen.
+Security & Rootless Invariants:
+    - Keeps `{python}`/`{r}` code-chunk execution strictly opt-in
+      (`allow_execute=False`) for air-gap safety and uses LGPLv3 `PySide6`-
+      first `qt_compat` with full offscreen headless stubs.
+
+Key Exports:
+    - `get_manuscript_compile_items`, `assemble_manuscript`,
+      `compile_project`, `CompileDialog`
 """
 
 import os

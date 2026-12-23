@@ -1,33 +1,35 @@
 """
-Multi-Writer — Structured Error Catalog (MW-E001..MW-E020) & Offline Self-Troubleshooter
-======================================================================
+Multi-Writer — CareKit: Structured Error Catalog (MW-E001..MW-E020) & Doctor
+==============================================================================
 Module:       multi_writer.core.doctor
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — CareKit Diagnostics & Remediation
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (dataclasses, datetime, io, json, os, platform, re,
               shutil, socket, sqlite3, sys, tempfile, zipfile);
-              multi_writer.core.{logging_utils,recovery,vault_privacy}
+              `multi_writer.core.{logging_utils,recovery,vault_privacy}`
 
 Purpose:
-    Provides two 100% offline reliability & diagnostics engines:
-      1. Structured Error Catalog (`MW-E001`..`MW-E020`): machine-readable error
-         codes paired with plain-English root cause explanations and exact
-         1-step fix hints.
-      2. `MultiWriterDoctor`: offline environment & workspace self-troubleshooter
-         checking Python, Qt/PySide6, TeX engines, LibreOffice, Ghostscript,
-         SQLite integrity, local Ollama loopback (`127.0.0.1:11434`), RAM, disk
-         free space, and directory write permissions; inspecting and safely
-         repairing stale lockfiles, orphaned `.tmp.*` files, unfinished WAL
-         transactions, and corrupt archives; and exporting 100% privacy-redacted
-         JSON or ZIP diagnostic bundles.
+    Provides CareKit's offline reliability & self-troubleshooting subsystems:
+      1. Structured Error Catalog (`MW-E001`..`MW-E020`) mapping machine-
+         readable codes to plain-English causes and 1-step remediation hints.
+      2. `MultiWriterDoctor`: checks Python, LGPLv3 PySide6, TeX engines,
+         SQLite integrity, local AI loopback (`127.0.0.1`), RAM, disk space,
+         and permissions; safely repairs stale lockfiles, orphaned `.tmp.*`
+         files, and unfinished SafeLedger WAL journals; and emits rootless
+         optional-runtime guides and privacy-redacted diagnostic bundles.
 
-Key Invariants & Design Notes:
-    - ZERO external network calls (Ollama check is strictly loopback 127.0.0.1).
-    - NEVER deletes live-PID lockfiles or user manuscripts; corrupt archives are
-      quarantined cleanly rather than destroyed.
-    - Diagnostic exports are scrubbed recursively and verified against
-      `PrivacyPreflightScanner` before writing (`0o600` atomic write).
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - Strictly offline and rootless: `enforce_rootless_unprivileged` refuses
+      elevated execution; local AI probe connects strictly to `127.0.0.1`.
+    - Never deletes live-PID lockfiles or user manuscripts; corrupt archives
+      are quarantined rather than destroyed; diagnostic exports pass ShieldScan
+      redaction before `0o600` atomic writes.
+
+Key Exports:
+    - `StructuredErrorCode`, `PrivilegedExecutionError`, `ERROR_CATALOG`,
+      `OPTIONAL_RUNTIMES`, `get_error_info`, `format_error`,
+      `enforce_rootless_unprivileged`, `MultiWriterDoctor`,
+      `build_optional_runtime_guide`, `format_optional_runtime_guide`, `main`
 """
 
 from __future__ import annotations

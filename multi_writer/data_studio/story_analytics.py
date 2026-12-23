@@ -1,26 +1,24 @@
 """
-Multi-Writer — Story Analytics & Dramatic Pacing Extractor
-======================================================================
+Multi-Writer — ProsePulse & CastBook: Story Analytics & Pacing Extractor
+==============================================================================
 Module:       multi_writer.data_studio.story_analytics
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (typing); internal dataset (TabularDataset), core.project (MultiWriterProject, BinderItem)
+Layer:        Data Studio — ProsePulse / CastBook
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (typing); internal `dataset` (`TabularDataset`),
+              `core.project` (`MultiWriterProject`, `BinderItem`)
 
 Purpose:
-    Extracts structured fiction-writing telemetry (sequential scene pacing arcs,
+    Extracts structured narrative telemetry (sequential scene pacing arcs,
     tension ratings, word counts, and POV character distributions) from a
-    MultiWriterProject binder into TabularDataset instances consumable by the
-    Data Studio plotter and statistical engines.
+    QuillBinder project into `TabularDataset` objects for VectorPlot and
+    StatLens analysis.
 
-Key Invariants & Design Notes:
-    - Strictly excludes Trash and Research folders (matched both by item.type
-      == "trash" and case-insensitive ancestor folder titles) with cycle-safe
-      parent/child traversal guards so deleted or background notes never skew
-      manuscript pacing or POV percentages.
-    - Respects the is_unused scene flag by default (opt-in via include_unused)
-      and normalizes missing/blank POV fields to "Unassigned" for clean
-      categorical grouping.
-    - Zero eval()/exec() and zero direct PyQt6 UI imports.
+Security & Rootless Invariants:
+    - Strictly offline, read-only, cycle-safe traversal excluding Trash and
+      Research folders; zero dynamic code evaluation and zero GUI imports.
+
+Key Exports:
+    - `StoryAnalyticsExtractor`
 """
 
 from typing import Dict, List, Any, Optional

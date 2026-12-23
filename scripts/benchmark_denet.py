@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — Computational Performance & Memory Telemetry CLI
-======================================================================
+Multi-Writer — CareKit: Computational Performance & Memory Telemetry CLI
+==============================================================================
 Module:       scripts/benchmark_denet.py
-Layer:        Packaging & Scripts
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (subprocess, tracemalloc, json, optional resource); optional denet CLI
+Layer:        Packaging & Verification — CareKit Benchmarks
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (subprocess, tracemalloc, json, optional resource);
+              optional `denet` CLI
 
 Purpose:
-    Executes Multi-Writer's 7 core computational benchmark stages (cold import,
-    readability + spellcheck, knowledge graph, multi-format export, Data Studio
-    biostatistics, Harvard BibTeX disambiguation, and 15-iteration heap-growth
-    check) in isolated child processes and emits JSON or GFM telemetry tables.
+    Executes Multi-Writer's 7 computational benchmark stages (cold import,
+    ProsePulse/StyleGuard, knowledge graph, multi-format export, StatLens
+    biostatistics, CiteVault BibTeX disambiguation, and 15-iteration heap
+    stability) in isolated child processes and emits JSON or Markdown summaries.
 
-Key Invariants & Design Notes:
-    - Isolates every benchmark stage in a fresh subprocess (`--_run-stage`) with
-      `QT_QPA_PLATFORM=offscreen` and `PYTHONUTF8=1` so cold-import and peak-RSS
-      measurements are never polluted by earlier stages.
-    - Uses `denet` process-tree telemetry when available on PATH or `--denet-bin`,
-      seamlessly falling back to cross-platform stdlib `resource`/`tracemalloc`.
+Security & Rootless Invariants:
+    - Strictly offline and rootless: isolates each stage via `--_run-stage`
+      with `QT_QPA_PLATFORM=offscreen` and `PYTHONUTF8=1`, seamlessly falling
+      back to stdlib `resource`/`tracemalloc` when `denet` is unavailable.
+
+Key Exports:
+    - `format_markdown_summary`, `main`
 """
 
 from __future__ import annotations

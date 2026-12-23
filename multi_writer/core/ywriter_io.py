@@ -1,26 +1,25 @@
 """
-Multi-Writer — yWriter 7 & 8 Bidirectional XML I/O & Continuity Engine
-======================================================================
+Multi-Writer — CastBook: `.yw7`/`.yw8` Bidirectional XML I/O & Continuity Engine
+==============================================================================
 Module:       multi_writer.core.ywriter_io
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (optional `defusedxml` for hardened XML parsing)
+Layer:        Core — CastBook (`.yw7`/`.yw8` Compatibility)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only; optional `defusedxml` for hardened XML parse
 
 Purpose:
     Provides lossless bidirectional import/export between Multi-Writer projects
-    and Simon Haynes' yWriter 7/8 XML format (`.yw7`/`.yw8`), a pure-Python
-    brace-aware RTF-to-plain-text decoder, and a read-only dramatic continuity
-    auditor tracking character POVs, locations, items, pacing, and chronometry.
+    and `.yw7`/`.yw8` story-project XML files, a brace-aware RTF-to-plain-text
+    decoder, and a read-only dramatic continuity auditor tracking character
+    POVs, locations, items, pacing, and chronometry.
 
-Key Invariants & Design Notes:
-    - XML parsing prefers `defusedxml` and otherwise explicitly rejects any
-      `<!DOCTYPE` or `<!ENTITY` declarations to prevent XXE and Billion Laughs
-      entity-expansion attacks.
-    - Export and continuity reporting are strictly read-only on `project`,
-      merging persisted `extended_metadata.json` with in-memory `custom_metadata`
-      without mutating binder items, and writing `.yw7`/`.yw8` via `atomic_write`.
-    - Handles VB6-style yWriter boolean flags (`-1` == True) and full RTF 1.9
-      destination skipping, `cp1252` hex runs, and signed 16-bit `\\uN` escapes.
+Security & Rootless Invariants:
+    - Prefers `defusedxml` and otherwise rejects `<!DOCTYPE`/`<!ENTITY`
+      fail-closed to block XXE and entity-expansion attacks.
+    - Export and continuity audits are read-only on `project` and write `.yw7`/
+      `.yw8` outputs atomically via SafeLedger `atomic_write`.
+
+Key Exports:
+    - `YWriterIO`
 """
 
 import os

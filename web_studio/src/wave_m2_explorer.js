@@ -1,3 +1,36 @@
+/* ============================================================================
+ * Multi-Writer Web Studio — Atlas Explorer: Nested Project Files & SVG Sandbox
+ * ============================================================================
+ * Module:       web_studio/src/wave_m2_explorer.js
+ * Layer / Role: Web Studio (Atlas Explorer & ShieldScan SVG Preview Sandbox)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+, `localStorage`, optional File System Access API
+ *               (zero external CDNs)
+ *
+ * Purpose:
+ *   Implements the offline nested project directory tree side panel (`Atlas
+ *   Explorer`) supporting in-memory / `localStorage` workspaces and optional
+ *   local directory mounting via the browser File System Access API, file
+ *   extension routing to studio tabs, and sandboxed SVG preview rendering.
+ *
+ * Security & Rootless Invariants:
+ *   - Bounded filesystem traversal (`M2_MAX_FS_DEPTH = 8`, `M2_MAX_FS_FILES = 400`,
+ *     `M2_MAX_FS_FILE_BYTES = 512 KiB`) with hidden/build directory exclusion.
+ *   - Strict path normalization (`normalizeProjectRelPath`) blocks `..` traversal,
+ *     absolute roots, NUL bytes, and Windows drive prefixes.
+ *   - Strict XML allowlist SVG sanitizer (`m2SanitizeSvgAllowlistXml`) strips
+ *     active-content elements, event handlers, and unsafe URI attributes before
+ *     previewing SVGs; zero dynamic code evaluation and zero premature HTML
+ *     script-close tokens.
+ *
+ * Key Exports (Studio Scope):
+ *   - `M2_EXPLORER_STORAGE_KEY`, `M2_SKIP_DIRS`, `M2_DEFAULT_PROJECT_FILES`,
+ *     `M2_ALLOWED_SVG_TAGS`, `M2_ALLOWED_SVG_ATTRS`
+ *   - `normalizeProjectRelPath`, `routeProjectFileExtension`,
+ *     `m2SanitizeSvgAllowlistXml`, `sanitizeSvgForExplorerPreview`,
+ *     `buildNestedProjectTreeModel`, `buildProjectFilesTreeHtml`,
+ *     `setSidebarExplorerMode`, `getProjectFilesStats`
+ * ============================================================================ */
 /* @PART:WAVE_M2_TEST_DEFS */
                 ,
                 { id: 68, run: () => {

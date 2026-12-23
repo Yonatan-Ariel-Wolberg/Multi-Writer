@@ -1,21 +1,24 @@
 """
-Multi-Writer — Dual-Engine Academic Compiler Package Root
-======================================================================
+Multi-Writer — Typeset Studio & Folio Canvas: Dual-Engine Compiler Package Root
+==============================================================================
 Module:       multiwriter
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (importlib, typing); lazy-loads parser/docx/auditor
+Layer:        Dual-Engine Compiler — Typeset Studio <-> Folio Canvas
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`importlib`, `typing`); lazy-loads parser,
+              `docx_engine`, and `auditor`
 
 Purpose:
-    Public package facade for the Dual-Engine Academic Authoring & Formatting
-    Framework enforcing structural and typographic parity between Overleaf LaTeX
-    PDFs and native ISO/IEC 29500 Microsoft Word OpenXML (.docx) manuscripts.
+    Public package facade for Multi-Writer's Dual-Engine Academic Authoring &
+    Formatting Framework enforcing structural and typographic parity between
+    Typeset Studio LaTeX PDFs (`.tex`/`.zip`) and Folio Canvas ISO/IEC 29500
+    `.docx` manuscripts.
 
-Key Invariants & Design Notes:
-    - Uses PEP 562 module `__getattr__` lazy exports (`_LAZY_EXPORTS`) so
-      importing `multiwriter` avoids pulling heavy `lxml`/`python-docx`/`pypdf`
-      dependencies until a caller accesses `DocxBuilder` or an auditor.
-    - Caches resolved symbols in `globals()` on first access for O(1) lookups.
+Security & Rootless Invariants:
+    - PEP 562 `__getattr__` lazy exports defer heavy `lxml`/`python-docx`/
+      `pypdf` imports until requested and cache resolved symbols in `globals()`.
+
+Key Exports:
+    - Lazy re-exports of compiler, `DocxBuilder`, and compliance/parity auditors
 """
 
 import importlib

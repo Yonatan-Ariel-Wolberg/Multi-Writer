@@ -1,26 +1,26 @@
 """
-Multi-Writer — Bidirectional Knowledge Graph & Persistent Visual Canvas
-======================================================================
+Multi-Writer — NexusGraph & CastBook: Bidirectional Knowledge Graph & Canvas
+==============================================================================
 Module:       multi_writer.core.knowledge_graph
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (integrates with core.recovery.atomic_write)
+Layer:        Core — Knowledge Graph / Visual Canvas
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only; integrates with `core.recovery.atomic_write`
 
 Purpose:
-    Provides an Obsidian/Logseq-style bidirectional knowledge graph across all
-    non-trash project items (chapters, scenes, notes, EntityBible profiles, and
-    references) plus a persistent Visual Canvas (`<project>/canvas.json`) with
-    standalone vector SVG and offline interactive HTML5 viewers.
+    Builds a bidirectional `[[wikilink]]`, citation, and unlinked-mention
+    knowledge graph across all non-trash project items (chapters, scenes,
+    CastBook profiles, CiteVault references) plus a persistent Visual Canvas
+    (`<project>/canvas.json`) with offline vector SVG and HTML5 viewers.
 
-Key Invariants & Design Notes:
-    - Code-region masking replaces fenced and inline code spans with equal-
-      length spaces while preserving newlines, keeping exact character offsets
-      and line numbers intact for wikilink, citation, and unlinked-mention scans.
-    - Force-directed layout (`compute_graph_layout`) is 100% deterministic
-      (sorted node IDs, radial initialization, deterministic coincidence
-      tie-breaker, zero RNG) so exported SVGs/HTML never jitter across runs.
-    - Inline JSON embedded into HTML `<script>` blocks escapes `<`, `>`, and `&`
-      to block `</script>` breakout XSS, and Visual Canvas saves use `atomic_write`.
+Security & Rootless Invariants:
+    - Pure-Python stdlib, offline, rootless; deterministic zero-RNG force-
+      directed layout (`compute_graph_layout`) and atomic canvas saves.
+    - Inline JSON embedded in HTML escapes `<`, `>`, and `&` to neutralize
+      HTML script-breakout XSS; code-region masking preserves exact offsets.
+
+Key Exports:
+    - `WikiLink`, `parse_wikilinks`, `GraphNode`, `GraphEdge`, `CanvasNode`,
+      `CanvasEdge`, `KnowledgeGraphEngine`
 """
 
 from __future__ import annotations

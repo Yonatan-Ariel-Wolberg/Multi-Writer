@@ -1,29 +1,27 @@
 r"""
-Multi-Writer — Unified Manuscript Exporter & Overleaf Round-Trip Bridge
-======================================================================
+Multi-Writer — OmniSync & Typeset Studio: Unified Manuscript Export Bridge
+==============================================================================
 Module:       multi_writer.export.exporter
-Layer:        Exporters
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib (os, re, shutil, tempfile, zipfile, subprocess), DocxEngine, multi_writer.utils.syntax_highlighter
+Layer:        Exporters — InkFlow / Typeset Studio / Folio Canvas Round-Trip
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`os`, `re`, `shutil`, `tempfile`, `zipfile`,
+              `subprocess`); `DocxEngine`, `multi_writer.utils.syntax_highlighter`
 
 Purpose:
-    Provides the top-level manuscript export and import façade across Markdown,
-    Overleaf-compatible LaTeX (.tex and .zip archives with BibTeX), Microsoft
-    Word (.docx via DocxEngine), and Quarto CLI rendering. Preserves display
-    and inline math, citations, figures, tables, and syntax-highlighted code
-    listings cleanly across Markdown <-> Overleaf round-trips.
+    Provides the top-level manuscript export and import facade across InkFlow
+    Markdown (`.md`), Typeset Studio LaTeX (`.tex`/`.zip` with BibTeX), Folio
+    Canvas `.docx`, and optional local Quarto CLI rendering, preserving math,
+    citations, figures, tables, and syntax-highlighted code listings cleanly.
 
-Key Invariants & Design Notes:
-    - Protects fenced code blocks, inline code spans, and LaTeX math environments
-      with ordered sentinel placeholders before applying Markdown regex transforms
-      so $, *, _, and backslashes inside code or equations are never corrupted.
-    - Emits stock Overleaf/TeX Live \usepackage{listings} + \usepackage{xcolor}
-      preambles lazily only when code blocks exist (\begin{lstlisting} for
-      tagged fences, \begin{verbatim} for untagged fences), and restores
-      lstlisting/minted/verbatim blocks back to Markdown fences on import.
-    - Enforces zip-bomb decompression ceilings (50 MB/member, 250 MB total),
-      depth-capped \input/\include expansion, and Quarto --no-execute with a
-      strict output-format allowlist to prevent arbitrary code execution.
+Security & Rootless Invariants:
+    - Protects code fences and LaTeX math with ordered sentinel placeholders
+      before Markdown regex transforms so equations and code are never altered.
+    - Enforces Zip-Bomb decompression limits (50 MiB/member, 250 MiB total),
+      depth-capped `\input`/`\include` expansion, and Quarto `--no-execute`
+      with an output-format allowlist to prevent arbitrary code execution.
+
+Key Exports:
+    - `ManuscriptExporter`
 """
 
 import json

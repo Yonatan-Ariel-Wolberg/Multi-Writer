@@ -1,30 +1,26 @@
 """
-Multi-Writer — Editorial Design Tokens & Curated QSS Theme System
-======================================================================
+Multi-Writer — Studio Shell: Editorial Design Tokens & Curated QSS Themes
+==============================================================================
 Module:       multi_writer.ui.theme
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (typing)
+Layer:        Desktop UI — Visual Design System (Light / Dark / Book Sepia)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (`typing`)
 
 Purpose:
-    Defines Multi-Writer's distraction-free, eye-friendly editorial color tokens
-    (`DARK_TOKENS`, `LIGHT_TOKENS`, `SEPIA_TOKENS`) and complete Qt Style Sheets
-    (`DARK_THEME`, `LIGHT_THEME`, `SEPIA_THEME`) following a "Quiet Chrome, Crisp
-    Paper" hierarchy designed for multi-hour academic and creative writing:
-      - Midnight Slate (`dark`): Warm charcoal surfaces, soft ivory ink (low
-        halation), and calm Academic Steel-Blue accents.
-      - Warm Paper (`light`): Warm stone chrome, off-white paper canvas, deep
-        book-ink charcoal text, and classic Editorial Cobalt accents.
-      - Book Sepia (`sepia`): Archival cream parchment, rich espresso ink, and
-        warm terracotta accents for extended drafting and proofreading.
+    Defines Multi-Writer's "Quiet Chrome, Crisp Paper" color token palettes
+    (`LIGHT_TOKENS`, `DARK_TOKENS`, `SEPIA_TOKENS`), Qt Style Sheets
+    (`LIGHT_THEME`, `DARK_THEME`, `SEPIA_THEME`), SVG application emblem
+    builders, and compact-viewport ergonomics helpers.
 
-Key Invariants & Design Notes:
-    - Zero Qt import dependency so headless modules and HTML preview generators
-      can call `get_theme_tokens(dark=..., mode=...)` without GUI initialization.
-    - Returns a defensive copy from `get_theme_tokens()` to prevent cross-widget
-      mutation of shared palette dictionaries.
-    - Preserves full backward compatibility with `get_theme_tokens(dark: bool)`,
-      `DARK_THEME`, `LIGHT_THEME`, and every semantic QSS object selector.
+Security & Rootless Invariants:
+    - Zero GUI import dependency so headless modules and offline HTML previews
+      can query `get_theme_tokens()` safely; returns defensive palette copies
+      to prevent cross-widget mutation.
+
+Key Exports:
+    - `normalize_theme_mode`, `get_theme_tokens`, `get_theme_stylesheet`,
+      `get_icon_palette`, `get_app_logo_svg`, `render_app_icon_pixmap`,
+      `build_themed_app_icon`, `apply_compact_viewport_ergonomics`
 """
 
 import getpass

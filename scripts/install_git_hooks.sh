@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — Opt-In Git Pre-Push Local CI Hook Installer
+# Multi-Writer — ChronoDiff & CareKit: Opt-In Git Pre-Push Local CI Hook Installer
 # ==============================================================================
-# License: MIT (100% Commercial-Safe)
+# Script:       scripts/install_git_hooks.sh
+# Layer / Role: Local CI & Operations — ChronoDiff / CareKit
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, git, scripts/run_local_ci.sh
 #
-# Installs or uninstalls an opt-in `.git/hooks/pre-push` hook that runs
-# `scripts/run_local_ci.sh --quick` (or full mode) before every `git push`
-# to catch regressions locally with zero GitHub Actions minutes.
+# Purpose:
+#   Installs or cleanly uninstalls an opt-in `.git/hooks/pre-push` hook that
+#   invokes `scripts/run_local_ci.sh --quick` (or `--full`) prior to `git push`
+#   to verify lockfile, syntax, mirror parity, and regression suites locally.
 #
-# Safety: Identifies its own hook via marker `# multi-writer-local-ci-hook`
-# and NEVER silently overwrites or deletes an unrelated custom pre-push hook
-# unless `--force` is explicitly provided.
+# Security & Rootless Invariants:
+#   - Strictly rootless inside the target `.git/hooks/` directory.
+#   - Identifies its own managed hook via `# multi-writer-local-ci-hook` and
+#     NEVER silently overwrites or deletes an unrelated user hook unless
+#     `--force` is explicitly provided; `--dry-run` performs zero writes.
+#
+# Key Exports / Entrypoints:
+#   - CLI flags: `--quick`, `--full`, `--repo <path>`, `--uninstall`,
+#                `--force`, `--dry-run`, `-h|--help`
 # ==============================================================================
 
 set -euo pipefail

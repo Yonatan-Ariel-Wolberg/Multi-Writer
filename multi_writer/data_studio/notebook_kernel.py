@@ -1,39 +1,33 @@
 """
-Multi-Writer — Offline Jupyter (.ipynb v4.5) & Persistent Local Python/R/SQL Kernel Engine
-======================================================================
+Multi-Writer — LabBench: Offline `.ipynb` v4.5 & Local Python/R/SQL Kernel
+==============================================================================
 Module:       multi_writer.data_studio.notebook_kernel
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Data Studio — LabBench Computational Engine
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (ast, atexit, base64, dataclasses, html, io,
               json, os, pathlib, queue, re, shlex, shutil, sqlite3, subprocess,
-              sys, tempfile, threading, time, uuid, weakref)
+              sys, tempfile, threading, time, uuid, weakref); optional local
+              `Rscript`
 
 Purpose:
-    Provides an offline, zero-socket, Jupyter nbformat 4.5-compatible notebook
-    document engine (``NotebookCell``, ``NotebookDocument``) and persistent local
-    execution kernels (``PersistentPythonKernel``, ``PersistentRKernel``):
-      - Genuine JupyterLab / VS Code / Quarto ``.ipynb`` v4.5 JSON I/O plus
-        bidirectional Markdown / Quarto fenced-chunk conversion.
-      - Isolated child-process Python kernel communicating over newline-delimited
-        JSON stdin/stdout pipes (zero network ports, zero in-process eval/exec).
-      - Persistent variable namespace across cells, automatic stdout/stderr,
-        last-expression rich HTML/SVG/DataFrame/dict/list display, automatic
-        non-interactive Matplotlib figure capture (SVG + PNG base64), exception
-        recovery preserving prior state, wall-time timeout termination, and
-        strictly read-only ``%%sql [db_path]`` SQLite query execution.
-      - Optional ``PersistentRKernel`` backed by ``Rscript`` with persistent
-        ``.RData`` session workspace, ``ls()`` environment inspection, inline
-        SVG plot capture, and non-crashing graceful fallback when R is absent.
+    Implements LabBench's offline, zero-socket nbformat 4.5 `.ipynb` document
+    model (`NotebookDocument`, `NotebookCell`), step debugger
+    (`NotebookDebugger`), reactive widgets, and persistent child-process
+    Python (`PersistentPythonKernel`), R (`PersistentRKernel`), and read-only
+    `%%sql` SQLite execution kernels with automatic inline SVG/PNG plot capture.
 
-Key Invariants & Design Notes:
-    - Host module contains ZERO in-process ``eval()`` or ``exec()`` calls; all
-      user Python code executes inside an isolated child subprocess.
-    - External SQLite databases accessed via ``%%sql <db_path>`` are ALWAYS
-      opened with RFC-3986 URI ``?mode=ro`` AND ``PRAGMA query_only = ON`` so
-      clinical/benchmark databases can never be mutated.
-    - All live kernel processes and temporary session directories are tracked in
-      weakref registries with an ``atexit`` handler so zero orphan subprocesses
-      or temporary directories leak on exit.
+Security & Rootless Invariants:
+    - Zero network sockets and zero in-process dynamic code evaluation in the
+      host process: user cells run in isolated child subprocesses over pipes
+      with wall-time timeout guards and `atexit` weakref cleanup.
+    - External SQLite `%%sql` databases open strictly via `?mode=ro` URI and
+      `PRAGMA query_only = ON` so clinical/benchmark DBs cannot be mutated.
+
+Key Exports:
+    - `NotebookCell`, `NotebookDebugger`, `NotebookDocument`,
+      `PersistentPythonKernel`, `PersistentRKernel`, `ReactiveWidgetRegistry`,
+      `discover_local_environments`, `mw_checkbox`, `mw_dropdown`, `mw_slider`,
+      `render_outputs_to_html`
 """
 
 from __future__ import annotations

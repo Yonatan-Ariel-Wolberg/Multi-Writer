@@ -1,25 +1,25 @@
 """
-Multi-Writer — Scrivener Inspector Dock Panel
-======================================================================
+Multi-Writer — QuillBinder & CastBook: 6-Tab Inspector Dock Panel
+==============================================================================
 Module:       multi_writer.scrivener.inspector
-Layer:        Scrivener
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
-              multi_writer.core.{project,chronology}
+Layer:        Narrative — QuillBinder / CastBook Inspector UI
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
+              `multi_writer.core.{project,chronology}`
 
 Purpose:
-    Implements the 6-tab right-hand Inspector dock widget for active Binder
-    items: Synopsis & Document Notes, Status/Label/Targets progress, full
-    yWriter 7/8 dramatic & chronometry metadata, Scrivener Document Bookmarks,
-    Manuskript 4-Stage Summary Progression, and versioned Snapshots.
+    Implements the 6-tab right-hand Inspector dock (`InspectorPanel`) for the
+    active QuillBinder item: Synopsis & Notes, Status/Label/Targets, CastBook
+    dramatic & chronometry metadata, Document Bookmarks, 4-Stage Summary
+    Progression, and versioned ChronoDiff Snapshots.
 
-Key Invariants & Design Notes:
-    - PySide6-first via qt_compat with zero direct PyQt6 imports and headless
-      dummy-widget shims for automated testing.
-    - Blocks signals across all 26 bound widgets during `load_item()` hydration
-      to prevent spurious dirty flags; mirrors primary `location`, `story_time`,
-      and `duration_minutes` into `extended_metadata.json` for lossless
-      yWriter and Manuskript round-trips.
+Security & Rootless Invariants:
+    - LGPLv3 `PySide6`-first via `qt_compat` with headless stubs; blocks
+      signals across all 26 bound controls during `load_item()` hydration and
+      persists extended metadata atomically via `extended_metadata.json`.
+
+Key Exports:
+    - `InspectorPanel`
 """
 
 import re

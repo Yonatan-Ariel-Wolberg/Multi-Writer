@@ -1,29 +1,28 @@
 """
-Multi-Writer — Offline Text Statistics & Readability Indices
-======================================================================
+Multi-Writer — ProsePulse: Offline Text Statistics & Readability Indices
+==============================================================================
 Module:       multi_writer.analysis.stats
-Layer:        Analysis
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (re)
+Layer:        Analysis — ProsePulse
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (re)
 
 Purpose:
     Computes offline volumetric metrics (words, characters, sentences,
     paragraphs), silent-reading and oral-speaking time estimates, and five
-    standard readability indices (Flesch Reading Ease, Flesch-Kincaid Grade,
-    Coleman-Liau, Gunning Fog, and Automated Readability Index) for Markdown
-    and LaTeX manuscripts. Feeds both the live status bar and the readability
-    linter (`readability_linter.py`).
+    psychometric readability indices (Flesch Reading Ease, Flesch-Kincaid
+    Grade, Coleman-Liau, Gunning Fog, and Automated Readability Index) for
+    InkFlow and Typeset Studio manuscripts.
 
-Key Invariants & Design Notes:
-    - Markup-Aware Preprocessing: Strips code, HTML/LaTeX comments, math, and
-      structural commands while unwrapping nested prose-bearing LaTeX commands
-      (`\\textbf`, `\\emph`, `\\section`) up to 3 levels so prose metrics stay true.
-    - Abbreviation-Safe Sentence Splitting: Protects academic abbreviations,
-      initials, and decimals before splitting so `Fig. 1` or `3.14` never inflate
-      sentence counts.
-    - Domain & Zero-Input Safety: Empty/punctuation-only inputs return clean
-      zeroed defaults (`flesch_reading_ease=100.0`), denominators guard with
-      `max(1, ...)`, and grade scores clamp at `>= 0.0`.
+Security & Rootless Invariants:
+    - Pure-Python stdlib, read-only, strictly offline, and safe on empty or
+      punctuation-only inputs (all denominators guarded via `max(1, ...)` and
+      grade scores clamped at `>= 0.0`).
+    - Unwraps prose-bearing LaTeX macros up to 3 levels while stripping code,
+      comments, math, and structural commands; protects abbreviations/decimals
+      during sentence segmentation.
+
+Key Exports:
+    - `strip_markup_for_readability`, `compute_text_statistics`
 """
 
 import re

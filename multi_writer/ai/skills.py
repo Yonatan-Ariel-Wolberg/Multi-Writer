@@ -1,39 +1,38 @@
 """
-Multi-Writer — LocalMuse 65-Skill Offline AI Engine, Auto-Router & Manuscript Interaction
-======================================================================
+Multi-Writer — LocalMuse: 65-Skill Offline AI Engine & Auto-Skill Router
+==============================================================================
 Module:       multi_writer.ai.skills
-Layer:        AI Engine
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (ast, hashlib, math, os, re, time, uuid, collections, dataclasses)
-              + multi_writer.core.{logging_utils, recovery, security}
+Layer:        AI Engine — LocalMuse
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (ast, hashlib, math, os, re, time, uuid,
+              collections, dataclasses); `multi_writer.core.{logging_utils,
+              recovery,security}`
 
 Purpose:
-    Defines Multi-Writer's complete 65-Skill Unified Catalogue (`BUILTIN_SKILLS`,
-    Suites A–K including 14 Fiction & Narrative-Craft skills and 5 Domain-
-    Specialist Document-Type Coaches) for `LocalMuse`,
-    each backed by a deterministic pure-Python pre-check analyzer (`precheck_fn`),
-    compact 16 GB RAM prompts (`< 220` tokens via `estimate_token_count`) tuned for
-    MIT/Apache-2.0 US/European local models (`smollm2:1.7b`, `smollm2:360m`,
-    `granite3.1-dense:2b`, `phi4-mini`, `mistral:7b-instruct`, `mistral-nemo:12b`),
-    an always-on zero-RAM Auto-Skill Router (`route_relevant_skills` /
-    `run_auto_routed_skills`), rootless project-jailed active manuscript editing
-    (`ManuscriptEditAction` / `ManuscriptInteraction` with CriticMarkup tracked
-    changes and automatic snapshot undo), the custom Markdown skill parser
-    (`parse_custom_skill_markdown`), and the filesystem-backed `SkillRegistry`.
+    Defines LocalMuse's complete 65-Skill Unified Catalogue (`BUILTIN_SKILLS`
+    across 11 suites A–K), deterministic pure-Python pre-check analyzers
+    (`precheck_fn`), zero-RAM Auto-Skill Router (`route_relevant_skills`,
+    `run_auto_routed_skills`), project-jailed manuscript editing with
+    CriticMarkup tracked changes & snapshot undo (`ManuscriptInteraction`),
+    and the custom Markdown skill loader (`<project>/ai_skills/*.md`).
 
-Key Invariants & Design Notes:
-    - Prompt Token Economy: Every built-in `system_prompt` stays strictly under
-      220 tokens (checked via `estimate_token_count`), and auto-routed multi-skill
-      combined prompts stay <= 450 tokens for 16 GB RAM models.
-    - Zero-Hallucination Grounding: Every one of the 65 built-in skills executes
-      a pure-Python pre-check before optional local inference and works richly in
-      Zero-LLM offline mode.
-    - Strictly Rootless & Path-Jailed: Zero shell/subprocess calls, zero network
-      calls, zero arbitrary filesystem reads outside the opened project bundle,
-      and all custom skills (`<project>/ai_skills/`) and manuscript edits/snapshots
-      enforce `PathSecurity.safe_join`, symlink refusal, and `atomic_write`.
-    - Commercial Provenance: Targets MIT/Apache-2.0 US/European models only and
-      never references untrusted third-party model families.
+Security & Rootless Invariants:
+    - Prompt token economy: every built-in `system_prompt` stays under 220
+      tokens (combined auto-routed prompts <= 450 tokens) for 16 GB RAM models.
+    - Zero-hallucination grounding: every built-in skill runs a deterministic
+      pure-Python pre-check and works richly in Zero-LLM offline mode.
+    - Strictly rootless & project-jailed: zero shell/subprocess calls, zero
+      network calls, and all custom skills and manuscript writes enforce
+      `PathSecurity.safe_join`, symlink refusal, and SafeLedger `atomic_write`.
+
+Key Exports:
+    - `OfflineAISkill`, `SkillRegistry`, `BUILTIN_SKILLS`, `SKILL_SUITES`,
+      `SKILL_ALIASES`, `VALID_SKILL_SCOPES`, `VALID_SKILL_MODULES`,
+      `CUSTOM_SKILLS_SUBDIR`
+    - `ProjectContextSnapshot`, `ManuscriptEditAction`, `ProjectEditAction`,
+      `ManuscriptInteraction`
+    - `parse_custom_skill_markdown`, `estimate_token_count`,
+      `route_relevant_skills`, `run_auto_routed_skills`
 """
 
 from __future__ import annotations

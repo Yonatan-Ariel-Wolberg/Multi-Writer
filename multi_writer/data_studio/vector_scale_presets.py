@@ -1,31 +1,37 @@
 """
-Multi-Writer — Multi-Scale Vector & Print Physical Medium Presets Engine
-======================================================================
+Multi-Writer — VectorPlot & PressForge: Multi-Scale Vector & Print Medium Presets
+==============================================================================
 Module:       multi_writer.data_studio.vector_scale_presets
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Data Studio — VectorPlot / PressForge / SlideCraft
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (dataclasses, math, os, re, struct, typing,
-              xml.etree.ElementTree)
+              xml.etree.ElementTree); multi_writer.core.logging_utils
 
 Purpose:
-    Closes multi-scale print and presentation graphics gaps spanning from
-    85 x 55 mm business cards up to 841 x 1189 mm ISO A0 conference posters,
-    guaranteeing both:
-      - Zoom-in fidelity (400%–3,200% magnification): pure vector SVG with
-        ``preserveAspectRatio="xMidYMid meet"``, ``shape-rendering="geometricPrecision"``,
-        Type-42 TrueType PDF (``pdf.fonttype=42``), and 600-DPI lossless PNG
-        fallbacks.
-      - Zoom-out optical legibility: enforced per-medium physical dimensions,
-        optional 3 mm print bleed boxes with crop-guide metadata, minimum body/
-        title font-size and stroke-width optical floor auditing, and pure-stdlib
-        external bitmap effective-DPI preflight (PNG IHDR, JPEG SOF0/SOF2, GIF,
-        BMP).
+    Enforces multi-scale print and presentation graphics fidelity across all 7
+    physical media spanning from 85 x 55 mm business cards up to 841 x 1,189 mm
+    ISO A0 conference posters:
+      - Zoom-in fidelity (400%–3,200%): pure vector SVG with
+        `preserveAspectRatio="xMidYMid meet"`, `shape-rendering="geometricPrecision"`,
+        Type-42 TrueType PDF (`pdf.fonttype=42`), and 600-DPI lossless PNG fallbacks.
+      - Zoom-out optical legibility: enforced physical dimensions, optional
+        3 mm print bleed boxes with crop-guide metadata, minimum body/title
+        font-size and stroke-width optical floor auditing, and pure-stdlib
+        external bitmap effective-DPI preflight (PNG/JPEG/GIF/BMP).
 
-Key Invariants & Design Notes:
-    - 100% Python standard library, commercially safe (MIT), strictly rootless.
-    - Zero ``PyQt*`` imports, zero ``eval()``/``exec()``, zero silent
-      ``except: pass`` handlers, and strict rejection of XML ``<!DOCTYPE`` /
-      ``<!ENTITY`` XXE payloads.
+Security & Rootless Invariants:
+    - Strictly offline, rootless, pure-stdlib: zero GUI toolkit imports, zero
+      dynamic code evaluation, and explicit error logging via `log_suppressed`.
+    - Hard `50 MiB` SVG payload limit (`_MAX_SVG_BYTES`) and fail-closed
+      rejection of XML `<!DOCTYPE>` / `<!ENTITY>` XXE declarations before parse.
+    - All numeric inputs reject booleans, NaN, Inf, and non-positive values.
+
+Key Exports:
+    - `PhysicalMediumPreset`, `PHYSICAL_MEDIUM_PRESETS`, `MEDIUM_PRESET_ALIASES`
+    - `SvgOpticalViolation`, `SvgOpticalAuditReport`, `EffectiveDpiReport`
+    - `get_medium_preset`, `list_medium_presets`, `scale_svg_for_medium`
+    - `audit_svg_optical_legibility`, `read_image_dimensions`,
+      `check_effective_raster_dpi`, `apply_medium_preset_rcparams`
 """
 
 from __future__ import annotations
@@ -634,10 +640,13 @@ def _transform_scale_factor(transform_str: Optional[str]) -> float:
         if op == "scale" and nums:
             sx = abs(nums[0])
             sy = abs(nums[1]) if len(nums) >= 2 else sx
+            # Use the smaller axis scale conservatively so anisotropic squashing
+            # still catches shrunken text or hairline strokes below the floor.
             s = min(sx, sy) if (sx > 0.0 and sy > 0.0) else max(sx, sy)
             if s > 0.0:
                 factor *= s
         elif op == "matrix" and len(nums) >= 4:
+            # Extract X/Y column-vector Euclidean norms from the 2x2 linear submatrix [a c; b d].
             a, b, c, d = nums[0], nums[1], nums[2], nums[3]
             sx = math.hypot(a, b)
             sy = math.hypot(c, d)
@@ -753,6 +762,8 @@ def scale_svg_for_medium(
     target_h_mm = preset.height_mm + 2.0 * bleed_applied
 
     if bleed_applied > 0.0:
+        # Convert physical bleed (mm) into SVG user units proportionally along X and Y
+        # so existing trim artwork remains centered at its exact physical scale.
         bleed_vb_x = vbw * (bleed_applied / preset.width_mm)
         bleed_vb_y = vbh * (bleed_applied / preset.height_mm)
         out_minx = minx - bleed_vb_x
@@ -891,6 +902,8 @@ def audit_svg_optical_legibility(
     vb = _parse_viewbox(root.attrib.get("viewBox"))
     if vb is not None:
         _, _, vbw, vbh = vb
+        # Under preserveAspectRatio="xMidYMid meet", the limiting axis dictates the
+        # physical mm-per-user-unit ratio; multiply by 72/25.4 (~2.8346) to obtain pt/uu.
         mm_per_uu = min(target_w_mm / vbw, target_h_mm / vbh)
         pt_per_uu = mm_per_uu * _PT_PER_MM
     else:
@@ -1227,6 +1240,8 @@ def check_effective_raster_dpi(
             "image_bytes_or_dims must be image bytes, a file path, or a (width_px, height_px) pair."
         )
 
+    # Effective physical DPI along each axis = pixels / (placed_mm / 25.4);
+    # the lower axis governs print sharpness, and max/min detects aspect distortion.
     eff_x = float(w_px) / (pw_mm / _MM_PER_INCH)
     eff_y = float(h_px) / (ph_mm / _MM_PER_INCH)
     eff_dpi = min(eff_x, eff_y)

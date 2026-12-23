@@ -1,3 +1,31 @@
+/* ============================================================================
+ * Multi-Writer Web Studio — Typography, 506-Symbol & Smart Diagram Catalogs
+ * ============================================================================
+ * Module:       web_studio/src/wave_k_catalogs.js
+ * Layer / Role: Web Studio (Static Frozen Catalogs for InkFlow / Typeset Studio
+ *               / Folio Canvas / SlideCraft / FlowSketch / StyleGuard)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+ (zero external CDNs, zero runtime side effects)
+ *
+ * Purpose:
+ *   Declares immutable `Object.freeze()` static catalogs shared across all
+ *   Web Studio editors: SIL OFL 1.1 commercial-safe font stacks (including
+ *   Hebrew & Rashi script), 8–72 pt typography scale, 38 code-block language
+ *   specifications (10 pt monospace), 506 cross-editor symbols across 15
+ *   categories (incl. Hebrew, Niqqud & Rashi), 7 FlowSketch diagram families,
+ *   SlideCraft transitions, and UK/US StyleGuard spelling pairs.
+ *
+ * Security & Rootless Invariants:
+ *   - Pure frozen data definitions: zero network access, zero dynamic code
+ *     evaluation, zero DOM writes, and zero premature HTML script-close tokens.
+ *
+ * Key Exports (Studio Scope):
+ *   - `CODE_BLOCK_FONT_SIZE_PT`, `FONT_SIZE_PT_PRESETS`, `SIL_OFL_FONT_CATALOG`,
+ *     `RASHI_HEBREW_FONT_STACK`, `CODE_LANGUAGE_SPECS`
+ *   - `CROSS_EDITOR_SYMBOL_GROUPS`, `CROSS_EDITOR_SYMBOL_CATEGORIES`,
+ *     `CROSS_EDITOR_SYMBOL_CATALOG`, `SMART_DIAGRAM_FAMILIES`,
+ *     `SLIDE_TRANSITION_SPECS`, `SLIDE_REVEAL_MODES`
+ * ============================================================================ */
         // =====================================================================
         // Wave K Catalogs: SIL OFL 1.1 Fonts (incl. Hebrew & Rashi Script),
         // 8-72 pt Scale, 38 Code Languages (10 pt monospace), 506 Cross-Editor

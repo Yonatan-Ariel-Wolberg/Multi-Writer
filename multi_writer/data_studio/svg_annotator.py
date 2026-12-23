@@ -1,50 +1,34 @@
 """
-Multi-Writer — Embedded Offline Interactive SVG Figure Annotator
-======================================================================
+Multi-Writer — VectorPlot & FlowSketch: Offline Interactive SVG Annotator
+==============================================================================
 Module:       multi_writer.data_studio.svg_annotator
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Data Studio — VectorPlot / FlowSketch SVG Editor
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (dataclasses, html, importlib, json, math, os, re,
               shutil, subprocess, tempfile, xml.etree.ElementTree);
-              multi_writer.data_studio.plotter (TableauPlotterEngine);
-              optional multiwriter.docx_engine.svg_vector;
-              optional PySide6 via multi_writer.ui.qt_compat
+              `multi_writer.data_studio.plotter`; optional
+              `multiwriter.docx_engine.svg_vector`, LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Provides a 100% offline, pure-MIT vector figure annotation model
-    (``AnnotationLayer``, ``SvgAnnotationCanvas``) and interactive Qt6 editor
-    widget (``SvgAnnotatorWidget``) for polishing Matplotlib, Mermaid, or
-    clean-canvas journal figures without paid cloud tools:
-      - Loads any existing SVG (from ``PublicationPlotterEngine`` or
-        ``MermaidRenderer``) as a locked/toggleable base layer, OR starts from
-        a journal-sized blank canvas (``85mm``, ``120mm``, ``170mm``,
-        ``180x220mm``).
-      - Full layer management: add, edit, move, resize, delete, toggle
-        visibility, z-order (``bring_forward`` / ``send_backward``),
-        ``group_layers`` / ``ungroup_layer``, ``snap_to_grid(step_px)``, and
-        8-mode ``align_layers`` (left, center, right, top, middle, bottom,
-        distribute_h, distribute_v).
-      - Vector primitives: ``arrow`` (crisp SVG arrowhead marker + optional
-        quadratic/cubic Bezier control points), ``bezier`` (smooth cubic path
-        ``M ... C ...``), ``text`` (XML-escaped label with optional pill
-        background), ``panel_badge`` (journal ``A``/``B``/``C``/``D`` badge
-        with optional white backing box), ``rect``, ``ellipse``, ``scale_bar``
-        (calibrated ticks + unit label), and 7 original MIT clean-room
-        scientific vector stencils (``dna_helix``, ``chromosome``, ``cell``,
-        ``pipeline_node``, ``database``, ``cohort_icon``, ``microscope``).
-      - Exports valid XML ``.svg``, 600-DPI ``pHYs`` ``.png`` via
-        ``TableauPlotterEngine.export_png_600dpi``, vector ``.pdf`` via
-        ``svg_vector.convert_svg_to_pdf``, and optional local Inkscape CLI
-        handoff (``detect_inkscape`` / ``build_inkscape_handoff_cmd``).
+    Provides an offline pure-MIT vector figure annotation model
+    (`AnnotationLayer`, `SvgAnnotationCanvas`) and interactive Qt6 widget
+    (`SvgAnnotatorWidget`) for polishing VectorPlot/FlowSketch journal figures
+    with arrows, Bezier curves, panel badges, scale bars, 7 scientific vector
+    stencils, layer alignment, and `.svg`/600-DPI `.png`/vector `.pdf` export.
 
-Key Invariants & Design Notes:
-    - Every exported SVG is validated via ``xml.etree.ElementTree.fromstring``
-      before returning or writing atomically to disk.
-    - Strict XSS/XML hardening: control bytes are stripped, all user text is
-      XML-escaped, colors and stroke-dasharrays are allowlist-validated, and
-      base SVGs are scrubbed of ``<script>``/``on*`` event handlers.
-    - Zero silent ``except ...: pass`` handlers, zero ``eval``/``exec``, and
-      zero direct ``PyQt6`` imports.
+Security & Rootless Invariants:
+    - Every exported SVG passes `ET.fromstring()` validation; strips illegal
+      XML 1.0 control bytes, XML-escapes user text, scrubs `<script>`/`on*`
+      handlers from loaded base SVGs, and uses SafeLedger atomic writes.
+    - Zero dynamic code evaluation, LGPLv3 `PySide6`-first via `qt_compat`.
+
+Key Exports:
+    - `SVG_NS`, `XLINK_NS`, `PX_PER_MM`, `JOURNAL_CANVAS_PRESETS`,
+      `SUPPORTED_PRIMITIVES`, `ALIGN_MODES`, `SCIENTIFIC_STENCILS`
+    - `mm_to_px`, `px_to_mm`, `list_scientific_stencils`,
+      `render_stencil_svg_elements`, `detect_inkscape`,
+      `build_inkscape_handoff_cmd`
+    - `AnnotationLayer`, `SvgAnnotationCanvas`, `SvgAnnotatorWidget`
 """
 
 from __future__ import annotations

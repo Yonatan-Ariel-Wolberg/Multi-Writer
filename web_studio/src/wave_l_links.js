@@ -1,3 +1,33 @@
+/* ============================================================================
+ * Multi-Writer Web Studio — ShieldScan & InkFlow: Safe Hyperlink & Anchor Engine
+ * ============================================================================
+ * Module:       web_studio/src/wave_l_links.js
+ * Layer / Role: Web Studio (ShieldScan URL Guard / InkFlow / Folio Canvas /
+ *               Typeset Studio Cross-Editor Hyperlinks)
+ * License:      MIT — Commercial-Safe, Rootless Open Source
+ * Dependencies: Browser ES2020+ & DOM APIs (zero external CDNs)
+ *
+ * Purpose:
+ *   Provides linear-time `O(N)` Markdown/LaTeX/DOCX link tokenization, heading
+ *   anchor slugification and deduplication, smooth in-preview anchor navigation,
+ *   and fail-closed URL scheme validation across all Web Studio editors.
+ *
+ * Security & Rootless Invariants:
+ *   - Strictly allowlists `https:`, `http:`, `mailto:`, `ftp:`, and local `#`
+ *     anchors while blocking `javascript:`, `data:`, `vbscript:`, `file:`, and
+ *     `blob:` even when obfuscated with HTML numeric/named entities, tabs,
+ *     newlines, or mixed casing (`decodeWaveLSchemeEntities`).
+ *   - Zero network requests, zero dynamic code evaluation, and zero premature
+ *     HTML script-close tokens.
+ *
+ * Key Exports (Studio Scope):
+ *   - `WAVE_L_ALLOWED_SCHEMES`, `WAVE_L_BLOCKED_SCHEMES`,
+ *     `WAVE_L_HYPERLINK_REL_TYPE`
+ *   - `decodeWaveLSchemeEntities`, `sanitizeAnchorId`, `validateSafeLinkUrl`,
+ *     `isSafeLinkUrl`, `slugifyHeadingAnchor`, `allocateUniqueAnchor`,
+ *     `tokenizeMarkdownInlineLinks`, `renderSafeLinkHtml`,
+ *     `navigateWebPreviewAnchor`
+ * ============================================================================ */
 /* @PART:WAVE_L_TEST_DEFS */
                 ,
                 { id: 65, run: () => {
@@ -154,6 +184,9 @@
         const WAVE_L_BLOCKED_SCHEMES = Object.freeze(["javascript", "data", "vbscript", "file", "blob"]);
         const WAVE_L_HYPERLINK_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 
+        // Decode hex/decimal numeric entities, &colon;/&tab;/&newline;, and strip ASCII
+        // control/whitespace bytes before scheme prefix matching so obfuscated XSS URIs
+        // (e.g. `&#106;avascript:` or `JaVa\tScRiPt:`) are deterministically blocked.
         function decodeWaveLSchemeEntities(raw) {
             return String(raw == null ? "" : raw)
                 .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => {

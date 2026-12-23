@@ -1,25 +1,26 @@
 """
-Multi-Writer — Plottr Visual Timeline, Structural Templates & Series Bible
-======================================================================
+Multi-Writer — ArcBoard: Visual Plot Timeline, Templates & Series Bible Model
+==============================================================================
 Module:       multi_writer.plottr.timeline
-Layer:        Plottr
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (html, json, os, uuid) + multi_writer.core.recovery
+Layer:        Narrative — ArcBoard Data Model
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (`html`, `json`, `os`, `uuid`);
+              `multi_writer.core.recovery`
 
 Purpose:
-    Owns the headless data model for Plottr-style story plotting: the 2D
-    Plotline x Story-Beat sparse matrix (PlotTimelineData), SceneCard records,
-    the 6 built-in narrative/academic structural templates, multi-facet
-    filtering, standalone SVG/HTML/Markdown export, Binder synchronization,
-    and multi-book SeriesBible persistence.
+    Owns ArcBoard's headless data model: the 2D Plotline x Story-Beat sparse
+    matrix (`PlotTimelineData`), `SceneCard` records, 6 built-in narrative and
+    academic structural templates, multi-facet filtering, offline SVG/HTML/
+    Markdown export, QuillBinder sync, and multi-book `SeriesBible` persistence.
 
-Key Invariants & Design Notes:
-    - All file exports and JSON saves route through core.recovery.atomic_write
-      so crashes never leave truncated plottr.json or series_bible.json files.
-    - The timeline matrix stores cards in a sparse "plotline_id::column_id"
-      dict for O(1) lookup, swap-safe drag moves, and O(N) multi-facet search;
-      SceneCard and SeriesBible dual-alias `places` and `locations` for
-      backward compatibility.
+Security & Rootless Invariants:
+    - Pure-stdlib offline persistence via SafeLedger `atomic_write`, HTML-
+      escaped SVG/HTML exports, O(1) sparse matrix lookups, and dual-aliased
+      `places`/`locations` fields for backward compatibility.
+
+Key Exports:
+    - `resolve_template_name`, `SceneCard`, `Plotline`, `StoryBeatColumn`,
+      `PlotTimelineData`, `SeriesBible`
 """
 
 import html

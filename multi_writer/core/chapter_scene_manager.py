@@ -1,26 +1,26 @@
 """
-Multi-Writer — Chapter & Scene Decomposition and Compilation Engine
-======================================================================
+Multi-Writer — QuillBinder: Chapter & Scene Decomposition & Compilation Engine
+==============================================================================
 Module:       multi_writer.core.chapter_scene_manager
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (integrates with multi_writer.core.project)
+Layer:        Core — QuillBinder / InkFlow / Typeset Studio
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only; integrates with `multi_writer.core.project`
 
 Purpose:
     Handles structural decomposition and reassembly of manuscripts across
-    Markdown, plain-text novel, and Overleaf LaTeX formats. Supports splitting
-    monolithic text into Binder chapters/scenes, subset-safe scene merging,
-    multi-file LaTeX chapter splitting with balanced-brace parsing, and full
-    manuscript compilation excluding Trash and unused items.
+    Markdown (`.md`), plain-text, and multi-file LaTeX (`.tex`) formats:
+    splitting monolithic drafts into QuillBinder chapters/scenes, subset-safe
+    scene merging, balanced-brace LaTeX splitting, and full manuscript
+    compilation excluding Trash and unused drafts.
 
-Key Invariants & Design Notes:
-    - Scene boundary patterns evaluate headings before horizontal-rule dividers
-      so named scene headings are never shadowed by divider regexes.
-    - Dramatic metadata extraction (`POV`, `Goal`, `Conflict`, `Outcome`,
-      `Tension`) inspects only structured metadata lines (`>`, `<!--`, bullets,
-      or standalone `Key: Value`) to prevent false matches inside prose.
-    - `merge_scenes_into_chapter()` distinguishes full merges (folder -> text)
-      from subset merges (preserving unselected sibling scenes without orphans).
+Security & Rootless Invariants:
+    - Pure-Python stdlib, offline, rootless; evaluates scene headings ahead of
+      divider regexes and parses dramatic metadata (`POV`, `Goal`, `Conflict`,
+      `Outcome`, `Tension`) strictly on structured header lines.
+    - Subset merges preserve unselected sibling scenes without orphaning prose.
+
+Key Exports:
+    - `SceneFragment`, `ChapterFragment`, `ChapterSceneManager`
 """
 
 import re

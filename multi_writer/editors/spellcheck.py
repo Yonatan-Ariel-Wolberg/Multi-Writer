@@ -1,30 +1,28 @@
 """
-Multi-Writer — Pure-Python Offline Spellcheck, Inline Highlighter & OS TTS
-======================================================================
+Multi-Writer — StyleGuard: Offline Spellcheck, Inline Highlighter & Local TTS
+==============================================================================
 Module:       multi_writer.editors.spellcheck
-Layer:        Editors
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Editors — StyleGuard Spellcheck & Accessibility TTS
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (base64, bisect, os, re, shutil, subprocess, sys,
-              threading); multi_writer.core.{logging_utils,recovery};
-              optional PySide6 via qt_compat
+              threading); `multi_writer.core.{logging_utils,recovery}`;
+              optional LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Provides an offline, markup-aware English + scientific/academic/bioinformatics
-    spellchecker with British/South African (`en_GB`) vs US (`en_US`) variant
-    locking, persistent per-project custom dictionaries, a live red-wavy-underline
-    `SpellCheckHighlighter` (Light/Dark/Book Sepia safe), and `OfflineTtsReader`
-    for 100% offline local OS read-aloud (`espeak-ng`, `espeak`, macOS `say`,
-    Windows PowerShell `System.Speech`, zero cloud).
+    Provides StyleGuard's markup-aware English + academic/scientific offline
+    spellchecker (`OfflineSpellChecker`) with `en_GB`/`en_US` variant locking,
+    per-project custom dictionaries, a red-wavy-underline `SpellCheckHighlighter`,
+    and 100% local OS text-to-speech (`OfflineTtsReader` via `espeak-ng`,
+    `say`, or PowerShell `System.Speech`).
 
-Key Invariants & Design Notes:
-    - Accelerates Levenshtein-2 suggestions (~180x cold / ~3,500x warm) via
-      diagonal-banded `_levenshtein_bounded`, O(1) 28-bit letter-bitmask
-      popcount pruning, and an exact 3-slice pigeonhole bigram inverted index
-      with zero false negatives on priority (core + project) words.
-    - Persists per-project custom dictionaries atomically via `atomic_write` to
-      `<project>/dictionary.txt` (or an explicit `dict_path`) and invalidates
-      bounded caches on every mutation.
-    - Zero silent `except ...: pass` handlers and zero `shell=True` subprocesses.
+Security & Rootless Invariants:
+    - Strictly offline and rootless: zero `shell=True` subprocesses, atomic
+      dictionary persistence via `atomic_write`, and diagonal-banded
+      Levenshtein-2 bitmask/bigram lookup with zero false negatives.
+
+Key Exports:
+    - `normalize_spellcheck_locale`, `OfflineSpellChecker`,
+      `load_custom_dictionary`, `add_to_dictionary`, `OfflineTtsReader`
 """
 
 import base64

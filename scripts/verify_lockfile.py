@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — Reproducible Lockfile, PEP 508 Marker & Commercial License Verifier
-======================================================================
+Multi-Writer — CareKit & ShieldScan: Reproducible Lockfile & License Verifier
+==============================================================================
 Module:       scripts/verify_lockfile.py
-Layer:        Packaging & CI Security
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Packaging & CI Security — CareKit / ShieldScan
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (argparse, pathlib, re, sys)
 
 Purpose:
-    Deterministically audits `requirements.lock` against `requirements.txt` across
-    all declared supported Python versions (Python 3.9–3.12) to guarantee:
-    1. Valid exact `==` pins and syntactically valid PEP 508 `python_version`
-       environment markers (with zero `eval()`).
-    2. Complete, non-overlapping coverage of every direct dependency from
-       `requirements.txt` for every declared Python version (3.9, 3.10, 3.11, 3.12).
-    3. Lower-bound satisfaction against `requirements.txt`.
-    4. Exact `PySide6` / `PySide6-Addons` ABI pin parity on every Python version.
-    5. Zero unguarded pins violating upstream PyPI `Requires-Python` floors
-       (preventing Python 3.9/3.10 resolution failures from `>=3.10` or `>=3.11` pins).
-    6. Strict exclusion of GPLv3 `PyQt6` / `PyQt5` packages.
+    Deterministically audits `requirements.lock` against `requirements.txt`
+    across Python 3.9–3.12 to enforce exact `==` pins, valid PEP 508 markers,
+    complete non-overlapping dependency coverage, `PySide6`/`PySide6-Addons`
+    ABI pin parity, `Requires-Python` floor compliance, and strong-copyleft
+    exclusion.
+
+Security & Rootless Invariants:
+    - Pure-Python stdlib, read-only, offline, zero dynamic code evaluation;
+      fails closed with non-zero exit code on any drift or prohibited binding.
+
+Key Exports:
+    - `evaluate_marker`, `parse_requirement_line`, `required_python_floor`,
+      `verify_lockfile`, `main`
 """
 
 import argparse

@@ -1,39 +1,26 @@
 """
-Multi-Writer — Publication Multi-Tier Booktabs Table Exporter
-======================================================================
+Multi-Writer — TabulaPress: Publication Multi-Tier Booktabs Table Exporter
+==============================================================================
 Module:       multi_writer.data_studio.table_exporter
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib; optional python-docx for native .docx export;
-              multi_writer.data_studio.xlsx_export for native .xlsx export
+Layer:        Data Studio — TabulaPress
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib; `multi_writer.data_studio.xlsx_export`;
+              optional `python-docx` for `.docx` export
 
 Purpose:
-    Converts ``TabularDataset`` instances (and multi-panel dataset collections)
-    into publication-grade academic tables across LaTeX ``booktabs`` /
-    ``threeparttable``, Microsoft Word OpenXML (``.docx``), HTML5, GitHub-
-    Flavored Markdown, native Excel OOXML (``.xlsx``), and RFC-compliant
-    CSV/TSV formats.
+    Converts `TabularDataset` tables into publication-grade multi-tier outputs
+    across Typeset Studio LaTeX (`booktabs`/`threeparttable`/`longtable`),
+    Folio Canvas ISO/IEC 29500 `.docx`, HTML5, InkFlow Markdown, GridCalc
+    `.xlsx`, and RFC-compliant `.csv`/`.tsv`, supporting merged header groups,
+    panel banners, auto-bold best columns, row highlights, and table notes.
 
-Key Invariants & Design Notes:
-    - 100% backwards-compatible on ``escape_latex``, ``to_markdown``,
-      ``to_latex``, ``to_csv``, and ``to_tsv``.
-    - ``escape_latex`` escapes all 10 LaTeX special characters in a single
-      compiled-regex pass so replacement tokens like ``\\textbackslash{}`` are
-      never double-escaped into broken sequences.
-    - ``TableFormatSpec`` provides structured multi-tier formatting across all
-      rich targets: 1-indexed inclusive ``header_groups`` (``\\multicolumn`` +
-      ``\\cmidrule(lr)``, OOXML ``<w:gridSpan>``, HTML ``colspan``, Excel
-      ``<mergeCells>``), full-width ``panels`` banners, automatic
-      ``bold_best_cols`` (max/min with tie support and NaN/text exclusion) plus
-      explicit ``bold_cells``, ``highlight_rows`` (``\\rowcolor{rowhl}`` /
-      ``#E8F5E9``), and ``table_notes`` (``threeparttable``, Word ``TableNote``
-      style, HTML ``<footer>``, Markdown footnotes, and Excel note rows).
-    - ``to_docx_table`` emits ISO/IEC 29500 compliant booktabs tables with
-      explicit DXA ``tblW``, ``tblLayout="fixed"``, ``tblGrid``, ``tcW``,
-      ``w:tblHeader``, and ``w:cantSplit``.
-    - ``to_xlsx_table`` delegates workbook generation cleanly to
-      ``XlsxExporter`` and applies OOXML merges and publication fills/styles
-      atomically via ``atomic_write_bytes``.
+Security & Rootless Invariants:
+    - Single-pass compiled-regex `escape_latex` avoids double-escaping;
+      emits ISO/IEC 29500 fixed-layout DXA grids (`w:tblHeader`/`w:cantSplit`)
+      and commits `.xlsx` outputs atomically via SafeLedger.
+
+Key Exports:
+    - `TableFormatSpec`, `TableExporter`
 """
 
 from __future__ import annotations

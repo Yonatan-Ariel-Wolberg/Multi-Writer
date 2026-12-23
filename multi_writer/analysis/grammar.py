@@ -1,27 +1,27 @@
 """
-Multi-Writer — Offline Grammar, Style & Prose Linter
-======================================================================
+Multi-Writer — StyleGuard: Offline Grammar, Style & Prose Linter
+==============================================================================
 Module:       multi_writer.analysis.grammar
-Layer:        Analysis
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (re); optional opt-in language_tool_python when offline_only=False
+Layer:        Analysis — StyleGuard
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (re); optional opt-in `language_tool_python`
+              when `offline_only=False`
 
 Purpose:
-    Provides a local-first ProWritingAid/Grammarly-style manuscript checker
-    (`OfflineGrammarChecker`) that flags grammar errors, passive voice, filler
-    and wordiness patterns, clichés, commonly confused words, and sticky or
-    overlong sentences as offset-accurate `GrammarIssue` spans. Integrates with
-    editor highlighters and summary score reports while optionally bridging to
-    LanguageTool when explicitly enabled.
+    Provides StyleGuard's local-first prose checker (`OfflineGrammarChecker`)
+    flagging grammar issues, passive voice, filler/wordiness, clichés,
+    commonly confused words, and overlong sentences as exact-offset
+    `GrammarIssue` spans for InkFlow, Folio Canvas, and Typeset Studio.
 
-Key Invariants & Design Notes:
-    - Strict Offline Default: `offline_only=True` prevents surprise ~250 MB
-      LanguageTool JAR downloads or Java daemon launches without user opt-in.
-    - Exact Buffer Offsets: `_mask_markup_preserving_offsets` blanks Markdown
-      code, LaTeX math, and structural macros to same-length spaces (keeping
-      newlines) so reported character offsets align 1:1 with the editor text.
-    - Lifecycle Hygiene: `close()` and `__del__()` cleanly terminate any
-      opt-in LanguageTool Java subprocess on shutdown.
+Security & Rootless Invariants:
+    - Strictly offline by default (`offline_only=True`): prevents unsolicited
+      external downloads or Java daemon launches without explicit user opt-in.
+    - `_mask_markup_preserving_offsets` blanks Markdown code and LaTeX math
+      using same-length spaces so reported offsets match raw buffer indices 1:1.
+    - `close()` and `__del__()` terminate any opt-in local daemon cleanly.
+
+Key Exports:
+    - `GrammarIssue`, `OfflineGrammarChecker`
 """
 
 import re

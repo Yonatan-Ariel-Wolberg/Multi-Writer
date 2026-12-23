@@ -1,27 +1,30 @@
 """
-Multi-Writer — Project Container, Binder Tree & Snapshot Manager
-======================================================================
+Multi-Writer — QuillBinder & SafeLedger: Project Container & Snapshot Manager
+==============================================================================
 Module:       multi_writer.core.project
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib only (optional PySide6 QStandardPaths via qt_compat)
+Layer:        Core — QuillBinder / SafeLedger / ChronoDiff
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only; optional LGPLv3 `PySide6` `QStandardPaths`
+              via `multi_writer.ui.qt_compat`
 
 Purpose:
     Owns Multi-Writer's hierarchical project model (`MultiWriterProject`,
-    `BinderItem`), Scrivener-style Binder CRUD/split/merge operations,
-    content-deduplicated snapshots with SHA-256 restore verification, orphan
-    repair, and cross-platform writable workspace resolution.
+    `BinderItem`), QuillBinder CRUD/split/merge operations, SHA-256 verified
+    content-deduplicated snapshots, orphan file repair, external-edit conflict
+    detection, and cross-platform writable user workspace resolution.
 
-Key Invariants & Design Notes:
-    - All document paths and snapshot IDs pass through `PathSecurity.sanitize_filename`
-      and `PathSecurity.safe_join` before disk I/O to block path traversal.
-    - `save_text()` deduplicates identical saves via an in-memory SHA-256 hash
-      cache and writes atomically via `atomic_write`, minimizing SSD churn.
-    - `get_default_user_projects_dir()` rejects Windows Program Files paths and
-      performs a live temp-file create+unlink probe to detect Controlled Folder
-      Access and read-only ACLs.
-    - `restore_snapshot()` verifies the snapshot's SHA-256 digest and captures
-      an automatic pre-restore snapshot before touching live manuscript prose.
+Security & Rootless Invariants:
+    - All paths and snapshot IDs pass through `PathSecurity.sanitize_filename`
+      and `PathSecurity.safe_join` before disk I/O; saves deduplicate via
+      SHA-256 and persist atomically via SafeLedger `atomic_write`.
+    - `get_default_user_projects_dir()` rejects Program Files paths and runs a
+      live probe to ensure rootless user-writable storage.
+    - `restore_snapshot()` verifies snapshot SHA-256 and takes a pre-restore
+      safety snapshot before modifying live prose.
+
+Key Exports:
+    - `ProjectLockError`, `ExternalEditConflictError`,
+      `get_default_user_projects_dir`, `BinderItem`, `MultiWriterProject`
 """
 
 import os

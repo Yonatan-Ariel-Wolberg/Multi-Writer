@@ -1,25 +1,28 @@
 """
-Multi-Writer — SHA-256 Verified Portable Project Backup & Restore Engine
-======================================================================
+Multi-Writer — SafeLedger: SHA-256 Verified Project Backup & Restore Engine
+==============================================================================
 Module:       multi_writer.core.project_backup
-Layer:        Core Storage & Safety
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (hashlib, json, os, pathlib, shutil, tempfile, zipfile, datetime)
+Layer:        Core — SafeLedger Storage & Backup
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (hashlib, json, os, pathlib, shutil,
+              tempfile, zipfile, datetime)
 
 Purpose:
-    Creates atomic, tamper-evident portable `.mwbackup.zip` archives of an
-    entire Multi-Writer project (manuscript documents, rolling snapshots,
-    figures, BibTeX references, AI skills, reviews, chronology, Plottr, and
-    Data Studio state) with a SHA-256 `BACKUP_MANIFEST.json`, and provides
-    fail-closed Zip-Slip-hardened verification and one-click restore.
+    Creates atomic, tamper-evident portable `.mwbackup.zip` archives of a full
+    Multi-Writer project (manuscripts, snapshots, figures, CiteVault bibs,
+    LocalMuse custom skills, reviews, ArcBoard/CastBook, and Data Studio state)
+    with a SHA-256 `BACKUP_MANIFEST.json`, plus fail-closed verification and
+    one-click restore.
 
-Key Invariants & Design Notes:
-    - Excludes ephemeral lockfiles (`.multiwriter.lock`), crash journals
-      (`.recovery/`), caches (`__pycache__/`), and `.tmp` files from backups.
-    - Writes backups atomically via temporary file + `os.replace()`.
-    - `verify_project_backup()` validates EVERY archive member against Zip-Slip
-      traversal and recomputes EVERY file's SHA-256 against `BACKUP_MANIFEST.json`
-      before `restore_project_backup()` writes a single byte to disk.
+Security & Rootless Invariants:
+    - Excludes ephemeral lockfiles, recovery journals, caches, and `.tmp` files;
+      writes archives atomically via temporary file + `os.replace()`.
+    - `verify_project_backup()` guards every member against Zip-Slip traversal
+      and recomputes every file's SHA-256 against `BACKUP_MANIFEST.json` before
+      `restore_project_backup()` writes a single byte.
+
+Key Exports:
+    - `create_project_backup`, `verify_project_backup`, `restore_project_backup`
 """
 
 import hashlib

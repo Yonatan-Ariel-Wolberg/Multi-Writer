@@ -1,29 +1,31 @@
 """
-Multi-Writer — User-Space OS File Association Payload Generators
-======================================================================
+Multi-Writer — CareKit: Rootless User-Space OS File Association Generators
+==============================================================================
 Module:       multi_writer.core.file_associations
-Layer:        Core
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — CareKit OS Integration
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (os, xml.sax.saxutils, dataclasses, subprocess,
-              shutil); multi_writer.core.{logging_utils,recovery}
+              shutil); `multi_writer.core.{logging_utils,recovery}`
 
 Purpose:
-    Generates standards-compliant, zero-root / zero-sudo user-space file
-    association registration payloads for Multi-Writer's five native document
-    and studio formats (`.mwp`, `.tex`, `.docx`, `.ipynb`, `.scriv`):
-      1. Linux XDG Desktop Entry (`~/.local/share/applications/multi-writer.desktop`)
-         and Freedesktop shared-mime-info XML
-         (`~/.local/share/mime/packages/multi-writer-mime.xml`).
-      2. macOS `Info.plist` `CFBundleDocumentTypes` + `UTExportedTypeDeclarations`
-         XML snippet (parseable by `plistlib.loads` and `xml.etree.ElementTree`).
-      3. Windows user-space `HKCU\\Software\\Classes` `.reg` script (strictly
-         per-user `HKEY_CURRENT_USER`, zero `HKEY_LOCAL_MACHINE` / UAC elevation).
+    Generates standards-compliant per-user file association payloads for
+    Multi-Writer's document formats (`.mwp`, `.tex`, `.docx`, `.ipynb`,
+    `.scriv`): Linux XDG `.desktop` + Freedesktop MIME XML, macOS `Info.plist`
+    document/UTI snippets, and Windows per-user `HKCU\\Software\\Classes`
+    `.reg` registration scripts.
 
-Key Invariants & Design Notes:
-    - Zero root privileges, zero `sudo`, zero writes outside explicit user-space
-      or caller-specified directories.
-    - All generated XML and `.reg` outputs escape special characters cleanly.
-    - Zero silent `except ...: pass` handlers anywhere in this module.
+Security & Rootless Invariants:
+    - 100% rootless user-space targets (`~/.local/share`, `Info.plist`,
+      `HKEY_CURRENT_USER`); never requires administrator privileges or writes
+      outside user-space / caller-specified directories.
+    - Escapes all XML and `.reg` strings cleanly with explicit error logging.
+
+Key Exports:
+    - `FileTypeSpec`, `SUPPORTED_FILE_TYPES`, `get_linux_xdg_target_paths`,
+      `generate_linux_desktop_entry`, `generate_linux_mime_xml`,
+      `write_linux_xdg_associations`, `generate_macos_info_plist_snippet`,
+      `generate_windows_reg_script`, `generate_all_association_payloads`,
+      `export_association_bundle`
 """
 
 from __future__ import annotations

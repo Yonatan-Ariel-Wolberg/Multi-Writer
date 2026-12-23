@@ -1,22 +1,32 @@
 r"""
-Multi-Writer — Native OOXML Math (OMML) LaTeX Equation Converter
-======================================================================
+Multi-Writer — Typeset Studio & Folio Canvas: Bidirectional OMML Math Converter
+==============================================================================
 Module:       multiwriter.docx_engine.omml_converter
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (re); lxml.etree; multiwriter.parser.bib_resolver
+Layer:        Dual-Engine Compiler — LaTeX <-> ISO/IEC 29500 OMML Math
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`re`); `lxml.etree`; `multiwriter.parser.bib_resolver`
 
 Purpose:
-    Translates LaTeX display math environments (`equation`, `align`, `aligned`,
-    `gather`, `split`, `cases`, `subequations`, matrices/arrays, and `\[...\]`)
-    into native, editable ISO/IEC 29500 Word OMML (`<m:oMathPara>`/`<m:oMath>`)
-    XML trees styled in Cambria Math.
+    Provides bidirectional translation between LaTeX display/inline math
+    (`equation`, `align`, `aligned`, `gather`, `split`, `cases`, `subequations`,
+    matrices, operators) and native editable ISO/IEC 29500 OOXML Math
+    (`<m:oMathPara>`, `<m:oMath>`, `<m:eqArr>`, `<m:m>`) styled in Cambria Math,
+    including full reverse OMML-to-LaTeX round-trip (`omml_to_latex`,
+    `omml_eqarr_rows_to_latex`).
 
-Key Invariants & Design Notes:
-    - Emits unified `<m:eqArr>` arrays with `<m:aln/>` alignment anchors for
-      multi-line `align`/`split` blocks and native `<m:m>` grids for matrices.
-    - Tracks per-line `\label{}` and `\nonumber`/`\notag` inside `subequations`
-      so sub-numbered rows (`1.1a`, `1.1b`) align with LaTeX `.aux` numbering.
+Security & Rootless Invariants:
+    - Tracks brace (`bdepth`), environment (`edepth`), and delimiter (`ldepth`)
+      nesting when splitting `<m:eqArr>` rows so nested matrices never split
+      outer equations; reverse XML parsing rejects `<!DOCTYPE`/`<!ENTITY` and
+      disables `lxml` entity resolution and network access (`no_network=True`).
+
+Key Exports:
+    - `extract_math_operators`, `expand_math_operators`,
+      `parse_latex_omml_nodes`, `extract_equation_tag`,
+      `latex_subequations_to_omml_rows`, `latex_equation_to_omml_paras`,
+      `build_display_equation_omml_plan`, `is_complex_inline_math`,
+      `latex_inline_to_omml`, `latex_to_omml_xml`,
+      `omml_eqarr_rows_to_latex`, `omml_to_latex`
 """
 
 from __future__ import annotations
@@ -304,6 +314,8 @@ def _om_nary(sym: str, sub_nodes, sup_nodes, body_nodes, lim_loc: str = "undOvr"
 
 
 def _om_eq_arr(row_node_lists):
+    # ISO/IEC 29500 <m:eqArr>: each equation row is an independent <m:e> child
+    # inside <m:eqArr> so Word renders aligned multi-line equations natively.
     arr = _om("eqArr", _om("eqArrPr", _omval("baseJc", "center")))
     for rnodes in row_node_lists:
         arr.append(_om("e", *[n for n in rnodes if n is not None]))
@@ -525,7 +537,8 @@ def _find_matching_env_end(s: str, env_name: str, search_start: int) -> int:
 
 
 def _split_top_level(s: str, sep: str) -> List[str]:
-    # Split on `\\` or `&` strictly outside nested braces and inner \begin{...}...\end{...} blocks
+    # Track brace nesting (`bdepth`) and inner `\begin{...}`/`\end{...}` nesting (`edepth`)
+    # so `\\` or `&` inside nested matrices/cases/braces never falsely splits outer <m:eqArr> rows.
     parts: List[str] = []
     buf: List[str] = []
     i = 0
@@ -558,6 +571,7 @@ def _split_top_level(s: str, sep: str) -> List[str]:
                 parts.append("".join(buf))
                 buf = []
                 i += 2
+                # Consume optional no-page-break `\\*` and vertical spacing `\\[6pt]` modifiers.
                 if i < n and s[i] == "*":
                     i += 1
                 while i < n and s[i].isspace():
@@ -3234,7 +3248,8 @@ def omml_to_latex(omml_element_or_xml: Union[str, etree._Element, ET.Element]) -
         raw = _strip_xml_illegal_chars(omml_element_or_xml).strip()
         if not raw:
             return ""
-        # Reject DTD / entity expansion payloads before parsing
+        # Reject DTD / entity expansion payloads before parsing and disable lxml
+        # entity resolution + network access to neutralize XXE and billion-laughs attacks.
         if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", raw, re.IGNORECASE):
             return ""
         raw_no_decl = re.sub(r"^\s*<\?xml\b[^?]*\?>\s*", "", raw, count=1)

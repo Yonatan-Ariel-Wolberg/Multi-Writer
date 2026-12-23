@@ -1,27 +1,25 @@
 """
-Multi-Writer — Plottr Visual Timeline Tab UI
-======================================================================
+Multi-Writer — ArcBoard: Interactive Visual Plot Timeline Workspace Tab
+==============================================================================
 Module:       multi_writer.plottr.ui_tab
-Layer:        Plottr
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
-              multi_writer.plottr.timeline, multi_writer.core.{project,recovery}
+Layer:        Narrative — ArcBoard Workspace UI
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
+              `multi_writer.plottr.timeline`, `multi_writer.core.{project,recovery}`
 
 Purpose:
-    Provides the interactive 2D Plottr matrix workspace tab (Plotlines x
-    Story Beats) with template gallery, live multi-facet filter bar, card
-    drag-and-drop reordering, color pickers, Series Bible JSON import/export,
-    standalone HTML/SVG and Markdown exports, and bidirectional Binder linking.
+    Provides ArcBoard's interactive 2D Plotlines x Story Beats workspace tab
+    (`PlottrTimelineTab`, `SceneCardDialog`) with template gallery, live
+    multi-facet filtering, non-destructive card drag-and-drop, Series Bible
+    import/export, offline HTML/SVG/Markdown export, and QuillBinder linking.
 
-Key Invariants & Design Notes:
-    - PySide6-first via qt_compat with zero direct PyQt6 imports and full
-      headless dummy-widget fallbacks for CI/unit testing without a display.
-    - All timeline saves write atomically to `project.plottr_file`; switching
-      projects resets in-memory state when `plottr.json` is absent so data
-      never leaks across projects.
-    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
-      `get_theme_tokens()`, and handles Qt6 drag-and-drop non-destructively via
-      CopyAction + deferred QTimer refresh so Qt never wipes swapped cells.
+Security & Rootless Invariants:
+    - LGPLv3 `PySide6`-first via `qt_compat` with full headless widget stubs,
+      SafeLedger atomic timeline saves, clean cross-project state reset, and
+      3-theme parity (`get_theme_tokens()`).
+
+Key Exports:
+    - `SceneCardDialog`, `PlottrTimelineTab`
 """
 
 import json

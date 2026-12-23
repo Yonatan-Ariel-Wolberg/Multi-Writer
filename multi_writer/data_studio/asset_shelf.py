@@ -1,28 +1,26 @@
 """
-Multi-Writer — Figure & Table Asset Shelf Dock
-======================================================================
+Multi-Writer — VectorPlot & TabulaPress: Figure & Table Asset Shelf Dock
+==============================================================================
 Module:       multi_writer.data_studio.asset_shelf
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib; optional PySide6 / PyQt6 via ui.qt_compat
+Layer:        Data Studio — VectorPlot / TabulaPress Asset Tray
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib; optional LGPLv3 `PySide6` via `ui.qt_compat`
 
 Purpose:
-    Provides the persistent project-scoped sidebar tray (``FigureTableAssetShelfDock``)
-    and JSON registry manager (``ShelfAssetManager``) for plots, SVG/Plotly charts,
-    images, and formatted tables pinned from Data Studio. Enables one-click snippet
-    insertion into LaTeX, Markdown, and Word (.docx) manuscript editors.
+    Provides the persistent project-scoped sidebar tray
+    (`FigureTableAssetShelfDock`) and JSON registry manager
+    (`ShelfAssetManager`) for VectorPlot figures, FlowSketch diagrams, and
+    TabulaPress tables with 1-click insertion into InkFlow, Typeset Studio,
+    and Folio Canvas.
 
-Key Invariants & Design Notes:
-    - Registry persistence writes to a unique sibling temp file with ``os.fsync``
-      and atomic ``os.replace`` so crashes mid-write never corrupt ``assets_shelf.json``.
-    - All user-supplied asset metadata (titles, captions, labels, badges) is
-      escaped via ``html.escape`` before interpolation into Qt rich-text labels.
-    - External figure imports guard against ``shutil.SameFileError`` when users
-      re-import an image already residing inside ``<project>/figures/``.
-    - Headless ``_Dummy`` Qt shims allow unit tests and CLI tooling to exercise
-      shelf state and signal emission without a live display server.
-    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
-      `get_theme_tokens()` and escapes LaTeX caption specials (`_`, `%`, `&`, `#`).
+Security & Rootless Invariants:
+    - Persists `assets_shelf.json` atomically (`os.fsync` + `os.replace`) and
+      guards against `shutil.SameFileError` on re-import.
+    - Escapes all user titles/captions via `html.escape` for Qt labels and
+      LaTeX escaping for `.tex` captions; runs identically under headless stubs.
+
+Key Exports:
+    - `ShelfAsset`, `ShelfAssetManager`, `FigureTableAssetShelfDock`
 """
 
 import os

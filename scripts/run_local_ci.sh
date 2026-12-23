@@ -1,15 +1,28 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — Full Local CI Verification Suite (Zero GitHub Actions Minutes)
+# Multi-Writer — CareKit: Full Local CI Verification Suite
 # ==============================================================================
-# Runs the complete repository quality, mirror, syntax, unit-test, and
-# performance regression suite locally:
-#   1. Reproducible lockfile verification (scripts/verify_lockfile.py)
-#   2. Python bytecode compilation (py_compile across all repo .py files)
-#   3. Full unittest suite (python -B -m unittest discover -s tests)
-#   4. JavaScript syntax checks (node --check on sw.js, mermaid.min.js, index.html)
-#   5. 6/6 root <-> docs/ SHA-256 mirror parity verification
-#   6. Quick computational performance benchmark (scripts/benchmark_denet.py --quick)
+# Script:       scripts/run_local_ci.sh
+# Layer / Role: Local CI & Verification — CareKit
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, python3 (>= 3.9); optional node (for JS syntax checks)
+#
+# Purpose:
+#   Executes the repository's complete offline local quality, security, parity,
+#   syntax, unit-test, and performance regression suite:
+#     1. Reproducible lockfile & commercial license gate (`scripts/verify_lockfile.py`)
+#     2. Python bytecode compilation (`py_compile` across all repo `.py` files)
+#     3. Full `unittest` discovery suite (`python -B -m unittest discover -s tests`)
+#     4. JavaScript syntax verification (`node --check`)
+#     5. Root <-> `docs/` SHA-256 mirror parity verification
+#     6. Quick computational benchmark (`scripts/benchmark_denet.py --quick`)
+#
+# Security & Rootless Invariants:
+#   - 100% offline, strictly rootless, and leaves zero `.pyc` bytecode behind
+#     (`python -B`).
+#
+# Key Exports / Entrypoints:
+#   - CLI flags: `--full` (default), `--quick`, `-h|--help`
 # ==============================================================================
 
 set -euo pipefail

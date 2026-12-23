@@ -1,18 +1,23 @@
 r"""
-Multi-Writer — Live Intra-Document Markdown & LaTeX Outline Navigator
-======================================================================
+Multi-Writer — InkFlow & Typeset Studio: Live Document Outline Navigator
+==============================================================================
 Module:       multi_writer.ui.document_outline
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (re); multi_writer.ui.{headless_qt, theme}
+Layer:        Desktop UI — Intra-Document Outline Panel
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`re`); `multi_writer.ui.{headless_qt,theme}`
 
 Purpose:
     Extracts structured intra-document headings (`extract_document_headings`)
-    from both Markdown (`#`..`######`, ignoring fenced code blocks) and LaTeX
-    (`\part`, `\chapter`, `\section`, `\subsection`, `\subsubsection`, ignoring
-    comments and verbatim blocks) and displays them in a compact 3-theme-aware
-    `DocumentOutlinePanel` embedded beneath the Project Binder for instant
-    line-level navigation inside long theses and novels.
+    from Markdown (`#`..`######`, ignoring code fences) and LaTeX (`\part`..
+    `\subsubsection`, ignoring comments/verbatim) into a 3-theme
+    `DocumentOutlinePanel` for instant line-level navigation.
+
+Security & Rootless Invariants:
+    - Pure-Python linear scan, offline, LGPLv3 `PySide6`-first via
+      `headless_qt` stubs.
+
+Key Exports:
+    - `extract_document_headings`, `DocumentOutlinePanel`
 """
 
 import re

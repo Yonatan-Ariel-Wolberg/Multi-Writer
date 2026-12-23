@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — Cross-Platform Application Icon Generator
-======================================================================
+Multi-Writer — CareKit: Cross-Platform Application Icon Generator
+==============================================================================
 Module:       scripts/generate_icons.py
-Layer:        Packaging & Scripts
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os); Pillow (PIL.Image, PIL.ImageDraw)
+Layer:        Packaging & Assets — CareKit
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (os); Pillow (`PIL.Image`, `PIL.ImageDraw`)
 
 Purpose:
-    Programmatically synthesizes the Multi-Writer fountain-pen emblem from a
-    deterministic 512x512 RGBA master canvas and writes synchronized PNG,
-    multi-resolution Windows ICO, macOS ICNS, and PWA web icons across the repo.
+    Deterministically synthesizes the Multi-Writer fountain-pen emblem from a
+    512x512 RGBA master canvas and writes synchronized PNG, multi-resolution
+    Windows ICO, macOS ICNS, and Web Studio PWA icons across the repository.
 
-Key Invariants & Design Notes:
-    - Generates icons deterministically with zero external vector dependencies
-      so build scripts (`build_unix.sh`, `build_macos.sh`, `build_windows.bat`)
-      can regenerate missing binaries on demand.
-    - Keeps repository root, `multi_writer/ui/assets/`, and `docs/` PWA icons
-      visually identical using Pillow's LANCZOS downsampling compatibility shim.
+Security & Rootless Invariants:
+    - Strictly offline, rootless, deterministic synthesis requiring zero
+      external assets or network fetches.
+
+Key Exports:
+    - `generate_icons`
 """
 
 import os

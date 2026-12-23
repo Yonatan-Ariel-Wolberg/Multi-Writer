@@ -1,32 +1,33 @@
 """
-Multi-Writer — Matplotlib + Seaborn Publication Visualization Engine
-======================================================================
+Multi-Writer — VectorPlot: Matplotlib & Seaborn Publication Figure Engine
+==============================================================================
 Module:       multi_writer.data_studio.publication_plotter
-Layer:        Data Studio
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: matplotlib (PSF/BSD), numpy (BSD-3-Clause), optional seaborn
-              (BSD-3-Clause), scipy (BSD-3-Clause), pandas (BSD-3-Clause)
+Layer:        Data Studio — VectorPlot Publication Graphics
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: `matplotlib` (PSF/BSD), `numpy` (BSD-3); optional `seaborn`,
+              `scipy`, `pandas` (BSD-3)
 
 Purpose:
-    Production-grade scientific and publication figure engine producing crisp
-    Nature / Bioinformatics / AJHG / Genome Medicine vector figures across 27+
-    scientific chart families, heterogeneous asymmetric ``GridSpec`` multi-panel
-    composites, vector SVG (``svg.fonttype='none'``), TrueType Type-42 PDF
-    (``pdf.fonttype=42``, zero Type-3 bitmap fonts), lossless 600-DPI PNG with
-    exact ``pHYs`` DPI metadata, LaTeX ``subcaption`` snippets, and standalone
-    editable Matplotlib/Seaborn Python scripts.
+    Produces crisp multi-panel publication figures across 27+ scientific chart
+    families and 7 physical media presets (Business Card -> ISO A0 Poster) as
+    vector SVG (`svg.fonttype='none'`), Type-42 TrueType PDF (`pdf.fonttype=42`),
+    lossless 600-DPI PNG (`pHYs` chunk), LaTeX `subcaption` snippets, and
+    reproducible standalone Python plotting scripts.
 
-Key Invariants & Design Notes:
-    - Safe headless bootstrap: sets ``MPLBACKEND=Agg`` and verifies a writable
-      ``MPLCONFIGDIR`` fallback BEFORE importing Matplotlib so read-only
-      ``~/.config/matplotlib`` environments never emit permission warnings.
-    - Optional Seaborn enrichment: uses Seaborn themes/statistical layers when
-      installed and renders identical crisp publication aesthetics natively via
-      Matplotlib + NumPy + SciPy when Seaborn is absent.
-    - Memory safety: every Matplotlib ``Figure`` is closed inside a ``finally:``
-      block (``plt.close(fig)``) to guarantee zero memory leaks.
-    - Zero ``eval()``/``exec()``, zero direct Qt imports, and zero silent
-      ``except ...: pass`` handlers.
+Security & Rootless Invariants:
+    - Rootless headless bootstrap (`MPLBACKEND=Agg` + writable `MPLCONFIGDIR`
+      fallback); closes every Matplotlib `Figure` in a `finally:` block.
+    - Zero Type-3 bitmap fonts, zero dynamic code evaluation, zero direct GUI
+      imports, and explicit error logging everywhere.
+
+Key Exports:
+    - `MATPLOTLIB_AVAILABLE`, `SEABORN_AVAILABLE`, `SCIPY_AVAILABLE`,
+      `PHYSICAL_MEDIUM_PRESETS`, `PhysicalMediumPreset`
+    - `AnnotationSpec`, `PanelSpec`, `ReferenceLineSpec`,
+      `PublicationPlotConfig`, `PublicationPlotterEngine`
+    - `apply_medium_preset_rcparams`, `audit_svg_optical_legibility`,
+      `check_effective_raster_dpi`, `derive_short_caption`,
+      `format_figure_caption_markup`, `get_medium_preset`
 """
 
 from __future__ import annotations

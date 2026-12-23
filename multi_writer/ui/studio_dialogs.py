@@ -1,23 +1,27 @@
 """
-Multi-Writer — Secondary Studio Panes & Editorial Modal Dialogs
-======================================================================
+Multi-Writer — Studio Shell: Secondary Editorial Panes & Modal Dialogs
+==============================================================================
 Module:       multi_writer.ui.studio_dialogs
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (os, datetime); multi_writer.core.*; multi_writer.ui.headless_qt
+Layer:        Desktop UI — FractalPlan / ArcBoard / ProsePulse / StyleGuard
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`os`, `datetime`); `multi_writer.core.*`,
+              `multi_writer.ui.headless_qt`
 
 Purpose:
-    Houses Multi-Writer's cohesive secondary panes and editorial studio dialogs
-    extracted from `main_window.py` to keep the main shell modular:
-    - `_FallbackScriveningsWidget`
-    - `SnowflakeWizardDialog`
-    - `DualSplitEditorPane`
-    - `KnowledgeGraphDialog`
-    - `ChronologyTimelineDialog`
-    - `WordFrequencyDialog`
-    - `ReviewCommentsDialog`
-    - `ReadabilityLinterDialog`
-    - `DeadlineSchedulerDialog`
+    Houses cohesive secondary panes and editorial dialogs modularized out of
+    `main_window.py`: FractalPlan wizard, Dual Split Editor, Knowledge Graph,
+    ArcBoard Chronology Timeline, ProsePulse Word Frequency & Deadline
+    Scheduler, Review Comments, and StyleGuard Readability Linter dialogs.
+
+Security & Rootless Invariants:
+    - Strictly offline, LGPLv3 `PySide6`-first via `headless_qt` stubs with
+      SafeLedger atomic persistence for all dialog saves.
+
+Key Exports:
+    - `SnowflakeWizardDialog`, `DualSplitEditorPane`, `KnowledgeGraphDialog`,
+      `ChronologyTimelineDialog`, `WordFrequencyDialog`,
+      `ReviewCommentsDialog`, `ReadabilityLinterDialog`,
+      `DeadlineSchedulerDialog`
 """
 
 import os

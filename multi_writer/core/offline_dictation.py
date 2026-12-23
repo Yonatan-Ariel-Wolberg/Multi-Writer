@@ -1,31 +1,27 @@
 """
-Multi-Writer — Offline Local Voice Dictation Engine
-======================================================================
+Multi-Writer — LocalMuse: Offline Local Voice Dictation Engine
+==============================================================================
 Module:       multi_writer.core.offline_dictation
-Layer:        Core / Accessibility & Speech-to-Text
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
+Layer:        Core — Accessibility & Offline Speech-to-Text
+License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (dataclasses, hashlib, hmac, importlib.util,
               os, re, shutil, subprocess, time, wave); optional local MIT
-              whisper.cpp binary or MIT faster-whisper Python runtime
+              `whisper.cpp` binary or MIT `faster-whisper` Python runtime
 
 Purpose:
-    Provides ``OfflineDictationEngine`` and ``DictationResult`` for 100%
-    offline local speech-to-text transcription using MIT-licensed
-    ``whisper.cpp`` (``whisper-cli``) or ``faster-whisper`` with zero cloud
-    APIs, zero telemetry, zero automatic network downloads, cryptographic
-    SHA-256 model verification, WAV header validation, and spoken punctuation
-    post-processing.
+    Provides `OfflineDictationEngine` and `DictationResult` for 100% offline
+    local speech-to-text transcription with SHA-256 model verification, WAV
+    header validation, and spoken punctuation post-processing.
 
-Key Invariants & Design Notes:
-    - Air-gap enforcement: strips proxy environment variables for subprocess
-      execution and passes ``local_files_only=True`` to ``faster-whisper`` so
-      model downloads can NEVER occur silently over the network.
-    - Process safety: invokes ``whisper.cpp`` strictly via explicit argv list
-      (``shell=False``) with validated language codes and bounded timeout.
-    - Graceful degradation: returns structured ``DictationResult(ok=False, ...)``
-      when microphone, audio recorders, models, or transcription runtimes are
-      absent — never crashes in headless or air-gapped environments.
-    - Zero silent ``except ...: pass`` blocks.
+Security & Rootless Invariants:
+    - Air-gap enforcement: strips proxy env vars on subprocess launch and sets
+      `local_files_only=True` for `faster-whisper` so models never download.
+    - Invokes `whisper.cpp` strictly via argv list (`shell=False`) with
+      validated language codes, bounded timeout, and graceful degradation when
+      local audio hardware or transcription binaries are absent.
+
+Key Exports:
+    - `DictationResult`, `OfflineDictationEngine`
 """
 
 from __future__ import annotations

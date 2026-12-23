@@ -1,27 +1,26 @@
 """
-Multi-Writer — 5-Way Document Sync, Dual Split, Conflict Guard & Recovery Mixin
-======================================================================
+Multi-Writer — OmniSync & SafeLedger: 5-Way Document Sync & Recovery Mixin
+==============================================================================
 Module:       multi_writer.ui.document_sync_mixin
-Layer:        Desktop UI
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (hashlib, os); multi_writer.core.*; multi_writer.export.exporter;
-              multi_writer.ui.{headless_qt,studio_dialogs,theme}
+Layer:        Desktop UI — OmniSync / SafeLedger Shell Mixin
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`hashlib`, `os`); `multi_writer.core.*`,
+              `multi_writer.export.exporter`,
+              `multi_writer.ui.{headless_qt,studio_dialogs,theme}`
 
 Purpose:
-    Extracts the cohesive document synchronization, Scrivenings selective-save,
-    DOCX cross-doc guard, Binder active-document lifecycle, Dual Split Editor
-    debounce, external-edit conflict surfacing, snapshot restore safety, and
-    crash-recovery journal workflows out of `main_window.py`.
+    Encapsulates OmniSync multi-editor document synchronization, QuillBinder
+    composite selective saves, Folio Canvas cross-document guards, Dual Split
+    debounce, external-edit conflict prompts, snapshot restore safety, and
+    SafeLedger recovery workflows cleanly outside `main_window.py`.
 
-Key Invariants & Design Notes:
-    - Imports `QMessageBox` directly from `.headless_qt` (identical class object
-      as `main_window.QMessageBox`) so test patches targeting `main_window.QMessageBox`
-      apply seamlessly without indirection.
-    - Zero silent `except ...: pass` handlers; all suppressed errors route through
-      `log_suppressed`.
-    - Strictly preserves untouched LaTeX scenes during Scrivenings edits, prevents
-      cross-document clobbers across all 5 surfaces, and guarantees deleted
-      documents never resurrect ghost `.md` files.
+Security & Rootless Invariants:
+    - Shares canonical `QMessageBox` identity from `.headless_qt`, routes all
+      suppressed exceptions through `log_suppressed`, prevents cross-document
+      clobbers, and ensures deleted documents never resurrect ghost `.md` files.
+
+Key Exports:
+    - `DocumentSyncMixin`
 """
 
 import hashlib

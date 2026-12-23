@@ -1,28 +1,25 @@
 """
-Multi-Writer — Scrivener Tabular Outliner View
-======================================================================
+Multi-Writer — QuillBinder: 12-Column Tabular Outliner View
+==============================================================================
 Module:       multi_writer.scrivener.outliner
-Layer:        Scrivener
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: optional PySide6 (or PyQt6) via multi_writer.ui.qt_compat;
-              multi_writer.core.{project,chronology}
+Layer:        Narrative — QuillBinder Outliner UI
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
+              `multi_writer.core.{project,chronology}`
 
 Purpose:
-    Provides the 12-column Scrivener-style manuscript Outliner table with a
-    toggleable Column Chooser menu, typed column sorting, inline QComboBox
-    cell editors (Status, Label, Action/Reaction), target word progress bars,
-    direct cell editing, and Move Up/Down or drag-reorder synced to Binder.
+    Provides QuillBinder's 12-column manuscript Outliner table (`OutlinerView`)
+    with toggleable Column Chooser, typed pure-Python column sorting, inline
+    Status/Label/Action combos, word-target progress bars, and Binder-synced
+    reordering.
 
-Key Invariants & Design Notes:
-    - PySide6-first via qt_compat with zero direct PyQt6 imports and full
-      headless dummy-widget shims.
-    - Native C++ QTableWidget sorting is kept permanently disabled so Qt6's
-      non-virtual QTableWidget::sortItems / QTableModel::sort never shuffles
-      rows out of sync with `self.item_id_map`; horizontal header clicks
-      (`sectionClicked`) drive pure-Python typed sorting in both real Qt and
-      headless modes while updating the header sort indicator.
-    - Supports Light, Dark, and Book Sepia (#faf4e6 / #f5eedf) themes via
-      `get_theme_tokens()`.
+Security & Rootless Invariants:
+    - LGPLv3 `PySide6`-first via `qt_compat` with headless stubs; keeps native
+      Qt table sorting permanently disabled so `self.item_id_map` never drifts
+      out of sync with displayed rows; supports 3-theme parity.
+
+Key Exports:
+    - `OutlinerView`
 """
 
 from typing import Any, Dict, List, Optional, Tuple, Union

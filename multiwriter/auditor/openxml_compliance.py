@@ -1,23 +1,25 @@
 """
-Multi-Writer — ISO/IEC 29500 OpenXML Compliance Auditor
-======================================================================
+Multi-Writer — Folio Canvas & CareKit: ISO/IEC 29500 OpenXML Compliance Auditor
+==============================================================================
 Module:       multiwriter.auditor.openxml_compliance
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib only (collections, os, zipfile, xml.etree.ElementTree)
+Layer:        Dual-Engine Compiler — OpenXML Structural Auditor
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (`collections`, `os`, `zipfile`,
+              `xml.etree.ElementTree`)
 
 Purpose:
-    Inspects the raw `word/document.xml` and `word/styles.xml` members inside a
-    generated `.docx` package to certify native OpenXML structural hygiene:
-    zero floating frames (`w:framePr`), repeating data-table headers, anti-split
-    table rows, heading `keepNext`, outline hierarchy, and body font consistency.
+    Inspects raw `word/document.xml` and `word/styles.xml` inside a `.docx`
+    package to certify ISO/IEC 29500 OpenXML hygiene: zero floating frames
+    (`w:framePr`), repeating data-table headers (`w:tblHeader`), anti-split
+    rows (`w:cantSplit`), heading `keepNext`, outline levels, and body font
+    consistency across `<w:basedOn>` inheritance chains.
 
-Key Invariants & Design Notes:
-    - Separates real data tables from 1-row borderless layout containers
-      (equations, callouts, code blocks) so equation tables never trigger false
-      missing-`<w:tblHeader/>` failures.
-    - Resolves full `<w:basedOn>` style inheritance chains when evaluating the
-      #38 body font-family and font-size consistency gate.
+Security & Rootless Invariants:
+    - 100% offline, read-only pure-stdlib XML auditor distinguishing real data
+      tables from 1-row borderless equation/callout layout containers.
+
+Key Exports:
+    - `audit_openxml_compliance`
 """
 
 import collections

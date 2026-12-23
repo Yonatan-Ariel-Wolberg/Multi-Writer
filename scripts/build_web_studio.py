@@ -1,33 +1,26 @@
 #!/usr/bin/env python3
 """
-Deterministic, Pure-Stdlib Modular Offline Web Studio Bundler.
+Multi-Writer — CareKit & ShieldScan: Deterministic Modular Web Studio Bundler
+==============================================================================
+Module:       scripts/build_web_studio.py
+Layer:        Packaging & Build — Offline Web Studio Bundler
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib only (argparse, hashlib, pathlib, re, sys)
 
-Assembles `docs/index.html` and its byte-identical root mirror `index.html`
-from modular source files under `web_studio/src/`:
-  - base_studio.html
-  - wave_k_styles.css
-  - wave_k_ui.html
-  - wave_k_catalogs.js
-  - wave_k_i18n.js
-  - wave_k_features.js
-  - wave_i_ux.css
-  - wave_i_ux.js
-  - wave_l_links.js
-  - wave_m2_explorer.css
-  - wave_m2_explorer.js
-  - wave_n_wizards_security.css
-  - wave_n_wizards_security.js
+Purpose:
+    Deterministically assembles `docs/index.html` and its byte-identical root
+    mirror `index.html` from modular source files under `web_studio/src/`
+    (`base_studio.html`, CSS modules, `wave_k_ui.html`, and all 7 JS modules).
 
-Enforces strict air-gap & security invariants:
-  1. Zero unreplaced `{{...}}` template markers.
-  2. Zero external CDN `<script src="http...">` or `<link href="http...">` tags.
-  3. Zero `eval(` or `new Function(` inside any inline `<script>` block.
-  4. 100% deterministic UTF-8 LF output with byte-identical SHA-256 across
-     `docs/index.html` and `index.html`.
+Security & Rootless Invariants:
+    - 100% pure-stdlib, offline, rootless, deterministic UTF-8 LF output with
+      identical SHA-256 across `docs/index.html` and `index.html`.
+    - `audit_assembled_html` fails closed on any unreplaced `{{...}}` marker,
+      external HTTP/HTTPS `<script>`/`<link>` CDN URL, premature HTML5 script-
+      close token, or dynamic code evaluation inside inline `<script>` blocks.
 
-Usage:
-  python3 scripts/build_web_studio.py          # Build docs/index.html & index.html
-  python3 scripts/build_web_studio.py --check  # Verify parity & security gates (CI)
+Key Exports:
+    - `assemble_web_studio`, `audit_assembled_html`, `build_or_check`, `main`
 """
 
 import argparse

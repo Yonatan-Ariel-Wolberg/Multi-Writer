@@ -1,23 +1,25 @@
 r"""
-Multi-Writer — Academic Booktabs OpenXML Table Formatter
-======================================================================
+Multi-Writer — TabulaPress & Folio Canvas: Booktabs OpenXML Table Formatter
+==============================================================================
 Module:       multiwriter.docx_engine.table_formatter
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: Python stdlib (re); python-docx; multiwriter.docx_engine.styles; multiwriter.parser.latex_ast
+Layer:        Dual-Engine Compiler — TabulaPress OOXML Tables
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`re`); `python-docx`,
+              `multiwriter.docx_engine.styles`, `multiwriter.parser.latex_ast`
 
 Purpose:
-    Renders parsed LaTeX tables (`tabular`, `longtable`, `xltabular`, `threeparttable`)
-    as publication-grade ISO/IEC 29500 Word tables with booktabs horizontal rules,
-    multi-row/multi-column cell merging, proportional column widths, numeric
-    alignment, panel banners, and dedicated `TableNote` footnotes.
+    Renders parsed LaTeX tables (`tabular`, `longtable`, `xltabular`,
+    `threeparttable`) into ISO/IEC 29500 `.docx` Booktabs tables with
+    multi-row/multi-column merges, proportional widths, numeric alignment,
+    panel banners, and dedicated `TableNote` footnotes.
 
-Key Invariants & Design Notes:
-    - Emits `<w:cantSplit/>` on every row and `<w:tblHeader/>` on all header
-      rows (including 2-3 row grouped `\multirow` headers) so multi-page tables
-      repeat headers cleanly and pass `audit_openxml_compliance`.
-    - Places table footnotes in the dedicated `TableNote` style rather than
-      overriding `Normal` font sizes, preventing #38 body font-drift failures.
+Security & Rootless Invariants:
+    - Emits `<w:cantSplit/>` on every row and `<w:tblHeader/>` across all
+      header rows (including grouped `\multirow` headers) and isolates notes
+      in `TableNote` style so `audit_openxml_compliance()` passes cleanly.
+
+Key Exports:
+    - `append_seq_caption_prefix`, `format_docx_table`
 """
 
 import logging

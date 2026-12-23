@@ -1,21 +1,25 @@
 """
-Multi-Writer — OpenXML Page Layout, Margins & Section Transitions
-======================================================================
+Multi-Writer — Folio Canvas: OpenXML Page Layout, Margins & Section Breaks
+==============================================================================
 Module:       multiwriter.docx_engine.page_layout
-Layer:        Dual-Engine Compiler
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: python-docx (Document, shared, enum, oxml)
+Layer:        Dual-Engine Compiler — Folio Canvas Geometry & Sections
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: `python-docx` (`Document`, `shared`, `enum`, `oxml`)
 
 Purpose:
-    Configures Word `.docx` page geometry, A4/Letter/LaTeX-extracted margins,
-    title-page header suppression (`w:titlePg`), dynamic `PAGE`/`NUMPAGES`
-    footers, and portrait <-> landscape section transitions.
+    Configures ISO/IEC 29500 `.docx` page geometry, A4/Letter/LaTeX-derived
+    margins, title-page header suppression (`w:titlePg`), dynamic `PAGE` /
+    `NUMPAGES` footers, and Portrait <-> Landscape section transitions.
 
-Key Invariants & Design Notes:
-    - Always unlinks headers and footers (`is_linked_to_previous = False`) on
-      new landscape/portrait sections so earlier sections are never mutated.
-    - Injects `<w:updateFields w:val="true"/>` in `word/settings.xml` so Word
-      auto-refreshes TOC and dynamic page fields upon opening.
+Security & Rootless Invariants:
+    - Unlinks headers/footers (`is_linked_to_previous = False`) on new
+      sections to isolate running chrome and injects `<w:updateFields w:val="true"/>`
+      in `word/settings.xml` for automatic field refresh on open.
+
+Key Exports:
+    - `enable_update_fields_on_open`, `apply_layout_margins_and_size`,
+      `setup_page_geometry`, `setup_section_header_footer`,
+      `start_landscape_section`, `end_landscape_section`
 """
 
 import math

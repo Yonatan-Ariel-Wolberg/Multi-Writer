@@ -1,12 +1,26 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — Rootless Apptainer Local CI Runner (Zero GitHub Minutes)
+# Multi-Writer — CareKit: Rootless Apptainer Local CI Container Runner
 # ==============================================================================
-# License: MIT (100% Commercial-Safe; runs LGPLv3 PySide6 + permissive stack)
+# Script:       scripts/run_ci_apptainer.sh
+# Layer / Role: Local CI & Verification — CareKit
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, apptainer (or singularity), ci/multiwriter-ci.def
 #
-# Executes Multi-Writer's full local CI, headless Xvfb PySide6 GUI smoke tests,
-# and Bandit/pip-audit security checks inside a portable rootless Apptainer
-# (.sif) container built from ci/multiwriter-ci.def.
+# Purpose:
+#   Builds (on demand) and executes Multi-Writer's local CI verification,
+#   headless Xvfb PySide6 (LGPLv3) GUI smoke tests, and Bandit/pip-audit
+#   security gates inside a portable rootless Apptainer `.sif` container.
+#
+# Security & Rootless Invariants:
+#   - 100% rootless HPC-compatible execution (`apptainer build --fakeroot` /
+#     unprivileged container invocation, zero privileged daemon required).
+#   - Runs strictly LGPLv3 `PySide6` + permissive MIT/BSD/Apache stack;
+#     `--dry-run` prints resolved container commands without mutating disk.
+#
+# Key Exports / Entrypoints:
+#   - CLI flags: `--sif <path>`, `--build`, `--build-only`,
+#                `--mode <quick|full|gui|security>`, `--dry-run`, `-h|--help`
 # ==============================================================================
 
 set -euo pipefail

@@ -1,29 +1,28 @@
 r"""
-Multi-Writer — DOCX, ODT & RTF Import/Export and Editorial Engine
-======================================================================
+Multi-Writer — Folio Canvas & FormCast: `.docx`/`.odt`/`.rtf` Editorial Engine
+==============================================================================
 Module:       multi_writer.export.docx_export
-Layer:        Exporters
-License:      MIT (Commercial-Safe, Clean-Room Open Source)
-Dependencies: stdlib (zipfile, xml.etree, html, re, datetime), optional python-docx, multi_writer.utils.syntax_highlighter
+Layer:        Exporters — Folio Canvas / FormCast (`.docx`/`.odt`/`.rtf`)
+License:      MIT — Commercial-Safe, Rootless Open Source
+Dependencies: Python stdlib (`zipfile`, `xml.etree`, `html`, `re`, `datetime`);
+              `multi_writer.utils.syntax_highlighter`; optional `python-docx`
 
 Purpose:
-    Provides bidirectional Microsoft Word (.docx), LibreOffice Writer (.odt),
-    and Rich Text (.rtf) import/export alongside manuscript utilities (Table of
-    Contents generation, multi-index readability scoring, CriticMarkup Track
-    Changes, footnotes/endnotes, bookmarks, and mail merge). Pairs python-docx
-    with a full pure-Python ISO/IEC 29500 OOXML archive emitter for air-gapped
-    deployments and native review metadata.
+    Provides bidirectional `.docx` (ISO/IEC 29500 OOXML), `.odt`, and `.rtf`
+    import/export alongside manuscript TOC generation, readability scoring,
+    CriticMarkup tracked changes (`<w:ins>`/`<w:del>`), margin comments,
+    footnotes/endnotes, bookmarks, and FormCast batch mail merge.
 
-Key Invariants & Design Notes:
-    - Automatically routes documents containing margin comments, Track Changes
-      (<w:ins>/<w:del>), footnotes, custom margins, or running headers/footers
-      to the pure-Python ISO/IEC 29500 OOXML generator so word/comments.xml,
-      word/footnotes.xml, [Content_Types].xml, and .rels stay repair-free.
-    - Renders syntax-highlighted fenced code blocks and shaded inline code pills
-      via multi_writer.utils.syntax_highlighter with xml:space="preserve" and
-      <w:cantSplit/> so indentation and code frames survive Word pagination.
-    - Enforces 50 MB XML member caps on ZIP imports and os.path.realpath
-      containment on mail-merge outputs to block zip bombs and path traversal.
+Security & Rootless Invariants:
+    - Routes review-annotated documents to the pure-Python ISO/IEC 29500 OOXML
+      emitter so `comments.xml`, `footnotes.xml`, and `.rels` stay repair-free.
+    - Enforces 50 MiB XML member caps against Zip-Bombs and `os.path.realpath`
+      containment on mail-merge outputs to block path traversal.
+
+Key Exports:
+    - `DocxEngine`, `list_tracked_changes`, `accept_all_changes`,
+      `reject_all_changes`, `resolve_change_at`, `extract_docx_comments`,
+      `render_mail_merge`
 """
 
 import os
