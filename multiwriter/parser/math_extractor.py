@@ -65,24 +65,35 @@ _INLINE_MACRO_MAP: Dict[str, str] = {
     "uparrow": "↑", "downarrow": "↓",
     # Logic & misc symbols
     "dots": "…", "ldots": "…", "cdots": "⋯", "vdots": "⋮", "ddots": "⋱",
+    "dotsb": "⋯", "dotsc": "…", "dotsi": "⋯", "dotsm": "⋯", "dotso": "…",
     "lor": "∨", "land": "∧", "vee": "∨", "wedge": "∧",
-    "dagger": "†", "ddagger": "‡", "bullet": "•", "ast": "*",
+    "dagger": "†", "ddagger": "‡", "dag": "†", "ddag": "‡",
+    "S": "§", "mathsection": "§", "P": "¶", "mathparagraph": "¶",
+    "ell": "ℓ", "hbar": "ℏ", "wp": "℘", "Re": "ℜ", "Im": "ℑ", "aleph": "ℵ",
+    "bullet": "•", "ast": "*", "degree": "°", "checkmark": "✓",
     "circ": "∘", "oplus": "⊕", "otimes": "⊗", "perp": "⊥", "parallel": "∥",
-    "mid": "|", "prime": "′", "star": "★",
+    "mid": "|", "prime": "′", "star": "★", "colon": ":",
+    "coloneqq": "≔", "triangleq": "≜", "preceq": "≼", "succeq": "≽",
+    "angle": "∠", "triangle": "△", "square": "□", "blacksquare": "∎", "qed": "∎",
+    "top": "⊤", "bot": "⊥", "models": "⊨", "vdash": "⊢",
+    "therefore": "∴", "because": "∵",
     "lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈", "rceil": "⌉",
     "langle": "⟨", "rangle": "⟩",
     # Standard math functions
     "log": "log", "ln": "ln", "exp": "exp", "max": "max", "min": "min",
     "sup": "sup", "inf": "inf", "lim": "lim", "arg": "arg", "det": "det",
+    "argmax": "argmax", "argmin": "argmin", "diag": "diag",
+    "Var": "Var", "Cov": "Cov", "Corr": "Corr", "logit": "logit",
+    "clip": "clip", "sign": "sign", "sgn": "sgn",
     "sin": "sin", "cos": "cos", "tan": "tan", "Pr": "Pr",
     # Spacing & sizing no-ops
-    "qquad": "  ", "quad": " ",
+    "qquad": "  ", "quad": " ", "enspace": " ", "thinspace": " ", "negthinspace": "",
     "left": "", "right": "",
     "bigl": "", "bigr": "", "Bigl": "", "Bigr": "",
     "biggl": "", "biggr": "", "Biggl": "", "Biggr": "",
     "big": "", "Big": "", "bigg": "", "Bigg": "",
     "displaystyle": "", "textstyle": "", "scriptstyle": "", "scriptscriptstyle": "",
-    "limits": "", "nolimits": "",
+    "limits": "", "nolimits": "", "mathstrut": "", "strut": "", "relax": "",
 }
 
 # Single-pass longest-first macro pattern with strict alphabetic boundary so `\in` never matches `\infty`
@@ -91,13 +102,50 @@ _INLINE_MACRO_RE = re.compile(
 )
 
 _BLACKBOARD_MAP = {
-    "E": "𝔼", "I": "𝕀", "R": "ℝ", "N": "ℕ", "Z": "ℤ", "P": "ℙ", "C": "ℂ", "Q": "ℚ", "1": "𝟙",
+    "A": "𝔸", "B": "𝔹", "C": "ℂ", "D": "𝔻", "E": "𝔼", "F": "𝔽", "G": "𝔾",
+    "H": "ℍ", "I": "𝕀", "J": "𝕁", "K": "𝕂", "L": "𝕃", "M": "𝕄", "N": "ℕ",
+    "O": "𝕆", "P": "ℙ", "Q": "ℚ", "R": "ℝ", "S": "𝕊", "T": "𝕋", "U": "𝕌",
+    "V": "𝕍", "W": "𝕎", "X": "𝕏", "Y": "𝕐", "Z": "ℤ", "1": "𝟙",
 }
 _CALLIGRAPHIC_MAP = {
-    "N": "𝒩", "R": "ℛ", "S": "𝒮", "O": "𝒪", "L": "ℒ", "C": "𝒞", "D": "𝒟", "F": "ℱ", "P": "𝒫",
+    "A": "𝒜", "B": "ℬ", "C": "𝒞", "D": "𝒟", "E": "ℰ", "F": "ℱ", "G": "𝒢",
+    "H": "ℋ", "I": "ℐ", "J": "𝒥", "K": "𝒦", "L": "ℒ", "M": "ℳ", "N": "𝒩",
+    "O": "𝒪", "P": "𝒫", "Q": "𝒬", "R": "ℛ", "S": "𝒮", "T": "𝒯", "U": "𝒰",
+    "V": "𝒱", "W": "𝒲", "X": "𝒳", "Y": "𝒴", "Z": "𝒵",
 }
 
-_UPRIGHT_OP_CHARS = set("∫∬∭∮∑∏∐⋃⋂⨁⨂∂∇")
+_UPRIGHT_OP_CHARS = set("∫∬∭∮∑∏∐⋃⋂⨁⨂∂∇|")
+_ACCENT_COMBINING_MAP: Dict[str, str] = {
+    "bar": "\u0304",
+    "overline": "\u0304",
+    "hat": "\u0302",
+    "widehat": "\u0302",
+    "tilde": "\u0303",
+    "widetilde": "\u0303",
+    "vec": "\u20d7",
+    "overrightarrow": "\u20d7",
+    "dot": "\u0307",
+    "ddot": "\u0308",
+    "check": "\u030c",
+    "breve": "\u0306",
+    "acute": "\u0301",
+    "grave": "\u0300",
+}
+_FONT_WRAPPER_CMDS = (
+    "text", "mathrm", "mathbf", "mathit", "operatorname",
+    "textrm", "textbf", "textit", "textsf", "texttt",
+    "mathsf", "mathtt", "mathfrak", "bm", "boldsymbol",
+    "mbox", "hbox", "mathbin", "mathrel", "mathord", "underline",
+)
+_COMBINING_MARKS = frozenset(
+    ("\u0300", "\u0301", "\u0302", "\u0303", "\u0304", "\u0305", "\u0306", "\u0307", "\u0308", "\u030c", "\u20d7")
+)
+_SPECIAL_SYMBOL_BASES = (
+    set(_BLACKBOARD_MAP.values())
+    | set(_CALLIGRAPHIC_MAP.values())
+    | _UPRIGHT_OP_CHARS
+    | {"ℓ", "ℏ", "℘", "ℜ", "ℑ", "ℵ"}
+)
 
 
 def _extract_balanced(text: str, open_idx: int, open_ch: str = "{", close_ch: str = "}"):
@@ -188,118 +236,335 @@ def unwrap_latex_sqrts(text: str) -> str:
     return text
 
 
+def _strip_color_cmds_in_math(text: str) -> str:
+    """Consume \\color, \\pagecolor, \\textcolor, \\colorbox, and \\fcolorbox inside inline math."""
+    pat = re.compile(r"\\(fcolorbox|colorbox|textcolor|pagecolor|color)(?![a-zA-Z])")
+    pos = 0
+    while True:
+        m = pat.search(text, pos)
+        if not m:
+            break
+        cmd = m.group(1)
+        idx = m.start()
+        cur = m.end()
+        n = len(text)
+        while cur < n and text[cur].isspace():
+            cur += 1
+        if cur < n and text[cur] == "[":
+            _, next_p = _extract_balanced(text, cur, "[", "]")
+            if next_p > cur:
+                cur = next_p
+                while cur < n and text[cur].isspace():
+                    cur += 1
+        if cmd in ("color", "pagecolor"):
+            arg, end_p = _extract_balanced(text, cur, "{", "}")
+            if arg is not None:
+                text = text[:idx] + text[end_p:]
+                pos = idx
+                continue
+            pos = m.end()
+            continue
+        skip_args = 2 if cmd == "fcolorbox" else 1
+        ok = True
+        for _ in range(skip_args):
+            while cur < n and text[cur].isspace():
+                cur += 1
+            a_skip, next_p = _extract_balanced(text, cur, "{", "}")
+            if a_skip is None:
+                ok = False
+                break
+            cur = next_p
+        if not ok:
+            pos = m.end()
+            continue
+        while cur < n and text[cur].isspace():
+            cur += 1
+        body, end_p = _extract_balanced(text, cur, "{", "}")
+        if body is None:
+            pos = m.end()
+            continue
+        text = text[:idx] + body + text[end_p:]
+        pos = idx
+    return text
+
+
+def _unwrap_balanced_cmd(text: str, cmd_names: tuple, transform) -> str:
+    """Iteratively unwrap balanced-brace single-argument LaTeX commands `\\cmd{body}`."""
+    pat = re.compile(r"\\(" + "|".join(sorted(cmd_names, key=len, reverse=True)) + r")\*?(?![a-zA-Z])")
+    for _ in range(8):
+        changed = False
+        pos = 0
+        while True:
+            m = pat.search(text, pos)
+            if not m:
+                break
+            cmd = m.group(1)
+            idx = m.start()
+            cur = m.end()
+            n = len(text)
+            while cur < n and text[cur].isspace():
+                cur += 1
+            if cur < n and text[cur] == "{":
+                inner, end_p = _extract_balanced(text, cur, "{", "}")
+                if inner is not None:
+                    rep = transform(cmd, inner)
+                    text = text[:idx] + rep + text[end_p:]
+                    pos = idx
+                    changed = True
+                    continue
+            pos = m.end()
+        if not changed:
+            break
+    return text
+
+
+def _unwrap_accents(text: str) -> str:
+    """Convert `\\hat{\\pi}`, `\\bar{\\eta}`, `\\overline{LR}`, etc. to clean Unicode combining marks."""
+    pat = re.compile(r"\\(" + "|".join(sorted(_ACCENT_COMBINING_MAP.keys(), key=len, reverse=True)) + r")(?![a-zA-Z])")
+    for _ in range(6):
+        changed = False
+        pos = 0
+        while True:
+            m = pat.search(text, pos)
+            if not m:
+                break
+            cmd = m.group(1)
+            mark = _ACCENT_COMBINING_MAP[cmd]
+            idx = m.start()
+            cur = m.end()
+            n = len(text)
+            while cur < n and text[cur].isspace():
+                cur += 1
+            if cur < n and text[cur] == "{":
+                inner, end_p = _extract_balanced(text, cur, "{", "}")
+                if inner is not None:
+                    inner_s = inner.strip()
+                    rep = (inner_s + mark) if inner_s else ""
+                    text = text[:idx] + rep + text[end_p:]
+                    pos = idx + len(rep)
+                    changed = True
+                    continue
+            elif cur < n and text[cur] not in ("\\", "{", "}", "_", "^"):
+                ch = text[cur]
+                rep = ch + mark
+                text = text[:idx] + rep + text[cur + 1 :]
+                pos = idx + len(rep)
+                changed = True
+                continue
+            pos = m.end()
+        if not changed:
+            break
+    return text
+
+
+def _split_trailing_base(buf: str):
+    """Split optional math base token from the tail of `buf` ahead of `_` or `^`."""
+    if not buf:
+        return "", ""
+    # Do not steal trailing whitespace; standalone `^{...}` after space has no base
+    if buf[-1].isspace():
+        return buf, ""
+
+    # Balanced parenthesized group at end of buf, e.g. `(L2R_i - L2R̄)^2`
+    if buf[-1] == ")":
+        depth = 1
+        j = len(buf) - 2
+        while j >= 0 and depth > 0:
+            if buf[j] == ")":
+                depth += 1
+            elif buf[j] == "(":
+                depth -= 1
+            j -= 1
+        if depth == 0:
+            return buf[: j + 1], buf[j + 1 :]
+
+    # Trailing combining marks + single special symbol base (∫, ∑, 𝒮, ℤ, ℝ, |, ℓ)
+    end_idx = len(buf)
+    j = end_idx - 1
+    while j >= 0 and buf[j] in _COMBINING_MARKS:
+        j -= 1
+    if j >= 0 and buf[j] in _SPECIAL_SYMBOL_BASES:
+        return buf[:j], buf[j:]
+
+    # Trailing alphanumeric / Greek / combining-mark identifier or number
+    k = end_idx - 1
+    while k >= 0 and (
+        buf[k].isalnum()
+        or buf[k] in _COMBINING_MARKS
+        or ("\u0370" <= buf[k] <= "\u03ff")
+    ):
+        k -= 1
+    if k + 1 < end_idx:
+        return buf[: k + 1], buf[k + 1 :]
+
+    return buf, ""
+
+
+def _is_upright_base(base: str) -> bool:
+    if not base:
+        return True
+    stripped = "".join(ch for ch in base if ch not in _COMBINING_MARKS)
+    if not stripped:
+        return True
+    if len(stripped) == 1 and stripped in _SPECIAL_SYMBOL_BASES:
+        return True
+    return (len(stripped) > 1 and stripped.isalpha()) or stripped.isdigit() or stripped.startswith("(")
+
+
+def _restore_math_sentinels(txt: str) -> str:
+    return (
+        txt.replace("{", "")
+        .replace("}", "")
+        .replace("XYZLEFTBRACEXYZ", "{")
+        .replace("XYZRIGHTBRACEXYZ", "}")
+        .replace("XYZLITERALUNDERSCOREXYZ", "_")
+    )
+
+
+def _clean_script_value(val: str) -> str:
+    """Clean nested script tokens inside `{...}` so zero literal `{`, `}`, or `^` leak."""
+    s = val.strip()
+    if "^" in s:
+        s = re.sub(
+            r"\^\{([0-9+\-=()ni]+)\}|\^([0-9+\-=()ni])",
+            lambda m: "".join(_SUPERSCRIPT_MAP.get(c, c) for c in (m.group(1) or m.group(2))),
+            s,
+        )
+    return _restore_math_sentinels(s)
+
+
 def parse_math_to_runs(m_str: str) -> List[Dict[str, Any]]:
     """Convert an inline LaTeX math string ($...$) into structured runs with sub/sup properties."""
     m_str = m_str.strip()
     if not m_str:
         return []
 
-    # 1. Combining diacritics
-    m_str = re.sub(r"\\bar\{([a-zA-Z0-9]+)\}", r"\1̄", m_str)
-    m_str = re.sub(r"\\hat\{([a-zA-Z0-9]+)\}", r"\1̂", m_str)
-    m_str = re.sub(r"\\tilde\{([a-zA-Z0-9]+)\}", r"\1̃", m_str)
-    m_str = re.sub(r"\\vec\{([a-zA-Z0-9]+)\}", r"\1⃗", m_str)
-    m_str = re.sub(r"\\dot\{([a-zA-Z0-9]+)\}", r"\1̇", m_str)
-    m_str = re.sub(r"\\ddot\{([a-zA-Z0-9]+)\}", r"\1̈", m_str)
-
-    # 2. Protect literal escaped underscores (\_) from triggering math subscripts
+    # 1. Protect literal escaped underscores (\_) and set braces (\{ \}) with sentinels
+    m_str = m_str.replace(r"\textunderscore{}", "XYZLITERALUNDERSCOREXYZ")
+    m_str = m_str.replace(r"\textunderscore", "XYZLITERALUNDERSCOREXYZ")
     m_str = m_str.replace(r"\_", "XYZLITERALUNDERSCOREXYZ")
+    m_str = m_str.replace(r"\{", "XYZLEFTBRACEXYZ")
+    m_str = m_str.replace(r"\}", "XYZRIGHTBRACEXYZ")
 
-    # 3. Recursive fractions and roots (including optional degree \sqrt[n]{x})
+    # 2. Strip LaTeX thousands-separator / punctuation grouping braces ({,}, {:}, digit{.}digit) & tie `~`
+    m_str = m_str.replace("{,}", ",").replace("{:}", ":")
+    m_str = re.sub(r"(?<=\d)\{\.\}(?=\d)", ".", m_str)
+    m_str = re.sub(r"(?<!^)(?<!\s)~|~(?!$)(?!\s)", "\u00a0", m_str)
+
+    # 3. Consume any color/box wrappers inside math mode
+    m_str = _strip_color_cmds_in_math(m_str)
+
+    # 4. Recursive fractions and roots (including optional degree \sqrt[n]{x})
     m_str = unwrap_latex_fractions(m_str)
     m_str = unwrap_latex_sqrts(m_str)
 
-    # 4. Blackboard bold / calligraphic / text & font wrappers
-    m_str = re.sub(
-        r"\\mathbb\{([^}]*)\}",
-        lambda m: "".join(_BLACKBOARD_MAP.get(ch, ch) for ch in m.group(1)),
+    # 5. Balanced-brace blackboard bold, calligraphic, and font/text wrappers
+    m_str = _unwrap_balanced_cmd(
         m_str,
+        ("mathbb",),
+        lambda _cmd, inner: "".join(_BLACKBOARD_MAP.get(ch, ch) for ch in inner),
     )
-    m_str = re.sub(
-        r"\\mathcal\{([^}]*)\}",
-        lambda m: "".join(_CALLIGRAPHIC_MAP.get(ch, ch) for ch in m.group(1)),
+    m_str = _unwrap_balanced_cmd(
         m_str,
+        ("mathcal",),
+        lambda _cmd, inner: "".join(_CALLIGRAPHIC_MAP.get(ch, ch) for ch in inner),
     )
-    m_str = re.sub(r"\\(?:text|mathrm|mathbf|mathit|operatorname|textrm|textbf|bm)\{([^}]*)\}", r"\1", m_str)
+    m_str = _unwrap_balanced_cmd(m_str, _FONT_WRAPPER_CMDS, lambda _cmd, inner: inner)
 
-    # 5. Special compound shorthand tokens before single-pass macro substitution
+    # 6. Special compound shorthand tokens before single-pass macro substitution
     m_str = re.sub(r"\\chi\^2(?![0-9])", "χ²", m_str)
     m_str = re.sub(r"\\log_2(?![0-9])", "log₂", m_str)
     m_str = re.sub(r"\\log_\{10\}", "log₁₀", m_str)
 
-    # 6. Single-pass longest-first word-boundary macro replacement (zero prefix corruption)
+    # 7. Single-pass longest-first word-boundary macro replacement (zero prefix corruption)
     m_str = _INLINE_MACRO_RE.sub(lambda m: _INLINE_MACRO_MAP[m.group(1)], m_str)
 
-    # 7. Non-alphabetic TeX escapes & spacing
+    # 8. Combining diacritics & overlines AFTER Greek/text unwrapping (\hat{\pi}, \bar{\eta}, \overline{LR})
+    m_str = _unwrap_accents(m_str)
+
+    # 9. Non-alphabetic TeX escapes & spacing
     for esc, rep in (
         (r"\,", " "), (r"\;", " "), (r"\:", " "), (r"\ ", " "), (r"\!", ""),
-        (r"\%", "%"), (r"\{", "{"), (r"\}", "}"), (r"\|", "‖"),
+        (r"\%", "%"), (r"\&", "&"), (r"\#", "#"), (r"\$", "$"), (r"\|", "‖"),
     ):
         m_str = m_str.replace(esc, rep)
 
     # Cleanup leftover unknown LaTeX macro slashes
     m_str = re.sub(r"\\([a-zA-Z]+)", r"\1", m_str)
 
-    # 8. Subscripts and superscripts (including combined base_sub^sup and operator bases like ∫_0^∞)
-    base_cls = r"(?:\([^\)]+\)|[∫∬∭∮∑∏∐⋃⋂⨁⨂∂∇]|[a-zA-Zα-ωΑ-Ω0-9̄̂̃⃗̇̈]+)"
-    val_cls = r"(?:\{([^}]+)\}|([0-9a-zA-Zα-ωΑ-Ω∞∂∇+\-*′]))"
-    sub_pat = re.compile(
-        rf"({base_cls})(?:_{val_cls}\^{val_cls}|\^{val_cls}_{val_cls}|_{val_cls}|\^{val_cls})"
-    )
-
-    def _is_upright_base(base: str) -> bool:
-        if not base:
-            return True
-        if len(base) == 1 and base in _UPRIGHT_OP_CHARS:
-            return True
-        return (len(base) > 1 and base.isalpha()) or base.isdigit() or base.startswith("(")
-
+    # 10. Balanced linear scanner for ALL subscripts & superscripts (with or without base)
     runs: List[Dict[str, Any]] = []
-    last_m = 0
-    for sm in sub_pat.finditer(m_str):
-        if sm.start() > last_m:
-            t_mid = m_str[last_m : sm.start()].replace("XYZLITERALUNDERSCOREXYZ", "_")
-            if t_mid:
-                runs.append(dict(text=t_mid, bold=False, italic=False, mono=False, sub=False, sup=False))
+    plain_buf: List[str] = []
+    pos = 0
+    n = len(m_str)
 
-        base = sm.group(1).replace("XYZLITERALUNDERSCOREXYZ", "_")
-        runs.append(dict(text=base, bold=False, italic=not _is_upright_base(base), mono=False, sub=False, sup=False))
+    def _emit_run(txt: str, italic: bool = False, sub: bool = False, sup: bool = False) -> None:
+        if not txt:
+            return
+        if runs:
+            prev = runs[-1]
+            if (
+                prev.get("italic") == italic
+                and prev.get("sub") == sub
+                and prev.get("sup") == sup
+                and not prev.get("bold")
+                and not prev.get("mono")
+            ):
+                prev["text"] += txt
+                return
+        runs.append(dict(text=txt, bold=False, italic=italic, mono=False, sub=sub, sup=sup))
 
-        # Groups:
-        # 2,3 = sub in _sub^sup ; 4,5 = sup in _sub^sup
-        # 6,7 = sup in ^sup_sub ; 8,9 = sub in ^sup_sub
-        # 10,11 = sub only
-        # 12,13 = sup only
-        sub_val = sm.group(2) or sm.group(3) or sm.group(8) or sm.group(9) or sm.group(10) or sm.group(11)
-        sup_val = sm.group(4) or sm.group(5) or sm.group(6) or sm.group(7) or sm.group(12) or sm.group(13)
+    while pos < n:
+        ch = m_str[pos]
+        if ch in ("_", "^"):
+            raw_buf = "".join(plain_buf)
+            plain_buf.clear()
+            prefix, base = _split_trailing_base(raw_buf)
+            if prefix:
+                _emit_run(_restore_math_sentinels(prefix), italic=False)
+            if base:
+                clean_base = _restore_math_sentinels(base)
+                _emit_run(clean_base, italic=not _is_upright_base(clean_base))
 
-        if sub_val is not None:
-            runs.append(
-                dict(
-                    text=sub_val.replace("XYZLITERALUNDERSCOREXYZ", "_"),
-                    bold=False,
-                    italic=False,
-                    mono=False,
-                    sub=True,
-                    sup=False,
-                )
-            )
-        if sup_val is not None:
-            runs.append(
-                dict(
-                    text=sup_val.replace("XYZLITERALUNDERSCOREXYZ", "_"),
-                    bold=False,
-                    italic=False,
-                    mono=False,
-                    sub=False,
-                    sup=True,
-                )
-            )
-        last_m = sm.end()
+            sub_val = None
+            sup_val = None
+            while pos < n and m_str[pos] in ("_", "^"):
+                kind = m_str[pos]
+                pos += 1
+                while pos < n and m_str[pos].isspace():
+                    pos += 1
+                if pos >= n:
+                    break
+                if m_str[pos] == "{":
+                    inner, next_p = _extract_balanced(m_str, pos, "{", "}")
+                    if inner is not None:
+                        val = _clean_script_value(inner)
+                        pos = next_p
+                    else:
+                        val = ""
+                        pos += 1
+                else:
+                    start_c = pos
+                    pos += 1
+                    while pos < n and m_str[pos] in _COMBINING_MARKS:
+                        pos += 1
+                    val = _restore_math_sentinels(m_str[start_c:pos])
 
-    if last_m < len(m_str):
-        tail = m_str[last_m:].replace("XYZLITERALUNDERSCOREXYZ", "_")
-        if tail:
-            runs.append(dict(text=tail, bold=False, italic=False, mono=False, sub=False, sup=False))
+                if kind == "_":
+                    sub_val = val if sub_val is None else (sub_val + val)
+                else:
+                    sup_val = val if sup_val is None else (sup_val + val)
+
+            if sub_val:
+                _emit_run(sub_val, sub=True)
+            if sup_val:
+                _emit_run(sup_val, sup=True)
+            continue
+
+        plain_buf.append(ch)
+        pos += 1
+
+    if plain_buf:
+        _emit_run(_restore_math_sentinels("".join(plain_buf)), italic=False)
 
     return runs

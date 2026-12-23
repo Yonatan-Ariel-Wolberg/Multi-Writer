@@ -1077,11 +1077,15 @@ def _clean_plain_chunk(t: str) -> str:
     out = clean_latex_accents(t)
     out = out.replace(r"\%", "%").replace(r"\_", "_").replace(r"\&", "&")
     out = out.replace(r"\#", "#").replace(r"\$", "$").replace(r"\{", "{").replace(r"\}", "}")
-    out = out.replace(r"\textbackslash", "\\").replace(r"\textasciitilde", "~")
+    out = out.replace(r"\textbackslash", "\\").replace(r"\textasciitilde", "XYZLITERALTILDEXYZ")
     out = out.replace(r"\textunderscore", "_").replace(r"\textendash", "–").replace(r"\textemdash", "—")
     out = out.replace(r"\quad", "  ").replace(r"\qquad", "    ").replace(r"\,", " ").replace(r"\;", " ").replace(r"\!", "")
     out = out.replace(r"\ ", " ").replace(r"\-", "")
-    out = out.replace("---", "—").replace("--", "–").replace("~", " ")
+    out = out.replace("{,}", ",").replace("{:}", ":")
+    out = out.replace("---", "—").replace("--", "–")
+    # Replace LaTeX non-breaking tie `~` with Unicode NBSP (\u00a0), preserving standalone `~` surrounded by spaces (e.g. `~ 90%`)
+    out = re.sub(r"(?<!^)(?<!\s)~|~(?!$)(?!\s)", "\u00a0", out)
+    out = out.replace("XYZLITERALTILDEXYZ", "~")
     out = out.replace("``", "“").replace("''", "”")
     sym_map = [
         (r"\\geq(?![a-zA-Z])", "≥"), (r"\\ge(?![a-zA-Z])", "≥"),
@@ -1101,6 +1105,8 @@ def _clean_plain_chunk(t: str) -> str:
         (r"\\partial(?![a-zA-Z])", "∂"), (r"\\nabla(?![a-zA-Z])", "∇"),
         (r"\\dagger(?![a-zA-Z])", "†"), (r"\\ddagger(?![a-zA-Z])", "‡"),
         (r"\\mathsection(?![a-zA-Z])", "§"), (r"\\S(?![a-zA-Z])", "§"),
+        (r"\\mathparagraph(?![a-zA-Z])", "¶"), (r"\\P(?![a-zA-Z])", "¶"),
+        (r"\\ell(?![a-zA-Z])", "ℓ"),
         (r"\\bullet(?![a-zA-Z])", "•"), (r"\\ast(?![a-zA-Z])", "*"),
         (r"\\sum(?![a-zA-Z])", "∑"), (r"\\prod(?![a-zA-Z])", "∏"),
         (r"\\infty(?![a-zA-Z])", "∞"), (r"\\ldots(?![a-zA-Z])", "…"),
@@ -1113,19 +1119,25 @@ def _clean_plain_chunk(t: str) -> str:
 
 _LAYOUT_NOOP_ZERO_ARG = {
     "noindent", "centering", "raggedright", "raggedleft", "par", "hfill", "vfill",
-    "smallskip", "medskip", "bigskip", "tiny", "scriptsize", "footnotesize", "small",
+    "smallskip", "medskip", "bigskip", "smallbreak", "medbreak", "bigbreak",
+    "tiny", "scriptsize", "footnotesize", "small",
     "normalsize", "large", "Large", "LARGE", "huge", "Huge", "bfseries", "itshape",
-    "scshape", "sffamily", "rmfamily", "ttfamily", "normalfont", "selectfont", "relax",
+    "mdseries", "upshape", "slshape", "scshape", "sffamily", "rmfamily", "ttfamily",
+    "normalfont", "normalcolor", "selectfont", "relax",
     "hline", "toprule", "midrule", "bottomrule", "arraybackslash", "protect", "strut",
     "tableofcontents", "listoffigures", "listoftables", "printnomenclature", "clearpage",
-    "cleardoublepage", "newpage", "pagebreak", "allowbreak", "sloppy", "fussy", "UrlFont",
-    "newline",
+    "cleardoublepage", "newpage", "pagebreak", "nopagebreak", "linebreak", "nolinebreak",
+    "allowbreak", "goodbreak", "sloppy", "fussy", "UrlFont", "onecolumn",
+    "fboxsep", "fboxrule", "tabcolsep", "arrayrulewidth",
+    "textwidth", "linewidth", "columnwidth", "textheight", "paperwidth", "paperheight",
+    "baselineskip", "parskip", "parindent", "hsize", "vsize",
+    "enspace", "thinspace", "negthinspace", "newline",
 }
 
 _LAYOUT_NOOP_ONE_ARG = {
     "label", "vspace", "hspace", "setstretch", "thispagestyle", "pagestyle",
-    "pagenumbering", "color", "rowcolor", "cellcolor", "captionsetup", "hypersetup",
-    "phantom", "hphantom", "vphantom", "cline", "cmidrule", "bibliographystyle",
+    "pagenumbering", "color", "pagecolor", "rowcolor", "cellcolor", "captionsetup",
+    "hypersetup", "phantom", "hphantom", "vphantom", "cline", "cmidrule", "bibliographystyle",
 }
 
 _LAYOUT_NOOP_TWO_ARG = {
@@ -1296,8 +1308,19 @@ def parse_latex_to_runs(
                     grp_mono = mono
                     inner_s = inner.lstrip()
                     while True:
+                        col_m = re.match(r"^\\(?:page)?color(?:\[[^\]]*\])?\{[^}]*\}\s*", inner_s)
+                        if col_m:
+                            inner_s = inner_s[col_m.end() :]
+                            continue
+                        fs_m = re.match(r"^\\fontsize\{[^}]*\}\{[^}]*\}\s*", inner_s)
+                        if fs_m:
+                            inner_s = inner_s[fs_m.end() :]
+                            continue
                         sw_m = re.match(
-                            r"^\\(bfseries|itshape|ttfamily|UrlFont|tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|sffamily|rmfamily|normalfont|raggedright|centering|color\{[^}]*\})\b\s*",
+                            r"^\\(bfseries|itshape|slshape|scshape|upshape|mdseries|ttfamily|UrlFont|"
+                            r"tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge|"
+                            r"sffamily|rmfamily|normalfont|normalcolor|selectfont|raggedright|raggedleft|"
+                            r"centering|noindent|relax|protect)(?![a-zA-Z])\s*",
                             inner_s,
                         )
                         if not sw_m:
@@ -1305,7 +1328,7 @@ def parse_latex_to_runs(
                         sw = sw_m.group(1)
                         if sw == "bfseries":
                             grp_bold = True
-                        elif sw == "itshape":
+                        elif sw in ("itshape", "slshape"):
                             grp_italic = True
                         elif sw in ("ttfamily", "UrlFont"):
                             grp_mono = True
@@ -1583,16 +1606,31 @@ def parse_latex_to_runs(
                     arg, end_p = extract_balanced_arg(s, cur)
                     if arg is not None:
                         _flush_plain()
+                        c_raw = arg
+                        # Strip embedded LaTeX color/font/break switches inside \texttt{...} or \code{...}
+                        if cmd in ("texttt", "code"):
+                            c_raw = re.sub(r"\\(?:page)?color(?:\[[^\]]*\])?\{[^}]*\}\s*", "", c_raw)
+                            c_raw = re.sub(r"\\allowbreak(?:\{\})?", "", c_raw)
+                            c_raw = re.sub(
+                                r"\\(?:footnotesize|scriptsize|small|tiny|normalsize|bfseries|itshape|ttfamily|selectfont|relax)(?![a-zA-Z])\s*",
+                                "",
+                                c_raw,
+                            )
+                            c_raw = re.sub(r"\\textcolor(?:\[[^\]]*\])?\{[^}]*\}\{([^{}]*)\}", r"\1", c_raw)
+                            c_raw = re.sub(r"\\(?:textbf|textit|emph)\{([^{}]*)\}", r"\1", c_raw)
                         c_txt = (
-                            arg.replace(r"\_", "_")
+                            c_raw.replace(r"\_", "_")
                             .replace(r"\%", "%")
                             .replace(r"\&", "&")
                             .replace(r"\#", "#")
                             .replace(r"\$", "$")
                             .replace(r"\{", "{")
                             .replace(r"\}", "}")
-                            .replace("~", "~")
                         )
+                        if cmd == "texttt":
+                            # Replace LaTeX tie `~` between alphanumerics (e.g. \texttt{Model~B66}) while preserving paths like ~/bin
+                            c_txt = re.sub(r"(?<=[A-Za-z0-9])~(?=[A-Za-z0-9])", "\u00a0", c_txt)
+                            c_txt = c_txt.replace("{,}", ",")
                         link_url = url
                         if cmd == "url" and re.match(r"^(?:https?|ftp|mailto):", c_txt.strip(), re.IGNORECASE):
                             link_url = c_txt.strip()
@@ -1634,21 +1672,189 @@ def parse_latex_to_runs(
                         i = p2
                         continue
 
-                # \textcolor{color}{text}
-                if cmd == "textcolor":
+                # \textcolor[model]{color}{text} and \colorbox[model]{color}{body}
+                if cmd in ("textcolor", "colorbox"):
                     cur = after_cmd
                     while cur < n and s[cur].isspace():
                         cur += 1
-                    _, p1 = extract_balanced_arg(s, cur)
-                    cur = p1
+                    if cur < n and s[cur] == "[":
+                        _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                    col_arg, p1 = extract_balanced_arg(s, cur)
+                    if col_arg is not None:
+                        cur = p1
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        txt_arg, p2 = extract_balanced_arg(s, cur)
+                        if txt_arg is not None:
+                            _flush_plain()
+                            _parse(txt_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            i = p2
+                            continue
+
+                # \fcolorbox[model]{frame_color}{bg_color}{body}
+                if cmd == "fcolorbox":
+                    cur = after_cmd
                     while cur < n and s[cur].isspace():
                         cur += 1
-                    txt_arg, p2 = extract_balanced_arg(s, cur)
-                    if txt_arg is not None:
+                    if cur < n and s[cur] == "[":
+                        _, cur = extract_balanced_arg(s, cur, "[", "]")
+                    ok_fc = True
+                    for _ in range(2):
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        ca, next_p = extract_balanced_arg(s, cur)
+                        if ca is None:
+                            ok_fc = False
+                            break
+                        cur = next_p
+                    if ok_fc:
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        txt_arg, p2 = extract_balanced_arg(s, cur)
+                        if txt_arg is not None:
+                            _flush_plain()
+                            _parse(txt_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            i = p2
+                            continue
+
+                # \parbox[pos][height][inner-pos]{width}{body}
+                if cmd == "parbox":
+                    cur = after_cmd
+                    for _ in range(3):
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        if cur < n and s[cur] == "[":
+                            _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        else:
+                            break
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    w_arg, p1 = extract_balanced_arg(s, cur)
+                    if w_arg is not None:
+                        cur = p1
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        body_arg, p2 = extract_balanced_arg(s, cur)
+                        if body_arg is not None:
+                            _flush_plain()
+                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            i = p2
+                            continue
+
+                # \makebox[w][pos]{body} / \framebox[w][pos]{body}
+                if cmd in ("makebox", "framebox"):
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    if cur < n and s[cur] == "(":
+                        end_par = s.find(")", cur)
+                        if end_par != -1:
+                            cur = end_par + 1
+                    for _ in range(2):
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        if cur < n and s[cur] == "[":
+                            _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        else:
+                            break
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    body_arg, p2 = extract_balanced_arg(s, cur)
+                    if body_arg is not None:
                         _flush_plain()
-                        _parse(txt_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                        _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
                         i = p2
                         continue
+
+                # \scalebox{h-scale}[v-scale]{body}
+                if cmd == "scalebox":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    sc_arg, p1 = extract_balanced_arg(s, cur)
+                    if sc_arg is not None:
+                        cur = p1
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        if cur < n and s[cur] == "[":
+                            _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        body_arg, p2 = extract_balanced_arg(s, cur)
+                        if body_arg is not None:
+                            _flush_plain()
+                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            i = p2
+                            continue
+
+                # \adjustbox{opts}{body}
+                if cmd == "adjustbox":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    opt_arg, p1 = extract_balanced_arg(s, cur)
+                    if opt_arg is not None:
+                        cur = p1
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        body_arg, p2 = extract_balanced_arg(s, cur)
+                        if body_arg is not None:
+                            _flush_plain()
+                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            i = p2
+                            continue
+
+                # \raisebox{lift}[h][d]{body}
+                if cmd == "raisebox":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    lift_arg, p1 = extract_balanced_arg(s, cur)
+                    if lift_arg is not None:
+                        cur = p1
+                        for _ in range(2):
+                            while cur < n and s[cur].isspace():
+                                cur += 1
+                            if cur < n and s[cur] == "[":
+                                _, cur = extract_balanced_arg(s, cur, "[", "]")
+                            else:
+                                break
+                        while cur < n and s[cur].isspace():
+                            cur += 1
+                        body_arg, p2 = extract_balanced_arg(s, cur)
+                        if body_arg is not None:
+                            _flush_plain()
+                            _parse(body_arg, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            i = p2
+                            continue
+
+                # \dimexpr ... \relax (consume TeX dimension arithmetic cleanly so `-2` never leaks)
+                if cmd == "dimexpr":
+                    cur = after_cmd
+                    relax_m = re.search(r"\\relax(?![a-zA-Z])", s[cur:])
+                    if relax_m:
+                        i = cur + relax_m.end()
+                    else:
+                        end_d = re.match(r"[^}\]]*", s[cur:])
+                        i = cur + (end_d.end() if end_d else 0)
+                    continue
+
+                # \twocolumn[...] fallback if invoked directly inside run parser
+                if cmd == "twocolumn":
+                    cur = after_cmd
+                    while cur < n and s[cur].isspace():
+                        cur += 1
+                    if cur < n and s[cur] == "[":
+                        inner_tc, end_tc = extract_balanced_arg(s, cur, "[", "]")
+                        if inner_tc is not None:
+                            _flush_plain()
+                            _parse(inner_tc, bold=bold, italic=italic, mono=mono, sub=sub, sup=sup, underline=underline, uppercase=uppercase, url=url)
+                            i = end_tc
+                            continue
+                    i = after_cmd
+                    continue
 
                 # \enquote{...}
                 if cmd == "enquote":
@@ -1818,6 +2024,9 @@ def parse_latex_to_runs(
                     if cmd == "newline":
                         _flush_plain()
                         _emit("\n", bold=bold, italic=italic, mono=mono)
+                    elif cmd == "hfill":
+                        _flush_plain()
+                        _emit(" ", bold=bold, italic=italic, mono=mono)
                     i = after_cmd
                     continue
 
@@ -1827,6 +2036,7 @@ def parse_latex_to_runs(
                     "approx", "equiv", "simeq", "sim", "to", "rightarrow", "leftarrow", "in",
                     "Delta", "Sigma", "Omega", "alpha", "beta", "gamma", "mu", "sigma",
                     "phi", "chi", "pi", "partial", "nabla", "dagger", "ddagger", "mathsection", "S",
+                    "mathparagraph", "P", "ell",
                     "bullet", "ast", "sum", "prod", "infty", "ldots", "dots", "cdots",
                     "quad", "qquad", "textbackslash", "textasciitilde", "textunderscore",
                     "textendash", "textemdash",
@@ -1845,10 +2055,13 @@ def parse_latex_to_runs(
                         env_arg, cur = extract_balanced_arg(s, cur)
                         env_nm = (env_arg or "").strip().rstrip("*")
                     if cmd == "begin":
-                        while cur < n and s[cur].isspace():
-                            cur += 1
-                        if cur < n and s[cur] == "[":
-                            _, cur = extract_balanced_arg(s, cur, "[", "]")
+                        for _ in range(3):
+                            while cur < n and s[cur].isspace():
+                                cur += 1
+                            if cur < n and s[cur] == "[":
+                                _, cur = extract_balanced_arg(s, cur, "[", "]")
+                            else:
+                                break
                         if env_nm in ("spacing", "minipage"):
                             while cur < n and s[cur].isspace():
                                 cur += 1
@@ -2069,7 +2282,7 @@ def _unwrap_shortstack(text: str) -> str:
 
 
 def _extract_post_tabular_footnotes(tail_text: str) -> List[str]:
-    """Extract post-tabular `minipage` and `tablenotes` footnotes."""
+    """Extract post-tabular `minipage`, `tablenotes`, and braced `{\\scriptsize ...}` footnotes."""
     out: List[str] = []
     if not tail_text:
         return out
@@ -2082,7 +2295,9 @@ def _extract_post_tabular_footnotes(tail_text: str) -> List[str]:
         r"noindent|par|smallskip|medskip|bigskip|flushleft|flushright|selectfont)(?![a-zA-Z])|"
         r"\\(?:vspace|hspace)\*?\{[^}]*\}|\\setlength\{[^}]*\}\{[^}]*\}|\\fontsize\{[^}]*\}\{[^}]*\}",
     )
+    consumed_spans: List[Tuple[int, int]] = []
     for m in env_pat.finditer(tail_text):
+        consumed_spans.append((m.start(), m.end()))
         env_name = m.group(1)
         body = m.group(2)
         if env_name == "tablenotes":
@@ -2102,6 +2317,30 @@ def _extract_post_tabular_footnotes(tail_text: str) -> List[str]:
             cleaned = re.sub(r"\s+", " ", layout_pat.sub(" ", para)).strip()
             if cleaned:
                 out.append(cleaned)
+
+    # Also harvest standalone braced footnote groups after \end{tabular}: e.g. {\scriptsize\raggedright ...\par}
+    pos = 0
+    tlen = len(tail_text)
+    size_start_re = re.compile(r"^\s*\\(?:tiny|scriptsize|footnotesize)(?![a-zA-Z])")
+    while pos < tlen:
+        if any(s <= pos < e for s, e in consumed_spans):
+            pos += 1
+            continue
+        if tail_text[pos] == "{" and (pos == 0 or tail_text[pos - 1] != "\\"):
+            inner, end_p = extract_balanced_arg(tail_text, pos)
+            if inner is not None:
+                if (
+                    size_start_re.match(inner)
+                    and r"\begin{tabular" not in inner
+                    and r"\caption" not in inner
+                ):
+                    for para in re.split(r"\n\s*\n|\\par(?![a-zA-Z])", inner):
+                        cleaned = re.sub(r"\s+", " ", layout_pat.sub(" ", para)).strip()
+                        if cleaned:
+                            out.append(cleaned)
+                pos = end_p
+                continue
+        pos += 1
     return out
 
 
@@ -2286,14 +2525,26 @@ def parse_latex_table_block_rich(
 
         # Track booktabs header boundary: \cmidrule separates multi-row grouped headers,
         # and the first \midrule after header rows marks the end of the header block.
+        # If row 0 is a leading Panel A banner, wait for the actual column header row before locking.
         if midrule_header_rows is None:
             if r"\cmidrule" in joined_row or r"\cline" in joined_row:
                 saw_cmidrule_before_midrule = True
-            if r"\midrule" in joined_row and len(rows) >= 1:
-                if len(rows) <= 4 and (len(rows) == 1 or saw_cmidrule_before_midrule or saw_multicolumn_in_header):
+            only_leading_panel = (
+                len(rows) == 1
+                and isinstance(rows[0], dict)
+                and bool(rows[0].get("is_panel"))
+            )
+            if r"\midrule" in joined_row and len(rows) >= 1 and not only_leading_panel:
+                has_leading_panel = isinstance(rows[0], dict) and bool(rows[0].get("is_panel"))
+                if len(rows) <= 4 and (
+                    len(rows) == 1
+                    or (has_leading_panel and len(rows) == 2)
+                    or saw_cmidrule_before_midrule
+                    or saw_multicolumn_in_header
+                ):
                     midrule_header_rows = len(rows)
                 else:
-                    midrule_header_rows = 1
+                    midrule_header_rows = 2 if has_leading_panel else 1
 
         is_highlighted = any(r"\rowcolor{" in cell for cell in r)
         cleaned_r: List[Tuple[str, int, int]] = []
@@ -2312,7 +2563,10 @@ def parse_latex_table_block_rich(
                 vspan = max(vspan, mc_vspan)
                 c_txt = _unwrap_shortstack(mc_unwrapped)
                 if len(r) == 1 and (
-                    c_txt.startswith((r"\tiny", r"\scriptsize", r"\footnotesize", "$^{\\dagger", "$^{\\ddagger", "$^{*", "$^{\\mathsection"))
+                    c_txt.startswith((
+                        r"\tiny", r"\scriptsize", r"\footnotesize",
+                        "$^{\\dagger", "$^{\\ddagger", "$^{*", "$^{\\ast", "$^{\\mathsection", "$^{\\S",
+                    ))
                     or r"\tiny" in cell
                     or r"\scriptsize" in cell
                 ):
@@ -2322,7 +2576,10 @@ def parse_latex_table_block_rich(
                     cleaned_r = []
                     is_panel = False
                     break
-                if len(r) == 1 and len(rows) > 0 and ("Panel " in c_txt or (span >= 3 and r"\textbf" in cell)):
+                if len(r) == 1 and (
+                    "Panel " in c_txt
+                    or (len(rows) > 0 and span >= 3 and r"\textbf" in cell)
+                ):
                     is_panel = True
                     panel_text = c_txt
                     panel_span = span
@@ -2377,13 +2634,292 @@ def parse_latex_table_block(
     return tb.caption, simple_rows
 
 
+def _split_top_level_par(text: str) -> List[str]:
+    """Split `text` on top-level `\\par` commands and blank lines while respecting `{...}` nesting."""
+    parts: List[str] = []
+    buf: List[str] = []
+    i = 0
+    n = len(text)
+    depth = 0
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n and text[i + 1] in ("{", "}", "\\"):
+            buf.append(text[i : i + 2])
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+            i += 1
+            continue
+        if depth == 0:
+            if ch == "\\" and re.match(r"\\par(?![a-zA-Z])", text[i:]):
+                seg = "".join(buf).strip()
+                if seg:
+                    parts.append(seg)
+                buf = []
+                i += 4
+                continue
+            if ch == "\n":
+                m_blank = re.match(r"\n[ \t]*\n+", text[i:])
+                if m_blank:
+                    seg = "".join(buf).strip()
+                    if seg:
+                        parts.append(seg)
+                    buf = []
+                    i += m_blank.end()
+                    continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _strip_spacing_prefix(seg: str) -> str:
+    """Remove leading vertical-spacing / size-switch directives from a split frontmatter/abstract paragraph."""
+    s = (seg or "").strip()
+    while True:
+        m = re.match(
+            r"^(?:\\(?:vspace|hspace)\*?\{[^}]*\}|"
+            r"\\(?:smallskip|medskip|bigskip|smallbreak|medbreak|bigbreak|"
+            r"noindent|par|small|footnotesize|scriptsize|tiny|normalsize|relax)(?![a-zA-Z]))\s*",
+            s,
+        )
+        if not m:
+            break
+        s = s[m.end() :]
+    return s.strip()
+
+
+def _extract_colorbox_box(text: str, start_idx: int) -> Optional[Tuple[str, str, int]]:
+    """Parse `(?:\\noindent\\s*)?\\f?colorbox{...}{\\parbox{...}{body}|\\begin{minipage}...}` at `start_idx`.
+
+    Returns `(bg_color, inner_body, end_pos)` or `None` when not a block-level parbox/minipage box.
+    """
+    n = len(text)
+    cur = start_idx
+    m_open = re.match(r"(?:\\noindent\s*)?\\(f?)colorbox(?![a-zA-Z])", text[cur:])
+    if not m_open:
+        return None
+    is_fbox = bool(m_open.group(1))
+    cur += m_open.end()
+    while cur < n and text[cur].isspace():
+        cur += 1
+    if cur < n and text[cur] == "[":
+        _, cur = extract_balanced_arg(text, cur, "[", "]")
+        while cur < n and text[cur].isspace():
+            cur += 1
+    if is_fbox:
+        frame_c, cur = extract_balanced_arg(text, cur)
+        if frame_c is None:
+            return None
+        while cur < n and text[cur].isspace():
+            cur += 1
+    bg_color, cur = extract_balanced_arg(text, cur)
+    if bg_color is None:
+        return None
+    while cur < n and text[cur].isspace():
+        cur += 1
+    outer_body, end_pos = extract_balanced_arg(text, cur)
+    if outer_body is None:
+        return None
+
+    ob = outer_body.strip()
+    inner_body: Optional[str] = None
+    if re.match(r"^\\parbox(?![a-zA-Z])", ob):
+        p = len(r"\parbox")
+        for _ in range(3):
+            while p < len(ob) and ob[p].isspace():
+                p += 1
+            if p < len(ob) and ob[p] == "[":
+                _, p = extract_balanced_arg(ob, p, "[", "]")
+            else:
+                break
+        while p < len(ob) and ob[p].isspace():
+            p += 1
+        w_arg, p = extract_balanced_arg(ob, p)
+        if w_arg is not None:
+            while p < len(ob) and ob[p].isspace():
+                p += 1
+            inner_body, _ = extract_balanced_arg(ob, p)
+    elif ob.startswith(r"\begin{minipage}"):
+        p = len(r"\begin{minipage}")
+        for _ in range(3):
+            while p < len(ob) and ob[p].isspace():
+                p += 1
+            if p < len(ob) and ob[p] == "[":
+                _, p = extract_balanced_arg(ob, p, "[", "]")
+            else:
+                break
+        while p < len(ob) and ob[p].isspace():
+            p += 1
+        if p < len(ob) and ob[p] == "{":
+            _, p = extract_balanced_arg(ob, p)
+        end_mp = ob.rfind(r"\end{minipage}")
+        inner_body = ob[p : end_mp if end_mp != -1 else len(ob)].strip()
+
+    if inner_body is None:
+        return None
+
+    # Consume immediately trailing \par / vertical spacing after the closed box
+    while end_pos < n:
+        m_tr = re.match(r"^\s*(?:\\par(?![a-zA-Z])|\\(?:smallskip|medskip|bigskip)(?![a-zA-Z])|\\vspace\*?\{[^}]*\})", text[end_pos:])
+        if not m_tr:
+            break
+        end_pos += m_tr.end()
+
+    return bg_color.strip(), inner_body.strip(), end_pos
+
+
+def _make_abstract_callout_element(bg_color: str, inner_body: str) -> Dict[str, Any]:
+    """Build a structured abstract `callout_box` AST node from an unwrapped colorbox/parbox body."""
+    raw_paras = _split_top_level_par(inner_body)
+    clean_paras: List[str] = []
+    for rp in raw_paras:
+        sp = _strip_spacing_prefix(rp)
+        if sp and clean_plain_text(sp):
+            clean_paras.append(sp)
+    joined = "\n\n".join(clean_paras)
+    safe_bg = re.sub(r"[^A-Za-z0-9_!#-]", "", bg_color or "absbg") or "absbg"
+    return {
+        "type": "callout_box",
+        "content": f"\\begin{{tcolorbox}}[abstractbox=true,colback={safe_bg}]\n{joined}\n\\end{{tcolorbox}}",
+    }
+
+
+def _split_frontmatter_paragraphs(chunk: str) -> List[Dict[str, Any]]:
+    """Split a `\\twocolumn[...]` frontmatter region into crisp per-block AST `text` elements."""
+    out: List[Dict[str, Any]] = []
+    s = (chunk or "").strip()
+    if not s:
+        return out
+
+    sw_lead_re = re.compile(
+        r"^(?:\\(?:page)?color(?:\[[^\]]*\])?\{[^}]*\}|"
+        r"\\fontsize\{[^}]*\}\{[^}]*\}|"
+        r"\\(?:tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge|"
+        r"bfseries|itshape|slshape|scshape|upshape|mdseries|sffamily|rmfamily|ttfamily|"
+        r"normalfont|selectfont|raggedright|raggedleft|centering|noindent|relax)(?![a-zA-Z]))\s*"
+    )
+
+    pos = 0
+    n = len(s)
+    unbraced_buf: List[str] = []
+
+    def _flush_unbraced() -> None:
+        if not unbraced_buf:
+            return
+        raw_u = "".join(unbraced_buf).strip()
+        unbraced_buf.clear()
+        for seg in _split_top_level_par(raw_u):
+            sp = _strip_spacing_prefix(seg)
+            if sp and clean_plain_text(sp):
+                out.append({"type": "text", "content": sp})
+
+    while pos < n:
+        # Skip inter-block whitespace and spacing/par tokens
+        m_skip = re.match(
+            r"^(?:\s+|\\(?:vspace|hspace)\*?\{[^}]*\}|"
+            r"\\(?:smallskip|medskip|bigskip|par|noindent|relax)(?![a-zA-Z]))+",
+            s[pos:],
+        )
+        if m_skip:
+            if unbraced_buf and (r"\par" in m_skip.group(0) or "\n\n" in m_skip.group(0) or r"\vspace" in m_skip.group(0)):
+                _flush_unbraced()
+            elif unbraced_buf:
+                unbraced_buf.append(" ")
+            pos += m_skip.end()
+            continue
+
+        if s[pos] == "{":
+            grp_inner, end_p = extract_balanced_arg(s, pos)
+            if grp_inner is not None:
+                _flush_unbraced()
+                # Extract leading formatting switch prefix so each \par-split line preserves its style
+                sw_parts: List[str] = []
+                rem = grp_inner.lstrip()
+                while True:
+                    m_sw = sw_lead_re.match(rem)
+                    if not m_sw:
+                        break
+                    sw_parts.append(m_sw.group(0).strip())
+                    rem = rem[m_sw.end() :]
+                sw_prefix = "".join(sw_parts)
+                sub_segs = _split_top_level_par(rem)
+                for seg in sub_segs:
+                    sp = _strip_spacing_prefix(seg)
+                    if not sp or not clean_plain_text(sp):
+                        continue
+                    wrapped = f"{{{sw_prefix} {sp}}}" if sw_prefix else sp
+                    out.append({"type": "text", "content": wrapped})
+                pos = end_p
+                continue
+
+        unbraced_buf.append(s[pos])
+        pos += 1
+
+    _flush_unbraced()
+    return out
+
+
+def _parse_twocolumn_frontmatter(inner: str) -> List[Dict[str, Any]]:
+    """Unwrap `\\twocolumn[...]` / `@twocolumnfalse` into clean frontmatter + shaded abstract elements."""
+    s = (inner or "").strip()
+    # Unwrap single outer `{ ... }` commonly written as `\twocolumn[{ ... }]`
+    while s.startswith("{") and s.endswith("}"):
+        unwrapped, end_p = extract_balanced_arg(s, 0)
+        if unwrapped is not None and end_p == len(s):
+            s = unwrapped.strip()
+        else:
+            break
+
+    s = re.sub(r"\\begin\{@twocolumnfalse\}", "", s)
+    s = re.sub(r"\\end\{@twocolumnfalse\}", "", s).strip()
+    if not s:
+        return []
+
+    # Standard LaTeX `\twocolumn[\maketitle\begin{abstract}...\end{abstract}]` delegates to full parser
+    if re.search(r"\\(?:maketitle|section|chapter)\b|\\begin\{(?:abstract|titlepage|table|figure)\}", s):
+        return parse_latex_document(s)
+
+    elements: List[Dict[str, Any]] = []
+    box_pat = re.compile(
+        r"(?:\\noindent\s*)?\\f?colorbox(?:\[[^\]]*\])?\s*\{[^{}]*\}\s*(?:\{[^{}]*\}\s*)?\{\s*(?:\\parbox|\\begin\{minipage\})"
+    )
+    pos = 0
+    n = len(s)
+    while pos < n:
+        bm = box_pat.search(s, pos)
+        if not bm:
+            elements.extend(_split_frontmatter_paragraphs(s[pos:]))
+            break
+        if bm.start() > pos:
+            elements.extend(_split_frontmatter_paragraphs(s[pos : bm.start()]))
+        parsed_box = _extract_colorbox_box(s, bm.start())
+        if parsed_box is not None:
+            bg_col, box_body, end_p = parsed_box
+            elements.append(_make_abstract_callout_element(bg_col, box_body))
+            pos = end_p
+        else:
+            elements.extend(_split_frontmatter_paragraphs(s[bm.start() : bm.end()]))
+            pos = bm.end()
+    return elements
+
+
 def parse_latex_document(content: str) -> List[Dict[str, Any]]:
     """Parse a complete LaTeX document body into ordered structural AST elements."""
     cleaned = _strip_line_comments(content)
     elements: List[Dict[str, Any]] = []
 
     top_pat = re.compile(
-        r"\\begin\{(titlepage|landscape|refsegment|"
+        r"\\begin\{(titlepage|landscape|refsegment|@twocolumnfalse|minipage|"
         r"singlespace|onehalfspace|doublespace|spacing|"
         r"abstract|quote|quotation|"
         r"theorem\*?|lemma\*?|proposition\*?|corollary\*?|definition\*?|remark\*?|proof\*?|"
@@ -2395,6 +2931,8 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
         r"displaymath|itemize|enumerate|description)\}|"
         r"\\end\{(landscape|refsegment)\}|"
         r"\\\[|"
+        r"\\twocolumn(?![a-zA-Z])|"
+        r"(?:\\noindent\s*)?\\f?colorbox(?:\[[^\]]*\])?\s*\{[^{}]*\}\s*(?:\{[^{}]*\}\s*)?\{\s*(?:\\parbox|\\begin\{minipage\})|"
         r"\\(newpage|clearpage|cleardoublepage|pagebreak|appendix|maketitle|tableofcontents|"
         r"listoffigures|listoftables|printnomenclature)(?![a-zA-Z])|"
         r"\\printbibliography(?:\[([^\]]*)\])?|"
@@ -2441,7 +2979,25 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
             pos = end_pos
 
             base_env = env.rstrip("*")
-            if base_env in ("singlespace", "onehalfspace", "doublespace", "spacing"):
+            if base_env == "@twocolumnfalse":
+                inner = cleaned[m.end() : end_pos - len(f"\\end{{{env}}}")]
+                elements.extend(_parse_twocolumn_frontmatter(inner))
+            elif base_env == "minipage":
+                inner = cleaned[m.end() : end_pos - len(f"\\end{{{env}}}")]
+                mp_i = 0
+                for _ in range(3):
+                    while mp_i < len(inner) and inner[mp_i].isspace():
+                        mp_i += 1
+                    if mp_i < len(inner) and inner[mp_i] == "[":
+                        _, mp_i = extract_balanced_arg(inner, mp_i, "[", "]")
+                    else:
+                        break
+                while mp_i < len(inner) and inner[mp_i].isspace():
+                    mp_i += 1
+                if mp_i < len(inner) and inner[mp_i] == "{":
+                    _, mp_i = extract_balanced_arg(inner, mp_i)
+                elements.extend(parse_latex_document(inner[mp_i:]))
+            elif base_env in ("singlespace", "onehalfspace", "doublespace", "spacing"):
                 inner = cleaned[m.end() : end_pos - len(f"\\end{{{env}}}")]
                 if base_env == "spacing":
                     sp_i = 0
@@ -2547,6 +3103,29 @@ def parse_latex_document(content: str) -> List[Dict[str, Any]]:
                 pos = end_eq + 2
             else:
                 pos = m.end()
+            continue
+
+        if m.group(0) == r"\twocolumn":
+            cur = m.end()
+            while cur < n and cleaned[cur].isspace():
+                cur += 1
+            if cur < n and cleaned[cur] == "[":
+                tc_inner, tc_end = extract_balanced_arg(cleaned, cur, "[", "]")
+                if tc_inner is not None:
+                    elements.extend(_parse_twocolumn_frontmatter(tc_inner))
+                    pos = tc_end
+                    continue
+            pos = m.end()
+            continue
+
+        if r"\colorbox" in m.group(0) or r"\fcolorbox" in m.group(0):
+            parsed_box = _extract_colorbox_box(cleaned, m.start())
+            if parsed_box is not None:
+                bg_col, box_body, end_p = parsed_box
+                elements.append(_make_abstract_callout_element(bg_col, box_body))
+                pos = end_p
+                continue
+            pos = m.end()
             continue
 
         if m.group(3):  # Zero-arg directive

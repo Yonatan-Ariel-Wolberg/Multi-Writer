@@ -443,11 +443,32 @@ def audit_pdf_docx_parity(
         r"\\section\{",
         r"\\subsection\{",
         r"\\chapter\{",
+        r"\\(?:colorbox|fcolorbox|parbox|textcolor|makebox|resizebox|scalebox|adjustbox|twocolumn|dimexpr|color)\b",
+        # Leaked box/color/math-brace formatting tokens
+        r"\babsbg\b",
+        r"\{,\}",
+        r"\boverline\{",
+        r"\bhat\{",
+        r"\bbar\{",
+        r"\bell\s*\(",
+        r"\bell'",
+        r"\^\{\*\}",
+        r"\^\{†\}",
+        r"\^\{‡\}",
+        r"\^\{§\}",
+        r"\^\{[0-9,\*]+\}",
+        r"_\{[A-Za-z0-9\-–≥≤± ]+\}",
+        r"\b(?:NavyBlue|TealBlue|ForestGreen|DarkOrchid|Maroon|oupblue|ajhgteal|gmteal|gmnavy)!\d+",
     ]
     for pat in leaked_patterns:
         matches = re.findall(pat, docx_data["text"])
         if matches:
             results["leaked_latex_tokens"].append((pat, len(matches)))
+
+    # Also detect leaked \twocolumn[...] opening bracket smashed onto uppercase journal banner
+    twocol_leaks = re.findall(r"(?:^\s*\[\s+[A-Z]{3,}|\[\s{2,}[A-Z]{3,})", docx_data["text"], re.MULTILINE)
+    if twocol_leaks:
+        results["leaked_latex_tokens"].append((r"\[\s{2,}[A-Z]{3,}", len(twocol_leaks)))
 
     if results["leaked_latex_tokens"]:
         results["passed"] = False

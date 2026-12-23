@@ -496,6 +496,14 @@ def discover_tex_engines(search_path: Optional[str] = None) -> Dict[str, Any]:
     pdftoppm_bin = _which("pdftoppm")
     gs_bin = _which("gs") or _which("gswin64c") or _which("gswin32c")
 
+    # latexmk is a build wrapper and cannot compile PDFs without a runnable TeX
+    # compiler backend (pdflatex, xelatex, or lualatex). On bare-PATH CI runners
+    # where ~/.local/bin/latexmk exists alone without pdflatex, do NOT report
+    # latexmk as ready (which would fail with exit 127); fall back cleanly.
+    has_latex_backend = bool(pdflatex_bin or xelatex_bin or lualatex_bin)
+    if latexmk_bin and not has_latex_backend:
+        latexmk_bin = None
+
     available_tex: List[str] = []
     if latexmk_bin:
         available_tex.append("latexmk")
@@ -1135,16 +1143,30 @@ def _strip_untrusted_latexmkrc(root_dir: str) -> List[str]:
     return stripped
 
 
+_UNSAFE_TEX_DRIVER_RE = re.compile(r"[`$;\"'&|<>()\n\r\x00]")
+
+
+def _format_latexmk_driver(drv: str, driver_bin: Optional[str]) -> str:
+    """Format a safe TeX compiler executable path for latexmk's driver option."""
+    if not driver_bin or _UNSAFE_TEX_DRIVER_RE.search(driver_bin):
+        return drv
+    if any(ch.isspace() for ch in driver_bin):
+        return f'"{driver_bin}"'
+    return driver_bin
+
+
 def _build_latexmk_cmd(
     latexmk_bin: str,
     tex_name: str,
     allow_trusted_rc: bool = False,
     tex_driver: str = "pdflatex",
+    driver_bin: Optional[str] = None,
 ) -> List[str]:
     """Build hardened `latexmk` command with `-norc`, `-no-shell-escape`, and `--` forwarded to the TeX engine."""
     _validate_safe_tex_filename(tex_name)
     safe_tex = tex_name if tex_name.startswith("./") else f"./{tex_name}"
     drv = tex_driver if tex_driver in ("pdflatex", "xelatex", "lualatex") else "pdflatex"
+    drv_exe = _format_latexmk_driver(drv, driver_bin)
     cmd = [latexmk_bin]
     if not allow_trusted_rc:
         cmd.append("-norc")
@@ -1154,7 +1176,7 @@ def _build_latexmk_cmd(
             "-no-shell-escape",
             "-interaction=nonstopmode",
             "-file-line-error",
-            "-pdflatex=xelatex -no-shell-escape %O -- %S",
+            f"-xelatex={drv_exe} -no-shell-escape %O -- %S",
             safe_tex,
         ])
     elif drv == "lualatex":
@@ -1163,7 +1185,7 @@ def _build_latexmk_cmd(
             "-no-shell-escape",
             "-interaction=nonstopmode",
             "-file-line-error",
-            "-pdflatex=lualatex -no-shell-escape %O -- %S",
+            f"-lualatex={drv_exe} -no-shell-escape %O -- %S",
             safe_tex,
         ])
     else:
@@ -1172,7 +1194,7 @@ def _build_latexmk_cmd(
             "-no-shell-escape",
             "-interaction=nonstopmode",
             "-file-line-error",
-            "-pdflatex=pdflatex -no-shell-escape %O -- %S",
+            f"-pdflatex={drv_exe} -no-shell-escape %O -- %S",
             safe_tex,
         ])
     return cmd
@@ -1441,6 +1463,21 @@ def compile_overleaf_pdf(
         biber_bin = engines.get("biber")
         makeindex_bin = engines.get("makeindex")
 
+        # Defense-in-depth: never invoke latexmk without a runnable TeX backend
+        has_latex_backend = bool(pdflatex_bin or xelatex_bin or lualatex_bin)
+        if latexmk_bin and not has_latex_backend:
+            latexmk_bin = None
+
+        # Ensure directories of resolved TeX tools (e.g. MiKTeX / TeXbin) are on subprocess PATH
+        cur_env_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+        for tool_bin in (pdflatex_bin, xelatex_bin, lualatex_bin, bibtex_bin, biber_bin, makeindex_bin):
+            if tool_bin:
+                tool_dir = os.path.dirname(os.path.abspath(tool_bin))
+                if tool_dir and os.path.isdir(tool_dir) and tool_dir not in cur_env_parts:
+                    cur_env_parts.insert(0, tool_dir)
+        if cur_env_parts:
+            env["PATH"] = os.pathsep.join(cur_env_parts)
+
         eff_air_gapped = bool(air_gapped or os.environ.get("MULTIWRITER_AIR_GAPPED", "").strip() == "1")
 
         # Detect whether document explicitly requires XeLaTeX/LuaLaTeX (fontspec/unicode-math/polyglossia)
@@ -1456,8 +1493,14 @@ def compile_overleaf_pdf(
         except OSError as exc:
             log_suppressed(_logger, f"Failed scanning {main_tex!r} for Unicode TeX packages", exc)
 
+        if preferred_latex_driver == "pdflatex" and not pdflatex_bin:
+            if xelatex_bin:
+                preferred_latex_driver = "xelatex"
+            elif lualatex_bin:
+                preferred_latex_driver = "lualatex"
+
         # Select native TeX driver according to requested mode
-        if req_engine == "tectonic" or (req_engine == "auto" and not (latexmk_bin or pdflatex_bin or xelatex_bin or lualatex_bin) and tectonic_bin):
+        if req_engine == "tectonic" or (req_engine == "auto" and not has_latex_backend and tectonic_bin):
             if not tectonic_bin:
                 result["error"] = "Tectonic engine was requested but is not installed (checked bundled tex_bundle and PATH)."
                 return result
@@ -1470,14 +1513,20 @@ def compile_overleaf_pdf(
             result["command"] = cmd
             proc = subprocess.run(cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
             result["returncode"] = proc.returncode
-        elif latexmk_bin:
+        elif latexmk_bin and has_latex_backend:
             result["engine"] = "latexmk"
             result["pdf_engine_used"] = "latexmk"
+            resolved_driver_bin = {
+                "pdflatex": pdflatex_bin,
+                "xelatex": xelatex_bin,
+                "lualatex": lualatex_bin,
+            }.get(preferred_latex_driver)
             cmd = _build_latexmk_cmd(
                 latexmk_bin,
                 tex_name,
                 allow_trusted_rc=allow_trusted_rc,
                 tex_driver=preferred_latex_driver,
+                driver_bin=resolved_driver_bin,
             )
             result["command"] = cmd
             proc = subprocess.run(cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
@@ -1494,7 +1543,7 @@ def compile_overleaf_pdf(
                 proc = subprocess.run(rerun_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
 
             result["returncode"] = proc.returncode
-        elif pdflatex_bin or xelatex_bin or lualatex_bin:
+        elif has_latex_backend:
             if preferred_latex_driver == "xelatex" and xelatex_bin:
                 driver_name, driver_bin = ("xelatex", xelatex_bin)
             elif preferred_latex_driver == "lualatex" and lualatex_bin:
@@ -1526,6 +1575,20 @@ def compile_overleaf_pdf(
             subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
             proc = subprocess.run(base_cmd, cwd=tex_dir, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout_sec)
             result["returncode"] = proc.returncode
+        elif req_engine == "auto":
+            fb_mode = "docx-exact" if engines.get("has_libreoffice") else "builtin"
+            fb = _render_via_docx_fallback(
+                source_path,
+                output_pdf,
+                build_root,
+                mode=fb_mode,
+                engines=engines,
+                docx_path=docx_path,
+                layout=layout,
+                timeout_sec=timeout_sec,
+            )
+            fb["pdf_engine_requested"] = req_engine
+            return fb
         else:
             result["error"] = "No native LaTeX engine (latexmk/pdflatex/xelatex/lualatex) is installed on PATH."
             return result

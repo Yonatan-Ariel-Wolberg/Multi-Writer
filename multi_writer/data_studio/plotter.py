@@ -31,9 +31,11 @@ import io
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+import zlib
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 from ..core.logging_utils import get_logger, log_suppressed
@@ -48,6 +50,65 @@ _SVG_PATH_TOKEN_RE = re.compile(
 )
 _LAYOUT_PRESET_GRID_RE = re.compile(r"^(\d+)\s*[x×]\s*(\d+)")
 _SVG_ID_ATTR_RE = re.compile(r'\bid="([^"]+)"')
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _inject_png_phys_chunk(png_bytes: bytes, dpi: int) -> bytes:
+    """Insert or replace a PNG ``pHYs`` chunk encoding exact pixels-per-meter for ``dpi``."""
+    if not png_bytes or not png_bytes.startswith(_PNG_SIGNATURE) or len(png_bytes) < 33:
+        return png_bytes
+
+    ppm = max(1, int(round(float(dpi) / 0.0254)))
+    phys_data = struct.pack(">IIB", ppm, ppm, 1)
+    phys_type = b"pHYs"
+    phys_crc = zlib.crc32(phys_type + phys_data) & 0xFFFFFFFF
+    phys_chunk = (
+        struct.pack(">I", len(phys_data))
+        + phys_type
+        + phys_data
+        + struct.pack(">I", phys_crc)
+    )
+
+    out_parts: List[bytes] = [_PNG_SIGNATURE]
+    pos = len(_PNG_SIGNATURE)
+    total = len(png_bytes)
+    inserted = False
+
+    while pos + 12 <= total:
+        length = struct.unpack(">I", png_bytes[pos : pos + 4])[0]
+        ctype = png_bytes[pos + 4 : pos + 8]
+        chunk_end = pos + 12 + length
+        if chunk_end > total:
+            return png_bytes
+        if ctype == b"pHYs":
+            if not inserted:
+                out_parts.append(phys_chunk)
+                inserted = True
+        elif ctype in (b"IDAT", b"IEND") and not inserted:
+            out_parts.append(phys_chunk)
+            inserted = True
+            out_parts.append(png_bytes[pos:chunk_end])
+        else:
+            out_parts.append(png_bytes[pos:chunk_end])
+        pos = chunk_end
+
+    if pos != total or not inserted:
+        return png_bytes
+    return b"".join(out_parts)
+
+
+def _ensure_png_dpi_chunk(png_path: str, dpi: int) -> bool:
+    """Guarantee that ``png_path`` carries a valid ``pHYs`` chunk matching ``dpi``."""
+    try:
+        with open(png_path, "rb") as fh:
+            raw = fh.read()
+        patched = _inject_png_phys_chunk(raw, dpi)
+        if patched != raw:
+            atomic_write_bytes(png_path, patched)
+        return patched.startswith(_PNG_SIGNATURE) and b"pHYs" in patched
+    except Exception as exc:
+        log_suppressed(_logger, f"Failed ensuring PNG pHYs DPI metadata on {png_path!r}", exc)
+        return False
 
 JOURNAL_WIDTH_PRESETS_MM: Dict[str, Tuple[float, float]] = {
     "Single Column (85mm)": (85.0, 65.0),
@@ -2702,6 +2763,8 @@ class TableauPlotterEngine:
 
         return img
 
+    _ensure_png_dpi_chunk = staticmethod(_ensure_png_dpi_chunk)
+
     @classmethod
     def export_png_600dpi(
         cls,
@@ -2713,9 +2776,9 @@ class TableauPlotterEngine:
     ) -> Dict[str, Any]:
         """
         Exports a vector SVG figure as a 600-DPI lossless PNG file.
-        Tries cairosvg -> rsvg-convert -> Pillow pure-Python vector rasterizer
-        (supporting text, paths, and nested <svg> viewports with exact 600-DPI
-        pHYs metadata) so it works everywhere offline.
+        Tries cairosvg -> rsvg-convert -> inkscape -> Pillow pure-Python vector
+        rasterizer and guarantees an exact ``pHYs`` DPI chunk across EVERY backend
+        via ``_ensure_png_dpi_chunk()`` so it works reliably offline.
         """
         m_vb = re.search(r'viewBox="([^"]+)"', svg_content or "")
         vb_x, vb_y, vb_w, vb_h = 0.0, 0.0, 760.0, 440.0
@@ -2744,6 +2807,7 @@ class TableauPlotterEngine:
                 dpi=target_dpi,
             )
             atomic_write_bytes(file_path, png_bytes)
+            _ensure_png_dpi_chunk(file_path, target_dpi)
             return {"path": file_path, "dpi": target_dpi, "width_px": px_w, "height_px": px_h, "backend": "cairosvg"}
         except Exception as exc:
             log_suppressed(_logger, "cairosvg unavailable; falling back for PNG export", exc)
@@ -2761,16 +2825,56 @@ class TableauPlotterEngine:
                         capture_output=True,
                         timeout=30,
                     )
-                    if proc.returncode == 0 and proc.stdout.startswith(b"\x89PNG"):
+                    if proc.returncode == 0 and proc.stdout.startswith(_PNG_SIGNATURE):
                         atomic_write_bytes(file_path, proc.stdout)
+                        _ensure_png_dpi_chunk(file_path, target_dpi)
                         return {"path": file_path, "dpi": target_dpi, "width_px": px_w, "height_px": px_h, "backend": "rsvg-convert"}
                 finally:
                     if os.path.exists(tmp_svg):
                         os.remove(tmp_svg)
             except Exception as exc:
-                log_suppressed(_logger, "rsvg-convert failed; falling back to Pillow rasterizer", exc)
+                log_suppressed(_logger, "rsvg-convert failed; falling back for PNG export", exc)
 
-        # 3. Pillow pure-Python SVG rasterizer (text + paths + nested <svg>) with exact 600-DPI pHYs metadata
+        # 3. Inkscape CLI backend
+        inkscape_bin = shutil.which("inkscape")
+        if inkscape_bin:
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".svg", mode="w", encoding="utf-8", delete=False) as tf:
+                    tf.write(svg_content)
+                    tmp_svg = tf.name
+                tmp_png = tmp_svg[:-4] + ".png"
+                try:
+                    proc = subprocess.run(
+                        [
+                            inkscape_bin,
+                            "--export-type=png",
+                            f"--export-dpi={target_dpi}",
+                            f"--export-width={px_w}",
+                            f"--export-height={px_h}",
+                            f"--export-filename={tmp_png}",
+                            tmp_svg,
+                        ],
+                        capture_output=True,
+                        timeout=60,
+                    )
+                    if proc.returncode == 0 and os.path.isfile(tmp_png):
+                        with open(tmp_png, "rb") as pfh:
+                            ink_bytes = pfh.read()
+                        if ink_bytes.startswith(_PNG_SIGNATURE):
+                            atomic_write_bytes(file_path, ink_bytes)
+                            _ensure_png_dpi_chunk(file_path, target_dpi)
+                            return {"path": file_path, "dpi": target_dpi, "width_px": px_w, "height_px": px_h, "backend": "inkscape"}
+                finally:
+                    for tmp_p in (tmp_svg, tmp_png):
+                        if os.path.exists(tmp_p):
+                            try:
+                                os.remove(tmp_p)
+                            except OSError as rm_exc:
+                                log_suppressed(_logger, f"Failed removing temporary inkscape file {tmp_p!r}", rm_exc)
+            except Exception as exc:
+                log_suppressed(_logger, "inkscape failed; falling back to Pillow rasterizer", exc)
+
+        # 4. Pillow pure-Python SVG rasterizer (text + paths + nested <svg>) with exact 600-DPI pHYs metadata
         max_dim = 2400
         if max(px_w, px_h) > max_dim:
             ratio = max_dim / float(max(px_w, px_h))
@@ -2784,6 +2888,7 @@ class TableauPlotterEngine:
         buf = io.BytesIO()
         img.convert("RGB").save(buf, format="PNG", dpi=(target_dpi, target_dpi))
         atomic_write_bytes(file_path, buf.getvalue())
+        _ensure_png_dpi_chunk(file_path, target_dpi)
         return {
             "path": file_path,
             "dpi": target_dpi,

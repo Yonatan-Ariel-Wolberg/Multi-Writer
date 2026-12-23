@@ -1192,10 +1192,17 @@ class TestP1HardeningRasterizerTikzOmmlAndLatexEditor(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(src_dir, "evil_dir")))
             self.assertFalse(os.path.exists(os.path.join(src_dir, "sections", "loop_parent")))
 
-            # Live end-to-end compile check when native TeX is available on this host
+            # Live end-to-end compile check: run real TeX when a runnable TeX engine is available,
+            # or verify clean bare-PATH builtin/docx-exact fallback when ZERO TeX engine exists.
             live_engines = discover_tex_engines()
-            if live_engines.get("latexmk") or live_engines.get("pdflatex"):
-                live_pdf = os.path.join(outer, "live_paper.pdf")
+            has_runnable_tex = bool(
+                live_engines.get("pdflatex")
+                or live_engines.get("tectonic")
+                or live_engines.get("xelatex")
+                or live_engines.get("lualatex")
+            )
+            live_pdf = os.path.join(outer, "live_paper.pdf")
+            if has_runnable_tex:
                 live_res = compile_overleaf_pdf(paper_tex, live_pdf, timeout_sec=60)
                 self.assertTrue(live_res["passed"], f"Live file-path TeX compile failed: {live_res}")
                 self.assertEqual(live_res["latex_errors"], 0)
@@ -1204,6 +1211,110 @@ class TestP1HardeningRasterizerTikzOmmlAndLatexEditor(unittest.TestCase):
                 pdf_text = "\n".join((p.extract_text() or "") for p in PdfReader(live_pdf).pages)
                 self.assertIn("exome cnv consensus", pdf_text.lower())
                 self.assertIn("jane smith", pdf_text.lower())
+            else:
+                self.assertIsNone(live_engines.get("latexmk"))
+                self.assertFalse(live_engines.get("has_native_tex"))
+                live_res = compile_overleaf_pdf(paper_tex, live_pdf, timeout_sec=60)
+                self.assertTrue(live_res["passed"], f"Bare-PATH fallback compile failed: {live_res}")
+                self.assertEqual(live_res["returncode"], 0)
+                expected_fb = "docx-exact" if live_engines.get("has_libreoffice") else "builtin"
+                self.assertEqual(live_res["engine"], expected_fb)
+                self.assertTrue(os.path.isfile(live_pdf))
+                pdf_text = "\n".join((p.extract_text() or "") for p in PdfReader(live_pdf).pages)
+                self.assertIn("introduction subfile body", pdf_text.lower())
+
+    def test_discover_tex_engines_ignores_orphan_latexmk_without_tex_backend(self):
+        """Regression (#270): when ~/.local/bin/latexmk exists on a bare-PATH CI runner
+        without pdflatex/xelatex/lualatex, discover_tex_engines() must NOT claim latexmk is
+        ready (which exits 127), and compile_overleaf_pdf(..., pdf_engine='auto') must fall
+        back cleanly to tectonic/docx-exact/builtin. When both exist, latexmk receives the
+        resolved absolute TeX driver path.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = os.path.join(tmp, "home")
+            local_bin = os.path.join(fake_home, ".local", "bin")
+            bare_bin = os.path.join(tmp, "bare_bin")
+            os.makedirs(local_bin, exist_ok=True)
+            os.makedirs(bare_bin, exist_ok=True)
+
+            exe_sfx = ".exe" if os.name == "nt" else ""
+            fake_latexmk = os.path.join(local_bin, f"latexmk{exe_sfx}")
+            with open(fake_latexmk, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\nexit 127\n")
+            os.chmod(fake_latexmk, 0o755)
+
+            base_env = {
+                "PATH": bare_bin,
+                "HOME": fake_home,
+                "LOCALAPPDATA": os.path.join(tmp, "empty_la"),
+                "ProgramFiles": os.path.join(tmp, "empty_pf"),
+                "ProgramFiles(x86)": os.path.join(tmp, "empty_pf86"),
+                "MULTIWRITER_TEX_BUNDLE": "",
+            }
+
+            # 1. Orphan latexmk alone -> NOT ready, falls back cleanly to builtin
+            with mock.patch.dict(os.environ, base_env, clear=False):
+                info = discover_tex_engines()
+                self.assertIsNone(info["latexmk"])
+                self.assertNotIn("latexmk", info["available_tex_engines"])
+                self.assertFalse(info["has_native_tex"])
+                self.assertEqual(info["recommended_mode"], "builtin")
+
+                tex_p = os.path.join(tmp, "bare.tex")
+                out_pdf = os.path.join(tmp, "bare.pdf")
+                with open(tex_p, "w", encoding="utf-8") as fh:
+                    fh.write("\\documentclass{article}\\begin{document}Bare PATH OK\\end{document}\n")
+                fb_res = compile_overleaf_pdf(tex_p, out_pdf, pdf_engine="auto")
+                self.assertTrue(fb_res["passed"], f"Expected clean builtin fallback: {fb_res}")
+                self.assertEqual(fb_res["engine"], "builtin")
+                self.assertEqual(fb_res["returncode"], 0)
+
+            # 2. Orphan latexmk + bundled tectonic -> skips broken latexmk, selects tectonic
+            bundle_dir = os.path.join(tmp, "tex_bundle")
+            os.makedirs(bundle_dir, exist_ok=True)
+            fake_tec = os.path.join(bundle_dir, f"tectonic{exe_sfx}")
+            with open(fake_tec, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\nexit 0\n")
+            os.chmod(fake_tec, 0o755)
+            tec_env = dict(base_env, MULTIWRITER_TEX_BUNDLE=bundle_dir)
+            with mock.patch.dict(os.environ, tec_env, clear=False):
+                info_tec = discover_tex_engines()
+                self.assertIsNone(info_tec["latexmk"])
+                self.assertEqual(info_tec["tectonic"], os.path.abspath(fake_tec))
+                self.assertEqual(info_tec["preferred_tex_engine"], "tectonic")
+                self.assertEqual(info_tec["recommended_mode"], "tectonic")
+
+            # 3. Both latexmk (in ~/.local/bin) AND pdflatex (in separate TeX dir) -> latexmk ready
+            #    and receives the resolved absolute pdflatex path in -pdflatex=...
+            tex_dir = os.path.join(tmp, "tex_bin")
+            os.makedirs(tex_dir, exist_ok=True)
+            fake_pdflatex = os.path.join(tex_dir, f"pdflatex{exe_sfx}")
+            with open(fake_pdflatex, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\nexit 0\n")
+            os.chmod(fake_pdflatex, 0o755)
+            both_env = dict(base_env, PATH=f"{bare_bin}{os.pathsep}{tex_dir}")
+            captured_cmds = []
+
+            def _capture_run(cmd, **kwargs):
+                captured_cmds.append(cmd)
+                m = mock.MagicMock()
+                m.returncode = 0
+                return m
+
+            with mock.patch.dict(os.environ, both_env, clear=False):
+                info_both = discover_tex_engines()
+                self.assertEqual(os.path.abspath(info_both["latexmk"]), os.path.abspath(fake_latexmk))
+                self.assertEqual(os.path.abspath(info_both["pdflatex"]), os.path.abspath(fake_pdflatex))
+                self.assertEqual(info_both["preferred_tex_engine"], "latexmk")
+                self.assertEqual(info_both["recommended_mode"], "latex")
+
+                with mock.patch("multiwriter.compiler.subprocess.run", side_effect=_capture_run):
+                    compile_overleaf_pdf(tex_p, os.path.join(tmp, "both.pdf"), pdf_engine="latex")
+            self.assertEqual(len(captured_cmds), 1)
+            self.assertTrue(
+                any(arg.startswith(f"-pdflatex={os.path.abspath(fake_pdflatex)} ") for arg in captured_cmds[0]),
+                f"Expected resolved absolute pdflatex in latexmk command: {captured_cmds[0]}",
+            )
 
     def test_python_module_cli_entrypoint_help(self):
         """Regression (#211/#214): `python3 -m multiwriter --help` exits 0 and lists all 4 subcommands."""

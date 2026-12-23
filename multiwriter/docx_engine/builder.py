@@ -258,6 +258,7 @@ class DocxBuilder:
         self.omml_equations_rendered: int = 0
         self.tikz_rendered: int = 0
         self._has_body_content: bool = False
+        self._seen_heading: bool = False
         self._at_fresh_page: bool = True
         self._bookmark_state: Dict[str, Any] = {"next_id": 1, "seen": set()}
         self._cache_tmp = tempfile.TemporaryDirectory(prefix="multiwriter_figs_")
@@ -291,6 +292,307 @@ class DocxBuilder:
         except Exception as exc:
             log_suppressed(_logger, "Failed reading active section geometry width; using default", exc)
         return 9.0 if self.is_landscape else 6.2
+
+    def _available_content_width_dxa(self) -> int:
+        """Compute exact printable page width in OOXML twips (DXA; 1 inch = 1440 DXA)."""
+        return max(4320, int(round(self._available_content_width_in() * 1440.0)))
+
+    def _ensure_explicit_normal_style(self, paragraph, style_name: str = "Normal") -> None:
+        """Ensure `<w:pStyle w:val="Normal"/>` is serialized explicitly on Normal body paragraphs."""
+        if style_name != "Normal":
+            return
+        pPr = paragraph._p.get_or_add_pPr()
+        if pPr.find(qn("w:pStyle")) is None:
+            pStyle = OxmlElement("w:pStyle")
+            pStyle.set(qn("w:val"), "Normal")
+            pPr.insert(0, pStyle)
+
+    def _ensure_inter_table_separator(self) -> None:
+        """Insert a compact Normal separator ONLY when two `<w:tbl>` elements would directly touch."""
+        body = self.doc.element.body
+        non_sect = [el for el in body if el.tag != qn("w:sectPr")]
+        if non_sect and non_sect[-1].tag == qn("w:tbl"):
+            p_sep = self.doc.add_paragraph(style="Normal")
+            self._ensure_explicit_normal_style(p_sep, "Normal")
+            p_sep.paragraph_format.space_before = Pt(0)
+            p_sep.paragraph_format.space_after = Pt(4)
+            p_sep.paragraph_format.line_spacing = 1.0
+            pPr = p_sep._p.get_or_add_pPr()
+            if pPr.find(qn("w:widowControl")) is None:
+                pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+
+    def _set_table_explicit_dxa_widths(self, tbl, col_dxas: List[int]) -> None:
+        """Write explicit positive DXA `<w:tblW>`, `<w:tblLayout w:type="fixed"/>`, `<w:tblGrid>`, and `<w:tcW>`."""
+        if not col_dxas:
+            return
+        total_dxa = max(1440, int(sum(col_dxas)))
+        tbl_el = tbl._tbl
+        tblPr = tbl_el.tblPr
+
+        # Replace or insert <w:tblW w:w="<dxa>" w:type="dxa"/>
+        for old_w in list(tblPr.findall(qn("w:tblW"))):
+            tblPr.remove(old_w)
+        tblW = OxmlElement("w:tblW")
+        tblW.set(qn("w:w"), str(total_dxa))
+        tblW.set(qn("w:type"), "dxa")
+        style_el = tblPr.find(qn("w:tblStyle"))
+        if style_el is not None:
+            tblPr.insert(list(tblPr).index(style_el) + 1, tblW)
+        else:
+            tblPr.insert(0, tblW)
+
+        # Replace or insert <w:tblLayout w:type="fixed"/>
+        for old_lay in list(tblPr.findall(qn("w:tblLayout"))):
+            tblPr.remove(old_lay)
+        tblLayout = OxmlElement("w:tblLayout")
+        tblLayout.set(qn("w:type"), "fixed")
+        tblPr.append(tblLayout)
+
+        # Rebuild <w:tblGrid> with exact <w:gridCol w:w="..."/> entries
+        tblGrid = tbl_el.find(qn("w:tblGrid"))
+        if tblGrid is None:
+            tblGrid = OxmlElement("w:tblGrid")
+            tbl_el.insert(list(tbl_el).index(tblPr) + 1, tblGrid)
+        for old_gc in list(tblGrid.findall(qn("w:gridCol"))):
+            tblGrid.remove(old_gc)
+        for cw in col_dxas:
+            gc = OxmlElement("w:gridCol")
+            gc.set(qn("w:w"), str(max(240, int(cw))))
+            tblGrid.append(gc)
+
+        # Sync explicit <w:tcW w:w="..." w:type="dxa"/> on every <w:tc> respecting <w:gridSpan>
+        ncols = len(col_dxas)
+        for tr in tbl_el.findall(qn("w:tr")):
+            c_idx = 0
+            for tc in tr.findall(qn("w:tc")):
+                tcPr = tc.find(qn("w:tcPr"))
+                if tcPr is None:
+                    tcPr = OxmlElement("w:tcPr")
+                    tc.insert(0, tcPr)
+                gs_el = tcPr.find(qn("w:gridSpan"))
+                span = 1
+                if gs_el is not None:
+                    try:
+                        span = max(1, int(gs_el.get(qn("w:val"), "1")))
+                    except ValueError as exc:
+                        log_suppressed(_logger, "Failed parsing table cell gridSpan", exc)
+                end_c = min(ncols, c_idx + span)
+                cell_dxa = sum(col_dxas[c_idx:end_c]) if c_idx < ncols else col_dxas[-1]
+                for old_tcw in list(tcPr.findall(qn("w:tcW"))):
+                    tcPr.remove(old_tcw)
+                tcW = OxmlElement("w:tcW")
+                tcW.set(qn("w:w"), str(max(240, int(cell_dxa))))
+                tcW.set(qn("w:type"), "dxa")
+                tcPr.insert(0, tcW)
+                c_idx += span
+
+    def _polish_publication_table(
+        self,
+        tbl,
+        target_cols: int,
+        rows: List[Any],
+        header_row_count: Optional[int] = None,
+        has_footnotes: bool = False,
+    ) -> None:
+        """Upgrade a rendered data table to publication-grade DXA fixed widths, booktabs rules, and panel styling."""
+        # 1. Prune redundant empty TableNote spacer paragraph emitted by format_docx_table when no footnotes exist
+        if not has_footnotes:
+            body = self.doc.element.body
+            non_sect = [el for el in body if el.tag != qn("w:sectPr")]
+            if non_sect and non_sect[-1].tag == qn("w:p"):
+                last_p = non_sect[-1]
+                pPr = last_p.find(qn("w:pPr"))
+                pStyle = pPr.find(qn("w:pStyle")) if pPr is not None else None
+                txt = "".join(t.text or "" for t in last_p.iter(qn("w:t"))).strip()
+                has_special = (
+                    last_p.find(f".//{qn('w:drawing')}") is not None
+                    or last_p.find(f".//{qn('w:bookmarkStart')}") is not None
+                    or last_p.find(f".//{qn('w:br')}") is not None
+                    or (pPr is not None and pPr.find(qn("w:sectPr")) is not None)
+                )
+                if not txt and not has_special and pStyle is not None and pStyle.get(qn("w:val")) == "TableNote":
+                    body.remove(last_p)
+
+        ncols = max(1, int(target_cols))
+        avail_dxa = self._available_content_width_dxa()
+        tbl_el = tbl._tbl
+        tr_els = tbl_el.findall(qn("w:tr"))
+        if not tr_els:
+            return
+
+        # 2. Compute content-weighted column widths with sensible min/max bounds so no column wraps single characters
+        col_text_lens = [4] * ncols
+        col_max_word = [3] * ncols
+        for tr in tr_els:
+            c_idx = 0
+            for tc in tr.findall(qn("w:tc")):
+                tcPr = tc.find(qn("w:tcPr"))
+                gs_el = tcPr.find(qn("w:gridSpan")) if tcPr is not None else None
+                span = 1
+                if gs_el is not None:
+                    try:
+                        span = max(1, int(gs_el.get(qn("w:val"), "1")))
+                    except ValueError as exc:
+                        log_suppressed(_logger, "Failed parsing gridSpan during width calculation", exc)
+                if span == 1 and c_idx < ncols:
+                    cell_txt = " ".join(t.text or "" for t in tc.iter(qn("w:t"))).strip()
+                    if cell_txt:
+                        col_text_lens[c_idx] = max(col_text_lens[c_idx], min(len(cell_txt), 44))
+                        longest_tok = max((len(tok) for tok in cell_txt.split()), default=3)
+                        col_max_word[c_idx] = max(col_max_word[c_idx], min(longest_tok, 16))
+                c_idx += span
+
+        weights = [max(float(tl), float(mw) * 1.4, 5.0) for tl, mw in zip(col_text_lens, col_max_word)]
+        total_w = max(sum(weights), 1.0)
+        # Sensible min/max column bounds scaled to table width
+        min_col_dxa = max(560, int(avail_dxa / max(ncols * 2.1, 2.5)))
+        max_col_dxa = int(avail_dxa * (0.42 if ncols >= 4 else 0.65))
+        raw_dxas = [
+            max(min_col_dxa, min(max_col_dxa, int(round((w / total_w) * avail_dxa))))
+            for w in weights
+        ]
+        # Rescale proportionally so sum(col_dxas) == avail_dxa exactly
+        scale = avail_dxa / float(max(sum(raw_dxas), 1))
+        col_dxas = [max(480, int(round(d * scale))) for d in raw_dxas]
+        diff = avail_dxa - sum(col_dxas)
+        if col_dxas and diff != 0:
+            widest_i = max(range(ncols), key=lambda idx: col_dxas[idx])
+            col_dxas[widest_i] = max(480, col_dxas[widest_i] + diff)
+
+        self._set_table_explicit_dxa_widths(tbl, col_dxas)
+
+        # 3. Booktabs rules (1.5pt top/bottom #003366, 0.75pt midrule after header, zero vertical lines)
+        tblPr = tbl_el.tblPr
+        for old_b in list(tblPr.findall(qn("w:tblBorders"))):
+            tblPr.remove(old_b)
+        tblPr.append(
+            parse_xml(
+                f'<w:tblBorders {nsdecls("w")}>'
+                f'<w:top w:val="single" w:sz="12" w:space="0" w:color="003366"/>'
+                f'<w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+                f'<w:bottom w:val="single" w:sz="12" w:space="0" w:color="003366"/>'
+                f'<w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+                f'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
+                f'<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+                f"</w:tblBorders>"
+            )
+        )
+        for old_m in list(tblPr.findall(qn("w:tblCellMar"))):
+            tblPr.remove(old_m)
+        pad_lr = "75" if ncols >= 8 else "110"
+        tblPr.append(
+            parse_xml(
+                f'<w:tblCellMar {nsdecls("w")}>'
+                f'<w:top w:w="70" w:type="dxa"/>'
+                f'<w:bottom w:w="70" w:type="dxa"/>'
+                f'<w:left w:w="{pad_lr}" w:type="dxa"/>'
+                f'<w:right w:w="{pad_lr}" w:type="dxa"/>'
+                f"</w:tblCellMar>"
+            )
+        )
+
+        # 4. Adaptive clean font sizing inside wide tables (9.5pt for <=6 cols, 8.5pt for 7-9, 7.5pt for 10+)
+        if ncols >= 10:
+            body_sz_half = "15"   # 7.5 pt
+            mono_sz_half = "14"   # 7.0 pt
+        elif ncols >= 7:
+            body_sz_half = "17"   # 8.5 pt
+            mono_sz_half = "15"   # 7.5 pt
+        else:
+            body_sz_half = "19"   # 9.5 pt
+            mono_sz_half = "17"   # 8.5 pt
+
+        eff_hdr_rows = max(1, int(header_row_count or 1))
+        for r_idx, tr in enumerate(tr_els):
+            trPr = tr.find(qn("w:trPr"))
+            if trPr is None:
+                trPr = OxmlElement("w:trPr")
+                tr.insert(0, trPr)
+            if trPr.find(qn("w:cantSplit")) is None:
+                trPr.append(OxmlElement("w:cantSplit"))
+
+            row_meta = rows[r_idx] if r_idx < len(rows) else None
+            is_panel_row = isinstance(row_meta, dict) and bool(row_meta.get("is_panel"))
+            is_header_row = (r_idx < eff_hdr_rows) and not is_panel_row
+            if r_idx < eff_hdr_rows and trPr.find(qn("w:tblHeader")) is None:
+                trPr.append(OxmlElement("w:tblHeader"))
+
+            for tc in tr.findall(qn("w:tc")):
+                tcPr = tc.find(qn("w:tcPr"))
+                if tcPr is None:
+                    tcPr = OxmlElement("w:tcPr")
+                    tc.insert(0, tcPr)
+
+                if is_panel_row:
+                    # Subtle #EDF2F7 panel banner fill with crisp #003366 bold text
+                    for old_shd in list(tcPr.findall(qn("w:shd"))):
+                        tcPr.remove(old_shd)
+                    tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="EDF2F7"/>'))
+                    for old_tb in list(tcPr.findall(qn("w:tcBorders"))):
+                        tcPr.remove(old_tb)
+                    tcPr.append(
+                        parse_xml(
+                            f'<w:tcBorders {nsdecls("w")}>'
+                            f'<w:top w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>'
+                            f'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>'
+                            f"</w:tcBorders>"
+                        )
+                    )
+                    for p_el in tc.findall(qn("w:p")):
+                        pPr = p_el.find(qn("w:pPr"))
+                        if pPr is None:
+                            pPr = OxmlElement("w:pPr")
+                            p_el.insert(0, pPr)
+                        for old_jc in list(pPr.findall(qn("w:jc"))):
+                            pPr.remove(old_jc)
+                        jc = OxmlElement("w:jc")
+                        jc.set(qn("w:val"), "left")
+                        pPr.append(jc)
+                elif is_header_row:
+                    for old_shd in list(tcPr.findall(qn("w:shd"))):
+                        tcPr.remove(old_shd)
+                    tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="003366"/>'))
+                    if r_idx == eff_hdr_rows - 1:
+                        for old_tb in list(tcPr.findall(qn("w:tcBorders"))):
+                            tcPr.remove(old_tb)
+                        tcPr.append(
+                            parse_xml(
+                                f'<w:tcBorders {nsdecls("w")}>'
+                                f'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="003366"/>'
+                                f"</w:tcBorders>"
+                            )
+                        )
+
+                for r_el in tc.iter(qn("w:r")):
+                    rPr = r_el.find(qn("w:rPr"))
+                    if rPr is None:
+                        rPr = OxmlElement("w:rPr")
+                        r_el.insert(0, rPr)
+                    rf = rPr.find(qn("w:rFonts"))
+                    is_mono_run = rf is not None and (rf.get(qn("w:ascii")) or "").lower() == "consolas"
+                    sz_val = mono_sz_half if is_mono_run else body_sz_half
+                    for tag_sz in ("w:sz", "w:szCs"):
+                        el_sz = rPr.find(qn(tag_sz))
+                        if el_sz is None:
+                            el_sz = OxmlElement(tag_sz)
+                            rPr.append(el_sz)
+                        el_sz.set(qn("w:val"), sz_val)
+                    if is_panel_row:
+                        if rPr.find(qn("w:b")) is None:
+                            rPr.append(OxmlElement("w:b"))
+                        col_el = rPr.find(qn("w:color"))
+                        if col_el is None:
+                            col_el = OxmlElement("w:color")
+                            rPr.append(col_el)
+                        col_el.set(qn("w:val"), "003366")
+                    elif is_header_row:
+                        if rPr.find(qn("w:b")) is None:
+                            rPr.append(OxmlElement("w:b"))
+                        col_el = rPr.find(qn("w:color"))
+                        if col_el is None:
+                            col_el = OxmlElement("w:color")
+                            rPr.append(col_el)
+                        col_el.set(qn("w:val"), "FFFFFF")
 
     def cleanup(self) -> None:
         try:
@@ -574,7 +876,26 @@ class DocxBuilder:
         if labels:
             add_bookmarks_to_paragraph(p, labels, self._bookmark_state)
         self._has_body_content = True
+        self._seen_heading = True
         self._at_fresh_page = False
+
+    def _detect_frontmatter_role(self, text: str) -> Optional[str]:
+        """Classify unwrapped journal `\\twocolumn[...]` frontmatter blocks for crisp semantic Word styling."""
+        if self._seen_heading:
+            return None
+        s = (text or "").strip()
+        if not s.startswith("{"):
+            return None
+        head = s[:120]
+        if r"\hfill" in s and re.search(r"\\(?:footnotesize|scriptsize)(?![a-zA-Z])", head) and r"\bfseries" in head:
+            return "banner"
+        if re.search(r"\\(?:LARGE|Huge|huge)(?![a-zA-Z])", head):
+            return "article_title"
+        if re.search(r"\\(?:normalsize|large|Large)(?![a-zA-Z])", head) and r"\bfseries" in head:
+            return "authors"
+        if re.search(r"\\(?:footnotesize|scriptsize|small)(?![a-zA-Z])", head) and r"\itshape" in head:
+            return "affiliation"
+        return None
 
     def add_paragraph(
         self,
@@ -595,8 +916,15 @@ class DocxBuilder:
         if not text:
             return
 
+        fm_role: Optional[str] = None
+        eff_text = text
+        if style == "Normal" and not bullet and not numbered and not list_label:
+            fm_role = self._detect_frontmatter_role(text)
+            if fm_role == "banner":
+                eff_text = re.sub(r"\\hfill(?![a-zA-Z])", "  —  ", eff_text)
+
         runs = parse_latex_to_runs(
-            text,
+            eff_text,
             bib_db=bib_db,
             cited_keys=cited_keys,
             label_map=label_map,
@@ -605,11 +933,63 @@ class DocxBuilder:
         if not runs or not "".join(r.get("text", "") for r in runs).strip():
             return
 
-        p = self.doc.add_paragraph(style=style)
+        eff_style = style
+        eff_align = alignment
+        color_rgb: Tuple[int, int, int] = (31, 41, 55)
+        font_sz_override: Optional[float] = None
+
+        if fm_role == "banner":
+            eff_style = "Subtitle"
+            eff_align = WD_ALIGN_PARAGRAPH.LEFT
+            color_rgb = (0, 51, 102)
+            font_sz_override = 8.5
+        elif fm_role == "article_title":
+            eff_style = "Title"
+            eff_align = WD_ALIGN_PARAGRAPH.LEFT if r"\raggedright" in text else WD_ALIGN_PARAGRAPH.CENTER
+            color_rgb = (0, 51, 102)
+            font_sz_override = 15.5
+        elif fm_role == "authors":
+            eff_style = "Subtitle"
+            eff_align = WD_ALIGN_PARAGRAPH.LEFT
+            color_rgb = (15, 23, 42)
+            font_sz_override = 10.5
+        elif fm_role == "affiliation":
+            eff_style = "Subtitle"
+            eff_align = WD_ALIGN_PARAGRAPH.LEFT
+            color_rgb = (71, 85, 105)
+            font_sz_override = 9.0
+
+        p = self.doc.add_paragraph(style=eff_style)
+        self._ensure_explicit_normal_style(p, eff_style)
         pPr = p._p.get_or_add_pPr()
         pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
-        if alignment is not None:
-            p.alignment = alignment
+        if eff_align is not None:
+            p.alignment = eff_align
+
+        if fm_role == "banner":
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(4)
+            p.paragraph_format.keep_with_next = True
+            pPr.append(
+                parse_xml(
+                    f'<w:pBdr {nsdecls("w")}>'
+                    f'<w:bottom w:val="single" w:sz="6" w:space="3" w:color="003366"/>'
+                    f"</w:pBdr>"
+                )
+            )
+        elif fm_role == "article_title":
+            p.paragraph_format.space_before = Pt(4)
+            p.paragraph_format.space_after = Pt(6)
+            p.paragraph_format.line_spacing = 1.15
+            p.paragraph_format.keep_with_next = True
+        elif fm_role == "authors":
+            p.paragraph_format.space_before = Pt(2)
+            p.paragraph_format.space_after = Pt(3)
+            p.paragraph_format.keep_with_next = True
+        elif fm_role == "affiliation":
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(2)
+            p.paragraph_format.line_spacing = 1.15
 
         style_sizes = {
             "Normal": self.body_font_size_pt,
@@ -622,8 +1002,8 @@ class DocxBuilder:
             "CalloutQuote": 10.5,
             "EquationText": 10.5,
         }
-        font_sz = style_sizes.get(style, self.body_font_size_pt)
-        mono_sz = max(8.0, self.body_font_size_pt - 1.5) if style == "Normal" else max(8.0, font_sz - 1.0)
+        font_sz = font_sz_override if font_sz_override is not None else style_sizes.get(eff_style, self.body_font_size_pt)
+        mono_sz = max(8.0, self.body_font_size_pt - 1.5) if eff_style == "Normal" else max(8.0, font_sz - 1.0)
 
         if bullet or numbered or list_label:
             left_in = 0.35 + (0.25 * max(0, ilvl))
@@ -638,7 +1018,14 @@ class DocxBuilder:
             r_b.bold = bool(numbered)
             r_b.font.color.rgb = RGBColor(30, 58, 138)
 
-        self._apply_runs(p, runs, font_name="Calibri", font_size_pt=font_sz, mono_size_pt=mono_sz)
+        self._apply_runs(
+            p,
+            runs,
+            font_name="Calibri",
+            font_size_pt=font_sz,
+            mono_size_pt=mono_sz,
+            color_rgb=color_rgb,
+        )
         if labels:
             add_bookmarks_to_paragraph(p, labels, self._bookmark_state)
         self._has_body_content = True
@@ -832,8 +1219,18 @@ class DocxBuilder:
                 bookmark_state=self._bookmark_state,
                 header_row_count=header_row_count,
             )
+            if self.doc.tables:
+                self._polish_publication_table(
+                    self.doc.tables[-1],
+                    target_cols=target_cols,
+                    rows=rows,
+                    header_row_count=header_row_count,
+                    has_footnotes=bool(footnotes),
+                )
             self.end_landscape()
         else:
+            if not caption and not raw_caption:
+                self._ensure_inter_table_separator()
             format_docx_table(
                 self.doc,
                 caption,
@@ -850,6 +1247,16 @@ class DocxBuilder:
                 bookmark_state=self._bookmark_state,
                 header_row_count=header_row_count,
             )
+            if self.doc.tables:
+                self._polish_publication_table(
+                    self.doc.tables[-1],
+                    target_cols=target_cols,
+                    rows=rows,
+                    header_row_count=header_row_count,
+                    has_footnotes=bool(footnotes),
+                )
+        self._has_body_content = True
+        self._at_fresh_page = False
 
     def _render_single_equation_row(
         self,
@@ -862,6 +1269,8 @@ class DocxBuilder:
         tag_bare: bool = False,
     ) -> None:
         # Borderless 2-column <w:cantSplit/> layout: centered native OMML (avail - 0.85 in) + right-aligned (X.Y) number
+        if not keep_with_next:
+            self._ensure_inter_table_separator()
         tbl = self.doc.add_table(rows=1, cols=2)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
         tbl._tbl.tblPr.append(
@@ -878,11 +1287,12 @@ class DocxBuilder:
         trPr = tbl.rows[0]._tr.get_or_add_trPr()
         trPr.append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
 
-        avail = self._available_content_width_in()
+        avail_dxa = self._available_content_width_dxa()
+        num_dxa = 1224  # 0.85 in
+        eq_dxa = max(3600, avail_dxa - num_dxa)
+        self._set_table_explicit_dxa_widths(tbl, [eq_dxa, num_dxa])
         c_eq = tbl.rows[0].cells[0]
         c_num = tbl.rows[0].cells[1]
-        c_eq.width = Inches(max(2.5, avail - 0.85))
-        c_num.width = Inches(0.85)
 
         for c in (c_eq, c_num):
             c._tc.get_or_add_tcPr().append(parse_xml(f'<w:vAlign {nsdecls("w")} w:val="center"/>'))
@@ -899,6 +1309,8 @@ class DocxBuilder:
         p_eq = c_eq.paragraphs[0]
         p_eq.style = "EquationText"
         p_eq.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_eq.paragraph_format.space_before = Pt(3)
+        p_eq.paragraph_format.space_after = Pt(max(3.0, trailing_space_pt))
         _harden_eq_para(p_eq, kwn=keep_with_next)
 
         if omml_paras:
@@ -919,6 +1331,8 @@ class DocxBuilder:
         p_num = c_num.paragraphs[0]
         p_num.style = "EquationText"
         p_num.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p_num.paragraph_format.space_before = Pt(3)
+        p_num.paragraph_format.space_after = Pt(max(3.0, trailing_space_pt))
         _harden_eq_para(p_num, kwn=keep_with_next)
         if eq_num:
             rn = p_num.add_run(eq_num if tag_bare else f"({eq_num})")
@@ -926,11 +1340,6 @@ class DocxBuilder:
             rn.font.size = Pt(10.0)
             rn.font.color.rgb = RGBColor(71, 85, 105)
 
-        if trailing_space_pt > 0:
-            p_sp = self.doc.add_paragraph(style="EquationText")
-            p_sp.paragraph_format.space_before = Pt(0)
-            p_sp.paragraph_format.space_after = Pt(trailing_space_pt)
-            _harden_eq_para(p_sp, kwn=False)
         self._has_body_content = True
         self._at_fresh_page = False
 
@@ -981,6 +1390,86 @@ class DocxBuilder:
             tag_bare=bool(explicit_tag is not None and is_tag_starred),
         )
 
+    def _render_shaded_abstract_paragraphs(
+        self,
+        body: str,
+        bib_db: Optional[Dict[str, Dict[str, str]]] = None,
+        cited_keys: Optional[List[str]] = None,
+        label_map: Optional[Dict[str, str]] = None,
+        nameref_map: Optional[Dict[str, str]] = None,
+    ) -> None:
+        """Render an abstract/summary box (`\\colorbox{absbg}{\\parbox{...}{...}}`) as crisp shaded Word paragraphs."""
+        raw_paras = [
+            p.strip()
+            for p in re.split(r"\n\s*\n|\\par(?![a-zA-Z])", body or "")
+            if p.strip()
+        ]
+        rendered: List[Tuple[str, List[Dict[str, Any]]]] = []
+        for rp in raw_paras:
+            runs = parse_latex_to_runs(
+                rp,
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+            )
+            plain = "".join(r.get("text", "") for r in runs).strip()
+            if runs and plain:
+                rendered.append((plain, runs))
+        if not rendered:
+            return
+
+        total = len(rendered)
+        for idx, (plain, runs) in enumerate(rendered):
+            p = self.doc.add_paragraph(style="CalloutQuote")
+            p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            p.paragraph_format.left_indent = Inches(0.12)
+            p.paragraph_format.right_indent = Inches(0.08)
+            p.paragraph_format.widow_control = True
+            pPr = p._p.get_or_add_pPr()
+            pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+            pPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="F4F7FA"/>'))
+            pPr.append(
+                parse_xml(
+                    f'<w:pBdr {nsdecls("w")}>'
+                    f'<w:left w:val="single" w:sz="24" w:space="8" w:color="003366"/>'
+                    f'<w:top w:val="single" w:sz="4" w:space="6" w:color="D8E2EC"/>'
+                    f'<w:right w:val="single" w:sz="4" w:space="8" w:color="D8E2EC"/>'
+                    f'<w:bottom w:val="single" w:sz="4" w:space="6" w:color="D8E2EC"/>'
+                    f'<w:between w:val="none"/>'
+                    f"</w:pBdr>"
+                )
+            )
+            is_heading_line = idx == 0 and plain.lower() in ("abstract", "summary", "structured abstract")
+            if is_heading_line:
+                p.paragraph_format.space_before = Pt(4)
+                p.paragraph_format.space_after = Pt(3)
+                p.paragraph_format.keep_with_next = True
+                for cr in runs:
+                    cr["bold"] = True
+                self._apply_runs(
+                    p,
+                    runs,
+                    font_name="Calibri",
+                    font_size_pt=10.5,
+                    mono_size_pt=9.0,
+                    color_rgb=(0, 51, 102),
+                )
+            else:
+                p.paragraph_format.line_spacing = 1.18
+                p.paragraph_format.space_before = Pt(2)
+                p.paragraph_format.space_after = Pt(8 if idx == total - 1 else 4)
+                self._apply_runs(
+                    p,
+                    runs,
+                    font_name="Calibri",
+                    font_size_pt=9.5,
+                    mono_size_pt=8.5,
+                    color_rgb=(31, 41, 55),
+                )
+        self._has_body_content = True
+        self._at_fresh_page = False
+
     def add_callout_box(
         self,
         tcolorbox_block: str,
@@ -989,7 +1478,7 @@ class DocxBuilder:
         label_map: Optional[Dict[str, str]] = None,
         nameref_map: Optional[Dict[str, str]] = None,
     ) -> None:
-        """Render a LaTeX `tcolorbox` as a clean shaded accent-bordered callout box."""
+        """Render a LaTeX `tcolorbox` or abstract box cleanly with ZERO empty ghost `CalloutQuote` paragraphs."""
         opts = ""
         body = tcolorbox_block
         m_open = re.match(r"^\s*\\begin\{tcolorbox\}", tcolorbox_block)
@@ -1005,6 +1494,16 @@ class DocxBuilder:
             end_idx = tcolorbox_block.rfind(r"\end{tcolorbox}")
             body = tcolorbox_block[pos : end_idx if end_idx != -1 else len(tcolorbox_block)].strip()
 
+        if "abstractbox=true" in opts:
+            self._render_shaded_abstract_paragraphs(
+                body,
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+            )
+            return
+
         box_title = ""
         tm = re.search(r"title\s*=\s*", opts)
         if tm:
@@ -1016,12 +1515,19 @@ class DocxBuilder:
                 end_c = opts.find(",", tpos)
                 box_title = opts[tpos : end_c if end_c != -1 else len(opts)].strip()
 
-        accent = "1E3A8A"
+        accent = "003366"
         bg_fill = "F8FAFC"
-        if "Maroon" in opts or "yellow" in opts:
+        opts_low = opts.lower()
+        if "maroon" in opts_low or "yellow" in opts_low:
             accent = "881337"
             bg_fill = "FEFCE8"
-        elif "teal" in opts.lower() or "green" in opts.lower():
+        elif "darkorchid" in opts_low or "purple" in opts_low:
+            accent = "6B21A8"
+            bg_fill = "FAF5FF"
+        elif "forestgreen" in opts_low or "green" in opts_low:
+            accent = "166534"
+            bg_fill = "F0FDF4"
+        elif "teal" in opts_low:
             accent = "0F766E"
             bg_fill = "F0FDFA"
 
@@ -1038,15 +1544,66 @@ class DocxBuilder:
                 self.add_callout_box(after, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
             return
 
+        # Pre-parse callout lines so an empty tcolorbox never creates a ghost table or empty CalloutQuote paragraph
+        body_clean = re.sub(r"\\begin\{(?:itemize|enumerate)\}(?:\[[^\]]*\])?", "\n\n", body)
+        body_clean = re.sub(r"\\end\{(?:itemize|enumerate)\}", "\n\n", body_clean)
+        body_clean = re.sub(r"\\item(?:\[[^\]]*\])?\s*", "\n\n• ", body_clean)
+
+        # Preserve \begin{flushright}...\end{flushright} alignment inside signature/declaration boxes
+        segments: List[Tuple[str, Optional[int]]] = []
+        fr_pat = re.compile(r"\\begin\{flushright\}(.*?)\\end\{flushright\}", re.DOTALL)
+        cur_p = 0
+        for fm in fr_pat.finditer(body_clean):
+            if fm.start() > cur_p:
+                segments.append((body_clean[cur_p : fm.start()], None))
+            segments.append((fm.group(1), WD_ALIGN_PARAGRAPH.RIGHT))
+            cur_p = fm.end()
+        if cur_p < len(body_clean):
+            segments.append((body_clean[cur_p:], None))
+
+        parsed_lines: List[Tuple[List[Dict[str, Any]], Optional[int]]] = []
+        for seg_txt, seg_align in segments:
+            # Split cleanly on blank lines, \par, and explicit \\ linebreaks so lines never glue together
+            raw_chunks = re.split(r"\n\s*\n|\\par(?![a-zA-Z])|\\\\(?:\*)?(?:\[[^\]]*\])?", seg_txt)
+            for chunk in raw_chunks:
+                chunk_s = chunk.strip()
+                if not chunk_s:
+                    continue
+                runs = parse_latex_to_runs(
+                    chunk_s,
+                    bib_db=bib_db,
+                    cited_keys=cited_keys,
+                    label_map=label_map,
+                    nameref_map=nameref_map,
+                )
+                if runs and "".join(r.get("text", "") for r in runs).strip():
+                    parsed_lines.append((runs, seg_align))
+
+        title_runs: List[Dict[str, Any]] = []
+        if box_title:
+            title_runs = parse_latex_to_runs(
+                box_title,
+                bib_db=bib_db,
+                cited_keys=cited_keys,
+                label_map=label_map,
+                nameref_map=nameref_map,
+            )
+            if not "".join(r.get("text", "") for r in title_runs).strip():
+                title_runs = []
+
+        if not title_runs and not parsed_lines:
+            return
+
+        self._ensure_inter_table_separator()
         tbl = self.doc.add_table(rows=1, cols=1)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        self._set_table_explicit_dxa_widths(tbl, [self._available_content_width_dxa()])
         trPr = tbl.rows[0]._tr.get_or_add_trPr()
         trPr.append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
 
         cell = tbl.rows[0].cells[0]
-        cell.width = Inches(8.8 if self.is_landscape else 6.2)
         tcPr = cell._tc.get_or_add_tcPr()
-        tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{bg_fill}"/>'))
+        tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="{bg_fill}"/>'))
         tcPr.append(
             parse_xml(
                 f'<w:tcBorders {nsdecls("w")}>'
@@ -1068,38 +1625,34 @@ class DocxBuilder:
 
         first_p_used = False
 
-        def _next_cell_p():
+        def _next_cell_p(align_override: Optional[int] = None):
             nonlocal first_p_used
             if not first_p_used:
                 first_p_used = True
                 p = cell.paragraphs[0]
                 p.style = "CalloutQuote"
-                return p
-            return cell.add_paragraph(style="CalloutQuote")
+            else:
+                p = cell.add_paragraph(style="CalloutQuote")
+            p.paragraph_format.space_before = Pt(1)
+            p.paragraph_format.space_after = Pt(3)
+            p.paragraph_format.line_spacing = 1.2
+            p.paragraph_format.widow_control = True
+            if align_override is not None:
+                p.alignment = align_override
+            return p
 
-        if box_title:
+        if title_runs:
             pt = _next_cell_p()
-            t_runs = parse_latex_to_runs(box_title, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
-            for cr in t_runs:
+            for cr in title_runs:
                 cr["bold"] = True
-            self._apply_runs(pt, t_runs, font_name="Calibri", font_size_pt=10.5, color_rgb=(30, 58, 138))
+            self._apply_runs(pt, title_runs, font_name="Calibri", font_size_pt=10.5, color_rgb=(0, 51, 102))
 
-        body_clean = re.sub(r"\\begin\{(?:itemize|enumerate)\}(?:\[[^\]]*\])?", "\n\n", body)
-        body_clean = re.sub(r"\\end\{(?:itemize|enumerate)\}", "\n\n", body_clean)
-        body_clean = re.sub(r"\\item(?:\[[^\]]*\])?\s*", "\n\n• ", body_clean)
-        for para in re.split(r"\n\s*\n", body_clean):
-            para = para.strip()
-            if not para:
-                continue
-            runs = parse_latex_to_runs(para, bib_db=bib_db, cited_keys=cited_keys, label_map=label_map, nameref_map=nameref_map)
-            if not runs:
-                continue
-            pc = _next_cell_p()
-            self._apply_runs(pc, runs, font_name="Calibri", font_size_pt=10.5, mono_size_pt=9.0)
+        for runs, seg_align in parsed_lines:
+            pc = _next_cell_p(align_override=seg_align)
+            self._apply_runs(pc, runs, font_name="Calibri", font_size_pt=10.0, mono_size_pt=9.0)
 
-        p_sp = self.doc.add_paragraph(style="CalloutQuote")
-        p_sp.paragraph_format.space_before = Pt(0)
-        p_sp.paragraph_format.space_after = Pt(4)
+        self._has_body_content = True
+        self._at_fresh_page = False
 
     def add_code_block(
         self,
@@ -1194,8 +1747,11 @@ class DocxBuilder:
                 add_bookmarks_to_paragraph(p_cap, lst_labels, self._bookmark_state)
                 bm_placed = True
 
+        if not caption:
+            self._ensure_inter_table_separator()
         tbl = self.doc.add_table(rows=1, cols=1)
         tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        self._set_table_explicit_dxa_widths(tbl, [self._available_content_width_dxa()])
         tbl._tbl.tblPr.append(
             parse_xml(
                 f'<w:tblBorders {nsdecls("w")}>'
@@ -1208,7 +1764,6 @@ class DocxBuilder:
         tbl.rows[0]._tr.get_or_add_trPr().append(parse_xml(f'<w:cantSplit {nsdecls("w")}/>'))
 
         cell = tbl.rows[0].cells[0]
-        cell.width = Inches(8.8 if self.is_landscape else 6.2)
 
         tcPr = cell._tc.get_or_add_tcPr()
         tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="F1F5F9"/>'))
@@ -1269,9 +1824,8 @@ class DocxBuilder:
         if lst_labels and not bm_placed:
             add_bookmarks_to_paragraph(p, lst_labels, self._bookmark_state)
 
-        p_sp = self.doc.add_paragraph(style="CodeBlock")
-        p_sp.paragraph_format.space_before = Pt(0)
-        p_sp.paragraph_format.space_after = Pt(4)
+        self._has_body_content = True
+        self._at_fresh_page = False
 
     def _add_caption_paragraph(
         self,

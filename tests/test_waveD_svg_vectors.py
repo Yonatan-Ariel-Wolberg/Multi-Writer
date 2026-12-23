@@ -27,6 +27,7 @@ import ast
 import io
 import os
 import pathlib
+import struct
 import sys
 import tempfile
 import unittest
@@ -36,6 +37,11 @@ from unittest import mock
 
 from PIL import Image
 from pypdf import PdfReader
+
+from multi_writer.data_studio.plotter import (
+    TableauPlotterEngine,
+    _ensure_png_dpi_chunk,
+)
 
 from multi_writer.export.docx_export import DocxEngine
 from multi_writer.export.exporter import ManuscriptExporter
@@ -573,32 +579,156 @@ Figure~\ref{fig:chart} renders cleanly in both PDF and Microsoft Word.
                 fh.write(original_tex)
 
             engines = discover_tex_engines()
-            self.assertTrue(
-                engines["has_native_tex"],
-                "Expected native TeX engine (pdflatex/latexmk) on PATH for live -no-shell-escape SVG test",
+            has_latex_backend = bool(
+                engines.get("pdflatex") or engines.get("xelatex") or engines.get("lualatex")
             )
+            has_tectonic = bool(engines.get("tectonic"))
 
             out_pdf = os.path.join(outer, "compiled_svg.pdf")
-            pdf_res = compile_overleaf_pdf(main_tex, out_pdf, pdf_engine="latex")
-            self.assertTrue(pdf_res["passed"], f"compile_overleaf_pdf failed: {pdf_res}")
-            self.assertEqual(pdf_res["returncode"], 0)
-            self.assertEqual(pdf_res["latex_errors"], 0)
-            self.assertIn("-no-shell-escape", " ".join(pdf_res.get("command") or []))
-            self.assertIn("figures/chart.svg", pdf_res.get("svg_assets_converted") or {})
-            self.assertTrue(os.path.isfile(out_pdf))
-            reader = PdfReader(out_pdf)
-            self.assertGreaterEqual(len(reader.pages), 1)
-
-            # Original source directory must stay 100% unmutated!
-            self.assertEqual(pathlib.Path(main_tex).read_text(encoding="utf-8"), original_tex)
-            self.assertFalse(os.path.exists(os.path.join(figs, "chart.png")))
-            self.assertFalse(os.path.exists(os.path.join(figs, "chart.pdf")))
-
-            # Dual compile & certify produces BOTH certified PDF + native <asvg:svgBlip> DOCX!
             dual_out = os.path.join(outer, "dual_out")
-            dual_res = dual_compile_and_certify(main_tex, dual_out, stem="svg_paper", pdf_engine="latex")
-            self.assertTrue(dual_res["certified"], f"dual_compile_and_certify failed: {dual_res['certification_reason']}")
-            _assert_docx_has_valid_svg_blip(self, os.path.join(dual_out, "svg_paper.docx"), expected_svg_count=1)
+
+            if has_latex_backend:
+                pdf_res = compile_overleaf_pdf(main_tex, out_pdf, pdf_engine="latex")
+                self.assertTrue(pdf_res["passed"], f"compile_overleaf_pdf failed: {pdf_res}")
+                self.assertEqual(pdf_res["returncode"], 0)
+                self.assertEqual(pdf_res["latex_errors"], 0)
+                self.assertIn("-no-shell-escape", " ".join(pdf_res.get("command") or []))
+                self.assertIn("figures/chart.svg", pdf_res.get("svg_assets_converted") or {})
+                self.assertTrue(os.path.isfile(out_pdf))
+                reader = PdfReader(out_pdf)
+                self.assertGreaterEqual(len(reader.pages), 1)
+
+                # Original source directory must stay 100% unmutated!
+                self.assertEqual(pathlib.Path(main_tex).read_text(encoding="utf-8"), original_tex)
+                self.assertFalse(os.path.exists(os.path.join(figs, "chart.png")))
+                self.assertFalse(os.path.exists(os.path.join(figs, "chart.pdf")))
+
+                # Dual compile & certify produces BOTH certified PDF + native <asvg:svgBlip> DOCX!
+                dual_res = dual_compile_and_certify(main_tex, dual_out, stem="svg_paper", pdf_engine="latex")
+                self.assertTrue(dual_res["certified"], f"dual_compile_and_certify failed: {dual_res['certification_reason']}")
+                _assert_docx_has_valid_svg_blip(self, os.path.join(dual_out, "svg_paper.docx"), expected_svg_count=1)
+            elif has_tectonic:
+                pdf_res = compile_overleaf_pdf(main_tex, out_pdf, pdf_engine="tectonic")
+                self.assertTrue(pdf_res["passed"], f"tectonic compile_overleaf_pdf failed: {pdf_res}")
+                self.assertEqual(pdf_res["returncode"], 0)
+                self.assertIn("figures/chart.svg", pdf_res.get("svg_assets_converted") or {})
+                self.assertTrue(os.path.isfile(out_pdf))
+                self.assertGreaterEqual(len(PdfReader(out_pdf).pages), 1)
+                self.assertEqual(pathlib.Path(main_tex).read_text(encoding="utf-8"), original_tex)
+                dual_res = dual_compile_and_certify(main_tex, dual_out, stem="svg_paper", pdf_engine="tectonic")
+                self.assertTrue(dual_res["pdf_compile"]["passed"])
+                _assert_docx_has_valid_svg_blip(self, os.path.join(dual_out, "svg_paper.docx"), expected_svg_count=1)
+            else:
+                # Bare CI runner with ZERO runnable TeX engine: must NOT report orphan latexmk or exit 127!
+                self.assertIsNone(engines.get("latexmk"))
+                self.assertFalse(engines["has_native_tex"])
+                pdf_res = compile_overleaf_pdf(main_tex, out_pdf, pdf_engine="auto")
+                self.assertTrue(pdf_res["passed"], f"Bare-PATH fallback compile_overleaf_pdf failed: {pdf_res}")
+                self.assertEqual(pdf_res["returncode"], 0)
+                expected_fb = "docx-exact" if engines.get("has_libreoffice") else "builtin"
+                self.assertEqual(pdf_res["engine"], expected_fb)
+                self.assertTrue(os.path.isfile(out_pdf))
+                self.assertGreaterEqual(len(PdfReader(out_pdf).pages), 1)
+
+                # Explicit pdf_engine="latex" reports clean missing-engine error rather than returncode 127
+                explicit_latex = compile_overleaf_pdf(main_tex, os.path.join(outer, "no_tex.pdf"), pdf_engine="latex")
+                self.assertFalse(explicit_latex["passed"])
+                self.assertNotEqual(explicit_latex["returncode"], 127)
+                self.assertTrue(explicit_latex.get("error"))
+
+                # Original source directory must stay 100% unmutated!
+                self.assertEqual(pathlib.Path(main_tex).read_text(encoding="utf-8"), original_tex)
+                self.assertFalse(os.path.exists(os.path.join(figs, "chart.png")))
+                self.assertFalse(os.path.exists(os.path.join(figs, "chart.pdf")))
+
+                # Dual compile cleanly produces fallback PDF + native <asvg:svgBlip> DOCX!
+                dual_res = dual_compile_and_certify(main_tex, dual_out, stem="svg_paper", pdf_engine="auto")
+                self.assertTrue(dual_res["pdf_compile"]["passed"])
+                self.assertEqual(dual_res["pdf_engine_used"], expected_fb)
+                _assert_docx_has_valid_svg_blip(self, os.path.join(dual_out, "svg_paper.docx"), expected_svg_count=1)
+
+    def test_plotter_export_png_600dpi_guarantees_phys_chunk_across_all_backends(self):
+        """Regression (#268/#270): every rasterizer backend (cairosvg, rsvg-convert, inkscape,
+        Pillow) emits a valid PNG carrying an exact pHYs DPI metadata chunk even when the
+        underlying CLI (e.g. rsvg-convert 2.50.7) omits pHYs.
+        """
+        # Build a minimal valid PNG strictly WITHOUT a pHYs chunk (simulating rsvg-convert 2.50.7)
+        buf = io.BytesIO()
+        Image.new("RGB", (120, 80), (0, 114, 178)).save(buf, format="PNG")
+        raw_no_phys = buf.getvalue()
+        self.assertEqual(raw_no_phys.find(b"pHYs"), -1)
+
+        def _assert_valid_phys(png_path: str, expected_dpi: int) -> None:
+            raw = pathlib.Path(png_path).read_bytes()
+            self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
+            phys_idx = raw.find(b"pHYs")
+            self.assertGreater(phys_idx, 0, f"Missing pHYs chunk in {png_path}")
+            # Exactly one pHYs chunk and it must precede IDAT
+            self.assertEqual(raw.count(b"pHYs"), 1)
+            self.assertLess(phys_idx, raw.find(b"IDAT"))
+            ppm_x, ppm_y, unit = struct.unpack(">IIB", raw[phys_idx + 4 : phys_idx + 13])
+            self.assertEqual(unit, 1)
+            expected_ppm = round(expected_dpi / 0.0254)
+            self.assertEqual(ppm_x, expected_ppm)
+            self.assertEqual(ppm_y, expected_ppm)
+            with Image.open(png_path) as im:
+                im.verify()
+            with Image.open(png_path) as im2:
+                dpi_info = im2.info.get("dpi")
+                self.assertIsNotNone(dpi_info)
+                self.assertAlmostEqual(dpi_info[0], float(expected_dpi), delta=1.5)
+                self.assertAlmostEqual(dpi_info[1], float(expected_dpi), delta=1.5)
+
+        with tempfile.TemporaryDirectory() as td:
+            # 0. Direct _ensure_png_dpi_chunk helper on PNG missing pHYs and replacing stale 72-DPI pHYs
+            direct_png = os.path.join(td, "direct.png")
+            pathlib.Path(direct_png).write_bytes(raw_no_phys)
+            self.assertTrue(_ensure_png_dpi_chunk(direct_png, 600))
+            _assert_valid_phys(direct_png, 600)
+            self.assertTrue(_ensure_png_dpi_chunk(direct_png, 300))
+            _assert_valid_phys(direct_png, 300)
+
+            # 1. cairosvg returning PNG without pHYs
+            fake_cairo = mock.MagicMock()
+            fake_cairo.svg2png.return_value = raw_no_phys
+            out_cairo = os.path.join(td, "cairo.png")
+            with mock.patch.dict(sys.modules, {"cairosvg": fake_cairo}):
+                res_c = TableauPlotterEngine.export_png_600dpi(_SAMPLE_CHART_SVG, out_cairo, dpi=600)
+            self.assertEqual(res_c["backend"], "cairosvg")
+            _assert_valid_phys(out_cairo, 600)
+
+            # 2. rsvg-convert returning PNG without pHYs (exact Linux rsvg-convert 2.50.7 defect)
+            out_rsvg = os.path.join(td, "rsvg.png")
+            with mock.patch.dict(sys.modules, {"cairosvg": None}), \
+                 mock.patch("multi_writer.data_studio.plotter.shutil.which", side_effect=lambda n: "/usr/bin/rsvg-convert" if n == "rsvg-convert" else None), \
+                 mock.patch("multi_writer.data_studio.plotter.subprocess.run", return_value=mock.MagicMock(returncode=0, stdout=raw_no_phys, stderr=b"")):
+                res_r = TableauPlotterEngine.export_png_600dpi(_SAMPLE_CHART_SVG, out_rsvg, dpi=600)
+            self.assertEqual(res_r["backend"], "rsvg-convert")
+            _assert_valid_phys(out_rsvg, 600)
+
+            # 3. inkscape writing PNG without pHYs
+            out_ink = os.path.join(td, "inkscape.png")
+
+            def _fake_inkscape(cmd, **kwargs):
+                for arg in cmd:
+                    if arg.startswith("--export-filename="):
+                        pathlib.Path(arg.split("=", 1)[1]).write_bytes(raw_no_phys)
+                return mock.MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+            with mock.patch.dict(sys.modules, {"cairosvg": None}), \
+                 mock.patch("multi_writer.data_studio.plotter.shutil.which", side_effect=lambda n: "/usr/bin/inkscape" if n == "inkscape" else None), \
+                 mock.patch("multi_writer.data_studio.plotter.subprocess.run", side_effect=_fake_inkscape):
+                res_i = TableauPlotterEngine.export_png_600dpi(_SAMPLE_CHART_SVG, out_ink, dpi=600)
+            self.assertEqual(res_i["backend"], "inkscape")
+            _assert_valid_phys(out_ink, 600)
+
+            # 4. Pillow pure-Python fallback
+            out_pil = os.path.join(td, "pillow.png")
+            with mock.patch.dict(sys.modules, {"cairosvg": None}), \
+                 mock.patch("multi_writer.data_studio.plotter.shutil.which", return_value=None):
+                res_p = TableauPlotterEngine.export_png_600dpi(_SAMPLE_CHART_SVG, out_pil, dpi=600)
+            self.assertEqual(res_p["backend"], "pillow")
+            _assert_valid_phys(out_pil, 600)
 
     def test_zero_silent_except_pass_in_svg_vector_owned_files(self):
         repo_root = pathlib.Path(__file__).resolve().parent.parent
@@ -606,6 +736,7 @@ Figure~\ref{fig:chart} renders cleanly in both PDF and Microsoft Word.
             repo_root / "multiwriter" / "docx_engine" / "svg_vector.py",
             repo_root / "multiwriter" / "docx_engine" / "builder.py",
             repo_root / "multi_writer" / "export" / "docx_export.py",
+            repo_root / "multi_writer" / "data_studio" / "plotter.py",
             repo_root / "multiwriter" / "compiler.py",
             pathlib.Path(__file__).resolve(),
         ]

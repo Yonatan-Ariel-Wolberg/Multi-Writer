@@ -266,7 +266,12 @@ _UNARY_OR_ORD_SYMBOLS = {
     "neg": "¬", "lnot": "¬", "forall": "∀", "exists": "∃", "infty": "∞",
     "emptyset": "∅", "varnothing": "∅",
     "dots": "…", "ldots": "…", "cdots": "⋯", "vdots": "⋮", "ddots": "⋱",
-    "dagger": "†", "ddagger": "‡", "ast": "*", "star": "★", "prime": "′",
+    "dotsb": "⋯", "dotsc": "…", "dotsi": "⋯", "dotsm": "⋯", "dotso": "…",
+    "dagger": "†", "ddagger": "‡", "dag": "†", "ddag": "‡",
+    "S": "§", "mathsection": "§", "P": "¶", "mathparagraph": "¶",
+    "ell": "ℓ", "hbar": "ℏ", "wp": "℘", "Re": "ℜ", "Im": "ℑ", "aleph": "ℵ",
+    "ast": "*", "star": "★", "prime": "′", "colon": ":",
+    "coloneqq": "≔", "triangleq": "≜", "square": "□", "blacksquare": "∎", "qed": "∎",
     "bullet": "•", "uparrow": "↑", "downarrow": "↓",
     "lfloor": "⌊", "rfloor": "⌋", "lceil": "⌈", "rceil": "⌉",
     "langle": "⟨", "rangle": "⟩",
@@ -339,7 +344,8 @@ def _clean_text_arg(raw_txt: str) -> str:
     t = t.replace(r"\textunderscore{}", "_").replace(r"\textunderscore", "_")
     t = t.replace(r"\_", "_").replace(r"\%", "%").replace(r"\&", "&").replace(r"\#", "#")
     t = t.replace(r"\{", "{").replace(r"\}", "}").replace(r"\ ", " ").replace(r"\,", " ")
-    t = t.replace("~", " ").replace("---", "—").replace("--", "–").replace(r"\-", "")
+    t = re.sub(r"(?<!^)(?<!\s)~|~(?!$)(?!\s)", "\u00a0", t)
+    t = t.replace("---", "—").replace("--", "–").replace(r"\-", "")
     t = re.sub(r"\\(?:textbf|textit|textrm|mathrm|mathbf|emph|code|texttt)\{([^{}]*)\}", r"\1", t)
     return t.replace("{", "").replace("}", "")
 
@@ -1085,7 +1091,55 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
                 nodes.append(_om_run(_UNARY_OR_ORD_SYMBOLS[cmd], upright=True, bold=bold_ctx))
                 expect_unary = cmd in ("neg", "lnot", "forall", "exists", "langle", "lfloor", "lceil", "quad", "qquad")
                 continue
-            if cmd in ("displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle", "nonumber", "notag", "limits", "nolimits"):
+            if cmd in ("color", "pagecolor"):
+                while i < n and s[i].isspace():
+                    i += 1
+                if i < n and s[i] == "[":
+                    _, i = extract_balanced_arg(s, i, "[", "]")
+                    while i < n and s[i].isspace():
+                        i += 1
+                if i < n and s[i] == "{":
+                    _, i = extract_balanced_arg(s, i)
+                continue
+
+            if cmd in ("textcolor", "colorbox"):
+                while i < n and s[i].isspace():
+                    i += 1
+                if i < n and s[i] == "[":
+                    _, i = extract_balanced_arg(s, i, "[", "]")
+                    while i < n and s[i].isspace():
+                        i += 1
+                if i < n and s[i] == "{":
+                    _, i = extract_balanced_arg(s, i)
+                while i < n and s[i].isspace():
+                    i += 1
+                inner, i2 = extract_balanced_arg(s, i)
+                if inner is not None:
+                    i = i2
+                    nodes.extend(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx))
+                expect_unary = False
+                continue
+
+            if cmd == "fcolorbox":
+                while i < n and s[i].isspace():
+                    i += 1
+                if i < n and s[i] == "[":
+                    _, i = extract_balanced_arg(s, i, "[", "]")
+                for _ in range(2):
+                    while i < n and s[i].isspace():
+                        i += 1
+                    if i < n and s[i] == "{":
+                        _, i = extract_balanced_arg(s, i)
+                while i < n and s[i].isspace():
+                    i += 1
+                inner, i2 = extract_balanced_arg(s, i)
+                if inner is not None:
+                    i = i2
+                    nodes.extend(parse_latex_omml_nodes(inner, bold_ctx=bold_ctx))
+                expect_unary = False
+                continue
+
+            if cmd in ("displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle", "nonumber", "notag", "limits", "nolimits", "relax"):
                 continue
 
             nodes.append(_om_run(cmd, upright=True, bold=bold_ctx))
@@ -1094,7 +1148,16 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
 
         if c.isdigit():
             j = i
-            while j < n and (s[j].isdigit() or (s[j] == "." and j + 1 < n and s[j + 1].isdigit())):
+            while j < n and (
+                s[j].isdigit()
+                or (s[j] == "." and j + 1 < n and s[j + 1].isdigit())
+                or (
+                    s[j] == ","
+                    and j + 3 < n
+                    and s[j + 1 : j + 4].isdigit()
+                    and (j + 4 >= n or not s[j + 4].isdigit())
+                )
+            ):
                 j += 1
             nodes.append(_om_run(s[i:j], upright=True, bold=bold_ctx))
             i = j
@@ -1157,6 +1220,11 @@ def parse_latex_omml_nodes(s: str, bold_ctx: bool = False):
             expect_unary = False
             continue
 
+        if c == "~":
+            nodes.append(_om_run("\u00a0", upright=True, bold=bold_ctx))
+            i += 1
+            continue
+
         nodes.append(_om_run(c, upright=True, bold=bold_ctx))
         i += 1
         expect_unary = False
@@ -1197,6 +1265,7 @@ def _strip_tag_commands(eq_str: str) -> str:
 
 def _normalize_eq_str(eq_str: str) -> str:
     s = eq_str.replace("{,}", ",").replace("{:}", ":")
+    s = re.sub(r"(?<=\d)\{\.\}(?=\d)", ".", s)
     s = re.sub(r"\\(?:dfrac|tfrac)(?![a-zA-Z])", r"\\frac", s)
     return s.strip()
 
