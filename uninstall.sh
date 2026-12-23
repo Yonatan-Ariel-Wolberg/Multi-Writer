@@ -155,7 +155,7 @@ if [ "$OS" = "Darwin" ]; then
             remove_path_safely "/Applications/Multi-Writer.app"
         else
             echo -e "  ${YELLOW}Notice: /Applications/Multi-Writer.app is owned by another user or root.${NC}"
-            echo -e "  ${YELLOW}        Move it to Trash in Finder or run: sudo rm -rf /Applications/Multi-Writer.app${NC}"
+            echo -e "  ${YELLOW}        Move it to Trash in Finder to remove the shared /Applications bundle.${NC}"
         fi
     fi
 

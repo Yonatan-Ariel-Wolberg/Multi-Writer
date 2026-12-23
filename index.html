@@ -5118,6 +5118,98 @@
             margin-right: 0;
             margin-left: 6px;
         }
+
+        /* =====================================================================
+           Wave N2: FlowSketch SmartArt Visual Gallery Modal (9 Geometric Layouts)
+           ===================================================================== */
+
+        .wn-smartart-modal {
+            width: min(980px, 96vw);
+        }
+        .wn-smartart-layout-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+            gap: 8px;
+        }
+        .wn-smartart-card {
+            background: var(--bg-canvas);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 8px 6px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+            font-size: 0.74rem;
+            font-weight: 600;
+            text-align: center;
+            transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+        }
+        .wn-smartart-card:hover {
+            border-color: var(--primary);
+            transform: translateY(-1px);
+        }
+        .wn-smartart-card.active {
+            background: var(--primary-soft);
+            border-color: var(--primary);
+            color: var(--primary);
+            box-shadow: 0 0 0 1px var(--primary);
+        }
+        .wn-smartart-thumb {
+            width: 68px;
+            height: 36px;
+            display: block;
+        }
+        .wn-smartart-workspace {
+            display: grid;
+            grid-template-columns: minmax(250px, 0.92fr) minmax(320px, 1.38fr);
+            gap: 14px;
+            align-items: start;
+        }
+        @media (max-width: 780px) {
+            .wn-smartart-workspace {
+                grid-template-columns: 1fr;
+            }
+        }
+        .wn-smartart-outline {
+            min-height: 175px;
+            font-family: "JetBrains Mono", Consolas, monospace;
+            font-size: 0.78rem;
+            line-height: 1.45;
+            resize: vertical;
+        }
+        .wn-smartart-preview-stage {
+            background: #ffffff;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px;
+            min-height: 270px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        .wn-smartart-preview-stage svg {
+            width: 100%;
+            height: auto;
+            max-height: 340px;
+            display: block;
+        }
+        .wn-smartart-palette-swatches {
+            display: inline-flex;
+            gap: 3px;
+            vertical-align: middle;
+            margin-left: 4px;
+        }
+        .wn-smartart-swatch {
+            width: 10px;
+            height: 10px;
+            border-radius: 999px;
+            display: inline-block;
+            border: 1px solid rgba(15, 23, 42, 0.2);
+        }
     </style>
 </head>
 <body>
@@ -5297,6 +5389,7 @@
                     <button type="button" class="studio-io-btn" id="btn-phishing-scan" onclick="openPhishingScannerModal()" title="ShieldScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner" aria-label="Scan for phishing links" data-i18n="wn_shieldscan_btn">🎣 ShieldScan</button>
                     <button type="button" class="studio-io-btn" id="btn-project-password-gate" onclick="openProjectPasswordGateModal()" title="CipherGate — PBKDF2-SHA256 Project Password Gate" aria-label="Project Password Gate" data-i18n="wn_ciphergate_btn">🔒 CipherGate</button>
                     <button type="button" class="studio-io-btn" id="btn-web-doctor" onclick="openOfflineDoctorModal()" title="CareKit — Offline System Doctor &amp; Troubleshooter" aria-label="CareKit Offline Doctor" data-i18n="wn_doctor_btn">🩺 CareKit Doctor</button>
+                    <button type="button" class="studio-io-btn" id="btn-flowsketch-smartart" onclick="openFlowSketchSmartArtModal()" title="FlowSketch — SmartArt Visual Gallery (9 Geometric Vector Layouts)" aria-label="FlowSketch SmartArt Gallery">✦ FlowSketch SmartArt</button>
                     <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
                     <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
                     <button type="button" class="studio-io-btn" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" title="Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
@@ -5512,6 +5605,7 @@
                         <button type="button" id="btn-md-pagenum-break" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertPageNumberDirective('roman', 1, 'markdown')" title="Insert per-section page numbering directive (/pagenumber)">🔢 Page Numbering</button>
                         <button type="button" id="btn-md-table-builder" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openComplexTableBuilderModal('markdown')" title="Open Visual Complex Table Builder (merge/split, \diagbox, footnotes)">▦ Table Builder</button>
                         <button type="button" id="btn-md-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('markdown')" title="Insert Image / Picture from file with Short LOF Header &amp; Caption" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
+                        <button type="button" id="btn-md-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('markdown')" title="Open FlowSketch SmartArt Visual Gallery (9 Geometric Vector Layouts)">✦ SmartArt</button>
                         <button type="button" id="btn-md-svg-annotator" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openSvgAnnotatorModal('mermaid')" title="Open Interactive Offline SVG Figure Annotator">🎨 SVG Annotator</button>
                         <button type="button" id="btn-md-inline-code" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="insertWebInlineCode('markdown')" title="Wrap selection as Inline Code (`code`)">&lt;/&gt; Inline Code</button>
                         <button type="button" id="btn-md-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('markdown')" title="Insert 10 pt Code Block (searchable 38-language picker)">{ } Code Block</button>
@@ -5572,6 +5666,7 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{equation}\n  T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n\\label{eq:hawking}\n\\end{equation}\n')">∑ Equation</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{diagram.png}\n  \\caption{Simulation Results}\n  \\label{fig:sim}\n\\end{figure}\n')">🖼️ Figure</button>
                         <button type="button" id="btn-latex-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('latex')" title="Insert Image / Picture from file with \caption[LOF]{Full Caption}" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
+                        <button type="button" id="btn-latex-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('latex')" title="Open FlowSketch SmartArt Visual Gallery for Typeset Studio">✦ SmartArt</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSubfiguresSnippet()">⊞ Subfigures</button>
                         <button type="button" id="btn-latex-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'latex')" title="Insert pdflscape \begin{landscape} section (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-latex-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'latex')" title="Insert \end{landscape} return to portrait (/portrait)">↕ Portrait</button>
@@ -5711,6 +5806,7 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n1. ', '')">1. Number</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n| Metric | Baseline | Proposed |\n| :--- | :--- | :--- |\n| Latency | 45ms | 12ms |\n', '')">▦ Table</button>
                         <button type="button" id="btn-docx-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('docx')" title="Insert Image / Picture from file with Short LOF Header &amp; Caption" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
+                        <button type="button" id="btn-docx-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('docx')" title="Open FlowSketch SmartArt Visual Gallery for Folio Canvas">✦ SmartArt</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n\n---pagebreak---\n\n', '')">✂ Page Break</button>
                         <button type="button" id="btn-docx-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'docx')" title="Insert Landscape Page Section Break (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-docx-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'docx')" title="Insert Portrait Page Section Break (/portrait)">↕ Portrait</button>
@@ -6517,6 +6613,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                         </label>
                         <button type="button" id="btn-slide-apply-transition-all" class="copy-btn" style="padding:4px 8px; font-size:0.74rem;" onclick="applySlideTransitionToAll()" title="Apply selected transition and bullet reveal to every slide in the deck">Apply to All</button>
                         <button type="button" id="btn-export-web-pptx" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary); font-weight:600;" onclick="exportWebSlidesPptx()">⬇ Export .pptx</button>
+                        <button type="button" id="btn-slides-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="openFlowSketchSmartArtModal('slides')" title="Insert FlowSketch SmartArt Vector Diagram into SlideCraft">✦ SmartArt</button>
                         <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="pushWebSlidesToMarkdown()">📝 Push to Markdown</button>
                         <span id="web-slide-counter" style="font-size:0.76rem; color:var(--text-muted); margin-left:auto;">Slide 1 / 1</span>
                     </div>
@@ -6938,13 +7035,13 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
         </div>
     </div>
 
-    <!-- Wave K: Unified 350+ 12-Category Cross-Editor Symbol Picker Modal -->
+    <!-- Wave K/N2: Unified 500+ 15-Category Cross-Editor Symbol Picker Modal (incl. Hebrew, Niqqud & Rashi) -->
     <div class="web-mm-backdrop" id="web-symbol-picker-backdrop" role="dialog" aria-modal="true" aria-label="Unified Cross-Editor Symbol Picker" onclick="if (event.target === this) closeSymbolPickerModal();">
         <div class="web-mm-modal" style="max-width:960px;">
             <div class="web-mm-header">
                 <div>
-                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">Ω Unified Cross-Editor Symbol Picker (<span id="wk-symbol-total-count">382</span> Symbols · 12 Categories)</h3>
-                    <div style="font-size:0.78rem; color:var(--text-muted);">Search by name, LaTeX macro, or category. Automatically inserts <code>\latex</code> in LaTeX Studio and Unicode glyphs in Markdown &amp; Word!</div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">Ω Unified Cross-Editor Symbol Picker (<span id="wk-symbol-total-count">506</span> Symbols · 15 Categories)</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Search by name, LaTeX macro, Hebrew/Niqqud/Rashi, or category. Automatically inserts <code>\latex</code> in Typeset Studio and Unicode/Rashi glyphs in InkFlow &amp; Folio Canvas!</div>
                 </div>
                 <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeSymbolPickerModal()">✕ Close</button>
             </div>
@@ -7340,6 +7437,65 @@ Clinical Sign-Out</textarea>
         </div>
     </div>
 
+    <!-- Wave N2 Modal 6: FlowSketch SmartArt Visual Gallery Modal (9 Geometric Layouts) -->
+    <div id="wn-smartart-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-smartart-modal-title">
+        <div class="wn-modal wn-smartart-modal">
+            <div class="wn-modal-header">
+                <div>
+                    <h3 id="wn-smartart-modal-title" class="wn-modal-title">FlowSketch — SmartArt Visual Gallery (9 Geometric Vector Layouts)</h3>
+                    <div class="wn-modal-subtitle">100% offline pure-SVG diagrams · 4 publication palettes · 1-click insert into InkFlow, Folio Canvas, Typeset Studio &amp; SlideCraft</div>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeFlowSketchSmartArtModal()" data-i18n="modal_close">Close</button>
+            </div>
+            <div class="wn-modal-body">
+                <div id="wn-smartart-gallery" class="wn-smartart-layout-grid" role="listbox" aria-label="SmartArt Geometric Layout Gallery"></div>
+                <div class="wn-smartart-workspace">
+                    <div style="display:flex; flex-direction:column; gap:10px;">
+                        <div class="wn-field">
+                            <label for="wn-smartart-title-input">Diagram Title</label>
+                            <input type="text" id="wn-smartart-title-input" class="wn-input" placeholder="e.g. Multi-Caller Consensus Workflow" oninput="renderFlowSketchSmartArtPreview()">
+                        </div>
+                        <div class="wn-form-grid">
+                            <div class="wn-field">
+                                <label for="wn-smartart-palette-select">Color Palette</label>
+                                <select id="wn-smartart-palette-select" class="wn-input" onchange="renderFlowSketchSmartArtPreview()">
+                                    <option value="okabe_ito">Okabe-Ito (Colorblind-Safe)</option>
+                                    <option value="viridis">Viridis (Perceptual)</option>
+                                    <option value="academic_navy">Academic Navy</option>
+                                    <option value="monochrome">Monochrome (Print)</option>
+                                </select>
+                            </div>
+                            <div class="wn-field">
+                                <label for="wn-smartart-target-select">Insert Target</label>
+                                <select id="wn-smartart-target-select" class="wn-input" onchange="renderFlowSketchSmartArtPreview()">
+                                    <option value="markdown">InkFlow (Markdown)</option>
+                                    <option value="docx">Folio Canvas (Word)</option>
+                                    <option value="latex">Typeset Studio (LaTeX)</option>
+                                    <option value="slides">SlideCraft (Slides)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="wn-field">
+                            <label for="wn-smartart-outline-input">Bullet Outline (use indented bullets for sub-items)</label>
+                            <textarea id="wn-smartart-outline-input" class="wn-input wn-smartart-outline" oninput="renderFlowSketchSmartArtPreview()" placeholder="- Step 1&#10;  - Sub-detail&#10;- Step 2&#10;- Step 3"></textarea>
+                        </div>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:8px;">
+                        <div id="wn-smartart-meta" style="font-size:0.76rem; color:var(--text-muted); font-weight:600;">Chevron Process · Okabe-Ito palette · 100% crisp SVG vector</div>
+                        <div id="wn-smartart-preview-stage" class="wn-smartart-preview-stage" aria-live="polite"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="wn-modal-footer">
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button type="button" id="wn-smartart-download-btn" class="copy-btn" onclick="downloadFlowSketchSmartArtSvg()">⬇ Download .svg</button>
+                    <button type="button" id="wn-smartart-insert-btn" class="copy-btn" style="background:var(--primary); color:#fff; border-color:var(--primary);" onclick="confirmFlowSketchSmartArtInsert()">✦ Insert SVG</button>
+                </div>
+                <button type="button" class="copy-btn" onclick="closeFlowSketchSmartArtModal()" data-i18n="modal_done">Done</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Interactive Live Diagnostic & Test Suite Runner -->
     <section class="container" id="test-suite" style="margin-bottom: 100px;">
         <div style="text-align: center; margin-bottom: 30px;">
@@ -7351,7 +7507,7 @@ Clinical Sign-Out</textarea>
             <div class="test-top-bar">
                 <div>
                     <h3 style="color: var(--text-strong); font-size: 1.15rem; margin-bottom: 4px;">Multi-Writer Diagnostic Test Runner</h3>
-                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 76 comprehensive architectural verification tests</p>
+                    <p style="color: var(--text-muted); font-size: 0.85rem;" id="test-summary-text">Ready to run 81 comprehensive architectural verification tests</p>
                 </div>
                 <button class="btn-run-tests" id="btn-run-suite" onclick="runTestSuite()">
                     <span>▶</span> Run All Tests
@@ -7666,6 +7822,26 @@ Clinical Sign-Out</textarea>
                 <div class="test-item-row" id="test-row-76">
                     <span>test_waveN_zotero_onclick_xss_ipynb_html_sanitizer_and_6locale_i18n (Zotero attribute quoting fix, LabBench .ipynb text/html XSS sanitization &amp; 6-locale Wave N i18n)</span>
                     <span class="test-status-badge status-pending" id="badge-76">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-77">
+                    <span>test_waveN2_flowsketch_all_9_smartart_svg_layouts (Chevron, Cycle, Pyramid, Funnel, 2/3-Set Venn, 2x2 Matrix, Radial Hub, Concentric Target &amp; Pillar Cards vector SVG)</span>
+                    <span class="test-status-badge status-pending" id="badge-77">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-78">
+                    <span>test_waveN2_flowsketch_outline_parser_and_4_palettes (Nested bullet outline parser &amp; Okabe-Ito, Viridis, Academic Navy &amp; Monochrome palettes)</span>
+                    <span class="test-status-badge status-pending" id="badge-78">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-79">
+                    <span>test_waveN2_flowsketch_svg_xss_escaping_and_data_uri (Strict XML/XSS escaping blocking script/event/URI injection in FlowSketch SmartArt SVG &amp; base64 URI)</span>
+                    <span class="test-status-badge status-pending" id="badge-79">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-80">
+                    <span>test_waveN2_flowsketch_insert_into_4_studio_targets (1-click FlowSketch SVG insertion into InkFlow, Folio Canvas, Typeset Studio &amp; SlideCraft)</span>
+                    <span class="test-status-badge status-pending" id="badge-80">PENDING</span>
+                </div>
+                <div class="test-item-row" id="test-row-81">
+                    <span>test_waveN2_flowsketch_modal_gallery_and_preview_sync (Interactive FlowSketch modal state, layout switcher, 2/3-set Venn adaptation &amp; live SVG stage)</span>
+                    <span class="test-status-badge status-pending" id="badge-81">PENDING</span>
                 </div>
             </div>
         </div>
@@ -17104,9 +17280,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     return extNodes.length === 0 &&
                         CODE_BLOCK_FONT_SIZE_PT === 10 &&
                         Array.isArray(CODE_LANGUAGE_SPECS) && CODE_LANGUAGE_SPECS.length >= 34 &&
-                        Array.isArray(SIL_OFL_FONT_CATALOG) && SIL_OFL_FONT_CATALOG.length >= 22 &&
-                        Array.isArray(CROSS_EDITOR_SYMBOL_CATALOG) && CROSS_EDITOR_SYMBOL_CATALOG.length >= 350 &&
-                        CROSS_EDITOR_SYMBOL_CATEGORIES.length === 12;
+                        Array.isArray(SIL_OFL_FONT_CATALOG) && SIL_OFL_FONT_CATALOG.length >= 30 &&
+                        Array.isArray(CROSS_EDITOR_SYMBOL_CATALOG) && CROSS_EDITOR_SYMBOL_CATALOG.length >= 500 &&
+                        CROSS_EDITOR_SYMBOL_CATEGORIES.length === 15;
                 }},
                 { id: 50, run: () => {
                     const indentedCode = "def score(tp, fp):\n    if tp + fp == 0:\n        return 0.0\n    return tp / (tp + fp)";
@@ -17141,8 +17317,11 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     const fontRes = applyWebDocumentFont("ibm_plex_serif", false);
                     applyWebDocumentFont("carlito", false);
                     applyWebDocumentFontSize(11, false);
-                    return SIL_OFL_FONT_CATALOG.length >= 22 &&
+                    const hasHebrewFonts = ["Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL"]
+                        .every((nm) => SIL_OFL_FONT_CATALOG.some((f) => f.name === nm && f.license === "SIL OFL 1.1" && f.commercialSafe === true));
+                    return SIL_OFL_FONT_CATALOG.length >= 30 &&
                         allOfl &&
+                        hasHebrewFonts &&
                         !!calibriAlias && calibriAlias.name === "Carlito" &&
                         !!timesAlias && timesAlias.name === "Liberation Serif" &&
                         hasFullRange &&
@@ -17157,12 +17336,27 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     const latexVal = alphaSym ? formatSymbolForEditor(alphaSym, "latex") : "";
                     const mdVal = alphaSym ? formatSymbolForEditor(alphaSym, "markdown") : "";
                     const wordVal = alphaSym ? formatSymbolForEditor(alphaSym, "docx") : "";
-                    return CROSS_EDITOR_SYMBOL_CATALOG.length >= 350 &&
-                        cats.size === 12 &&
+                    const hebrewLetters = CROSS_EDITOR_SYMBOL_CATALOG.filter((s) => s.category === "Hebrew Letters & Punctuation");
+                    const niqqudSyms = CROSS_EDITOR_SYMBOL_CATALOG.filter((s) => s.category === "Hebrew Vowelisation (Niqqud & Vocalised)");
+                    const rashiSyms = CROSS_EDITOR_SYMBOL_CATALOG.filter((s) => s.category === "Hebrew Rashi Script (27 Letters)");
+                    const kamatzMark = niqqudSyms.find((s) => s.char === "\u05B8");
+                    const rashiAlef = rashiSyms.find((s) => s.char === "\u05D0");
+                    const rashiLatex = rashiAlef ? formatSymbolForEditor(rashiAlef, "latex") : "";
+                    const rashiMd = rashiAlef ? formatSymbolForEditor(rashiAlef, "markdown") : "";
+                    return CROSS_EDITOR_SYMBOL_CATALOG.length >= 500 &&
+                        cats.size === 15 &&
                         intHits.length >= 1 &&
                         latexVal === "\\alpha" &&
                         mdVal === "α" &&
-                        wordVal === "α";
+                        wordVal === "α" &&
+                        hebrewLetters.length === 32 &&
+                        niqqudSyms.length >= 52 &&
+                        !!kamatzMark && kamatzMark.displayChar === "\u25CC\u05B8" &&
+                        formatSymbolForEditor(kamatzMark, "markdown") === "\u05B8" &&
+                        rashiSyms.length === 27 &&
+                        !!rashiAlef && rashiAlef.rashi === true &&
+                        rashiLatex === "\\rashi{\u05D0}" &&
+                        rashiMd === "<span class=\"rashi-hebrew\" style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" dir=\"rtl\">\u05D0</span>";
                 }},
                 { id: 53, run: () => {
                     const art = formatDataStudioCaptionArtifacts({
@@ -17917,6 +18111,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     }
                 }}
             ];
+            if (typeof getWaveN2SmartArtTestDefs === "function") {
+                testDefinitions.push(...getWaveN2SmartArtTestDefs());
+            }
 
             testDefinitions.forEach(t => {
                 const badge = document.getElementById(`badge-${t.id}`);
@@ -24505,9 +24702,10 @@ Leadership approved the cross-editor template library and multi-panel figure com
         // === BEGIN MODULAR SOURCE: web_studio/src/wave_k_catalogs.js ===
 
         // =====================================================================
-        // Wave K Catalogs: SIL OFL 1.1 Fonts, 8-72 pt Scale, 38 Code Languages
-        // (10 pt monospace), 382 Cross-Editor Symbols (12 Categories), 7 Smart
-        // Diagram Families, PPTX Slide Transitions & UK/US Spelling Pairs
+        // Wave K Catalogs: SIL OFL 1.1 Fonts (incl. Hebrew & Rashi Script),
+        // 8-72 pt Scale, 38 Code Languages (10 pt monospace), 506 Cross-Editor
+        // Symbols (15 Categories incl. Hebrew, Niqqud & Rashi), 7 Smart Diagram
+        // Families, PPTX Slide Transitions & UK/US Spelling Pairs
         // =====================================================================
 
         const CODE_BLOCK_FONT_SIZE_PT = 10;
@@ -24543,8 +24741,14 @@ Leadership approved the cross-editor template library and multi-panel figure com
             { id: "fira_code", name: "Fira Code", license: "SIL OFL 1.1", commercialSafe: true, category: "Monospace", officeAlias: "Monaco", latexPackage: "fira", cssFamily: "'Fira Code', Monaco, Consolas, monospace" },
             { id: "noto_sans", name: "Noto Sans", license: "SIL OFL 1.1", commercialSafe: true, category: "Sans-Serif", officeAlias: "Arial Unicode MS", latexPackage: "noto-sans", cssFamily: "'Noto Sans', Arial, sans-serif" },
             { id: "noto_serif", name: "Noto Serif", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "Book Antiqua", latexPackage: "noto-serif", cssFamily: "'Noto Serif', Georgia, serif" },
-            { id: "noto_sans_mono", name: "Noto Sans Mono", license: "SIL OFL 1.1", commercialSafe: true, category: "Monospace", officeAlias: "Lucida Console", latexPackage: "noto-mono", cssFamily: "'Noto Sans Mono', 'Lucida Console', monospace" }
+            { id: "noto_sans_mono", name: "Noto Sans Mono", license: "SIL OFL 1.1", commercialSafe: true, category: "Monospace", officeAlias: "Lucida Console", latexPackage: "noto-mono", cssFamily: "'Noto Sans Mono', 'Lucida Console', monospace" },
+            { id: "noto_rashi_hebrew", name: "Noto Rashi Hebrew", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "Rashi", latexPackage: "fontspec", cssFamily: "'Noto Rashi Hebrew', 'Rashi', 'Guttman Rashi', 'Frank Ruhl Libre', serif", script: "rashi" },
+            { id: "noto_serif_hebrew", name: "Noto Serif Hebrew", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "David", latexPackage: "fontspec", cssFamily: "'Noto Serif Hebrew', 'Frank Ruhl Libre', 'Ezra SIL', serif", script: "hebrew" },
+            { id: "frank_ruhl_libre", name: "Frank Ruhl Libre", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "FrankRuehl", latexPackage: "fontspec", cssFamily: "'Frank Ruhl Libre', 'Noto Serif Hebrew', 'Ezra SIL', serif", script: "hebrew" },
+            { id: "ezra_sil", name: "Ezra SIL", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "SBL Hebrew", latexPackage: "fontspec", cssFamily: "'Ezra SIL', 'Noto Serif Hebrew', 'Frank Ruhl Libre', serif", script: "hebrew" }
         ]);
+
+        const RASHI_HEBREW_FONT_STACK = "'Noto Rashi Hebrew', 'Rashi', 'Guttman Rashi', 'Frank Ruhl Libre', serif";
 
         const CODE_LANGUAGE_SPECS = Object.freeze([
             { id: "python", label: "Python", category: "Scientific", lstListingLang: "Python", fenceTag: "python", commentPrefix: "#", fontSizePt: CODE_BLOCK_FONT_SIZE_PT, sample: "def compute_f1(tp: int, fp: int, fn: int) -> float:\n    denom = 2 * tp + fp + fn\n    return (2.0 * tp / denom) if denom > 0 else 0.0" },
@@ -24587,7 +24791,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             { id: "awk", label: "AWK", category: "Systems", lstListingLang: "Awk", fenceTag: "awk", commentPrefix: "#", fontSizePt: CODE_BLOCK_FONT_SIZE_PT, sample: "BEGIN { FS = \"\\t\"; sum = 0 }\nNR > 1 { sum += $3 }\nEND { printf \"Total: %.2f\\n\", sum }" }
         ]);
 
-        // Unified 350+ (382) 12-Category Cross-Editor Symbol Catalog
+        // Unified 500+ (506) 15-Category Cross-Editor Symbol Catalog (incl. Hebrew, Niqqud & Rashi Script)
         const CROSS_EDITOR_SYMBOL_GROUPS = Object.freeze([
             {
                 category: "Greek Lowercase",
@@ -24782,6 +24986,154 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     ["⌘", "\\text{Cmd}", "command key"], ["⌥", "\\text{Opt}", "option key"], ["⇧", "\\text{Shift}", "shift key"],
                     ["⌃", "\\text{Ctrl}", "control key"], ["⏎", "\\text{Enter}", "return key"], ["⌫", "\\text{Del}", "backspace key"]
                 ]
+            },
+            {
+                category: "Hebrew Letters & Punctuation",
+                script: "hebrew",
+                dir: "rtl",
+                items: [
+                    ["\u05D0", "\\texthebrew{\u05D0}", "Hebrew Alef", { keywords: "alef aleph hebrew letter rtl" }],
+                    ["\u05D1", "\\texthebrew{\u05D1}", "Hebrew Bet", { keywords: "bet vet beth hebrew letter rtl" }],
+                    ["\u05D2", "\\texthebrew{\u05D2}", "Hebrew Gimel", { keywords: "gimel gimmel hebrew letter rtl" }],
+                    ["\u05D3", "\\texthebrew{\u05D3}", "Hebrew Dalet", { keywords: "dalet daled daleth hebrew letter rtl" }],
+                    ["\u05D4", "\\texthebrew{\u05D4}", "Hebrew He", { keywords: "he hey heh hebrew letter rtl" }],
+                    ["\u05D5", "\\texthebrew{\u05D5}", "Hebrew Vav", { keywords: "vav waw hebrew letter rtl" }],
+                    ["\u05D6", "\\texthebrew{\u05D6}", "Hebrew Zayin", { keywords: "zayin zain hebrew letter rtl" }],
+                    ["\u05D7", "\\texthebrew{\u05D7}", "Hebrew Chet", { keywords: "chet het cheth heth hebrew letter rtl" }],
+                    ["\u05D8", "\\texthebrew{\u05D8}", "Hebrew Tet", { keywords: "tet teth hebrew letter rtl" }],
+                    ["\u05D9", "\\texthebrew{\u05D9}", "Hebrew Yod", { keywords: "yod yud yodh hebrew letter rtl" }],
+                    ["\u05DB", "\\texthebrew{\u05DB}", "Hebrew Kaf", { keywords: "kaf kaph khaf chaf hebrew letter rtl" }],
+                    ["\u05DC", "\\texthebrew{\u05DC}", "Hebrew Lamed", { keywords: "lamed lamedh hebrew letter rtl" }],
+                    ["\u05DE", "\\texthebrew{\u05DE}", "Hebrew Mem", { keywords: "mem hebrew letter rtl" }],
+                    ["\u05E0", "\\texthebrew{\u05E0}", "Hebrew Nun", { keywords: "nun hebrew letter rtl" }],
+                    ["\u05E1", "\\texthebrew{\u05E1}", "Hebrew Samekh", { keywords: "samekh samech hebrew letter rtl" }],
+                    ["\u05E2", "\\texthebrew{\u05E2}", "Hebrew Ayin", { keywords: "ayin ain hebrew letter rtl" }],
+                    ["\u05E4", "\\texthebrew{\u05E4}", "Hebrew Pe", { keywords: "pe pey fe fey hebrew letter rtl" }],
+                    ["\u05E6", "\\texthebrew{\u05E6}", "Hebrew Tsadi", { keywords: "tsadi tzadi tsade tzade hebrew letter rtl" }],
+                    ["\u05E7", "\\texthebrew{\u05E7}", "Hebrew Qof", { keywords: "qof kof qoph kuf hebrew letter rtl" }],
+                    ["\u05E8", "\\texthebrew{\u05E8}", "Hebrew Resh", { keywords: "resh hebrew letter rtl" }],
+                    ["\u05E9", "\\texthebrew{\u05E9}", "Hebrew Shin", { keywords: "shin sin hebrew letter rtl" }],
+                    ["\u05EA", "\\texthebrew{\u05EA}", "Hebrew Tav", { keywords: "tav taf taw thav hebrew letter rtl" }],
+                    ["\u05DA", "\\texthebrew{\u05DA}", "Hebrew Final Kaf (Kaf Sofit)", { keywords: "kaf sofit final khaf hebrew letter rtl" }],
+                    ["\u05DD", "\\texthebrew{\u05DD}", "Hebrew Final Mem (Mem Sofit)", { keywords: "mem sofit final hebrew letter rtl" }],
+                    ["\u05DF", "\\texthebrew{\u05DF}", "Hebrew Final Nun (Nun Sofit)", { keywords: "nun sofit final hebrew letter rtl" }],
+                    ["\u05E3", "\\texthebrew{\u05E3}", "Hebrew Final Pe (Pe Sofit)", { keywords: "pe fe sofit final hebrew letter rtl" }],
+                    ["\u05E5", "\\texthebrew{\u05E5}", "Hebrew Final Tsadi (Tsadi Sofit)", { keywords: "tsadi tzadi sofit final hebrew letter rtl" }],
+                    ["\u05F3", "\\texthebrew{\u05F3}", "Hebrew Geresh", { keywords: "geresh punctuation apostrophe abbreviation hebrew rtl" }],
+                    ["\u05F4", "\\texthebrew{\u05F4}", "Hebrew Gershayim", { keywords: "gershayim punctuation acronym gematria hebrew rtl" }],
+                    ["\u05BE", "\\texthebrew{\u05BE}", "Hebrew Maqaf", { keywords: "maqaf makaf hyphen dash punctuation hebrew rtl" }],
+                    ["\u05C3", "\\texthebrew{\u05C3}", "Hebrew Sof Pasuq", { keywords: "sof pasuq punctuation verse end colon hebrew rtl" }],
+                    ["\u20AA", "\\texthebrew{\u20AA}", "Israeli New Shekel", { keywords: "shekel sheqel nis ils currency hebrew" }]
+                ]
+            },
+            {
+                category: "Hebrew Vowelisation (Niqqud & Vocalised)",
+                script: "hebrew",
+                dir: "rtl",
+                items: [
+                    // 16 standalone combining Niqqud / Dagesh / Shin-Sin / Rafe / Meteg marks
+                    ["\u05B0", "\\char\"05B0", "Niqqud Shva (combining)", { combining: true, displayChar: "\u25CC\u05B0", keywords: "niqqud nikud shva sheva vowel combining mark hebrew" }],
+                    ["\u05B1", "\\char\"05B1", "Niqqud Chataf Segol (combining)", { combining: true, displayChar: "\u25CC\u05B1", keywords: "niqqud nikud chataf hataf segol vowel combining mark hebrew" }],
+                    ["\u05B2", "\\char\"05B2", "Niqqud Chataf Patach (combining)", { combining: true, displayChar: "\u25CC\u05B2", keywords: "niqqud nikud chataf hataf patach patah vowel combining mark hebrew" }],
+                    ["\u05B3", "\\char\"05B3", "Niqqud Chataf Kamatz (combining)", { combining: true, displayChar: "\u25CC\u05B3", keywords: "niqqud nikud chataf hataf kamatz qamats vowel combining mark hebrew" }],
+                    ["\u05B4", "\\char\"05B4", "Niqqud Chirik (combining)", { combining: true, displayChar: "\u25CC\u05B4", keywords: "niqqud nikud chirik hiriq vowel combining mark hebrew" }],
+                    ["\u05B5", "\\char\"05B5", "Niqqud Tzere (combining)", { combining: true, displayChar: "\u25CC\u05B5", keywords: "niqqud nikud tzere tsere vowel combining mark hebrew" }],
+                    ["\u05B6", "\\char\"05B6", "Niqqud Segol (combining)", { combining: true, displayChar: "\u25CC\u05B6", keywords: "niqqud nikud segol vowel combining mark hebrew" }],
+                    ["\u05B7", "\\char\"05B7", "Niqqud Patach (combining)", { combining: true, displayChar: "\u25CC\u05B7", keywords: "niqqud nikud patach patah vowel combining mark hebrew" }],
+                    ["\u05B8", "\\char\"05B8", "Niqqud Kamatz (combining)", { combining: true, displayChar: "\u25CC\u05B8", keywords: "niqqud nikud kamatz qamats vowel combining mark hebrew" }],
+                    ["\u05B9", "\\char\"05B9", "Niqqud Cholam (combining)", { combining: true, displayChar: "\u25CC\u05B9", keywords: "niqqud nikud cholam holam vowel combining mark hebrew" }],
+                    ["\u05BB", "\\char\"05BB", "Niqqud Kubutz (combining)", { combining: true, displayChar: "\u25CC\u05BB", keywords: "niqqud nikud kubutz qubuts kibbutz vowel combining mark hebrew" }],
+                    ["\u05BC", "\\char\"05BC", "Niqqud Dagesh / Mapiq (combining)", { combining: true, displayChar: "\u25CC\u05BC", keywords: "niqqud nikud dagesh mapiq mappiq shuruk combining mark hebrew" }],
+                    ["\u05BD", "\\char\"05BD", "Niqqud Meteg (combining)", { combining: true, displayChar: "\u25CC\u05BD", keywords: "niqqud nikud meteg silluq stress combining mark hebrew" }],
+                    ["\u05BF", "\\char\"05BF", "Niqqud Rafe (combining)", { combining: true, displayChar: "\u25CC\u05BF", keywords: "niqqud nikud rafe raphe fricative combining mark hebrew" }],
+                    ["\u05C1", "\\char\"05C1", "Niqqud Shin Dot (combining)", { combining: true, displayChar: "\u25CC\u05C1", keywords: "niqqud nikud shin dot right combining mark hebrew" }],
+                    ["\u05C2", "\\char\"05C2", "Niqqud Sin Dot (combining)", { combining: true, displayChar: "\u25CC\u05C2", keywords: "niqqud nikud sin dot left combining mark hebrew" }],
+                    // 48 ready-to-insert pre-vocalised Hebrew letters
+                    ["\u05D0\u05B8", "\\texthebrew{\u05D0\u05B8}", "Alef Kamatz", { keywords: "alef aleph kamatz qamats vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B7", "\\texthebrew{\u05D0\u05B7}", "Alef Patach", { keywords: "alef aleph patach patah vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B5", "\\texthebrew{\u05D0\u05B5}", "Alef Tzere", { keywords: "alef aleph tzere tsere vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B6", "\\texthebrew{\u05D0\u05B6}", "Alef Segol", { keywords: "alef aleph segol vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B4", "\\texthebrew{\u05D0\u05B4}", "Alef Chirik", { keywords: "alef aleph chirik hiriq vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B9", "\\texthebrew{\u05D0\u05B9}", "Alef Cholam", { keywords: "alef aleph cholam holam vocalised niqqud hebrew" }],
+                    ["\u05D0\u05BB", "\\texthebrew{\u05D0\u05BB}", "Alef Kubutz", { keywords: "alef aleph kubutz qubuts vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B0", "\\texthebrew{\u05D0\u05B0}", "Alef Shva", { keywords: "alef aleph shva sheva vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B2", "\\texthebrew{\u05D0\u05B2}", "Alef Chataf Patach", { keywords: "alef aleph chataf hataf patach vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B1", "\\texthebrew{\u05D0\u05B1}", "Alef Chataf Segol", { keywords: "alef aleph chataf hataf segol vocalised niqqud hebrew" }],
+                    ["\u05D0\u05B3", "\\texthebrew{\u05D0\u05B3}", "Alef Chataf Kamatz", { keywords: "alef aleph chataf hataf kamatz vocalised niqqud hebrew" }],
+                    ["\u05D1\u05BC", "\\texthebrew{\u05D1\u05BC}", "Bet Dagesh", { keywords: "bet dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05D1\u05BF", "\\texthebrew{\u05D1\u05BF}", "Vet (Bet Rafe)", { keywords: "vet bet rafe begadkefat vocalised niqqud hebrew" }],
+                    ["\u05D2\u05BC", "\\texthebrew{\u05D2\u05BC}", "Gimel Dagesh", { keywords: "gimel dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05D3\u05BC", "\\texthebrew{\u05D3\u05BC}", "Dalet Dagesh", { keywords: "dalet dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05DB\u05BC", "\\texthebrew{\u05DB\u05BC}", "Kaf Dagesh", { keywords: "kaf dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05DA\u05BC", "\\texthebrew{\u05DA\u05BC}", "Final Kaf Dagesh", { keywords: "kaf sofit final dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05DB\u05BF", "\\texthebrew{\u05DB\u05BF}", "Khaf (Kaf Rafe)", { keywords: "khaf kaf rafe begadkefat vocalised niqqud hebrew" }],
+                    ["\u05E4\u05BC", "\\texthebrew{\u05E4\u05BC}", "Pe Dagesh", { keywords: "pe dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05E3\u05BC", "\\texthebrew{\u05E3\u05BC}", "Final Pe Dagesh", { keywords: "pe sofit final dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05E4\u05BF", "\\texthebrew{\u05E4\u05BF}", "Fe (Pe Rafe)", { keywords: "fe pe rafe begadkefat vocalised niqqud hebrew" }],
+                    ["\u05EA\u05BC", "\\texthebrew{\u05EA\u05BC}", "Tav Dagesh", { keywords: "tav dagesh begadkefat vocalised niqqud hebrew" }],
+                    ["\u05EA\u05BF", "\\texthebrew{\u05EA\u05BF}", "Tav Rafe (Thav)", { keywords: "tav thav rafe begadkefat vocalised niqqud hebrew" }],
+                    ["\u05D5\u05BC", "\\texthebrew{\u05D5\u05BC}", "Vav Shuruk", { keywords: "vav shuruk dagesh vowel vocalised niqqud hebrew" }],
+                    ["\u05D5\u05B9", "\\texthebrew{\u05D5\u05B9}", "Vav Cholam Male", { keywords: "vav cholam holam male vowel vocalised niqqud hebrew" }],
+                    ["\u05E9\u05C1", "\\texthebrew{\u05E9\u05C1}", "Shin (Right Dot)", { keywords: "shin dot right vocalised niqqud hebrew" }],
+                    ["\u05E9\u05C2", "\\texthebrew{\u05E9\u05C2}", "Sin (Left Dot)", { keywords: "sin dot left vocalised niqqud hebrew" }],
+                    ["\u05E9\u05BC\u05C1", "\\texthebrew{\u05E9\u05BC\u05C1}", "Shin Dagesh", { keywords: "shin dot dagesh vocalised niqqud hebrew" }],
+                    ["\u05E9\u05BC\u05C2", "\\texthebrew{\u05E9\u05BC\u05C2}", "Sin Dagesh", { keywords: "sin dot dagesh vocalised niqqud hebrew" }],
+                    ["\u05D4\u05BC", "\\texthebrew{\u05D4\u05BC}", "He Mapiq", { keywords: "he mapiq mappiq dagesh vocalised niqqud hebrew" }],
+                    ["\u05D9\u05B4", "\\texthebrew{\u05D9\u05B4}", "Yod Chirik", { keywords: "yod chirik hiriq vocalised niqqud hebrew" }],
+                    ["\u05D9\u05BC", "\\texthebrew{\u05D9\u05BC}", "Yod Dagesh", { keywords: "yod dagesh vocalised niqqud hebrew" }],
+                    ["\u05DC\u05B8", "\\texthebrew{\u05DC\u05B8}", "Lamed Kamatz", { keywords: "lamed kamatz qamats vocalised niqqud hebrew" }],
+                    ["\u05DE\u05B8", "\\texthebrew{\u05DE\u05B8}", "Mem Kamatz", { keywords: "mem kamatz qamats vocalised niqqud hebrew" }],
+                    ["\u05E0\u05B8", "\\texthebrew{\u05E0\u05B8}", "Nun Kamatz", { keywords: "nun kamatz qamats vocalised niqqud hebrew" }],
+                    ["\u05E8\u05B8", "\\texthebrew{\u05E8\u05B8}", "Resh Kamatz", { keywords: "resh kamatz qamats vocalised niqqud hebrew" }],
+                    ["\u05D7\u05B2", "\\texthebrew{\u05D7\u05B2}", "Chet Chataf Patach", { keywords: "chet het chataf patach vocalised niqqud hebrew" }],
+                    ["\u05E2\u05B2", "\\texthebrew{\u05E2\u05B2}", "Ayin Chataf Patach", { keywords: "ayin chataf patach vocalised niqqud hebrew" }],
+                    ["\u05D1\u05B8", "\\texthebrew{\u05D1\u05B8}", "Bet Kamatz", { keywords: "bet vet kamatz vocalised niqqud hebrew" }],
+                    ["\u05D1\u05B0", "\\texthebrew{\u05D1\u05B0}", "Bet Shva (Preposition Be-)", { keywords: "bet shva prefix preposition vocalised niqqud hebrew" }],
+                    ["\u05D4\u05B7", "\\texthebrew{\u05D4\u05B7}", "He Patach (Article Ha-)", { keywords: "he patach definite article prefix vocalised niqqud hebrew" }],
+                    ["\u05D4\u05B8", "\\texthebrew{\u05D4\u05B8}", "He Kamatz (Article Ha-)", { keywords: "he kamatz definite article prefix vocalised niqqud hebrew" }],
+                    ["\u05D5\u05B0", "\\texthebrew{\u05D5\u05B0}", "Vav Shva (Conjunction Ve-)", { keywords: "vav shva conjunction prefix vocalised niqqud hebrew" }],
+                    ["\u05DC\u05B0", "\\texthebrew{\u05DC\u05B0}", "Lamed Shva (Preposition Le-)", { keywords: "lamed shva prefix preposition vocalised niqqud hebrew" }],
+                    ["\u05DE\u05B4", "\\texthebrew{\u05DE\u05B4}", "Mem Chirik (Preposition Mi-)", { keywords: "mem chirik prefix preposition vocalised niqqud hebrew" }],
+                    ["\u05E9\u05B6\u05C1", "\\texthebrew{\u05E9\u05B6\u05C1}", "Shin Segol (Prefix She-)", { keywords: "shin segol relative prefix vocalised niqqud hebrew" }],
+                    ["\u05E9\u05B8\u05C1", "\\texthebrew{\u05E9\u05B8\u05C1}", "Shin Kamatz", { keywords: "shin kamatz vocalised niqqud hebrew" }],
+                    ["\u05E2\u05B8", "\\texthebrew{\u05E2\u05B8}", "Ayin Kamatz", { keywords: "ayin kamatz vocalised niqqud hebrew" }]
+                ]
+            },
+            {
+                category: "Hebrew Rashi Script (27 Letters)",
+                script: "rashi",
+                rashi: true,
+                dir: "rtl",
+                fontStack: RASHI_HEBREW_FONT_STACK,
+                items: [
+                    ["\u05D0", "\\rashi{\u05D0}", "Rashi Alef", { keywords: "rashi script commentary talmud alef aleph hebrew rtl" }],
+                    ["\u05D1", "\\rashi{\u05D1}", "Rashi Bet", { keywords: "rashi script commentary talmud bet vet hebrew rtl" }],
+                    ["\u05D2", "\\rashi{\u05D2}", "Rashi Gimel", { keywords: "rashi script commentary talmud gimel gimmel hebrew rtl" }],
+                    ["\u05D3", "\\rashi{\u05D3}", "Rashi Dalet", { keywords: "rashi script commentary talmud dalet daled hebrew rtl" }],
+                    ["\u05D4", "\\rashi{\u05D4}", "Rashi He", { keywords: "rashi script commentary talmud he hey hebrew rtl" }],
+                    ["\u05D5", "\\rashi{\u05D5}", "Rashi Vav", { keywords: "rashi script commentary talmud vav waw hebrew rtl" }],
+                    ["\u05D6", "\\rashi{\u05D6}", "Rashi Zayin", { keywords: "rashi script commentary talmud zayin zain hebrew rtl" }],
+                    ["\u05D7", "\\rashi{\u05D7}", "Rashi Chet", { keywords: "rashi script commentary talmud chet het hebrew rtl" }],
+                    ["\u05D8", "\\rashi{\u05D8}", "Rashi Tet", { keywords: "rashi script commentary talmud tet teth hebrew rtl" }],
+                    ["\u05D9", "\\rashi{\u05D9}", "Rashi Yod", { keywords: "rashi script commentary talmud yod yud hebrew rtl" }],
+                    ["\u05DB", "\\rashi{\u05DB}", "Rashi Kaf", { keywords: "rashi script commentary talmud kaf kaph khaf hebrew rtl" }],
+                    ["\u05DC", "\\rashi{\u05DC}", "Rashi Lamed", { keywords: "rashi script commentary talmud lamed hebrew rtl" }],
+                    ["\u05DE", "\\rashi{\u05DE}", "Rashi Mem", { keywords: "rashi script commentary talmud mem hebrew rtl" }],
+                    ["\u05E0", "\\rashi{\u05E0}", "Rashi Nun", { keywords: "rashi script commentary talmud nun hebrew rtl" }],
+                    ["\u05E1", "\\rashi{\u05E1}", "Rashi Samekh", { keywords: "rashi script commentary talmud samekh samech hebrew rtl" }],
+                    ["\u05E2", "\\rashi{\u05E2}", "Rashi Ayin", { keywords: "rashi script commentary talmud ayin ain hebrew rtl" }],
+                    ["\u05E4", "\\rashi{\u05E4}", "Rashi Pe", { keywords: "rashi script commentary talmud pe pey fe hebrew rtl" }],
+                    ["\u05E6", "\\rashi{\u05E6}", "Rashi Tsadi", { keywords: "rashi script commentary talmud tsadi tzadi hebrew rtl" }],
+                    ["\u05E7", "\\rashi{\u05E7}", "Rashi Qof", { keywords: "rashi script commentary talmud qof kof hebrew rtl" }],
+                    ["\u05E8", "\\rashi{\u05E8}", "Rashi Resh", { keywords: "rashi script commentary talmud resh hebrew rtl" }],
+                    ["\u05E9", "\\rashi{\u05E9}", "Rashi Shin", { keywords: "rashi script commentary talmud shin sin hebrew rtl" }],
+                    ["\u05EA", "\\rashi{\u05EA}", "Rashi Tav", { keywords: "rashi script commentary talmud tav taf hebrew rtl" }],
+                    ["\u05DA", "\\rashi{\u05DA}", "Rashi Final Kaf (Kaf Sofit)", { keywords: "rashi script commentary talmud kaf sofit final hebrew rtl" }],
+                    ["\u05DD", "\\rashi{\u05DD}", "Rashi Final Mem (Mem Sofit)", { keywords: "rashi script commentary talmud mem sofit final hebrew rtl" }],
+                    ["\u05DF", "\\rashi{\u05DF}", "Rashi Final Nun (Nun Sofit)", { keywords: "rashi script commentary talmud nun sofit final hebrew rtl" }],
+                    ["\u05E3", "\\rashi{\u05E3}", "Rashi Final Pe (Pe Sofit)", { keywords: "rashi script commentary talmud pe fe sofit final hebrew rtl" }],
+                    ["\u05E5", "\\rashi{\u05E5}", "Rashi Final Tsadi (Tsadi Sofit)", { keywords: "rashi script commentary talmud tsadi tzadi sofit final hebrew rtl" }]
+                ]
             }
         ]);
 
@@ -24795,13 +25147,27 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 let seq = 1;
                 CROSS_EDITOR_SYMBOL_GROUPS.forEach((group, catIdx) => {
                     group.items.forEach((tuple) => {
-                        flat.push(Object.freeze({
+                        const opts = tuple[3] && typeof tuple[3] === "object" ? tuple[3] : {};
+                        const isRashi = Boolean(opts.rashi || group.rashi || (opts.script || group.script) === "rashi");
+                        const entry = {
                             id: `sym_${catIdx + 1}_${seq++}`,
                             char: tuple[0],
                             latex: tuple[1],
                             name: tuple[2],
                             category: group.category
-                        }));
+                        };
+                        if (opts.displayChar) entry.displayChar = opts.displayChar;
+                        if (opts.keywords) entry.keywords = opts.keywords;
+                        if (opts.combining) entry.combining = true;
+                        if (opts.script || group.script) entry.script = opts.script || group.script;
+                        if (opts.dir || group.dir) entry.dir = opts.dir || group.dir;
+                        if (isRashi) {
+                            entry.rashi = true;
+                            entry.script = "rashi";
+                            entry.dir = "rtl";
+                            entry.fontStack = opts.fontStack || group.fontStack || RASHI_HEBREW_FONT_STACK;
+                        }
+                        flat.push(Object.freeze(entry));
                     });
                 });
                 return flat;
@@ -25367,9 +25733,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
 
 // =====================================================================
         // Wave K Features: Inline Code & 38-Language 10 pt Code Blocks, SIL OFL
-        // Fonts & 8-72 pt Scale, 382-Symbol 12-Category Cross-Editor Picker,
-        // Data Studio LOF/LOT Captions, Pure-MIT Smart Diagrams (7 Families),
-        // Pure-MIT Offline Grammar Checker & PPTX Slide Transitions
+        // Fonts (incl. Hebrew & Rashi) & 8-72 pt Scale, 506-Symbol 15-Category
+        // Cross-Editor Picker, Data Studio LOF/LOT Captions, Pure-MIT Smart
+        // Diagrams (7 Families), Pure-MIT Offline Grammar & PPTX Transitions
         // =====================================================================
 
         let webActiveFontId = "carlito";
@@ -25678,7 +26044,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
         }
 
         // ---------------------------------------------------------------------
-        // 3. Unified 350+ 12-Category Cross-Editor Symbol Picker
+        // 3. Unified 500+ 15-Category Cross-Editor Symbol Picker (incl. Hebrew, Niqqud & Rashi)
         // ---------------------------------------------------------------------
         function searchCrossEditorSymbols(query = "", category = "ALL") {
             const q = String(query || "").trim().toLowerCase();
@@ -25689,14 +26055,27 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 return sym.name.toLowerCase().includes(q) ||
                     sym.latex.toLowerCase().includes(q) ||
                     sym.char.toLowerCase().includes(q) ||
+                    (sym.displayChar && sym.displayChar.toLowerCase().includes(q)) ||
+                    (sym.keywords && sym.keywords.toLowerCase().includes(q)) ||
+                    (sym.script && sym.script.toLowerCase().includes(q)) ||
                     sym.category.toLowerCase().includes(q);
             });
         }
 
+        function formatRashiSymbolHtml(glyph) {
+            const safeChar = escapeHtml(String(glyph || ""));
+            return `<span class="rashi-hebrew" style="font-family:'Noto Rashi Hebrew','Rashi',serif" dir="rtl">${safeChar}</span>`;
+        }
+
         function formatSymbolForEditor(symbolObj, targetMode = "markdown") {
             if (!symbolObj) return "";
+            const rawMode = String(targetMode || "").toLowerCase().trim();
+            if (rawMode === "unicode" || rawMode === "plain") return symbolObj.char;
             const norm = normalizeEditorMode(targetMode);
             if (norm === "latex") return symbolObj.latex;
+            if (symbolObj.rashi || symbolObj.script === "rashi") {
+                return formatRashiSymbolHtml(symbolObj.char);
+            }
             return symbolObj.char;
         }
 
@@ -25750,11 +26129,24 @@ Leadership approved the cross-editor template library and multi-panel figure com
             }
             if (!grid) return matches;
             const forceMode = modeSel ? modeSel.value : "auto";
-            const effMode = forceMode === "latex" ? "latex" : (forceMode === "unicode" ? "markdown" : webSymbolPickerTargetMode);
+            const effMode = forceMode === "latex" ? "latex" : (forceMode === "unicode" ? "unicode" : webSymbolPickerTargetMode);
             grid.innerHTML = matches.map((sym) => {
                 const previewOut = formatSymbolForEditor(sym, effMode);
-                return `<button type="button" class="wk-symbol-cell" data-sym-id="${escapeHtml(sym.id)}" title="${escapeHtml(sym.name)} (${escapeHtml(sym.category)}) — Inserts: ${escapeHtml(previewOut)}" onclick="insertCrossEditorSymbol('${escapeHtml(sym.id)}')">` +
-                    `<span class="wk-symbol-glyph">${escapeHtml(sym.char)}</span>` +
+                const displayGlyph = sym.displayChar || sym.char;
+                const isRashi = Boolean(sym.rashi || sym.script === "rashi");
+                const isHebrew = isRashi || sym.script === "hebrew" || sym.dir === "rtl";
+                const cellClass = isRashi ? "wk-symbol-cell wk-symbol-rashi" : "wk-symbol-cell";
+                const scriptAttr = isRashi ? ' data-script="rashi"' : (isHebrew ? ' data-script="hebrew"' : "");
+                const dirAttr = isHebrew ? ' dir="rtl"' : "";
+                const glyphStyle = isRashi
+                    ? " style=\"font-family:'Noto Rashi Hebrew','Rashi','Guttman Rashi','Frank Ruhl Libre',serif; font-style:italic; font-weight:500;\""
+                    : (isHebrew ? " style=\"font-family:'Noto Serif Hebrew','Frank Ruhl Libre','Ezra SIL',serif;\"" : "");
+                const rashiBadge = isRashi
+                    ? `<span class="wk-rashi-badge" style="font-size:0.56rem; padding:1px 4px; border-radius:4px; background:rgba(139,92,246,0.14); color:#6d28d9; font-weight:700; letter-spacing:0.03em;">RASHI</span>`
+                    : "";
+                return `<button type="button" class="${cellClass}" data-sym-id="${escapeHtml(sym.id)}"${scriptAttr} title="${escapeHtml(sym.name)} (${escapeHtml(sym.category)}) — Inserts: ${escapeHtml(previewOut)}" onclick="insertCrossEditorSymbol('${escapeHtml(sym.id)}')">` +
+                    `${rashiBadge}` +
+                    `<span class="wk-symbol-glyph"${dirAttr}${glyphStyle}>${escapeHtml(displayGlyph)}</span>` +
                     `<span class="wk-symbol-latex">${escapeHtml(sym.latex)}</span>` +
                     `<span class="wk-symbol-name">${escapeHtml(sym.name)}</span>` +
                     `</button>`;
@@ -25777,7 +26169,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             webSymbolRecentList = [sym, ...webSymbolRecentList.filter((x) => x.id !== sym.id)].slice(0, 8);
             const recentEl = document.getElementById("wk-symbol-recent-strip");
             if (recentEl) {
-                recentEl.textContent = `Inserted ${token} (${sym.name}) into ${targetEditor.toUpperCase()} · Recent: ${webSymbolRecentList.map((r) => r.char).join(" ")}`;
+                recentEl.textContent = `Inserted ${token} (${sym.name}) into ${targetEditor.toUpperCase()} · Recent: ${webSymbolRecentList.map((r) => r.displayChar || r.char).join(" ")}`;
             }
             if (typeof setAutosaveStatus === "function") {
                 setAutosaveStatus(`● Inserted Symbol ${token}`);
@@ -30997,6 +31389,821 @@ Leadership approved the cross-editor template library and multi-panel figure com
         function initWaveNWizardsAndSecurity() {
             wnSyncLockOverlayUi();
             updateSetupWizardPreview();
+            if (typeof initFlowSketchSmartArtGallery === "function") {
+                initFlowSketchSmartArtGallery();
+            }
+        }
+
+        // =====================================================================
+        // Wave N2: FlowSketch SmartArt Visual Gallery Modal (9 Geometric Layouts)
+        // =====================================================================
+
+        const WN_SMARTART_PALETTES = Object.freeze({
+            okabe_ito: {
+                id: "okabe_ito",
+                name: "Okabe-Ito",
+                bg: "#FFFFFF",
+                fg: "#0F172A",
+                muted: "#475569",
+                stroke: "#1E293B",
+                colors: ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#004D7A"]
+            },
+            viridis: {
+                id: "viridis",
+                name: "Viridis",
+                bg: "#FFFFFF",
+                fg: "#0F172A",
+                muted: "#475569",
+                stroke: "#1E293B",
+                colors: ["#440154", "#3B528B", "#21918C", "#5EC962", "#2C728E", "#472D7B", "#8FD744"]
+            },
+            academic_navy: {
+                id: "academic_navy",
+                name: "Academic Navy",
+                bg: "#FFFFFF",
+                fg: "#0F172A",
+                muted: "#475569",
+                stroke: "#1E3A8A",
+                colors: ["#1E3A8A", "#2563EB", "#0F766E", "#334155", "#0369A1", "#475569", "#1D4ED8"]
+            },
+            monochrome: {
+                id: "monochrome",
+                name: "Monochrome",
+                bg: "#FFFFFF",
+                fg: "#111827",
+                muted: "#4B5563",
+                stroke: "#111827",
+                colors: ["#111827", "#374151", "#4B5563", "#6B7280", "#1F2937", "#52525B", "#030712"]
+            }
+        });
+
+        const WN_SMARTART_LAYOUTS = Object.freeze([
+            {
+                id: "chevron_process",
+                name: "Chevron Process",
+                shortName: "Chevron",
+                defaultTitle: "Sequential Research Workflow",
+                defaultOutline: "- Data Ingest\n  - QC & Validation\n- Feature Extraction\n  - Normalization\n- Model Training\n  - Cross-Validation\n- Clinical Sign-Out\n  - Verified Report"
+            },
+            {
+                id: "circular_cycle",
+                name: "Circular Cycle",
+                shortName: "Cycle",
+                defaultTitle: "Iterative Peer-Review Cycle",
+                defaultOutline: "- Draft Manuscript\n- Automated Audit\n- Supervisor Review\n- Targeted Revision\n- Release Certification"
+            },
+            {
+                id: "pyramid",
+                name: "Pyramid",
+                shortName: "Pyramid",
+                defaultTitle: "Evidence Hierarchy Pyramid",
+                defaultOutline: "- Systematic Reviews\n- Randomized Trials\n- Cohort Studies\n- Case-Control Data\n- Expert Consensus"
+            },
+            {
+                id: "inverted_funnel",
+                name: "Inverted Funnel",
+                shortName: "Funnel",
+                defaultTitle: "Variant Filtering Funnel",
+                defaultOutline: "- Raw Candidates (12,400)\n- Quality & Coverage Gate (4,120)\n- Rare Allele Filter (680)\n- Pathogenic Tiering (14)"
+            },
+            {
+                id: "venn",
+                name: "2/3-Set Venn",
+                shortName: "Venn",
+                defaultTitle: "Multi-Caller Consensus Overlap",
+                defaultOutline: "- Read-Depth Callers\n  - Exon coverage\n- Split-Read Assembly\n  - Breakpoint precision\n- ML Prioritization\n  - Calibrated score"
+            },
+            {
+                id: "matrix_2x2",
+                name: "2x2 Matrix",
+                shortName: "2x2 Matrix",
+                defaultTitle: "Impact vs Effort Prioritization Matrix",
+                defaultOutline: "- Quick Wins\n  - High impact, low effort\n- Strategic Bets\n  - High impact, high effort\n- Routine Hygiene\n  - Low impact, low effort\n- Defer / Archive\n  - Low impact, high effort"
+            },
+            {
+                id: "radial_hub",
+                name: "Radial Hub",
+                shortName: "Radial Hub",
+                defaultTitle: "Offline Studio Architecture Hub",
+                defaultOutline: "- Multi-Writer Core\n- InkFlow Markdown\n- Typeset Studio\n- Folio Canvas\n- CiteVault BibTeX\n- VectorPlot Charts"
+            },
+            {
+                id: "concentric_target",
+                name: "Concentric Target",
+                shortName: "Target",
+                defaultTitle: "Defense-in-Depth Security Layers",
+                defaultOutline: "- AES-256-GCM Vault\n- HKDF Domain Keys\n- ShieldScan Privacy Gate\n- OS Full-Disk Encryption"
+            },
+            {
+                id: "pillar_cards",
+                name: "Pillar Cards",
+                shortName: "Pillars",
+                defaultTitle: "Three Pillars of Reproducible Science",
+                defaultOutline: "- Open Standards\n  - LaTeX & OOXML\n  - Pure SVG vectors\n- Cryptographic Integrity\n  - PBKDF2 & HKDF\n  - Atomic WAL commits\n- Strict Privacy\n  - Zero telemetry\n  - Local-only AI"
+            }
+        ]);
+
+        let wnSmartArtState = {
+            layout: "chevron_process",
+            palette: "okabe_ito",
+            target: "markdown",
+            title: WN_SMARTART_LAYOUTS[0].defaultTitle,
+            outline: WN_SMARTART_LAYOUTS[0].defaultOutline
+        };
+
+        function wnEscapeXml(value) {
+            return String(value == null ? "" : value)
+                .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        function _wnTruncateLabel(text, maxLen = 28) {
+            const clean = String(text || "").replace(/\s+/g, " ").trim();
+            if (clean.length <= maxLen) return clean;
+            return clean.slice(0, Math.max(4, maxLen - 1)).trim() + "…";
+        }
+
+        function _wnContrastTextColor(hexColor) {
+            const clean = String(hexColor || "#0072B2").replace("#", "");
+            if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "#FFFFFF";
+            const r = parseInt(clean.slice(0, 2), 16);
+            const g = parseInt(clean.slice(2, 4), 16);
+            const b = parseInt(clean.slice(4, 6), 16);
+            const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+            return lum > 0.62 ? "#0F172A" : "#FFFFFF";
+        }
+
+        function _wnEncodeSvgDataUri(svgText) {
+            const raw = String(svgText || "");
+            if (typeof m2EncodeUtf8Base64 === "function") {
+                return `data:image/svg+xml;base64,${m2EncodeUtf8Base64(raw)}`;
+            }
+            const bytes = typeof utf8ToBytes === "function" ? utf8ToBytes(raw) : new TextEncoder().encode(raw);
+            let bin = "";
+            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            return `data:image/svg+xml;base64,${btoa(bin)}`;
+        }
+
+        function parseSmartArtOutline(outlineText) {
+            const lines = String(outlineText == null ? "" : outlineText).replace(/\r\n/g, "\n").split("\n");
+            const items = [];
+            for (let i = 0; i < lines.length; i++) {
+                const rawLine = lines[i];
+                if (!rawLine || !rawLine.trim()) continue;
+                const indentMatch = rawLine.match(/^(\s*)/);
+                const indentSpaces = indentMatch ? indentMatch[1].replace(/\t/g, "  ").length : 0;
+                const stripped = rawLine.trim().replace(/^(?:[-*•+]|(?:\d+[.)]))\s+/, "").trim();
+                if (!stripped) continue;
+                if (indentSpaces >= 2 && items.length > 0) {
+                    if (items[items.length - 1].children.length < 4) {
+                        items[items.length - 1].children.push(stripped);
+                    }
+                } else {
+                    items.push({ title: stripped, children: [] });
+                }
+                if (items.length >= 8) break;
+            }
+            if (items.length === 0) {
+                return [
+                    { title: "Step 1", children: [] },
+                    { title: "Step 2", children: [] },
+                    { title: "Step 3", children: [] }
+                ];
+            }
+            return items;
+        }
+
+        function _wnSmartArtHeaderSvg(title, palette) {
+            const cleanTitle = _wnTruncateLabel(title || "FlowSketch Diagram", 64);
+            return `<rect x="0" y="0" width="800" height="460" rx="14" fill="${palette.bg}" stroke="#E2E8F0" stroke-width="1.5"/>` +
+                `<text x="400" y="38" text-anchor="middle" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="${palette.fg}">${wnEscapeXml(cleanTitle)}</text>`;
+        }
+
+        function _wnRenderChevronProcess(items, palette) {
+            const list = items.slice(0, 6);
+            const n = Math.max(1, list.length);
+            const marginX = 34;
+            const totalW = 800 - marginX * 2;
+            const gap = 8;
+            const tip = Math.min(26, Math.max(14, Math.floor(totalW / (n * 5))));
+            const stepW = (totalW - gap * (n - 1)) / n;
+            const topY = 128;
+            const boxH = 190;
+            const midY = topY + boxH / 2;
+            const parts = [];
+            for (let i = 0; i < n; i++) {
+                const x = marginX + i * (stepW + gap);
+                const x2 = x + stepW;
+                const color = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(color);
+                const pts = i === 0
+                    ? `${x},${topY} ${x2 - tip},${topY} ${x2},${midY} ${x2 - tip},${topY + boxH} ${x},${topY + boxH}`
+                    : `${x},${topY} ${x2 - tip},${topY} ${x2},${midY} ${x2 - tip},${topY + boxH} ${x},${topY + boxH} ${x + tip},${midY}`;
+                parts.push(`<polygon points="${pts}" fill="${color}" stroke="${palette.bg}" stroke-width="2"/>`);
+                const cx = x + stepW * 0.48 + (i === 0 ? 0 : tip * 0.25);
+                const label = _wnTruncateLabel(list[i].title, Math.max(12, Math.floor(stepW / 8.5)));
+                parts.push(`<text x="${cx.toFixed(1)}" y="${(midY - 26).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700" fill="${fg}">${wnEscapeXml(String(i + 1))}</text>`);
+                parts.push(`<text x="${cx.toFixed(1)}" y="${(midY + 2).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${fg}">${wnEscapeXml(label)}</text>`);
+                if (list[i].children && list[i].children.length > 0) {
+                    const sub = _wnTruncateLabel(list[i].children[0], Math.max(12, Math.floor(stepW / 7.5)));
+                    parts.push(`<text x="${cx.toFixed(1)}" y="${(midY + 28).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" fill="${fg}" opacity="0.92">${wnEscapeXml(sub)}</text>`);
+                }
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderCircularCycle(items, palette) {
+            const list = items.slice(0, 7);
+            const n = Math.max(2, list.length);
+            const cx = 400;
+            const cy = 248;
+            const ringR = 136;
+            const nodeR = n <= 4 ? 54 : (n <= 6 ? 46 : 40);
+            const parts = [];
+            parts.push(`<circle cx="${cx}" cy="${cy}" r="${ringR}" fill="none" stroke="${palette.muted}" stroke-width="3" stroke-dasharray="6 5" opacity="0.55"/>`);
+            parts.push(`<circle cx="${cx}" cy="${cy}" r="34" fill="${palette.bg}" stroke="${palette.stroke}" stroke-width="2"/>`);
+            parts.push(`<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="700" fill="${palette.fg}">CYCLE</text>`);
+            for (let i = 0; i < n; i++) {
+                const angle = (-Math.PI / 2) + (2 * Math.PI * i) / n;
+                const nextAngle = (-Math.PI / 2) + (2 * Math.PI * ((i + 1) % n)) / n;
+                const midAngle = angle + (Math.PI / n);
+                const ax = cx + Math.cos(midAngle) * ringR;
+                const ay = cy + Math.sin(midAngle) * ringR;
+                const tangent = midAngle + Math.PI / 2;
+                const p1x = ax + Math.cos(tangent) * 8;
+                const p1y = ay + Math.sin(tangent) * 8;
+                const p2x = ax + Math.cos(tangent + 2.4) * 7;
+                const p2y = ay + Math.sin(tangent + 2.4) * 7;
+                const p3x = ax + Math.cos(tangent - 2.4) * 7;
+                const p3y = ay + Math.sin(tangent - 2.4) * 7;
+                parts.push(`<polygon points="${p1x.toFixed(1)},${p1y.toFixed(1)} ${p2x.toFixed(1)},${p2y.toFixed(1)} ${p3x.toFixed(1)},${p3y.toFixed(1)}" fill="${palette.stroke}" opacity="0.75"/>`);
+
+                const nx = cx + Math.cos(angle) * ringR;
+                const ny = cy + Math.sin(angle) * ringR;
+                const color = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(color);
+                parts.push(`<circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${nodeR}" fill="${color}" stroke="${palette.bg}" stroke-width="3"/>`);
+                const label = _wnTruncateLabel(list[i] ? list[i].title : `Stage ${i + 1}`, 15);
+                parts.push(`<text x="${nx.toFixed(1)}" y="${(ny - 6).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="700" fill="${fg}" opacity="0.9">${wnEscapeXml(String(i + 1))}</text>`);
+                parts.push(`<text x="${nx.toFixed(1)}" y="${(ny + 11).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12" font-weight="700" fill="${fg}">${wnEscapeXml(label)}</text>`);
+                void nextAngle;
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderPyramid(items, palette) {
+            const list = items.slice(0, 6);
+            const n = Math.max(2, list.length);
+            const topY = 72;
+            const totalH = 342;
+            const gap = 6;
+            const tierH = (totalH - gap * (n - 1)) / n;
+            const minW = 130;
+            const maxW = 620;
+            const cx = 400;
+            const parts = [];
+            for (let i = 0; i < n; i++) {
+                const y0 = topY + i * (tierH + gap);
+                const y1 = y0 + tierH;
+                const w0 = minW + (maxW - minW) * (i / n);
+                const w1 = minW + (maxW - minW) * ((i + 1) / n);
+                const color = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(color);
+                const pts = `${(cx - w0 / 2).toFixed(1)},${y0.toFixed(1)} ${(cx + w0 / 2).toFixed(1)},${y0.toFixed(1)} ${(cx + w1 / 2).toFixed(1)},${y1.toFixed(1)} ${(cx - w1 / 2).toFixed(1)},${y1.toFixed(1)}`;
+                parts.push(`<polygon points="${pts}" fill="${color}" stroke="${palette.bg}" stroke-width="2"/>`);
+                const label = _wnTruncateLabel(list[i] ? list[i].title : `Tier ${i + 1}`, Math.max(14, Math.floor(w0 / 7.5)));
+                parts.push(`<text x="${cx}" y="${(y0 + tierH * 0.58).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${fg}">${wnEscapeXml(label)}</text>`);
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderInvertedFunnel(items, palette) {
+            const list = items.slice(0, 6);
+            const n = Math.max(2, list.length);
+            const topY = 74;
+            const totalH = 338;
+            const gap = 6;
+            const tierH = (totalH - gap * (n - 1)) / n;
+            const maxW = 640;
+            const minW = 170;
+            const cx = 400;
+            const parts = [];
+            for (let i = 0; i < n; i++) {
+                const y0 = topY + i * (tierH + gap);
+                const y1 = y0 + tierH;
+                const w0 = maxW - (maxW - minW) * (i / n);
+                const w1 = maxW - (maxW - minW) * ((i + 1) / n);
+                const color = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(color);
+                const pts = `${(cx - w0 / 2).toFixed(1)},${y0.toFixed(1)} ${(cx + w0 / 2).toFixed(1)},${y0.toFixed(1)} ${(cx + w1 / 2).toFixed(1)},${y1.toFixed(1)} ${(cx - w1 / 2).toFixed(1)},${y1.toFixed(1)}`;
+                parts.push(`<polygon points="${pts}" fill="${color}" stroke="${palette.bg}" stroke-width="2"/>`);
+                const label = _wnTruncateLabel(list[i] ? list[i].title : `Stage ${i + 1}`, Math.max(16, Math.floor(w1 / 8)));
+                parts.push(`<text x="${cx}" y="${(y0 + tierH * 0.58).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${fg}">${wnEscapeXml(label)}</text>`);
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderVenn(items, palette) {
+            const isTwoSet = items.length <= 2;
+            const parts = [];
+            if (isTwoSet) {
+                const a = items[0] || { title: "Set A", children: [] };
+                const b = items[1] || { title: "Set B", children: [] };
+                const c0 = palette.colors[0];
+                const c1 = palette.colors[1];
+                parts.push(`<circle cx="315" cy="245" r="132" fill="${c0}" fill-opacity="0.42" stroke="${c0}" stroke-width="3"/>`);
+                parts.push(`<circle cx="485" cy="245" r="132" fill="${c1}" fill-opacity="0.42" stroke="${c1}" stroke-width="3"/>`);
+                parts.push(`<text x="262" y="236" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="700" fill="${palette.fg}">${wnEscapeXml(_wnTruncateLabel(a.title, 18))}</text>`);
+                if (a.children && a.children[0]) {
+                    parts.push(`<text x="262" y="258" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12" fill="${palette.muted}">${wnEscapeXml(_wnTruncateLabel(a.children[0], 20))}</text>`);
+                }
+                parts.push(`<text x="538" y="236" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="700" fill="${palette.fg}">${wnEscapeXml(_wnTruncateLabel(b.title, 18))}</text>`);
+                if (b.children && b.children[0]) {
+                    parts.push(`<text x="538" y="258" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12" fill="${palette.muted}">${wnEscapeXml(_wnTruncateLabel(b.children[0], 20))}</text>`);
+                }
+                parts.push(`<text x="400" y="249" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700" fill="${palette.fg}">Overlap</text>`);
+                return parts.join("");
+            }
+
+            const sets = [
+                { item: items[0], cx: 332, cy: 205, tx: 274, ty: 190 },
+                { item: items[1], cx: 468, cy: 205, tx: 526, ty: 190 },
+                { item: items[2], cx: 400, cy: 310, tx: 400, ty: 356 }
+            ];
+            for (let i = 0; i < 3; i++) {
+                const s = sets[i];
+                const col = palette.colors[i % palette.colors.length];
+                parts.push(`<circle cx="${s.cx}" cy="${s.cy}" r="118" fill="${col}" fill-opacity="0.38" stroke="${col}" stroke-width="3"/>`);
+            }
+            for (let i = 0; i < 3; i++) {
+                const s = sets[i];
+                const label = _wnTruncateLabel(s.item ? s.item.title : `Set ${i + 1}`, 18);
+                parts.push(`<text x="${s.tx}" y="${s.ty}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${palette.fg}">${wnEscapeXml(label)}</text>`);
+                if (s.item && s.item.children && s.item.children[0]) {
+                    parts.push(`<text x="${s.tx}" y="${s.ty + 19}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" fill="${palette.muted}">${wnEscapeXml(_wnTruncateLabel(s.item.children[0], 18))}</text>`);
+                }
+            }
+            parts.push(`<text x="400" y="247" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12.5" font-weight="700" fill="${palette.fg}">Core</text>`);
+            return parts.join("");
+        }
+
+        function _wnRenderMatrix2x2(items, palette) {
+            const quads = [
+                items[0] || { title: "Quadrant I", children: [] },
+                items[1] || { title: "Quadrant II", children: [] },
+                items[2] || { title: "Quadrant III", children: [] },
+                items[3] || { title: "Quadrant IV", children: [] }
+            ];
+            const boxW = 310;
+            const boxH = 158;
+            const coords = [
+                { x: 82, y: 76 },
+                { x: 408, y: 76 },
+                { x: 82, y: 248 },
+                { x: 408, y: 248 }
+            ];
+            const parts = [];
+            parts.push(`<line x1="400" y1="64" x2="400" y2="418" stroke="${palette.stroke}" stroke-width="2" stroke-dasharray="5 4"/>`);
+            parts.push(`<line x1="68" y1="241" x2="732" y2="241" stroke="${palette.stroke}" stroke-width="2" stroke-dasharray="5 4"/>`);
+            for (let i = 0; i < 4; i++) {
+                const c = coords[i];
+                const col = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(col);
+                parts.push(`<rect x="${c.x}" y="${c.y}" width="${boxW}" height="${boxH}" rx="12" fill="${col}" fill-opacity="0.14" stroke="${col}" stroke-width="2.5"/>`);
+                parts.push(`<rect x="${c.x}" y="${c.y}" width="${boxW}" height="38" rx="12" fill="${col}"/>`);
+                parts.push(`<text x="${c.x + boxW / 2}" y="${c.y + 24}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${fg}">${wnEscapeXml(_wnTruncateLabel(quads[i].title, 28))}</text>`);
+                const bullets = (quads[i].children && quads[i].children.length > 0)
+                    ? quads[i].children.slice(0, 3)
+                    : [`Priority block ${i + 1}`];
+                for (let b = 0; b < bullets.length; b++) {
+                    parts.push(`<text x="${c.x + 18}" y="${c.y + 68 + b * 24}" font-family="Inter, Arial, sans-serif" font-size="12.5" fill="${palette.fg}">• ${wnEscapeXml(_wnTruncateLabel(bullets[b], 34))}</text>`);
+                }
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderRadialHub(items, palette) {
+            const hub = items[0] || { title: "Central Hub", children: [] };
+            const spokes = items.length > 1
+                ? items.slice(1, 8)
+                : [
+                    { title: "Node A", children: [] },
+                    { title: "Node B", children: [] },
+                    { title: "Node C", children: [] },
+                    { title: "Node D", children: [] }
+                ];
+            const cx = 400;
+            const cy = 248;
+            const dist = 148;
+            const parts = [];
+            for (let i = 0; i < spokes.length; i++) {
+                const angle = (-Math.PI / 2) + (2 * Math.PI * i) / spokes.length;
+                const nx = cx + Math.cos(angle) * dist;
+                const ny = cy + Math.sin(angle) * dist;
+                const col = palette.colors[(i + 1) % palette.colors.length];
+                const fg = _wnContrastTextColor(col);
+                parts.push(`<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="${col}" stroke-width="3.5" opacity="0.75"/>`);
+                parts.push(`<rect x="${(nx - 66).toFixed(1)}" y="${(ny - 24).toFixed(1)}" width="132" height="48" rx="24" fill="${col}" stroke="${palette.bg}" stroke-width="2.5"/>`);
+                parts.push(`<text x="${nx.toFixed(1)}" y="${(ny + 5).toFixed(1)}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="12.5" font-weight="700" fill="${fg}">${wnEscapeXml(_wnTruncateLabel(spokes[i].title, 18))}</text>`);
+            }
+            const hubCol = palette.colors[0];
+            const hubFg = _wnContrastTextColor(hubCol);
+            parts.push(`<circle cx="${cx}" cy="${cy}" r="60" fill="${hubCol}" stroke="${palette.bg}" stroke-width="4"/>`);
+            parts.push(`<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700" fill="${hubFg}">${wnEscapeXml(_wnTruncateLabel(hub.title, 16))}</text>`);
+            return parts.join("");
+        }
+
+        function _wnRenderConcentricTarget(items, palette) {
+            const list = items.slice(0, 5);
+            const n = Math.max(2, list.length);
+            const cx = 290;
+            const cy = 252;
+            const maxR = 166;
+            const minR = 44;
+            const parts = [];
+            for (let i = n - 1; i >= 0; i--) {
+                const r = minR + ((maxR - minR) * i) / Math.max(1, n - 1);
+                const col = palette.colors[i % palette.colors.length];
+                parts.push(`<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${col}" fill-opacity="${i === 0 ? "0.95" : "0.24"}" stroke="${col}" stroke-width="3"/>`);
+            }
+            const coreFg = _wnContrastTextColor(palette.colors[0]);
+            parts.push(`<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="700" fill="${coreFg}">${wnEscapeXml(_wnTruncateLabel(list[0].title, 11))}</text>`);
+            for (let i = 0; i < n; i++) {
+                const r = minR + ((maxR - minR) * i) / Math.max(1, n - 1);
+                const ly = 112 + i * Math.min(72, Math.floor(290 / n));
+                const lx = 510;
+                const col = palette.colors[i % palette.colors.length];
+                parts.push(`<line x1="${(cx + r * 0.85).toFixed(1)}" y1="${(cy - r * 0.25 + i * 10).toFixed(1)}" x2="${lx - 10}" y2="${ly}" stroke="${col}" stroke-width="2"/>`);
+                parts.push(`<circle cx="${lx - 6}" cy="${ly}" r="5" fill="${col}"/>`);
+                parts.push(`<text x="${lx + 8}" y="${ly + 4}" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="700" fill="${palette.fg}">${wnEscapeXml(_wnTruncateLabel(list[i].title, 28))}</text>`);
+            }
+            return parts.join("");
+        }
+
+        function _wnRenderPillarCards(items, palette) {
+            const list = items.slice(0, 5);
+            const n = Math.max(2, list.length);
+            const marginX = 48;
+            const totalW = 800 - marginX * 2;
+            const gap = 16;
+            const colW = (totalW - gap * (n - 1)) / n;
+            const parts = [];
+            parts.push(`<polygon points="40,104 400,62 760,104" fill="${palette.colors[0]}" opacity="0.92"/>`);
+            parts.push(`<rect x="44" y="106" width="712" height="12" rx="3" fill="${palette.stroke}"/>`);
+            for (let i = 0; i < n; i++) {
+                const x = marginX + i * (colW + gap);
+                const col = palette.colors[i % palette.colors.length];
+                const fg = _wnContrastTextColor(col);
+                parts.push(`<rect x="${x.toFixed(1)}" y="130" width="${colW.toFixed(1)}" height="252" rx="10" fill="${col}" fill-opacity="0.11" stroke="${col}" stroke-width="2.2"/>`);
+                parts.push(`<rect x="${x.toFixed(1)}" y="130" width="${colW.toFixed(1)}" height="42" rx="10" fill="${col}"/>`);
+                parts.push(`<text x="${(x + colW / 2).toFixed(1)}" y="156" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="13.5" font-weight="700" fill="${fg}">${wnEscapeXml(_wnTruncateLabel(list[i].title, Math.max(12, Math.floor(colW / 9))))}</text>`);
+                const subs = (list[i].children && list[i].children.length > 0)
+                    ? list[i].children.slice(0, 4)
+                    : [`Core capability ${i + 1}`];
+                for (let s = 0; s < subs.length; s++) {
+                    parts.push(`<text x="${(x + 12).toFixed(1)}" y="${202 + s * 30}" font-family="Inter, Arial, sans-serif" font-size="12" fill="${palette.fg}">• ${wnEscapeXml(_wnTruncateLabel(subs[s], Math.max(14, Math.floor(colW / 7.8))))}</text>`);
+                }
+            }
+            parts.push(`<rect x="40" y="394" width="720" height="24" rx="6" fill="${palette.stroke}"/>`);
+            parts.push(`<text x="400" y="410" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#FFFFFF">FOUNDATION · 100% OFFLINE VECTOR ARCHITECTURE</text>`);
+            return parts.join("");
+        }
+
+        function generateSmartArtSvg(layoutId, outlineText, opts = {}) {
+            const layoutMeta = WN_SMARTART_LAYOUTS.find((l) => l.id === layoutId) || WN_SMARTART_LAYOUTS[0];
+            const palette = WN_SMARTART_PALETTES[opts.palette] || WN_SMARTART_PALETTES.okabe_ito;
+            const title = String(opts.title != null ? opts.title : layoutMeta.defaultTitle).trim() || layoutMeta.defaultTitle;
+            const items = parseSmartArtOutline(outlineText != null ? outlineText : layoutMeta.defaultOutline);
+
+            let bodySvg = "";
+            if (layoutMeta.id === "chevron_process") bodySvg = _wnRenderChevronProcess(items, palette);
+            else if (layoutMeta.id === "circular_cycle") bodySvg = _wnRenderCircularCycle(items, palette);
+            else if (layoutMeta.id === "pyramid") bodySvg = _wnRenderPyramid(items, palette);
+            else if (layoutMeta.id === "inverted_funnel") bodySvg = _wnRenderInvertedFunnel(items, palette);
+            else if (layoutMeta.id === "venn") bodySvg = _wnRenderVenn(items, palette);
+            else if (layoutMeta.id === "matrix_2x2") bodySvg = _wnRenderMatrix2x2(items, palette);
+            else if (layoutMeta.id === "radial_hub") bodySvg = _wnRenderRadialHub(items, palette);
+            else if (layoutMeta.id === "concentric_target") bodySvg = _wnRenderConcentricTarget(items, palette);
+            else bodySvg = _wnRenderPillarCards(items, palette);
+
+            const svg =
+                `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 460" width="800" height="460" role="img" aria-label="${wnEscapeXml(title)}">` +
+                `<title>${wnEscapeXml(title)}</title>` +
+                _wnSmartArtHeaderSvg(title, palette) +
+                bodySvg +
+                `</svg>`;
+            const dataUri = _wnEncodeSvgDataUri(svg);
+            return {
+                ok: true,
+                layout: layoutMeta.id,
+                layoutName: layoutMeta.name,
+                palette: palette.id,
+                paletteName: palette.name,
+                title,
+                itemCount: items.length,
+                items,
+                svg,
+                dataUri
+            };
+        }
+
+        function _wnMiniThumbSvg(layoutId) {
+            const p = WN_SMARTART_PALETTES.okabe_ito.colors;
+            if (layoutId === "chevron_process") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><polygon points="2,8 20,8 25,18 20,28 2,28" fill="${p[0]}"/><polygon points="23,8 42,8 47,18 42,28 23,28 28,18" fill="${p[1]}"/><polygon points="45,8 62,8 67,18 62,28 45,28 50,18" fill="${p[2]}"/></svg>`;
+            }
+            if (layoutId === "circular_cycle") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><circle cx="34" cy="18" r="11" fill="none" stroke="#94A3B8" stroke-width="1.5"/><circle cx="34" cy="7" r="5" fill="${p[0]}"/><circle cx="44" cy="24" r="5" fill="${p[1]}"/><circle cx="24" cy="24" r="5" fill="${p[2]}"/></svg>`;
+            }
+            if (layoutId === "pyramid") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><polygon points="34,4 44,13 24,13" fill="${p[0]}"/><polygon points="22,15 46,15 53,24 15,24" fill="${p[1]}"/><polygon points="13,26 55,26 62,33 6,33" fill="${p[2]}"/></svg>`;
+            }
+            if (layoutId === "inverted_funnel") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><polygon points="6,4 62,4 54,13 14,13" fill="${p[0]}"/><polygon points="16,15 52,15 44,24 24,24" fill="${p[1]}"/><polygon points="26,26 42,26 38,33 30,33" fill="${p[2]}"/></svg>`;
+            }
+            if (layoutId === "venn") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><circle cx="27" cy="16" r="11" fill="${p[0]}" fill-opacity="0.5"/><circle cx="41" cy="16" r="11" fill="${p[1]}" fill-opacity="0.5"/><circle cx="34" cy="24" r="10" fill="${p[2]}" fill-opacity="0.5"/></svg>`;
+            }
+            if (layoutId === "matrix_2x2") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><rect x="10" y="4" width="22" height="12" rx="2" fill="${p[0]}"/><rect x="36" y="4" width="22" height="12" rx="2" fill="${p[1]}"/><rect x="10" y="20" width="22" height="12" rx="2" fill="${p[2]}"/><rect x="36" y="20" width="22" height="12" rx="2" fill="${p[3]}"/></svg>`;
+            }
+            if (layoutId === "radial_hub") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><line x1="34" y1="18" x2="12" y2="8" stroke="${p[1]}" stroke-width="2"/><line x1="34" y1="18" x2="56" y2="8" stroke="${p[2]}" stroke-width="2"/><line x1="34" y1="18" x2="12" y2="28" stroke="${p[3]}" stroke-width="2"/><line x1="34" y1="18" x2="56" y2="28" stroke="${p[4]}" stroke-width="2"/><circle cx="34" cy="18" r="7" fill="${p[0]}"/><circle cx="12" cy="8" r="4" fill="${p[1]}"/><circle cx="56" cy="8" r="4" fill="${p[2]}"/><circle cx="12" cy="28" r="4" fill="${p[3]}"/><circle cx="56" cy="28" r="4" fill="${p[4]}"/></svg>`;
+            }
+            if (layoutId === "concentric_target") {
+                return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><circle cx="34" cy="18" r="15" fill="${p[2]}" fill-opacity="0.28" stroke="${p[2]}" stroke-width="1.5"/><circle cx="34" cy="18" r="10" fill="${p[1]}" fill-opacity="0.35" stroke="${p[1]}" stroke-width="1.5"/><circle cx="34" cy="18" r="5" fill="${p[0]}"/></svg>`;
+            }
+            return `<svg class="wn-smartart-thumb" viewBox="0 0 68 36"><polygon points="6,9 34,2 62,9" fill="${p[0]}"/><rect x="8" y="12" width="14" height="17" rx="2" fill="${p[0]}"/><rect x="27" y="12" width="14" height="17" rx="2" fill="${p[1]}"/><rect x="46" y="12" width="14" height="17" rx="2" fill="${p[2]}"/><rect x="6" y="31" width="56" height="3" fill="#334155"/></svg>`;
+        }
+
+        function initFlowSketchSmartArtGallery() {
+            const grid = document.getElementById("wn-smartart-gallery");
+            if (grid) {
+                grid.innerHTML = WN_SMARTART_LAYOUTS.map((l) => {
+                    const active = l.id === wnSmartArtState.layout ? " active" : "";
+                    return `<button type="button" class="wn-smartart-card${active}" data-smartart-layout="${escapeHtml(l.id)}" onclick="selectFlowSketchSmartArtLayout('${escapeHtml(l.id)}')">${_wnMiniThumbSvg(l.id)}<span>${escapeHtml(l.name)}</span></button>`;
+                }).join("");
+            }
+            const titleEl = document.getElementById("wn-smartart-title-input");
+            const outEl = document.getElementById("wn-smartart-outline-input");
+            const palEl = document.getElementById("wn-smartart-palette-select");
+            if (titleEl && !titleEl.value) titleEl.value = wnSmartArtState.title;
+            if (outEl && !outEl.value) outEl.value = wnSmartArtState.outline;
+            if (palEl) palEl.value = wnSmartArtState.palette;
+            renderFlowSketchSmartArtPreview();
+        }
+
+        function selectFlowSketchSmartArtLayout(layoutId, loadDefaultOutline = true) {
+            const meta = WN_SMARTART_LAYOUTS.find((l) => l.id === layoutId);
+            if (!meta) return null;
+            wnSmartArtState.layout = meta.id;
+            const titleEl = document.getElementById("wn-smartart-title-input");
+            const outEl = document.getElementById("wn-smartart-outline-input");
+            if (loadDefaultOutline) {
+                wnSmartArtState.title = meta.defaultTitle;
+                wnSmartArtState.outline = meta.defaultOutline;
+                if (titleEl) titleEl.value = meta.defaultTitle;
+                if (outEl) outEl.value = meta.defaultOutline;
+            }
+            const grid = document.getElementById("wn-smartart-gallery");
+            if (grid && typeof grid.querySelectorAll === "function") {
+                grid.querySelectorAll("[data-smartart-layout]").forEach((btn) => {
+                    btn.classList.toggle("active", btn.getAttribute("data-smartart-layout") === meta.id);
+                });
+            }
+            return renderFlowSketchSmartArtPreview();
+        }
+
+        function renderFlowSketchSmartArtPreview() {
+            const titleEl = document.getElementById("wn-smartart-title-input");
+            const outEl = document.getElementById("wn-smartart-outline-input");
+            const palEl = document.getElementById("wn-smartart-palette-select");
+            const targetEl = document.getElementById("wn-smartart-target-select");
+            if (titleEl && titleEl.value) wnSmartArtState.title = titleEl.value;
+            if (outEl && outEl.value) wnSmartArtState.outline = outEl.value;
+            if (palEl && WN_SMARTART_PALETTES[palEl.value]) wnSmartArtState.palette = palEl.value;
+            if (targetEl && targetEl.value) wnSmartArtState.target = targetEl.value;
+
+            const built = generateSmartArtSvg(wnSmartArtState.layout, wnSmartArtState.outline, {
+                palette: wnSmartArtState.palette,
+                title: wnSmartArtState.title
+            });
+            const stage = document.getElementById("wn-smartart-preview-stage");
+            if (stage) stage.innerHTML = built.svg;
+            const metaLbl = document.getElementById("wn-smartart-meta");
+            if (metaLbl) {
+                metaLbl.textContent = `${built.layoutName} · ${built.paletteName} palette · ${built.itemCount} nodes · 100% crisp SVG vector`;
+            }
+            return built;
+        }
+
+        function openFlowSketchSmartArtModal(targetMode) {
+            const active = targetMode || (typeof getActiveStudioTabId === "function" ? getActiveStudioTabId() : "editor");
+            if (active === "latex") wnSmartArtState.target = "latex";
+            else if (active === "docx") wnSmartArtState.target = "docx";
+            else if (active === "slides") wnSmartArtState.target = "slides";
+            else wnSmartArtState.target = "markdown";
+
+            const targetEl = document.getElementById("wn-smartart-target-select");
+            if (targetEl) targetEl.value = wnSmartArtState.target;
+            initFlowSketchSmartArtGallery();
+            const modal = document.getElementById("wn-smartart-modal");
+            if (modal) modal.classList.add("open");
+            return renderFlowSketchSmartArtPreview();
+        }
+
+        function closeFlowSketchSmartArtModal() {
+            const modal = document.getElementById("wn-smartart-modal");
+            if (modal) modal.classList.remove("open");
+        }
+
+        function insertFlowSketchSvgIntoTarget(opts = {}) {
+            const layout = opts.layout || wnSmartArtState.layout;
+            const outline = opts.outline != null ? opts.outline : wnSmartArtState.outline;
+            const palette = opts.palette || wnSmartArtState.palette;
+            const title = opts.title != null ? opts.title : wnSmartArtState.title;
+            const target = ["markdown", "docx", "latex", "slides"].includes(opts.target)
+                ? opts.target
+                : wnSmartArtState.target;
+
+            const built = generateSmartArtSvg(layout, outline, { palette, title });
+            const filename = `smartart_${built.layout}.svg`;
+            const relPath = `figures/${filename}`;
+            const safeLof = built.title.replace(/[\r\n]+/g, " ").replace(/-->/g, "").replace(/<!--/g, "").trim();
+            const safeAlt = safeLof.replace(/\[/g, "(").replace(/\]/g, ")");
+            let snippet = "";
+
+            if (target === "latex") {
+                const escCap = wnEscapeLatexCaption(safeLof);
+                snippet =
+                    `\n\\begin{figure}[htbp]\n` +
+                    `  \\centering\n` +
+                    `  \\includegraphics[width=0.90\\linewidth]{${relPath}}\n` +
+                    `  \\caption[${escCap.replace(/]/g, "{]}")}]{${escCap} (FlowSketch ${wnEscapeLatexCaption(built.layoutName)})}\n` +
+                    `  \\label{fig:smartart_${built.layout}}\n` +
+                    `\\end{figure}\n`;
+                if (typeof insertLatexSnippet === "function") {
+                    insertLatexSnippet(snippet);
+                } else {
+                    const lx = document.getElementById("live-latex-input");
+                    if (lx) { lx.value += snippet; if (typeof updateLiveLatexPreview === "function") updateLiveLatexPreview(); }
+                }
+            } else if (target === "docx") {
+                snippet = `\n<!-- lof: ${safeLof} -->\n![${safeAlt}](${built.dataUri})\n`;
+                if (typeof insertDocxTag === "function") {
+                    insertDocxTag(snippet, "");
+                } else {
+                    const dx = document.getElementById("live-docx-input");
+                    if (dx) { dx.value += snippet; if (typeof updateLiveDocxPreview === "function") updateLiveDocxPreview(); }
+                }
+            } else if (target === "slides") {
+                snippet = `\n![${safeAlt}](${built.dataUri})\n`;
+                if (typeof webSlidesState !== "undefined" && Array.isArray(webSlidesState) && webSlidesState.length > 0) {
+                    const idx = typeof webActiveSlideIdx === "number"
+                        ? Math.max(0, Math.min(webActiveSlideIdx, webSlidesState.length - 1))
+                        : 0;
+                    webSlidesState[idx].body = (webSlidesState[idx].body || "") + snippet;
+                    const sBody = document.getElementById("web-slide-body-input");
+                    if (sBody) sBody.value = webSlidesState[idx].body;
+                    if (typeof renderWebSlideStudio === "function") renderWebSlideStudio();
+                } else {
+                    const sBody = document.getElementById("web-slide-body-input");
+                    if (sBody) sBody.value += snippet;
+                }
+            } else {
+                snippet = `\n<!-- lof: ${safeLof} -->\n![${safeAlt}](${built.dataUri})\n`;
+                if (typeof insertMarkdownSnippet === "function") {
+                    insertMarkdownSnippet(snippet);
+                } else {
+                    const md = document.getElementById("live-markdown-input");
+                    if (md) { md.value += snippet; if (typeof updateLivePreview === "function") updateLivePreview(); }
+                }
+            }
+
+            if (typeof createProjectFile === "function") {
+                try { createProjectFile(relPath, built.svg); } catch (_) {}
+            }
+            if (typeof showStudioToast === "function") {
+                showStudioToast("FlowSketch SVG Inserted", `Inserted ${built.layoutName} (${relPath}) into ${target}.`);
+            }
+            return { ok: true, target, filename, relativePath: relPath, snippet, svg: built.svg, dataUri: built.dataUri, layout: built.layout };
+        }
+
+        function confirmFlowSketchSmartArtInsert() {
+            renderFlowSketchSmartArtPreview();
+            const res = insertFlowSketchSvgIntoTarget({
+                layout: wnSmartArtState.layout,
+                outline: wnSmartArtState.outline,
+                palette: wnSmartArtState.palette,
+                title: wnSmartArtState.title,
+                target: wnSmartArtState.target
+            });
+            if (res.ok) closeFlowSketchSmartArtModal();
+            return res;
+        }
+
+        function downloadFlowSketchSmartArtSvg() {
+            const built = renderFlowSketchSmartArtPreview();
+            const filename = `flowsketch_${built.layout}.svg`;
+            try {
+                const blob = new Blob([built.svg], { type: "image/svg+xml;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch (_) {}
+            return { ok: true, filename, svg: built.svg };
+        }
+
+        function getWaveN2SmartArtTestDefs() {
+            return [
+                { id: 77, run: () => {
+                    const expectedLayouts = [
+                        "chevron_process", "circular_cycle", "pyramid", "inverted_funnel",
+                        "venn", "matrix_2x2", "radial_hub", "concentric_target", "pillar_cards"
+                    ];
+                    const svgs = expectedLayouts.map((lid) => generateSmartArtSvg(lid, "- Alpha\n  - Detail A\n- Beta\n  - Detail B\n- Gamma\n- Delta"));
+                    const allValid = svgs.every((r) =>
+                        r.ok &&
+                        r.svg.startsWith("<svg ") &&
+                        r.svg.endsWith("</svg>") &&
+                        r.svg.includes('viewBox="0 0 800 460"') &&
+                        r.dataUri.startsWith("data:image/svg+xml;base64,")
+                    );
+                    const uniqueShapes = new Set(svgs.map((r) => r.svg)).size === 9;
+                    return expectedLayouts.length === 9 && WN_SMARTART_LAYOUTS.length === 9 && allValid && uniqueShapes;
+                }},
+                { id: 78, run: () => {
+                    const parsed = parseSmartArtOutline("- Step One\n  - Sub A\n  - Sub B\n* Step Two\n1. Step Three\n");
+                    const paletteIds = ["okabe_ito", "viridis", "academic_navy", "monochrome"];
+                    const palSvgs = paletteIds.map((pid) => generateSmartArtSvg("pillar_cards", "- P1\n- P2\n- P3", { palette: pid }));
+                    return parsed.length === 3 &&
+                        parsed[0].title === "Step One" &&
+                        parsed[0].children.length === 2 &&
+                        parsed[2].title === "Step Three" &&
+                        palSvgs.every((r, idx) => r.ok && r.svg.includes(WN_SMARTART_PALETTES[paletteIds[idx]].colors[0]));
+                }},
+                { id: 79, run: () => {
+                    const hostileTitle = 'Title"><script>alert(1)<' + '/script><img src=x onerror=alert(2)>';
+                    const hostileOutline = '- <script>void(0)<' + '/script>\n  - " onload="evil()\n- Safe & Sound <3>';
+                    const res = generateSmartArtSvg("chevron_process", hostileOutline, { title: hostileTitle });
+                    const low = res.svg.toLowerCase();
+                    const strippedAttrVals = res.svg.replace(/"[^"]*"/g, '""');
+                    const hasEventAttr = /<[a-z][^>]*\bon[a-z]+\s*=/i.test(strippedAttrVals);
+                    return res.ok &&
+                        !low.includes("<script") &&
+                        !low.includes("<img") &&
+                        !hasEventAttr &&
+                        res.svg.includes("&lt;script&gt;") &&
+                        res.svg.includes("Safe &amp; Sound &lt;3&gt;") &&
+                        wnValidateSafeImageDataUri(res.dataUri) === true;
+                }},
+                { id: 80, run: () => {
+                    const mdEl = document.getElementById("live-markdown-input");
+                    const dxEl = document.getElementById("live-docx-input");
+                    const lxEl = document.getElementById("live-latex-input");
+                    const prevMd = mdEl ? mdEl.value : "";
+                    const prevDx = dxEl ? dxEl.value : "";
+                    const prevLx = lxEl ? lxEl.value : "";
+                    const prevSlides = typeof webSlidesState !== "undefined" ? JSON.parse(JSON.stringify(webSlidesState)) : null;
+                    try {
+                        const rMd = insertFlowSketchSvgIntoTarget({ layout: "chevron_process", target: "markdown", title: "Workflow" });
+                        const rDx = insertFlowSketchSvgIntoTarget({ layout: "pyramid", target: "docx", title: "Hierarchy" });
+                        const rLx = insertFlowSketchSvgIntoTarget({ layout: "matrix_2x2", target: "latex", title: "Matrix 50% & A_1" });
+                        const rSl = insertFlowSketchSvgIntoTarget({ layout: "radial_hub", target: "slides", title: "Deck Hub" });
+                        return rMd.ok && rMd.snippet.includes("data:image/svg+xml;base64,") &&
+                            rDx.ok && rDx.snippet.includes("<!-- lof: Hierarchy -->") &&
+                            rLx.ok && rLx.snippet.includes("\\begin{figure}") && rLx.snippet.includes("figures/smartart_matrix_2x2.svg") &&
+                            rLx.snippet.includes("50\\% \\& A\\_1") &&
+                            rSl.ok && rSl.snippet.includes("data:image/svg+xml;base64,");
+                    } finally {
+                        if (mdEl) mdEl.value = prevMd;
+                        if (dxEl) dxEl.value = prevDx;
+                        if (lxEl) lxEl.value = prevLx;
+                        if (prevSlides && typeof webSlidesState !== "undefined") webSlidesState = prevSlides;
+                    }
+                }},
+                { id: 81, run: () => {
+                    const venn2 = generateSmartArtSvg("venn", "- Set A\n- Set B", { palette: "viridis", title: "Two-Set" });
+                    const venn3 = generateSmartArtSvg("venn", "- Set A\n- Set B\n- Set C", { palette: "okabe_ito", title: "Three-Set" });
+                    const opened = openFlowSketchSmartArtModal("slides");
+                    const switched = selectFlowSketchSmartArtLayout("concentric_target", true);
+                    closeFlowSketchSmartArtModal();
+                    return venn2.svg.includes("Overlap") &&
+                        venn3.svg.includes("Core") &&
+                        opened.ok &&
+                        switched && switched.layout === "concentric_target" &&
+                        switched.svg.includes("<circle");
+                }}
+            ];
         }
         // === END MODULAR SOURCE: web_studio/src/wave_n_wizards_security.js ===
     </script>
