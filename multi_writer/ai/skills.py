@@ -11493,7 +11493,7 @@ class ManuscriptInteraction:
             )
             if os.path.isfile(target_path):
                 try:
-                    with open(target_path, "r", encoding="utf-8") as fh:
+                    with open(target_path, "r", encoding="utf-8", newline="") as fh:
                         orig_text = fh.read()
                 except UnicodeDecodeError as exc:
                     raise ValueError("Target file is not valid UTF-8 text") from exc
@@ -11558,7 +11558,7 @@ class ManuscriptInteraction:
 
         restored_text = rec["original_text"]
         if rec.get("snapshot_path") and os.path.isfile(rec["snapshot_path"]) and not os.path.islink(rec["snapshot_path"]):
-            with open(rec["snapshot_path"], "r", encoding="utf-8") as fh:
+            with open(rec["snapshot_path"], "r", encoding="utf-8", newline="") as fh:
                 restored_text = fh.read()
         restored_sha = hashlib.sha256(restored_text.encode("utf-8")).hexdigest()
         if restored_sha != rec["original_sha256"]:

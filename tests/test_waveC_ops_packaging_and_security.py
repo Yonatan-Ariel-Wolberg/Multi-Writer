@@ -367,8 +367,9 @@ class TestInstallerGuiWaveCFixes(unittest.TestCase):
             self.assertEqual(report["stopped_pids"], [99901, 99902])
             self.assertEqual(killed, [(99901, signal.SIGTERM), (99902, signal.SIGTERM)])
 
-            # Verify Windows HKCU uninstall & QSettings key deletion behavior
-            with mock.patch.object(installer_gui.platform, "system", return_value="Windows"), \
+            # Verify Windows HKCU uninstall & QSettings key deletion behavior (force reg.exe fallback so real HKCU is untouched on Windows)
+            with mock.patch.dict(sys.modules, {"winreg": None}), \
+                 mock.patch.object(installer_gui.platform, "system", return_value="Windows"), \
                  mock.patch.object(installer_gui.shutil, "which", side_effect=lambda x: "reg.exe" if "reg" in x else None), \
                  mock.patch.object(installer_gui.subprocess, "run", side_effect=_fake_subproc_run):
                 removed_keys = installer_gui._clean_windows_hkcu_registry_keys(system_name="Windows")

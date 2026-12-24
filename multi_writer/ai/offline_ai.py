@@ -465,7 +465,17 @@ def detect_system_memory_gb() -> float:
         except Exception as exc:
             log_suppressed(_logger, "GlobalMemoryStatusEx probe failed", exc)
 
-    # 3. macOS sysctl hw.memsize
+    # 3. POSIX sysconf (in-process, zero subprocess fork — works natively on macOS and Unix)
+    if hasattr(os, "sysconf"):
+        try:
+            pages = int(os.sysconf("SC_PHYS_PAGES"))
+            page_size = int(os.sysconf("SC_PAGE_SIZE"))
+            if pages > 0 and page_size > 0:
+                return round((pages * page_size) / float(1024 ** 3), 2)
+        except (ValueError, OSError, AttributeError) as exc:
+            log_suppressed(_logger, "POSIX sysconf physical memory probe failed", exc)
+
+    # 4. macOS sysctl hw.memsize fallback (only if sysconf unavailable)
     if sys.platform == "darwin":
         try:
             proc = subprocess.run(
@@ -483,16 +493,6 @@ def detect_system_memory_gb() -> float:
                     return round(mem_bytes / float(1024 ** 3), 2)
         except Exception as exc:
             log_suppressed(_logger, "macOS sysctl hw.memsize probe failed", exc)
-
-    # 4. POSIX sysconf fallback
-    if hasattr(os, "sysconf"):
-        try:
-            pages = int(os.sysconf("SC_PHYS_PAGES"))
-            page_size = int(os.sysconf("SC_PAGE_SIZE"))
-            if pages > 0 and page_size > 0:
-                return round((pages * page_size) / float(1024 ** 3), 2)
-        except (ValueError, OSError, AttributeError) as exc:
-            log_suppressed(_logger, "POSIX sysconf physical memory probe failed", exc)
 
     return 8.0
 

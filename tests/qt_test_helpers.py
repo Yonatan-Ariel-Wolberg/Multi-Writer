@@ -11,6 +11,7 @@ dangling ``QThread``s, or modal-dialog deadlocks.
 
 from __future__ import annotations
 
+import atexit
 import gc
 import os
 from typing import Any
@@ -24,6 +25,7 @@ except ImportError:
 
 # Module-level reference keeps the singleton QApplication alive for process lifetime.
 _QT_APP: Any = None
+_ATEXIT_SWEEP_REGISTERED: bool = False
 
 
 def _is_qt_valid(obj: Any) -> bool:
@@ -48,7 +50,7 @@ def ensure_qapplication() -> Any:
     module-level ref so it is never garbage-collected prematurely). Returns
     ``None`` in headless mode.
     """
-    global _QT_APP
+    global _QT_APP, _ATEXIT_SWEEP_REGISTERED
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     if not qt_compat.QT_AVAILABLE or qt_compat.QtWidgets is None:
         return None
@@ -59,6 +61,9 @@ def ensure_qapplication() -> Any:
     if app is None:
         app = qapp_cls(["multi-writer-test"])
     _QT_APP = app
+    if not _ATEXIT_SWEEP_REGISTERED:
+        atexit.register(sweep_orphan_qt_widgets)
+        _ATEXIT_SWEEP_REGISTERED = True
     return app
 
 

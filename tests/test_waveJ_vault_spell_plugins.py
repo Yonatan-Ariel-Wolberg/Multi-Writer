@@ -645,8 +645,8 @@ class TestUserSpaceFileAssociations(unittest.TestCase):
         # 4. User-space disk writes under temp home dir & export bundle
         with tempfile.TemporaryDirectory(prefix="mw_waveJ_assoc_") as tmp:
             written_xdg = write_linux_xdg_associations(home_dir=tmp, run_update_commands=False)
-            self.assertTrue(written_xdg["desktop_file"].endswith(".local/share/applications/multi-writer.desktop"))
-            self.assertTrue(written_xdg["mime_xml_file"].endswith(".local/share/mime/packages/multi-writer-mime.xml"))
+            self.assertTrue(written_xdg["desktop_file"].replace("\\", "/").endswith(".local/share/applications/multi-writer.desktop"))
+            self.assertTrue(written_xdg["mime_xml_file"].replace("\\", "/").endswith(".local/share/mime/packages/multi-writer-mime.xml"))
             self.assertTrue(os.path.isfile(written_xdg["desktop_file"]))
             self.assertTrue(os.path.isfile(written_xdg["mime_xml_file"]))
 

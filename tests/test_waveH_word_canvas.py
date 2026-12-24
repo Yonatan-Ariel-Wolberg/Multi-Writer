@@ -291,7 +291,9 @@ class TestLibreOfficeBridge(unittest.TestCase):
                 self.assertEqual(len(env_args), 1)
                 uri = env_args[0].split("=", 1)[1]
                 self.assertTrue(uri.startswith("file://"))
-                prof_path = uri[len("file://"):]
+                from urllib.parse import urlparse
+                from urllib.request import url2pathname
+                prof_path = url2pathname(urlparse(uri).path)
                 observed_profile_dirs.append(prof_path)
                 self.assertTrue(os.path.isdir(prof_path))
 

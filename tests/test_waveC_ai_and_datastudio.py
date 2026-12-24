@@ -432,7 +432,8 @@ class TestWaveCOfflineAIRAGSkillsAndStreamingUI(unittest.TestCase):
             with open(pulled_manifest, "w", encoding="utf-8") as fh:
                 fh.write("{}")
 
-            fake_bin = os.path.join(app_root, "ollama_bundle", "bin", "ollama")
+            bin_name = "ollama.exe" if (sys.platform == "win32" or os.name == "nt") else "ollama"
+            fake_bin = os.path.join(app_root, "ollama_bundle", "bin", bin_name)
             os.makedirs(os.path.dirname(fake_bin), exist_ok=True)
             with open(fake_bin, "w", encoding="utf-8") as fh:
                 fh.write("#!/bin/sh\n")
@@ -464,6 +465,7 @@ class TestWaveCOfflineAIRAGSkillsAndStreamingUI(unittest.TestCase):
 
                 with mock.patch.object(ManagedOllamaRuntime, "get_user_models_dir", return_value=user_models), \
                      mock.patch.object(rt, "is_daemon_running", return_value=True), \
+                     mock.patch("multi_writer.ai.offline_ai.detect_system_memory_gb", return_value=16.0), \
                      mock.patch("subprocess.Popen", side_effect=_fake_popen), \
                      mock.patch.object(rt, "start_managed_daemon", return_value=(True, "ok")):
                     ok_pull, _ = rt.pull_model_once("granite3.1-dense:2b", allow_remote=True)

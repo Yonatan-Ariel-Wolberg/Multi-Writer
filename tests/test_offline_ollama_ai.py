@@ -294,7 +294,8 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
             self.assertFalse(rt_ext.stop_managed_daemon())
 
         # 2. Managed launch -> spawns with air-gapped env, registers atexit, stops ONLY owned child
-        fake_bin = os.path.join(self.temp_dir.name, "ollama_bundle", "bin", "ollama")
+        bin_name = "ollama.exe" if (sys.platform == "win32" or os.name == "nt") else "ollama"
+        fake_bin = os.path.join(self.temp_dir.name, "ollama_bundle", "bin", bin_name)
         os.makedirs(os.path.dirname(fake_bin), exist_ok=True)
         with open(fake_bin, "w", encoding="utf-8") as fh:
             fh.write("#!/bin/sh\n")
@@ -305,6 +306,7 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
         fake_proc.wait.return_value = 0
 
         with mock.patch.object(rt, "is_daemon_running", side_effect=[False, True]), \
+             mock.patch("multi_writer.ai.offline_ai.detect_system_memory_gb", return_value=16.0), \
              mock.patch("subprocess.Popen", return_value=fake_proc) as mock_popen, \
              mock.patch("atexit.register") as mock_atexit_reg, \
              mock.patch("atexit.unregister") as mock_atexit_unreg, \
@@ -326,7 +328,8 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
             mock_atexit_unreg.assert_called_once_with(rt.stop_managed_daemon)
 
     def test_pull_model_once_strips_discard_proxy_and_returns_to_airgap(self):
-        fake_bin = os.path.join(self.temp_dir.name, "ollama_bundle", "bin", "ollama")
+        bin_name = "ollama.exe" if (sys.platform == "win32" or os.name == "nt") else "ollama"
+        fake_bin = os.path.join(self.temp_dir.name, "ollama_bundle", "bin", bin_name)
         os.makedirs(os.path.dirname(fake_bin), exist_ok=True)
         with open(fake_bin, "w", encoding="utf-8") as fh:
             fh.write("#!/bin/sh\n")
@@ -372,6 +375,7 @@ class TestManagedOllamaRuntimeAirGapAndLifecycle(unittest.TestCase):
 
             with mock.patch.object(ManagedOllamaRuntime, "get_user_models_dir", return_value=user_models), \
                  mock.patch.object(rt, "is_daemon_running", return_value=True), \
+                 mock.patch("multi_writer.ai.offline_ai.detect_system_memory_gb", return_value=16.0), \
                  mock.patch("subprocess.Popen", side_effect=fake_popen), \
                  mock.patch.object(rt, "start_managed_daemon", return_value=(True, "ok")) as mock_restart, \
                  mock.patch.dict(os.environ, {"HTTP_PROXY": AIRGAP_DISCARD_PROXY, "HTTPS_PROXY": AIRGAP_DISCARD_PROXY}):

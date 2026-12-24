@@ -29,7 +29,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from multi_writer.core.project import BinderItem, MultiWriterProject
-from tests.qt_test_helpers import emit_button_clicked_false
+from tests.qt_test_helpers import emit_button_clicked_false, ensure_qapplication, sweep_orphan_qt_widgets
 from multi_writer.data_studio.asset_shelf import (
     FigureTableAssetShelfDock,
     ShelfAsset,
@@ -76,14 +76,8 @@ _QT_APP = None
 def _ensure_qt_app():
     """Create or reuse a singleton offscreen QApplication when PySide6/PyQt6 is available."""
     global _QT_APP
-    if QT_AVAILABLE and QtWidgets is not None:
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        app = QtWidgets.QApplication.instance()
-        if app is None:
-            app = QtWidgets.QApplication(["multi-writer-waveB-test"])
-        _QT_APP = app
-        return app
-    return None
+    _QT_APP = ensure_qapplication()
+    return _QT_APP
 
 
 class _WaveBBaseTest(unittest.TestCase):
@@ -91,6 +85,15 @@ class _WaveBBaseTest(unittest.TestCase):
     def setUpClass(cls):
         super().setUpClass()
         _ensure_qt_app()
+
+    @classmethod
+    def tearDownClass(cls):
+        sweep_orphan_qt_widgets()
+        super().tearDownClass()
+
+    def tearDown(self):
+        sweep_orphan_qt_widgets()
+        super().tearDown()
 
 
 class TestP0_10_OutlinerSortingAndDoubleClick(_WaveBBaseTest):
@@ -122,6 +125,7 @@ class TestP0_10_OutlinerSortingAndDoubleClick(_WaveBBaseTest):
         self.proj.save(force=True)
 
     def tearDown(self):
+        sweep_orphan_qt_widgets()
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def test_native_qt_sort_disabled_header_click_syncs_item_id_map_and_inline_edits(self):
@@ -263,6 +267,7 @@ class TestP0_11_DataStudioPreviewPresetsWorkbookAndInsert(_WaveBBaseTest):
         )
 
     def tearDown(self):
+        sweep_orphan_qt_widgets()
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def test_preview_backend_uses_svg_html_preview_widget_not_bare_textbrowser(self):
@@ -426,6 +431,7 @@ class TestP0_12_And_P0_13_PlottrAndCharacters(_WaveBBaseTest):
         self.proj.initialize_new(title="Plottr & Chars Wave B", template="novel")
 
     def tearDown(self):
+        sweep_orphan_qt_widgets()
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def test_plottr_clear_filters_clicked_false_refreshes_matrix(self):
@@ -546,6 +552,7 @@ class TestAssetShelfReferencesAndBookSepiaAcrossAllEightWidgets(_WaveBBaseTest):
         self.proj.save(force=True)
 
     def tearDown(self):
+        sweep_orphan_qt_widgets()
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def test_asset_shelf_latex_caption_escaping_and_signal_arity(self):

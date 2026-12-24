@@ -1282,7 +1282,7 @@ class TestP1HardeningRasterizerTikzOmmlAndLatexEditor(unittest.TestCase):
             with mock.patch.dict(os.environ, tec_env, clear=False):
                 info_tec = discover_tex_engines()
                 self.assertIsNone(info_tec["latexmk"])
-                self.assertEqual(info_tec["tectonic"], os.path.abspath(fake_tec))
+                self.assertEqual(os.path.normcase(os.path.abspath(info_tec["tectonic"])), os.path.normcase(os.path.abspath(fake_tec)))
                 self.assertEqual(info_tec["preferred_tex_engine"], "tectonic")
                 self.assertEqual(info_tec["recommended_mode"], "tectonic")
 
@@ -1305,16 +1305,17 @@ class TestP1HardeningRasterizerTikzOmmlAndLatexEditor(unittest.TestCase):
 
             with mock.patch.dict(os.environ, both_env, clear=False):
                 info_both = discover_tex_engines()
-                self.assertEqual(os.path.abspath(info_both["latexmk"]), os.path.abspath(fake_latexmk))
-                self.assertEqual(os.path.abspath(info_both["pdflatex"]), os.path.abspath(fake_pdflatex))
+                self.assertEqual(os.path.normcase(os.path.abspath(info_both["latexmk"])), os.path.normcase(os.path.abspath(fake_latexmk)))
+                self.assertEqual(os.path.normcase(os.path.abspath(info_both["pdflatex"])), os.path.normcase(os.path.abspath(fake_pdflatex)))
                 self.assertEqual(info_both["preferred_tex_engine"], "latexmk")
                 self.assertEqual(info_both["recommended_mode"], "latex")
 
                 with mock.patch("multiwriter.compiler.subprocess.run", side_effect=_capture_run):
                     compile_overleaf_pdf(tex_p, os.path.join(tmp, "both.pdf"), pdf_engine="latex")
             self.assertEqual(len(captured_cmds), 1)
+            expected_pdflatex_prefix = f"-pdflatex={os.path.normcase(os.path.abspath(fake_pdflatex))} "
             self.assertTrue(
-                any(arg.startswith(f"-pdflatex={os.path.abspath(fake_pdflatex)} ") for arg in captured_cmds[0]),
+                any(os.path.normcase(arg).startswith(expected_pdflatex_prefix) for arg in captured_cmds[0]),
                 f"Expected resolved absolute pdflatex in latexmk command: {captured_cmds[0]}",
             )
 

@@ -381,7 +381,7 @@ class TestProjectScrivenerPlottrYWriterHardening(unittest.TestCase):
         # 4. Orphan repair registers real <doc_id> with real content & ZERO infinite ghost loop!
         orphan_id = "orphan-real-uuid-9999"
         orphan_path = os.path.join(reloaded2.docs_dir, f"{orphan_id}.md")
-        with open(orphan_path, "w", encoding="utf-8") as f:
+        with open(orphan_path, "w", encoding="utf-8", newline="\n") as f:
             f.write("# Lost Chapter\n\nThis orphaned text must survive verbatim.")
 
         rep1 = reloaded2.verify_and_repair_integrity()
