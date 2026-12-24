@@ -55,6 +55,7 @@ from multi_writer.ui.project_search import (
     replace_in_project,
     search_project,
 )
+from tests.qt_test_helpers import cleanup_mainwindow
 
 
 _QT_APP = None
@@ -103,18 +104,7 @@ class _MainWindowTestMixin:
         return app, mem_settings
 
     def _cleanup_app(self, app):
-        for timer_attr in ("recovery_timer", "save_debounce_timer", "_save_status_timer", "nlp_timer"):
-            tmr = getattr(app, timer_attr, None)
-            if tmr is not None and hasattr(tmr, "stop"):
-                tmr.stop()
-        if getattr(app, "project", None) is not None:
-            app.project._dirty = False
-        ds_tab = getattr(app, "data_studio_tab", None)
-        if ds_tab is not None and hasattr(ds_tab, "_is_dirty"):
-            ds_tab._is_dirty = False
-        if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
-            app.close()
-            app.deleteLater()
+        cleanup_mainwindow(app)
 
 
 class TestPlanningAutoPopulateAndWordSync(unittest.TestCase, _MainWindowTestMixin):

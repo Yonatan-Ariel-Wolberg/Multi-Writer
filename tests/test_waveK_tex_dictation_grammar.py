@@ -206,15 +206,29 @@ class TestTexCacheManagerAndCLI(unittest.TestCase):
                 self.assertFalse(os.path.exists(out_dir))
 
     def test_cli_tex_cache_verify_inspect_export_import(self):
+        def _run_mw_cli(args):
+            if os.name == "nt":
+                import contextlib
+                from multi_writer.core import doctor as _doctor_mod
+                from multiwriter.cli import main as _cli_main
+
+                if _doctor_mod._is_windows_admin_default():
+                    out_buf, err_buf = io.StringIO(), io.StringIO()
+                    with mock.patch.object(_doctor_mod, "_is_windows_admin_default", return_value=False), \
+                         contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                        rc = _cli_main(list(args))
+                    return subprocess.CompletedProcess(args, rc, out_buf.getvalue(), err_buf.getvalue())
+            return subprocess.run(
+                [sys.executable, "-m", "multiwriter", *args],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+
         # 1. `python3 -m multiwriter tex-cache verify --json`
-        proc = subprocess.run(
-            [sys.executable, "-m", "multiwriter", "tex-cache", "verify", "--json"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
+        proc = _run_mw_cli(["tex-cache", "verify", "--json"])
         self.assertEqual(proc.returncode, 0, msg=f"CLI verify stderr: {proc.stderr}")
         parsed = json.loads(proc.stdout)
         self.assertIn("ready", parsed)
@@ -232,25 +246,11 @@ class TestTexCacheManagerAndCLI(unittest.TestCase):
             bundle = os.path.join(tmp_dir, "pack.tar.gz")
             target = os.path.join(tmp_dir, "dest_cache")
 
-            p_exp = subprocess.run(
-                [sys.executable, "-m", "multiwriter", "tex-cache", "export", "--source", src, "--out", bundle, "--json"],
-                cwd=REPO_ROOT,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
+            p_exp = _run_mw_cli(["tex-cache", "export", "--source", src, "--out", bundle, "--json"])
             self.assertEqual(p_exp.returncode, 0, msg=p_exp.stderr)
             self.assertTrue(json.loads(p_exp.stdout)["ok"])
 
-            p_imp = subprocess.run(
-                [sys.executable, "-m", "multiwriter", "tex-cache", "import", "--bundle", bundle, "--target", target, "--json"],
-                cwd=REPO_ROOT,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
+            p_imp = _run_mw_cli(["tex-cache", "import", "--bundle", bundle, "--target", target, "--json"])
             self.assertEqual(p_imp.returncode, 0, msg=p_imp.stderr)
             imp_data = json.loads(p_imp.stdout)
             self.assertTrue(imp_data["ok"])

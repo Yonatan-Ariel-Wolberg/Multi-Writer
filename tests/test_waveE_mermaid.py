@@ -46,7 +46,7 @@ class TestMermaidSixFamiliesCore(unittest.TestCase):
     """Validates all 6 core Mermaid diagram families in pure Python offline SVG."""
 
     def test_flowchart_nested_subgraphs_styles_shapes_quoted_and_chained_edges(self):
-        code = '''flowchart TD
+        code = r'''flowchart TD
     classDef highlight fill:#fef08a,stroke:#ca8a04,stroke-width:2.5px,color:#422006,font-weight:bold
     subgraph Outer ["Stage 1: Upstream Ingestion"]
         subgraph Inner ["QC Sub-Pipeline"]

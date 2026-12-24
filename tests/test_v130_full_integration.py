@@ -53,6 +53,7 @@ from multi_writer.core.project import MultiWriterProject
 from multi_writer.references.manager import ReferenceItem, ReferenceManager
 from multi_writer.ui import assistant_pane as assistant_pane_mod
 from multi_writer.ui import compile_dialog as compile_dialog_mod
+from tests.qt_test_helpers import cleanup_mainwindow
 from multi_writer.ui import main_window as main_window_mod
 from multi_writer.ui import qt_compat as qt_compat_mod
 
@@ -120,24 +121,7 @@ class _MainWindowTestMixin:
         return app, mem_settings
 
     def _cleanup_app(self, app):
-        for timer_attr in (
-            "recovery_timer",
-            "save_debounce_timer",
-            "_save_status_timer",
-            "nlp_timer",
-            "auto_version_timer",
-        ):
-            tmr = getattr(app, timer_attr, None)
-            if tmr is not None and hasattr(tmr, "stop"):
-                tmr.stop()
-        if getattr(app, "project", None) is not None:
-            app.project._dirty = False
-        ds_tab = getattr(app, "data_studio_tab", None)
-        if ds_tab is not None and hasattr(ds_tab, "_is_dirty"):
-            ds_tab._is_dirty = False
-        if main_window_mod.QT_AVAILABLE and hasattr(app, "deleteLater"):
-            app.close()
-            app.deleteLater()
+        cleanup_mainwindow(app)
 
 
 def _build_mock_pyside6_package():

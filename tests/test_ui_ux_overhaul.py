@@ -45,6 +45,7 @@ from multi_writer.ui.theme import (
     get_theme_stylesheet,
     get_theme_tokens,
 )
+from tests.qt_test_helpers import cleanup_mainwindow
 
 
 _QT_APP = None
@@ -330,18 +331,7 @@ class TestMainWindowShellWorkspacesAndPersistence(unittest.TestCase):
         return app, mem_settings
 
     def _cleanup_app(self, app):
-        for timer_attr in ("recovery_timer", "save_debounce_timer", "_save_status_timer", "nlp_timer"):
-            tmr = getattr(app, timer_attr, None)
-            if tmr is not None and hasattr(tmr, "stop"):
-                tmr.stop()
-        if getattr(app, "project", None) is not None:
-            app.project._dirty = False
-        ds_tab = getattr(app, "data_studio_tab", None)
-        if ds_tab is not None and hasattr(ds_tab, "_is_dirty"):
-            ds_tab._is_dirty = False
-        if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
-            app.close()
-            app.deleteLater()
+        cleanup_mainwindow(app)
 
     def test_activity_rail_workspaces_toggles_nonblocking_save_and_theme_propagation(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -746,18 +736,7 @@ class TestUnifiedFiveWayDocumentSync(unittest.TestCase):
         return app
 
     def _cleanup_app(self, app):
-        for timer_attr in ("recovery_timer", "save_debounce_timer", "_save_status_timer", "nlp_timer", "auto_version_timer"):
-            tmr = getattr(app, timer_attr, None)
-            if tmr is not None and hasattr(tmr, "stop"):
-                tmr.stop()
-        if getattr(app, "project", None) is not None:
-            app.project._dirty = False
-        ds_tab = getattr(app, "data_studio_tab", None)
-        if ds_tab is not None and hasattr(ds_tab, "_is_dirty"):
-            ds_tab._is_dirty = False
-        if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
-            app.close()
-            app.deleteLater()
+        cleanup_mainwindow(app)
 
     def test_five_way_live_sync_markdown_latex_word_scrivenings_and_viewers(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -886,18 +865,7 @@ class TestMinimalistChromeAndCommandPalette(unittest.TestCase):
         _ensure_qt_app_if_available()
 
     def _cleanup_app(self, app):
-        for timer_attr in ("recovery_timer", "save_debounce_timer", "_save_status_timer", "nlp_timer", "auto_version_timer"):
-            tmr = getattr(app, timer_attr, None)
-            if tmr is not None and hasattr(tmr, "stop"):
-                tmr.stop()
-        if getattr(app, "project", None) is not None:
-            app.project._dirty = False
-        ds_tab = getattr(app, "data_studio_tab", None)
-        if ds_tab is not None and hasattr(ds_tab, "_is_dirty"):
-            ds_tab._is_dirty = False
-        if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
-            app.close()
-            app.deleteLater()
+        cleanup_mainwindow(app)
 
     def test_minimalist_default_toggle_focus_preservation_and_qsettings_persistence(self):
         with tempfile.TemporaryDirectory() as tmpdir:

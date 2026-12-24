@@ -671,8 +671,17 @@ Precision & 0.9850 \\
 
             # Verify CLI `multiwriter dual --pdf-engine builtin` reports honest non-certification (rc=1)
             # when tables/visuals are present in built-in fallback mode, and certifies (rc=0) on pure prose!
+            def _run_dual_cli(argv):
+                if os.name == "nt":
+                    from multi_writer.core import doctor as _doctor_mod
+
+                    if _doctor_mod._is_windows_admin_default():
+                        with mock.patch.object(_doctor_mod, "_is_windows_admin_default", return_value=False):
+                            return cli_main(argv)
+                return cli_main(argv)
+
             cli_out = os.path.join(tmp, "cli_dual_out")
-            rc = cli_main(["dual", tex_path, "-o", cli_out, "--stem", "cli_test", "--pdf-engine", "builtin"])
+            rc = _run_dual_cli(["dual", tex_path, "-o", cli_out, "--stem", "cli_test", "--pdf-engine", "builtin"])
             self.assertEqual(rc, 1)
             rep_path = os.path.join(cli_out, "cli_test_parity_report.json")
             self.assertTrue(os.path.isfile(rep_path))
@@ -693,7 +702,7 @@ Precision & 0.9850 \\
                     "\\end{document}\n"
                 )
             cli_prose_out = os.path.join(tmp, "cli_prose_out")
-            rc_prose = cli_main(["dual", prose_tex, "-o", cli_prose_out, "--stem", "prose_test", "--pdf-engine", "builtin"])
+            rc_prose = _run_dual_cli(["dual", prose_tex, "-o", cli_prose_out, "--stem", "prose_test", "--pdf-engine", "builtin"])
             self.assertEqual(rc_prose, 0)
             with open(os.path.join(cli_prose_out, "prose_test_parity_report.json"), "r", encoding="utf-8") as fh:
                 prose_rep = json.load(fh)

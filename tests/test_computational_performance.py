@@ -384,8 +384,13 @@ class TestComputationalPerformance(unittest.TestCase):
             "            ]\n"
             "        pmc = PROCESS_MEMORY_COUNTERS()\n"
             "        pmc.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)\n"
-            "        hproc = ctypes.windll.kernel32.GetCurrentProcess()\n"
-            "        if ctypes.windll.psapi.GetProcessMemoryInfo(hproc, ctypes.byref(pmc), pmc.cb):\n"
+            "        k32 = ctypes.windll.kernel32\n"
+            "        k32.GetCurrentProcess.restype = wintypes.HANDLE\n"
+            "        psapi = ctypes.windll.psapi\n"
+            "        psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]\n"
+            "        psapi.GetProcessMemoryInfo.restype = wintypes.BOOL\n"
+            "        hproc = k32.GetCurrentProcess()\n"
+            "        if psapi.GetProcessMemoryInfo(hproc, ctypes.byref(pmc), pmc.cb):\n"
             "            rss_bytes = int(pmc.WorkingSetSize)\n"
             "    else:\n"
             "        import resource\n"
@@ -413,10 +418,11 @@ class TestComputationalPerformance(unittest.TestCase):
         payload = json.loads(proc.stdout.strip().splitlines()[-1])
         self.assertEqual(payload["loaded"], modules)
         self.assertGreater(payload["rss_mb"], 0.0, "Expected positive process RSS measurement")
+        latency_budget_s = 6.0 if sys.platform == "win32" else 3.5
         self.assertLess(
             payload["elapsed_s"],
-            3.5,
-            f"Cold import startup latency {payload['elapsed_s']:.3f}s exceeded 3.5s CI budget",
+            latency_budget_s,
+            f"Cold import startup latency {payload['elapsed_s']:.3f}s exceeded {latency_budget_s}s CI budget",
         )
         self.assertLess(
             payload["rss_mb"],

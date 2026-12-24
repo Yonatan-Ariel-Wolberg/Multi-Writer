@@ -75,6 +75,15 @@ def _run_cli_json(argv):
     out_buf = io.StringIO()
     err_buf = io.StringIO()
     full_argv = list(argv) if "--json" in argv else list(argv) + ["--json"]
+    if os.name == "nt":
+        from unittest import mock
+        from multi_writer.core import doctor as _doctor_mod
+
+        if _doctor_mod._is_windows_admin_default():
+            with mock.patch.object(_doctor_mod, "_is_windows_admin_default", return_value=False), \
+                 contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                rc = cli_main(full_argv)
+            return rc, json.loads(out_buf.getvalue()), err_buf.getvalue()
     with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
         rc = cli_main(full_argv)
     return rc, json.loads(out_buf.getvalue()), err_buf.getvalue()

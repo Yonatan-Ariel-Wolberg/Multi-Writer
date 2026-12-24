@@ -1,4 +1,4 @@
-"""
+r"""
 Red-Team Round 4 — Web Studio Security, ReDoS, SVG SSRF & Entity-Preservation Suite
 ===================================================================================
 Tests freshly assembled Web Studio HTML (`scripts.build_web_studio.assemble_web_studio()`)

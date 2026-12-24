@@ -45,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -55,11 +56,27 @@ if REPO_ROOT not in sys.path:
 from multiwriter.cli import build_parser, main as cli_main
 
 
+@contextlib.contextmanager
+def _unprivileged_cli_ctx():
+    """On elevated Windows CI runners (runneradmin), simulate an unprivileged Windows
+    user strictly for in-process functional subcommand tests without weakening production
+    `enforce_rootless_unprivileged()`.
+    """
+    if os.name == "nt":
+        from multi_writer.core import doctor as _doctor_mod
+
+        if _doctor_mod._is_windows_admin_default():
+            with mock.patch.object(_doctor_mod, "_is_windows_admin_default", return_value=False):
+                yield
+            return
+    yield
+
+
 def _run_cli(argv: List[str]) -> Tuple[int, str, str]:
     """Invoke `multiwriter.cli.main` in-process, capturing stdout & stderr cleanly."""
     out_buf = io.StringIO()
     err_buf = io.StringIO()
-    with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+    with _unprivileged_cli_ctx(), contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
         rc = cli_main(argv)
     return rc, out_buf.getvalue(), err_buf.getvalue()
 
@@ -174,18 +191,42 @@ class TestCliGlobalAndSecurityContracts(unittest.TestCase):
         self.assertEqual(proc.stdout.strip(), "[]", f"Cold CLI startup eagerly imported heavy modules: {proc.stdout}")
 
     def test_rootless_enforcement_rejects_privileged_env_but_permits_help(self):
-        # 1. --help MUST still work even when SUDO_UID is set
+        # 1. --help MUST still work even when SUDO_UID is set (and under elevated Windows CI)
         p_help = _run_subprocess(["--help"], extra_env={"SUDO_UID": "1000"})
         self.assertEqual(p_help.returncode, 0, p_help.stderr)
 
-        # 2. Executing any subcommand under SUDO_UID MUST fail closed cleanly with structured JSON
-        p_doc = _run_subprocess(["doctor", "--no-ollama", "--json"], extra_env={"SUDO_UID": "1000"})
-        self.assertNotEqual(p_doc.returncode, 0)
-        self.assertNotIn("Traceback (most recent call last)", p_doc.stdout + p_doc.stderr)
-        data = json.loads(p_doc.stdout)
-        self.assertFalse(data["ok"])
-        self.assertEqual(data["code"], "ROOTLESS_POLICY_VIOLATION")
-        self.assertIn("SUDO_UID", data["error"])
+        # 2. Executing any subcommand under privileged context MUST fail closed with structured JSON
+        if os.name == "nt":
+            from multi_writer.core.doctor import (
+                _is_windows_admin_default,
+                enforce_rootless_unprivileged,
+            )
+
+            if _is_windows_admin_default():
+                p_doc = _run_subprocess(["doctor", "--no-ollama", "--json"])
+                self.assertNotEqual(p_doc.returncode, 0)
+                self.assertNotIn("Traceback (most recent call last)", p_doc.stdout + p_doc.stderr)
+                data = json.loads(p_doc.stdout)
+                self.assertFalse(data["ok"])
+                self.assertEqual(data["code"], "ROOTLESS_POLICY_VIOLATION")
+                self.assertIn("Administrator", data["error"])
+            # Also verify Unix SUDO_UID policy directly on Windows
+            unix_chk = enforce_rootless_unprivileged(
+                platform_name="linux",
+                env={"SUDO_UID": "1000"},
+                geteuid_fn=lambda: 1000,
+                getuid_fn=lambda: 1000,
+            )
+            self.assertFalse(unix_chk["rootless"])
+            self.assertTrue(any("SUDO_UID" in r for r in unix_chk["reasons"]))
+        else:
+            p_doc = _run_subprocess(["doctor", "--no-ollama", "--json"], extra_env={"SUDO_UID": "1000"})
+            self.assertNotEqual(p_doc.returncode, 0)
+            self.assertNotIn("Traceback (most recent call last)", p_doc.stdout + p_doc.stderr)
+            data = json.loads(p_doc.stdout)
+            self.assertFalse(data["ok"])
+            self.assertEqual(data["code"], "ROOTLESS_POLICY_VIOLATION")
+            self.assertIn("SUDO_UID", data["error"])
 
     def test_static_hygiene_contracts_cli_and_tests(self):
         forbidden_tokens = [
