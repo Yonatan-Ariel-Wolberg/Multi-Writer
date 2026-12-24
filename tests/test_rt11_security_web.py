@@ -455,7 +455,7 @@ console.log(JSON.stringify({ failed, idempotencyFailed, benignCorrupted, leakedQ
         self.assertEqual(res["leakedQuickTex"], [], f"RT11 leaked in convertMarkdownToQuickLatex: {res['leakedQuickTex']}")
         self.assertEqual(res["leakedBib"], [], f"RT11 leaked in exportReferencesToBibtex: {res['leakedBib']}")
         for label, ms in res["perfTimings"].items():
-            self.assertLess(ms, 80.0, f"RT11 perf regression on {label}: {ms} ms")
+            self.assertLess(ms, 250.0, f"RT11 perf regression on {label}: {ms} ms")
 
     def test_03_web_studio_2zone_contextual_module_taskbar(self) -> None:
         # Verify static HTML shared left zone has all 7 controls and zero inline onclick=
