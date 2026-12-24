@@ -182,7 +182,10 @@ class TestWritableProjectDirAndStartup(unittest.TestCase):
         with mock.patch.object(main_window_mod.MultiWriterApp, "_init_ui", fake_init_ui), \
              mock.patch.object(main_window_mod.MultiWriterApp, "_create_menus", lambda s: None), \
              mock.patch.object(main_window_mod.MultiWriterApp, "apply_theme", lambda s, dark=True: None), \
-             mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None):
+             mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None), \
+             mock.patch.object(main_window_mod.QMessageBox, "warning", lambda *a, **k: None), \
+             mock.patch.object(main_window_mod.QMessageBox, "information", lambda *a, **k: None), \
+             mock.patch.object(main_window_mod.QMessageBox, "question", lambda *a, **k: None):
             return main_window_mod.MultiWriterApp(project_path=project_path)
 
     def test_main_window_startup_permission_error_fallback_and_no_infinite_recursion(self):
@@ -213,7 +216,10 @@ class TestWritableProjectDirAndStartup(unittest.TestCase):
 
             # Program Files path passed to create_new_project must redirect safely (case-insensitive)
             with mock.patch.object(main_window_mod, "get_default_user_projects_dir", return_value=safe_projects_root), \
-                 mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None):
+                 mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None), \
+                 mock.patch.object(main_window_mod.QMessageBox, "warning", lambda *a, **k: None), \
+                 mock.patch.object(main_window_mod.QMessageBox, "information", lambda *a, **k: None), \
+                 mock.patch.object(main_window_mod.QMessageBox, "question", lambda *a, **k: None):
                 ok = app.create_new_project(r"c:\program files\Multi-Writer\BadTarget")
             self.assertTrue(ok)
             self.assertEqual(os.path.abspath(app.project.root_dir), expected_safe)
@@ -223,7 +229,10 @@ class TestWritableProjectDirAndStartup(unittest.TestCase):
             app.project = None
             with mock.patch.object(main_window_mod, "get_default_user_projects_dir", return_value=safe_projects_root), \
                  mock.patch.object(main_window_mod.MultiWriterProject, "initialize_new", side_effect=PermissionError("disk locked")), \
-                 mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None):
+                 mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None), \
+                 mock.patch.object(main_window_mod.QMessageBox, "warning", lambda *a, **k: None), \
+                 mock.patch.object(main_window_mod.QMessageBox, "information", lambda *a, **k: None), \
+                 mock.patch.object(main_window_mod.QMessageBox, "question", lambda *a, **k: None):
                 result = app.create_new_project(unnormalized_safe)
             self.assertFalse(result)
             self.assertIsNone(app.project)
