@@ -335,11 +335,12 @@ class TestInstallUninstallScriptsHardening(unittest.TestCase):
             self.assertTrue(root_f.is_file(), f"Missing {root_f}")
             self.assertTrue(docs_f.is_file(), f"Missing {docs_f}")
             self.assertEqual(_sha256_file(root_f), _sha256_file(docs_f), f"Mirror drift in {name}")
-            if name.endswith(".sh"):
+            if name.endswith(".sh") and os.name != "nt":
                 for p in (root_f, docs_f):
                     res = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
                     self.assertEqual(res.returncode, 0, f"bash -n failed for {p}: {res.stderr}")
 
+    @unittest.skipIf(os.name == "nt", "Unix/macOS bash dry-run test runs on Linux and macOS CI runners")
     def test_shell_scripts_dry_run_metacharacter_quoting(self) -> None:
         with tempfile.TemporaryDirectory() as sandbox:
             home = Path(sandbox) / "home"
@@ -519,7 +520,12 @@ class TestDesktopUiHardeningWaveN(unittest.TestCase):
             priv_dir = Path(td) / "icons"
             priv_dir.mkdir(mode=0o700)
             symlink_target = priv_dir / "check_ffffff.svg"
-            os.symlink(str(victim), str(symlink_target))
+            try:
+                os.symlink(str(victim), str(symlink_target))
+            except (OSError, NotImplementedError):
+                if os.name == "nt":
+                    return
+                raise
             with mock.patch("multi_writer.ui.theme._get_private_qss_icon_dir", return_value=str(priv_dir)):
                 out = _ensure_qss_svg_icon("check", "#ffffff")
             self.assertEqual(victim.read_text(encoding="utf-8"), "DO_NOT_OVERWRITE")

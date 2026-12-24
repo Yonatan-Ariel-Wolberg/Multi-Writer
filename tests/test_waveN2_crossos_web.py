@@ -59,6 +59,7 @@ def _make_fake_darwin_uname_dir(parent_dir: Path, arch: str = "arm64") -> Path:
 class TestCrossOsMacosDarwinLiveBranchAndScripts(unittest.TestCase):
     """Exercise macOS (Darwin) live code paths on Linux + verify Windows/macOS scripts & CI."""
 
+    @unittest.skipIf(os.name == "nt", "Unix/macOS bash script tests run on Linux and macOS CI runners")
     def test_live_macos_darwin_branch_install_and_uninstall_dry_run(self) -> None:
         with tempfile.TemporaryDirectory() as sandbox:
             sb = Path(sandbox)
@@ -145,6 +146,7 @@ class TestCrossOsMacosDarwinLiveBranchAndScripts(unittest.TestCase):
             self.assertTrue(sentinel_pref.is_file())
             self.assertTrue(sentinel_ms.is_file())
 
+    @unittest.skipIf(os.name == "nt", "Unix/macOS bash script tests run on Linux and macOS CI runners")
     def test_verify_macos_sh_syntax_and_live_execution_with_darwin_uname(self) -> None:
         script = REPO_ROOT / "scripts" / "verify_macos.sh"
         self.assertTrue(script.is_file(), "Missing scripts/verify_macos.sh")

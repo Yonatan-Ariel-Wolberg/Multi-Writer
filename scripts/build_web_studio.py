@@ -314,7 +314,7 @@ def build_or_check(
                 print(f"ERROR: Missing built artifact: {out_path}", file=sys.stderr)
                 ok = False
                 continue
-            actual_bytes = out_path.read_bytes()
+            actual_bytes = out_path.read_bytes().replace(b"\r\n", b"\n")
             actual_sha = _sha256_bytes(actual_bytes)
             if actual_bytes != expected_bytes:
                 print(
