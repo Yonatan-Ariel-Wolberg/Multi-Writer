@@ -2701,7 +2701,8 @@ class SuiteTabsMixin:
         def _walk_menu(menu: Any) -> None:
             if menu is None or not _is_qt_wrapper_valid(menu):
                 return
-            _keep(menu)
+            if not _keep(menu):
+                return
             if callable(getattr(menu, "menuAction", None)):
                 try:
                     _keep(menu.menuAction())

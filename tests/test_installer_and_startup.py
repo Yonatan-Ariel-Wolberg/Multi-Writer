@@ -32,6 +32,7 @@ if REPO_ROOT not in sys.path:
 import installer_gui
 from multi_writer.core import project as project_mod
 from multi_writer.ui import main_window as main_window_mod
+from tests.qt_test_helpers import process_qt_events
 
 
 def _sha256_file(path: str) -> str:
@@ -212,6 +213,11 @@ class TestWritableProjectDirAndStartup(unittest.TestCase):
             self.assertTrue(app.project_loaded)
             self.assertIsNotNone(app.project)
             self.assertEqual(os.path.abspath(app.project.root_dir), expected_safe)
+            if app.project is not None and hasattr(app.project, "release_lock"):
+                app.project.release_lock()
+            if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
+                app.deleteLater()
+                process_qt_events()
             self.assertTrue(os.path.exists(os.path.join(expected_safe, "project.json")))
 
             # Program Files path passed to create_new_project must redirect safely (case-insensitive)
@@ -236,6 +242,9 @@ class TestWritableProjectDirAndStartup(unittest.TestCase):
                 result = app.create_new_project(unnormalized_safe)
             self.assertFalse(result)
             self.assertIsNone(app.project)
+            if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
+                app.deleteLater()
+                process_qt_events()
 
     def test_main_window_startup_failed_open_project_triggers_fallback(self):
         """If open_project(project_path) returns False on PermissionError, startup falls back."""
@@ -263,6 +272,11 @@ class TestWritableProjectDirAndStartup(unittest.TestCase):
             self.assertTrue(app.project_loaded)
             self.assertIsNotNone(app.project)
             self.assertEqual(os.path.abspath(app.project.root_dir), expected_safe)
+            if app.project is not None and hasattr(app.project, "release_lock"):
+                app.project.release_lock()
+            if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
+                app.deleteLater()
+                process_qt_events()
 
 
 class TestInstallerGuiAndCleanUninstall(unittest.TestCase):

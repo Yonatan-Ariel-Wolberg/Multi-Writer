@@ -45,7 +45,7 @@ from multi_writer.ui.theme import (
     get_theme_stylesheet,
     get_theme_tokens,
 )
-from tests.qt_test_helpers import cleanup_mainwindow
+from tests.qt_test_helpers import cleanup_mainwindow, cleanup_widget
 
 
 _QT_APP = None
@@ -195,6 +195,8 @@ class TestFindReplaceBarContract(unittest.TestCase):
         # Close hides bar cleanly
         bar.close_bar()
         self.assertTrue(bar.isHidden())
+        cleanup_widget(bar)
+        cleanup_widget(editor)
 
     def test_replace_one_and_replace_all_including_latex_backslashes(self):
         editor = FRPlainTextEdit()
@@ -218,6 +220,8 @@ class TestFindReplaceBarContract(unittest.TestCase):
         self.assertEqual(replaced, 2)
         self.assertIn(r"\section{Intro}\1", editor.toPlainText())
         self.assertEqual(bar.count_matches(), 0)
+        cleanup_widget(bar)
+        cleanup_widget(editor)
 
 
 class TestBinderFilterAndToolbarHelpers(unittest.TestCase):
@@ -267,6 +271,7 @@ class TestBinderFilterAndToolbarHelpers(unittest.TestCase):
             nodes_after = self._collect_nodes(tree)
             for iid in (folder_a.id, folder_b.id, doc_match.id, doc_other.id):
                 self.assertFalse(nodes_after[iid].isHidden())
+            cleanup_widget(tree)
 
     def test_binder_toolbar_action_helpers(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -316,6 +321,7 @@ class TestBinderFilterAndToolbarHelpers(unittest.TestCase):
                 deleted = tree.prompt_delete_selected()
             self.assertTrue(deleted)
             self.assertGreaterEqual(len(changed_events), 5)
+            cleanup_widget(tree)
 
 
 class TestMainWindowShellWorkspacesAndPersistence(unittest.TestCase):
@@ -575,6 +581,8 @@ class TestLivePreviewAndPanelsEditorsThemes(unittest.TestCase):
             self.assertTrue(board._is_dark_theme)
             self.assertTrue(board._cards[0]._is_dark_theme)
             self.assertIn("#1e293b", board._cards[0].styleSheet())
+            cleanup_widget(board)
+            cleanup_widget(card)
 
     def test_outliner_asset_shelf_datastudio_plottr_and_assistant_themes(self):
         # 1. OutlinerView
@@ -656,6 +664,8 @@ class TestLivePreviewAndPanelsEditorsThemes(unittest.TestCase):
         self.assertTrue(ai_dock._is_dark_theme)
         ai_dock.apply_theme(False)
         self.assertFalse(ai_dock._is_dark_theme)
+        for w in (ai_dock, ctx_dock, plottr, ds_widget, shelf, outliner):
+            cleanup_widget(w)
 
     def test_markdown_latex_docx_and_diff_viewer_themes_and_windows_paths(self):
         # 1. Markdown Editor
@@ -710,6 +720,8 @@ class TestLivePreviewAndPanelsEditorsThemes(unittest.TestCase):
         self.assertIn("#ffffff", diff._last_html)
         diff.apply_theme(True)
         self.assertIn("#0f172a", diff._last_html)
+        for w in (diff, docx_ed, tex_ed, md_ed):
+            cleanup_widget(w)
 
 
 class TestUnifiedFiveWayDocumentSync(unittest.TestCase):

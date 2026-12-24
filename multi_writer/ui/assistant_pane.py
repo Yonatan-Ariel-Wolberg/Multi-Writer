@@ -787,6 +787,13 @@ class LocalContextDock(QDockWidget):
         for lst in (self.list_chars, self.list_locs, self.list_orgs):
             lst.setStyleSheet(list_style)
 
+    def _on_worker_stopped(self) -> None:
+        """GUI-thread bound slot invoked when an EntityAnalysisWorker finishes."""
+        self._prune_retired_workers()
+        cur = self._worker
+        if cur is not None and hasattr(cur, "isRunning") and not cur.isRunning():
+            self._cleanup_worker(cur)
+
     def _retire_worker(self, prev: Any) -> None:
         if prev is None:
             return
@@ -796,10 +803,8 @@ class LocalContextDock(QDockWidget):
             log_suppressed(_logger, "Failed cancelling previous EntityAnalysisWorker", exc)
         if prev not in self._retired_workers:
             self._retired_workers.append(prev)
-        if hasattr(prev, "finished"):
-            prev.finished.connect(lambda *_args, w=prev: self._cleanup_worker(w))
         if hasattr(prev, "worker_stopped"):
-            prev.worker_stopped.connect(lambda *_args, w=prev: self._cleanup_worker(w))
+            prev.worker_stopped.connect(self._on_worker_stopped)
         self._prune_retired_workers()
 
     def _prune_retired_workers(self) -> None:
@@ -823,12 +828,14 @@ class LocalContextDock(QDockWidget):
 
         worker = EntityAnalysisWorker(self.tracker, text, generation=current_gen)
         worker.finished.connect(self._update_ui)
-        worker.worker_stopped.connect(lambda *_args, w=worker: self._cleanup_worker(w))
+        worker.worker_stopped.connect(self._on_worker_stopped)
         self._worker = worker
         worker.start()
 
     def _cleanup_worker(self, worker):
         if worker is None:
+            return
+        if QT_AVAILABLE and hasattr(QThread, "currentThread") and QThread.currentThread() is worker:
             return
         try:
             if hasattr(worker, "isRunning") and worker.isRunning() and hasattr(worker, "wait"):
@@ -2353,7 +2360,7 @@ class AntigravityDock(QDockWidget):
             worker.token_received.connect(self._on_stream_token)
             worker.finished.connect(lambda res, _w=worker: self._handle_skill_finished(_w, res))
             worker.error.connect(lambda err, _w=worker: self._handle_skill_error(_w, err))
-            worker.worker_stopped.connect(lambda _w=worker: self._cleanup_retired_worker(_w))
+            worker.worker_stopped.connect(self._on_ai_worker_stopped)
             self.worker = worker
             worker.start()
             return worker
@@ -2930,8 +2937,14 @@ class AntigravityDock(QDockWidget):
             "Provide concise editorial feedback on clarity, structure, and flow.",
         )
 
+    def _on_ai_worker_stopped(self) -> None:
+        """GUI-thread bound slot pruning stopped AI worker QThreads without self-wait."""
+        self._prune_retired_workers()
+
     def _cleanup_retired_worker(self, worker: Any) -> None:
         if worker is None:
+            return
+        if QT_AVAILABLE and hasattr(QThread, "currentThread") and QThread.currentThread() is worker:
             return
         try:
             if hasattr(worker, "isRunning") and worker.isRunning() and hasattr(worker, "wait"):
@@ -2964,13 +2977,12 @@ class AntigravityDock(QDockWidget):
             log_suppressed(_logger, "Failed cancelling previous AI worker", exc)
         if prev not in self._retired_workers:
             self._retired_workers.append(prev)
-        for sig_name in ("finished", "error", "worker_stopped"):
-            sig = getattr(prev, sig_name, None)
-            if sig is not None and hasattr(sig, "connect"):
-                try:
-                    sig.connect(lambda *_args, _w=prev: self._cleanup_retired_worker(_w))
-                except Exception as exc:
-                    log_suppressed(_logger, f"Failed binding cleanup to worker.{sig_name}", exc)
+        sig = getattr(prev, "worker_stopped", None)
+        if sig is not None and hasattr(sig, "connect"):
+            try:
+                sig.connect(self._on_ai_worker_stopped)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed binding cleanup to worker.worker_stopped", exc)
         self._prune_retired_workers()
 
     def _handle_worker_finished(self, worker: Any, result: str) -> None:
@@ -3057,7 +3069,7 @@ class AntigravityDock(QDockWidget):
             worker = AntigravityReviewWorker(effective_prompt, text, api_key)
             worker.finished.connect(lambda res, _w=worker: self._handle_worker_finished(_w, res))
             worker.error.connect(lambda err, _w=worker: self._handle_worker_error(_w, err))
-            worker.worker_stopped.connect(lambda _w=worker: self._cleanup_retired_worker(_w))
+            worker.worker_stopped.connect(self._on_ai_worker_stopped)
             self.worker = worker
             worker.start()
             return
@@ -3090,7 +3102,7 @@ class AntigravityDock(QDockWidget):
         worker.token_received.connect(self._on_stream_token)
         worker.finished.connect(lambda res, _w=worker: self._handle_worker_finished(_w, res))
         worker.error.connect(lambda err, _w=worker: self._handle_worker_error(_w, err))
-        worker.worker_stopped.connect(lambda _w=worker: self._cleanup_retired_worker(_w))
+        worker.worker_stopped.connect(self._on_ai_worker_stopped)
         self.worker = worker
         worker.start()
 
