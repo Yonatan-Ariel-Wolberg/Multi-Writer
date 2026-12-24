@@ -305,9 +305,14 @@ class TestBinderFilterAndToolbarHelpers(unittest.TestCase):
             self.assertTrue(renamed)
             self.assertEqual(proj.items[sibling_doc.id].title, "Scene Two Revised")
 
-            # Delete selected item
+            # Delete selected item (empty template has no Trash folder -> confirm permanent delete)
             self.assertTrue(tree.select_item_by_id(sibling_doc.id))
-            deleted = tree.prompt_delete_selected()
+            with mock.patch.object(
+                binder_mod.QMessageBox,
+                "question",
+                return_value=binder_mod.QMessageBox.StandardButton.Yes,
+            ):
+                deleted = tree.prompt_delete_selected()
             self.assertTrue(deleted)
             self.assertGreaterEqual(len(changed_events), 5)
 
