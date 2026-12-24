@@ -11,6 +11,7 @@ dangling ``QThread``s, or modal-dialog deadlocks.
 
 from __future__ import annotations
 
+import gc
 import os
 from typing import Any
 
@@ -44,14 +45,22 @@ def ensure_qapplication() -> Any:
 
 
 def process_qt_events() -> None:
-    """Drain pending Qt events cleanly; safe no-op in headless mode."""
+    """Drain pending Qt events and flush ``DeferredDelete`` cleanly; safe no-op in headless mode."""
     if not qt_compat.QT_AVAILABLE or qt_compat.QtWidgets is None:
         return
     qapp_cls = getattr(qt_compat.QtWidgets, "QApplication", None)
     app = qapp_cls.instance() if qapp_cls is not None else _QT_APP
     if app is None:
         app = _QT_APP
-    if app is not None and hasattr(app, "processEvents"):
+    if app is None or not hasattr(app, "processEvents"):
+        return
+    app.processEvents()
+    qt_core = getattr(qt_compat, "QtCore", None)
+    qcore = getattr(qt_core, "QCoreApplication", None) if qt_core is not None else None
+    qevent = getattr(qt_core, "QEvent", None) if qt_core is not None else None
+    dd_type = getattr(getattr(qevent, "Type", None), "DeferredDelete", None) if qevent is not None else None
+    if qcore is not None and dd_type is not None and hasattr(qcore, "sendPostedEvents"):
+        qcore.sendPostedEvents(None, dd_type)
         app.processEvents()
 
 
@@ -166,12 +175,48 @@ def cleanup_mainwindow(win: Any) -> None:
         elif hasattr(dock, "shutdown_runtime"):
             dock.shutdown_runtime()
 
-    # 4. Close and schedule Qt deletion, then flush event queue
+    # 4. Close, break menu-retention ref cycles, and destroy immediately via DeferredDelete
     if hasattr(win, "close"):
         win.close()
+    for ret_attr, empty_val in (
+        ("_retained_menus", []),
+        ("_retained_menu_ids", set()),
+        ("_retained_menu_bar", None),
+    ):
+        if hasattr(win, ret_attr):
+            setattr(win, ret_attr, empty_val)
     if qt_compat.QT_AVAILABLE and hasattr(win, "deleteLater"):
         win.deleteLater()
     process_qt_events()
+
+
+def sweep_orphan_qt_widgets() -> int:
+    """Destroy any leaked top-level Qt widgets between unit tests so QApplication::allWidgets() stays clean."""
+    if not qt_compat.QT_AVAILABLE or qt_compat.QtWidgets is None:
+        return 0
+    qapp_cls = getattr(qt_compat.QtWidgets, "QApplication", None)
+    app = qapp_cls.instance() if qapp_cls is not None else _QT_APP
+    if app is None or not hasattr(app, "topLevelWidgets"):
+        return 0
+    swept = 0
+    # Pass 1: destroy parentless root windows/widgets first (cascading cleanly to owned child dialogs/menus)
+    top_widgets = [w for w in list(app.topLevelWidgets()) if w is not None]
+    ordered = [w for w in top_widgets if not callable(getattr(w, "parent", None)) or w.parent() is None]
+    ordered.extend(w for w in top_widgets if w not in ordered)
+    for w in ordered:
+        try:
+            if hasattr(w, "_stop_all_background_timers") or hasattr(w, "assistant_dock"):
+                cleanup_mainwindow(w)
+            else:
+                cleanup_widget(w)
+            swept += 1
+        except RuntimeError:
+            # Already deleted in C++ by an earlier parent destructor
+            continue
+    process_qt_events()
+    gc.collect()
+    process_qt_events()
+    return swept
 
 
 def emit_button_clicked_false(btn: Any) -> None:
@@ -205,6 +250,7 @@ __all__ = [
     "make_close_event",
     "cleanup_widget",
     "cleanup_mainwindow",
+    "sweep_orphan_qt_widgets",
     "emit_button_clicked_false",
     "move_editor_cursor_to_end",
 ]

@@ -44,6 +44,12 @@ class _WatchdogTestResult(unittest.TextTestResult):
 
     def stopTest(self, test: unittest.TestCase) -> None:
         faulthandler.cancel_dump_traceback_later()
+        try:
+            from tests.qt_test_helpers import sweep_orphan_qt_widgets
+
+            sweep_orphan_qt_widgets()
+        except Exception as exc:
+            sys.stderr.write(f"[WARN] Qt widget sweep after {self._active_test_id} failed: {exc}\n")
         super().stopTest(test)
         self.stream.flush()
 
