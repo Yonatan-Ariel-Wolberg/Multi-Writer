@@ -225,7 +225,7 @@ with tempfile.TemporaryDirectory() as td:
     $InstallPs1 = Join-Path $RepoRoot "install.ps1"
     $DryPrefix = Join-Path $TempWork "prefix_install"
     if (Test-Path -LiteralPath $InstallPs1) {
-        $out = & $InstallPs1 -DryRun -Prefix $DryPrefix 2>&1
+        $out = & $InstallPs1 -DryRun -Prefix $DryPrefix *>&1
         $outStr = ($out | Out-String)
         $okInstall = ($LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) -and ($outStr -match "DRY-RUN") -and (-not (Test-Path -LiteralPath $DryPrefix))
         Add-CheckResult "install_ps1_dry_run" $okInstall ($(if ($okInstall) { "install.ps1 -DryRun previewed plan with zero disk writes." } else { "Unexpected install.ps1 -DryRun output: $outStr" }))
@@ -242,7 +242,7 @@ with tempfile.TemporaryDirectory() as td:
     $SentinelFile = Join-Path $SentinelDir "sentinel.txt"
     Set-Content -LiteralPath $SentinelFile -Value "must_remain" -Encoding UTF8
     if (Test-Path -LiteralPath $UninstallPs1) {
-        $out = & $UninstallPs1 -DryRun -KeepConfig -Prefix $SentinelDir 2>&1
+        $out = & $UninstallPs1 -DryRun -KeepConfig -Prefix $SentinelDir *>&1
         $outStr = ($out | Out-String)
         $okUninst = ($outStr -match "DRY-RUN") -and (Test-Path -LiteralPath $SentinelFile)
         Add-CheckResult "uninstall_ps1_dry_run" $okUninst ($(if ($okUninst) { "uninstall.ps1 -DryRun previewed removal with zero deletions." } else { "Unexpected uninstall.ps1 -DryRun output: $outStr" }))
