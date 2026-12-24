@@ -25,6 +25,10 @@ Key Exports:
 import re
 from typing import Dict, List, Set
 
+from ..core.logging_utils import get_logger, log_suppressed
+
+_logger = get_logger("analysis.nlp_context")
+
 
 class LocalEntityTracker:
     def __init__(self):
@@ -38,7 +42,8 @@ class LocalEntityTracker:
             try:
                 import spacy
                 self._nlp = spacy.load("en_core_web_sm")
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, "Optional spaCy model unavailable; using fallback regex NER", exc)
                 self._nlp = None
         return self._nlp
 
@@ -73,15 +78,16 @@ class LocalEntityTracker:
                     "locations": sorted(list(locs)),
                     "organizations": sorted(list(orgs)),
                 }
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "spaCy NER analysis failed; falling back to regex NER", exc)
 
         return self._fallback_ner(text)
 
     def _fallback_ner(self, text: str) -> Dict[str, List[str]]:
-        # Strip Markdown headings and link URLs so title-cased headers and URL tokens do not pollute entities.
+        # Strip Markdown headings and link URLs in linear O(N) time so title-cased headers and URL tokens do not pollute entities.
         cleaned = re.sub(r'(?m)^#+\s+[^\n]+', '', text)
-        cleaned = re.sub(r'\[([^\]]+)\]\([^\)]+\)', r'\1', cleaned)
+        if "](" in cleaned and ")" in cleaned:
+            cleaned = re.sub(r'\[([^\[\]]+)\]\([^\(\)]+\)', r'\1', cleaned)
 
         # Negative lookbehinds skip capitalized sentence/line/quote starters, isolating mid-sentence proper nouns.
         words = re.findall(

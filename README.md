@@ -240,7 +240,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify_windows.ps1
 - **Core Codebase (`multiwriter/`, `multi_writer/`, Web Studio PWA, `nextgen/` prototype):** Released under the **MIT License** ([LICENSE](LICENSE)).
 - **Official Desktop GUI (`PySide6` / `PySide6-Addons` / Qt 6):** Dynamically linked under **LGPLv3** via PyInstaller `--onedir` (LGPLv3 §4(d)(1) replaceable shared libraries). GPLv3 `PyQt6` is strictly excluded from official builds and audited by `scripts/audit_zero_gpl_sbom.py --check`.
 - **Supply-Chain Integrity & Malware Scanning:** Every release artifact is scanned with **ClamAV**, ships a signed **SPDX** bill of materials (`Multi-Writer-sbom.spdx.json`), publishes `SHA256SUMS.txt` checksums (verified automatically by the rootless installers unless explicitly bypassed via `--skip-checksum` on Unix or `-SkipChecksum` on PowerShell), and supports GitHub build provenance verification via `gh attestation verify`. See [SECURITY.md](SECURITY.md) for the vulnerability disclosure and verification guide.
-- **Offline AI Stack:** Commercially-safe open runtimes (`mistral.rs` MIT/Apache-2.0, portable `Ollama` MIT) and verified US/EU permissive open-weight models (`smollm2:1.7b`, `smollm2:360m`, `granite3.1-dense:2b`, `phi4-mini`, `mistral:7b-instruct`, `mistral-nemo:12b`).
+- **Offline AI Stack:** Commercially-safe open runtimes (`mistral.rs` MIT/Apache-2.0, portable `Ollama` MIT) and verified US/EU permissive open-weight models (SmolLM2 1.7B / `smollm2:1.7b`, `smollm2:360m`, `granite3.1-dense:2b`, `phi4-mini`, `mistral:7b-instruct`, `mistral-nemo:12b`).
 - Full third-party legal notices and verbatim license texts live in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `licenses/`.
 
 Created by **Yonatan Ariel Wolberg**.

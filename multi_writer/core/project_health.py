@@ -29,9 +29,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .knowledge_graph import KnowledgeGraphEngine
+from .logging_utils import get_logger, log_suppressed
 from .recovery import CrashRecoveryJournal
 from .security import PathSecurity
 from ..export.dual_engine import discover_tex_engines
+
+_logger = get_logger("core.project_health")
 
 _CITE_KEY_RE = re.compile(
     r"\\(?:cite|parencite|textcite|autocite|footcite|citet|citep|parencites|textcites)"
@@ -152,8 +155,8 @@ def run_project_health_check(
             warnings.append(f"{pending_recovery} unrecovered crash-recovery draft(s) present.")
         elif isinstance(getattr(journal, "last_error", None), (json.JSONDecodeError, ValueError)):
             warnings.append("Corrupt crash-recovery journal detected (.recovery_journal.json).")
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_logger, "CrashRecoveryJournal inspection failed during project health check", exc)
 
     lock_active = lock_file.is_file()
 
@@ -172,8 +175,8 @@ def run_project_health_check(
         unresolved_wikilinks = list(getattr(kg, "unresolved_links", []) or [])
         if unresolved_wikilinks:
             warnings.append(f"{len(unresolved_wikilinks)} unresolved [[Wikilink]](s) detected.")
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_logger, "KnowledgeGraphEngine wikilink audit failed during project health check", exc)
 
     missing_citekeys: List[str] = []
     if ref_manager is not None:

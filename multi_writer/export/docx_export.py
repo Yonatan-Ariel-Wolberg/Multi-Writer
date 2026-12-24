@@ -34,6 +34,7 @@ import logging
 import posixpath
 import tempfile
 import zipfile
+import zlib
 import datetime
 import html
 import xml.etree.ElementTree as ET
@@ -83,6 +84,34 @@ except Exception:
 _INVALID_XML_CTRL_RE = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
 )
+_XML_XXE_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_XML_XXE_TEXT_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _assert_no_xml_xxe(xml_bytes: bytes, member_name: str = "XML") -> None:
+    """Fail-closed guard blocking XML <!DOCTYPE / <!ENTITY (XXE & Billion-Laughs) declarations across all encodings."""
+    if not xml_bytes:
+        return
+    if _XML_XXE_RE.search(xml_bytes):
+        raise ValueError(
+            f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in {member_name!r}."
+        )
+    if b"\x00" in xml_bytes:
+        if _XML_XXE_RE.search(xml_bytes.replace(b"\x00", b"")):
+            raise ValueError(
+                f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in {member_name!r}."
+            )
+    for enc in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+        decoded = xml_bytes.decode(enc, errors="replace")
+        if _XML_XXE_TEXT_RE.search(decoded):
+            raise ValueError(
+                f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in {member_name!r}."
+            )
+        if enc.startswith("utf-16") and len(xml_bytes) > 1:
+            if _XML_XXE_TEXT_RE.search(xml_bytes[1:].decode(enc, errors="replace")):
+                raise ValueError(
+                    f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in {member_name!r}."
+                )
 _CRITIC_CHANGE_RE = re.compile(
     r"\{\+\+(?P<ins>.*?)\+\+\}|\{--(?P<del>.*?)--\}|\{~~(?P<sub_old>.*?)~>(?P<sub_new>.*?)~~\}",
     re.DOTALL,
@@ -103,6 +132,10 @@ _SAFE_EXT_URL_RE = re.compile(r"^(?:https?://\S|ftp://\S|mailto:\S)", re.IGNOREC
 _MD_LINK_TOKEN_RE_STR = r"(?<!\!)\[[^\]]+\]\((?:[^()\n]|\([^()\n]*\))+\)"
 _ANGLE_AUTOLINK_RE_STR = r"<(?:https?://|mailto:|ftp://|javascript:|data:|vbscript:)[^<>\s]+>"
 _BARE_URL_RE_STR = r"https?://[^\s<>]+"
+_DOCX_TC_PLACEHOLDER_RE = re.compile(r"%%MW_TC_\d+%%")
+_DOCX_ANGLE_AUTOLINK_RE = re.compile(_ANGLE_AUTOLINK_RE_STR, re.IGNORECASE)
+_DOCX_BARE_URL_RE = re.compile(_BARE_URL_RE_STR, re.IGNORECASE)
+_DOCX_FOOTNOTE_ID_RE = re.compile(r"[a-zA-Z0-9_\-]+")
 _LINK_LABEL_INLINE_RE = re.compile(
     r"(`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|~~[^~]+?~~)"
 )
@@ -311,7 +344,385 @@ def _parse_critic_comment(inner: str, default_author: str = "Reviewer") -> Tuple
 
 
 def _fenced_code_ranges(text: str) -> List[Tuple[int, int]]:
-    return [(m.start(), m.end()) for m in _FENCED_CODE_SPAN_RE.finditer(text or "")]
+    """Strictly O(N) fenced code range finder replacing quadratic `````.*?````` regex."""
+    src = text or ""
+    if "```" not in src:
+        return []
+    ranges: List[Tuple[int, int]] = []
+    pos = 0
+    n = len(src)
+    while pos < n:
+        start = src.find("```", pos)
+        if start == -1:
+            break
+        end = src.find("```", start + 3)
+        if end == -1:
+            break
+        ranges.append((start, end + 3))
+        pos = end + 3
+    return ranges
+
+
+def _iter_critic_changes_linear(src: str) -> List[Tuple[int, int, str, str, str]]:
+    """Strictly O(N) monotonic-watermark scanner for ``{++...++}``, ``{--...--}``, ``{~~...~>...~~}``."""
+    if not src or "{" not in src:
+        return []
+    openers: List[str] = []
+    if "++}" in src:
+        openers.append(r"\+\+")
+    if "--}" in src:
+        openers.append("--")
+    if "~~}" in src and "~>" in src:
+        openers.append("~~")
+    if not openers:
+        return []
+    open_re = re.compile(r"\{(?:" + "|".join(openers) + r")")
+    wm: Dict[str, int] = {}
+
+    def _next(delim: str, start_pos: int) -> int:
+        cached = wm.get(delim, -2)
+        if cached == -1:
+            return -1
+        if cached < start_pos:
+            cached = src.find(delim, start_pos)
+            wm[delim] = cached
+        return cached
+
+    out: List[Tuple[int, int, str, str, str]] = []
+    pos = 0
+    n = len(src)
+    while pos < n:
+        m = open_re.search(src, pos)
+        if not m:
+            break
+        idx = m.start()
+        tok = src[idx : idx + 3]
+        if tok == "{++":
+            cl = _next("++}", idx + 3)
+            if cl != -1:
+                out.append((idx, cl + 3, "ins", "", src[idx + 3 : cl]))
+                pos = cl + 3
+                continue
+        elif tok == "{--":
+            cl = _next("--}", idx + 3)
+            if cl != -1:
+                out.append((idx, cl + 3, "del", src[idx + 3 : cl], ""))
+                pos = cl + 3
+                continue
+        elif tok == "{~~":
+            arr = _next("~>", idx + 3)
+            if arr != -1:
+                cl = _next("~~}", arr + 2)
+                if cl != -1:
+                    out.append((idx, cl + 3, "sub", src[idx + 3 : arr], src[arr + 2 : cl]))
+                    pos = cl + 3
+                    continue
+        pos = idx + 3
+    return out
+
+
+def _strip_critic_comments_linear(src: str) -> str:
+    """Strictly O(N) removal of ``{>>...<<}`` CriticMarkup comments."""
+    if not src or "{>>" not in src or "<<}" not in src:
+        return src
+    out: List[str] = []
+    pos = 0
+    n = len(src)
+    while pos < n:
+        start = src.find("{>>", pos)
+        if start == -1:
+            out.append(src[pos:])
+            break
+        end = src.find("<<}", start + 3)
+        if end == -1:
+            out.append(src[pos:])
+            break
+        out.append(src[pos:start])
+        pos = end + 3
+    return "".join(out)
+
+
+def _strip_comment_notes_linear(src: str) -> str:
+    """Strictly O(N) removal of ``[^comment:...]`` and ``<!-- comment:... -->`` annotations."""
+    res = src
+    if "[^comment:" in res and "]" in res:
+        out_fn: List[str] = []
+        pos = 0
+        n = len(res)
+        while pos < n:
+            s = res.find("[^comment:", pos)
+            if s == -1:
+                out_fn.append(res[pos:])
+                break
+            e = res.find("]", s + 10)
+            if e == -1:
+                out_fn.append(res[pos:])
+                break
+            if e == s + 10:
+                out_fn.append(res[pos : e + 1])
+                pos = e + 1
+                continue
+            out_fn.append(res[pos:s])
+            pos = e + 1
+        res = "".join(out_fn)
+    if "<!--" in res and "-->" in res:
+        out_cm: List[str] = []
+        pos = 0
+        n = len(res)
+        while pos < n:
+            s = res.find("<!--", pos)
+            if s == -1:
+                out_cm.append(res[pos:])
+                break
+            e = res.find("-->", s + 4)
+            if e == -1:
+                out_cm.append(res[pos:])
+                break
+            inner = res[s + 4 : e]
+            if inner.lstrip().startswith("comment:") and ">" not in inner:
+                out_cm.append(res[pos:s])
+                pos = e + 3
+            else:
+                out_cm.append(res[pos : s + 4])
+                pos = s + 4
+        res = "".join(out_cm)
+    return res
+
+
+def _tokenize_docx_inline_linear(text: str, *, include_footnotes: bool = False) -> List[str]:
+    """
+    Strictly O(N) monotonic-watermark inline tokenizer for DOCX export (both python-docx and pure OOXML paths).
+    Replaces quadratic ``re.split`` on CriticMarkup, inline comments, inline math, links, and emphasis.
+    """
+    src = text or ""
+    if not src:
+        return []
+    active_alts: List[str] = []
+    if "%%MW_TC_" in src:
+        active_alts.append(r"%%MW_TC_\d+%%")
+    critic_openers: List[str] = []
+    if "++}" in src:
+        critic_openers.append(r"\+\+")
+    if "--}" in src:
+        critic_openers.append("--")
+    if "~~}" in src and "~>" in src:
+        critic_openers.append("~~")
+    if "<<}" in src:
+        critic_openers.append(">>")
+    if critic_openers:
+        active_alts.append(r"\{(?:" + "|".join(critic_openers) + r")")
+    if "[" in src and "]" in src and ("[^" in src or ("](" in src and ")" in src)):
+        active_alts.append(r"\[")
+    if "`" in src:
+        fb = src.find("`")
+        if src.find("`", fb + 1) != -1:
+            active_alts.append("`")
+    if "$" in src:
+        fd = src.find("$")
+        if src.find("$", fd + 1) != -1:
+            active_alts.append(r"\$")
+    if r"\(" in src and r"\)" in src:
+        active_alts.append(r"\\\(")
+    if "<" in src and ">" in src:
+        active_alts.append("<")
+    if "http://" in src or "https://" in src:
+        active_alts.append("https?://")
+    if "*" in src:
+        fs = src.find("*")
+        if src.find("*", fs + 1) != -1:
+            active_alts.append(r"\*")
+    if "__" in src:
+        fu = src.find("__")
+        if src.find("__", fu + 2) != -1:
+            active_alts.append("__")
+    if "~~" in src:
+        ft = src.find("~~")
+        if src.find("~~", ft + 2) != -1:
+            active_alts.append("~~")
+    if not active_alts:
+        return [src]
+
+    trigger_re = re.compile("|".join(active_alts))
+    n = len(src)
+    tokens: List[str] = []
+    plain_chunks: List[str] = []
+    wm: Dict[str, int] = {}
+    pos = 0
+    line_end = -1
+
+    def _flush_plain() -> None:
+        if plain_chunks:
+            tokens.append("".join(plain_chunks))
+            plain_chunks.clear()
+
+    def _next_delim(delim: str, start_pos: int) -> int:
+        cached = wm.get(delim, -2)
+        if cached == -1:
+            return -1
+        if cached < start_pos:
+            cached = src.find(delim, start_pos)
+            wm[delim] = cached
+        return cached
+
+    def _ensure_line_end(idx: int) -> int:
+        nonlocal line_end
+        if idx >= line_end:
+            nl = src.find("\n", idx)
+            line_end = n if nl == -1 else nl
+        return line_end
+
+    while pos < n:
+        m = trigger_re.search(src, pos)
+        if not m:
+            plain_chunks.append(src[pos:])
+            break
+        idx = m.start()
+        if idx > pos:
+            plain_chunks.append(src[pos:idx])
+        ch = src[idx]
+        matched_end = -1
+
+        if ch == "%":
+            mtc = _DOCX_TC_PLACEHOLDER_RE.match(src, idx)
+            if mtc:
+                matched_end = mtc.end()
+
+        elif ch == "{":
+            le = _ensure_line_end(idx)
+            three = src[idx : idx + 3]
+            if three == "{++":
+                cl = _next_delim("++}", idx + 3)
+                if cl != -1 and cl < le:
+                    matched_end = cl + 3
+            elif three == "{--":
+                cl = _next_delim("--}", idx + 3)
+                if cl != -1 and cl < le:
+                    matched_end = cl + 3
+            elif three == "{~~":
+                cl_end = _next_delim("~~}", idx + 3)
+                if cl_end != -1 and cl_end < le:
+                    arr = _next_delim("~>", idx + 3)
+                    if arr != -1 and arr < cl_end:
+                        cl = _next_delim("~~}", arr + 2)
+                        if cl != -1 and cl < le:
+                            matched_end = cl + 3
+            elif three == "{>>":
+                cl = _next_delim("<<}", idx + 3)
+                if cl != -1 and cl < le:
+                    matched_end = cl + 3
+
+        elif ch == "[":
+            if idx + 1 < n and src[idx + 1] == "^":
+                rb = _next_delim("]", idx + 2)
+                if rb != -1:
+                    inner_fn = src[idx + 2 : rb]
+                    if inner_fn.startswith("comment:") and len(inner_fn[8:].lstrip()) > 0:
+                        matched_end = rb + 1
+                    elif include_footnotes and _DOCX_FOOTNOTE_ID_RE.fullmatch(inner_fn):
+                        matched_end = rb + 1
+            if matched_end == -1 and (idx == 0 or src[idx - 1] != "!"):
+                rb = _next_delim("]", idx + 1)
+                if rb != -1 and rb > idx + 1 and rb + 1 < n and src[rb + 1] == "(":
+                    le = _ensure_line_end(rb + 2)
+                    next_rp = _next_delim(")", rb + 2)
+                    if next_rp != -1 and next_rp < le:
+                        j = rb + 2
+                        depth = 0
+                        while j < le:
+                            cj = src[j]
+                            if cj == "(":
+                                if depth == 0:
+                                    depth = 1
+                                else:
+                                    break
+                            elif cj == ")":
+                                if depth == 1:
+                                    depth = 0
+                                else:
+                                    if j > rb + 2:
+                                        matched_end = j + 1
+                                    break
+                            j += 1
+
+        elif ch == "`":
+            le = _ensure_line_end(idx + 1)
+            cl = _next_delim("`", idx + 1)
+            if cl != -1 and cl < le and cl > idx + 1:
+                matched_end = cl + 1
+
+        elif ch == "$":
+            # Inline $...$ math (single line, not preceded by \, not $$, non-whitespace inner edges)
+            if (idx == 0 or src[idx - 1] != "\\") and (idx + 1 < n and src[idx + 1] not in ("$", " ", "\t", "\n", "\r")):
+                le = _ensure_line_end(idx + 1)
+                j = idx + 1
+                while j < le:
+                    cj = src[j]
+                    if cj == "\\":
+                        j += 2
+                        continue
+                    if cj == "$":
+                        if j > idx + 1 and src[j - 1] not in (" ", "\t", "\n", "\r"):
+                            matched_end = j + 1
+                        break
+                    j += 1
+
+        elif ch == "\\" and idx + 1 < n and src[idx + 1] == "(":
+            if idx == 0 or src[idx - 1] != "\\":
+                le = _ensure_line_end(idx + 2)
+                cl = _next_delim(r"\)", idx + 2)
+                if cl != -1 and cl < le and cl > idx + 2:
+                    matched_end = cl + 2
+
+        elif ch == "<":
+            ma = _DOCX_ANGLE_AUTOLINK_RE.match(src, idx)
+            if ma:
+                matched_end = ma.end()
+
+        elif ch == "h":
+            mb = _DOCX_BARE_URL_RE.match(src, idx)
+            if mb:
+                matched_end = mb.end()
+
+        elif ch == "*":
+            if src[idx : idx + 3] == "***":
+                cl = _next_delim("***", idx + 3)
+                if cl != -1 and cl > idx + 3 and _next_delim("*", idx + 3) == cl:
+                    matched_end = cl + 3
+            if matched_end == -1 and src[idx : idx + 2] == "**":
+                cl = _next_delim("**", idx + 2)
+                if cl != -1 and cl > idx + 2 and _next_delim("*", idx + 2) == cl:
+                    matched_end = cl + 2
+            if matched_end == -1:
+                le = _ensure_line_end(idx + 1)
+                cl = _next_delim("*", idx + 1)
+                if cl != -1 and cl < le and cl > idx + 1:
+                    matched_end = cl + 1
+
+        elif ch == "_":
+            if src[idx : idx + 2] == "__":
+                le = _ensure_line_end(idx + 2)
+                cl = _next_delim("__", idx + 2)
+                if cl != -1 and cl < le and cl > idx + 2 and _next_delim("_", idx + 2) == cl:
+                    matched_end = cl + 2
+
+        elif ch == "~":
+            if src[idx : idx + 2] == "~~":
+                le = _ensure_line_end(idx + 2)
+                cl = _next_delim("~~", idx + 2)
+                if cl != -1 and cl < le and cl > idx + 2 and _next_delim("~", idx + 2) == cl:
+                    matched_end = cl + 2
+
+        if matched_end != -1:
+            _flush_plain()
+            tokens.append(src[idx:matched_end])
+            pos = matched_end
+        else:
+            step = m.end() - idx
+            plain_chunks.append(src[idx : idx + step])
+            pos = idx + step
+
+    _flush_plain()
+    return tokens
 
 
 def _in_ranges(pos: int, ranges: List[Tuple[int, int]]) -> bool:
@@ -559,6 +970,8 @@ class DocxEngine:
                 f"DOCX archive contains too many entries ({len(infos)} > {cls.MAX_DOCX_FILES})."
             )
         total_claimed = 0
+        seen_names: Set[str] = set()
+        seen_raw: Set[str] = set()
         for info in infos:
             raw_name = info.filename
             if "\x00" in raw_name:
@@ -571,6 +984,14 @@ class DocxEngine:
             segments = [seg for seg in norm_slashes.split("/") if seg]
             if ".." in segments or (segments and posixpath.normpath("/".join(segments)).startswith("..")):
                 raise ValueError(f"Zip-Slip blocked (parent traversal path): {raw_name!r}")
+            if norm_slashes in seen_raw:
+                raise ValueError(f"Duplicate ZIP member entry blocked in DOCX archive: {raw_name!r}")
+            seen_raw.add(norm_slashes)
+            if not info.is_dir():
+                norm_key = posixpath.normpath(norm_slashes).lower()
+                if norm_key in seen_names:
+                    raise ValueError(f"Duplicate ZIP member entry blocked in DOCX archive: {raw_name!r}")
+                seen_names.add(norm_key)
             if info.file_size > cls.MAX_DOCX_MEMBER_BYTES:
                 raise ValueError(
                     f"DOCX member {raw_name!r} exceeds safe member limit ({info.file_size} bytes)."
@@ -589,27 +1010,32 @@ class DocxEngine:
 
     @classmethod
     def _preflight_validate_docx_file(cls, filepath: str) -> None:
-        """Pre-flight validate `.docx` archive safety (including streaming checks on core XML) BEFORE loading python-docx."""
+        """Pre-flight validate `.docx` archive safety (streaming size/ratio + XXE/DTD across ALL XML/rels) BEFORE loading python-docx."""
         if not filepath or not os.path.exists(filepath):
             raise FileNotFoundError(f"DOCX file not found: {filepath}")
-        with zipfile.ZipFile(filepath, "r") as zf:
-            cls._validate_docx_archive(zf)
-            names = set(zf.namelist())
-            if "word/document.xml" not in names:
-                raise ValueError("Invalid DOCX format: word/document.xml missing")
-            budget = [0]
-            # Stream-check critical XML parts to defeat spoofed local/central header file_size bombs
-            for part in (
-                "word/document.xml",
-                "[Content_Types].xml",
-                "_rels/.rels",
-                "word/_rels/document.xml.rels",
-                "word/styles.xml",
-                "word/comments.xml",
-                "word/footnotes.xml",
-            ):
-                if part in names:
-                    cls._read_zip_member_bounded(zf, part, total_budget=budget)
+        try:
+            zf_ctx = zipfile.ZipFile(filepath, "r")
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"Corrupt or unreadable DOCX archive {os.path.basename(filepath)!r}: {exc}") from exc
+        with zf_ctx as zf:
+            try:
+                cls._validate_docx_archive(zf)
+                names = set(zf.namelist())
+                if "word/document.xml" not in names:
+                    raise ValueError("Invalid DOCX format: word/document.xml missing")
+                budget = [0]
+                # Stream-check EVERY .xml and .rels member to defeat spoofed-header Zip-Bombs and XXE/Billion-Laughs
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    if info.filename.lower().endswith((".xml", ".rels")):
+                        cls._read_zip_member_bounded(zf, info.filename, total_budget=budget)
+            except UnicodeDecodeError as exc:
+                raise ValueError(f"Corrupt or unreadable DOCX archive {os.path.basename(filepath)!r}: {exc}") from exc
+            except ValueError:
+                raise
+            except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError) as exc:
+                raise ValueError(f"Corrupt or unreadable DOCX archive {os.path.basename(filepath)!r}: {exc}") from exc
 
     @classmethod
     def _verify_docx_bytes(cls, payload: bytes) -> None:
@@ -624,7 +1050,12 @@ class DocxEngine:
                     raise ValueError(f"Generated DOCX missing required part: {req}")
             for member in check_zf.namelist():
                 if member.lower().endswith((".xml", ".rels")):
-                    ET.fromstring(check_zf.read(member))
+                    try:
+                        ET.fromstring(check_zf.read(member))
+                    except ET.ParseError as exc:
+                        raise ValueError(
+                            f"Generated DOCX contains malformed XML in {member!r}: {exc}"
+                        ) from exc
 
     @classmethod
     def _read_zip_member_bounded(
@@ -640,27 +1071,37 @@ class DocxEngine:
             raise ValueError(f"Archive member {member} exceeds safe size limit.")
         chunks: List[bytes] = []
         total = 0
-        with zf.open(info, "r") as stream:
-            while True:
-                buf = stream.read(65536)
-                if not buf:
-                    break
-                total += len(buf)
-                if total > max_bytes:
-                    raise ValueError(f"Archive member {member} exceeded streaming size limit ({max_bytes} bytes).")
-                if total_budget is not None:
-                    total_budget[0] += len(buf)
-                    if total_budget[0] > cls.MAX_DOCX_TOTAL_BYTES:
-                        raise ValueError(
-                            f"DOCX archive exceeded cumulative decompression limit ({cls.MAX_DOCX_TOTAL_BYTES} bytes)."
-                        )
-                if total > 256 * 1024 and info.compress_size > 0:
-                    if (total / float(info.compress_size)) > cls.MAX_DOCX_COMPRESSION_RATIO:
-                        raise ValueError(
-                            f"Zip-Bomb suspected during streaming read of DOCX member {member!r}."
-                        )
-                chunks.append(buf)
-        return b"".join(chunks)
+        try:
+            with zf.open(info, "r") as stream:
+                while True:
+                    buf = stream.read(65536)
+                    if not buf:
+                        break
+                    total += len(buf)
+                    if total > max_bytes:
+                        raise ValueError(f"Archive member {member} exceeded streaming size limit ({max_bytes} bytes).")
+                    if total_budget is not None:
+                        total_budget[0] += len(buf)
+                        if total_budget[0] > cls.MAX_DOCX_TOTAL_BYTES:
+                            raise ValueError(
+                                f"DOCX archive exceeded cumulative decompression limit ({cls.MAX_DOCX_TOTAL_BYTES} bytes)."
+                            )
+                    if total > 256 * 1024 and info.compress_size > 0:
+                        if (total / float(info.compress_size)) > cls.MAX_DOCX_COMPRESSION_RATIO:
+                            raise ValueError(
+                                f"Zip-Bomb suspected during streaming read of DOCX member {member!r}."
+                            )
+                    chunks.append(buf)
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Corrupt or unreadable DOCX archive member {member!r}: {exc}") from exc
+        except ValueError:
+            raise
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError) as exc:
+            raise ValueError(f"Corrupt or unreadable DOCX archive member {member!r}: {exc}") from exc
+        data = b"".join(chunks)
+        if member.lower().endswith((".xml", ".rels")):
+            _assert_no_xml_xxe(data, member)
+        return data
 
     @classmethod
     def _ooxml_flag_enabled(cls, rpr, tag_local: str) -> bool:
@@ -1430,15 +1871,25 @@ class DocxEngine:
         comments_by_id = cls._load_comments_map_from_docx(filepath) if preserve_redlines else None
         hyperlinks_by_id = cls._load_hyperlinks_map_from_docx(filepath)
 
-        with zipfile.ZipFile(filepath, "r") as z:
-            cls._validate_docx_archive(z)
-            if "word/document.xml" not in z.namelist():
-                raise ValueError("Invalid DOCX format: word/document.xml missing")
-            # Streaming guard against zip-bomb XML expansion before loading into ElementTree
-            total_budget = [0]
-            xml_bytes = cls._read_zip_member_bounded(z, "word/document.xml", total_budget=total_budget)
+        try:
+            with zipfile.ZipFile(filepath, "r") as z:
+                cls._validate_docx_archive(z)
+                if "word/document.xml" not in z.namelist():
+                    raise ValueError("Invalid DOCX format: word/document.xml missing")
+                # Streaming guard against zip-bomb XML expansion before loading into ElementTree
+                total_budget = [0]
+                xml_bytes = cls._read_zip_member_bounded(z, "word/document.xml", total_budget=total_budget)
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Corrupt or unreadable DOCX archive {os.path.basename(filepath)!r}: {exc}") from exc
+        except ValueError:
+            raise
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError) as exc:
+            raise ValueError(f"Corrupt or unreadable DOCX archive {os.path.basename(filepath)!r}: {exc}") from exc
 
-        root = ET.fromstring(xml_bytes)
+        try:
+            root = ET.fromstring(xml_bytes)
+        except ET.ParseError as exc:
+            raise ValueError(f"Malformed XML in DOCX archive 'word/document.xml': {exc}") from exc
         ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
         w_ns = cls._W_NS
 
@@ -1582,16 +2033,43 @@ class DocxEngine:
         page_margins_in: Dict[str, float] = {}
         anchor_map: Dict[str, List[str]] = {}
 
-        with zipfile.ZipFile(docx_path, "r") as z:
-            cls._validate_docx_archive(z)
-            names = set(z.namelist())
-            if "word/document.xml" not in names:
-                raise ValueError("Invalid DOCX format: word/document.xml missing")
+        try:
+            zf_ctx = zipfile.ZipFile(docx_path, "r")
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"Corrupt or unreadable DOCX archive {os.path.basename(docx_path)!r}: {exc}") from exc
 
-            total_budget = [0]
+        with zf_ctx as z:
+            try:
+                cls._validate_docx_archive(z)
+                names = set(z.namelist())
+                if "word/document.xml" not in names:
+                    raise ValueError("Invalid DOCX format: word/document.xml missing")
+
+                total_budget = [0]
+                xml_cache: Dict[str, bytes] = {}
+                for info in z.infolist():
+                    if info.is_dir():
+                        continue
+                    if info.filename.lower().endswith((".xml", ".rels")):
+                        xml_cache[info.filename] = cls._read_zip_member_bounded(
+                            z, info.filename, total_budget=total_budget
+                        )
+            except UnicodeDecodeError as exc:
+                raise ValueError(f"Corrupt or unreadable DOCX archive {os.path.basename(docx_path)!r}: {exc}") from exc
+            except ValueError:
+                raise
+            except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError) as exc:
+                raise ValueError(f"Corrupt or unreadable DOCX archive {os.path.basename(docx_path)!r}: {exc}") from exc
 
             def _read_xml(member: str) -> ET.Element:
-                return ET.fromstring(cls._read_zip_member_bounded(z, member, total_budget=total_budget))
+                raw_xml = xml_cache.get(member)
+                if raw_xml is None:
+                    raw_xml = cls._read_zip_member_bounded(z, member, total_budget=total_budget)
+                    _assert_no_xml_xxe(raw_xml, member)
+                try:
+                    return ET.fromstring(raw_xml)
+                except ET.ParseError as exc:
+                    raise ValueError(f"Malformed XML in DOCX archive member {member!r}: {exc}") from exc
 
             doc_root = _read_xml("word/document.xml")
 
@@ -1738,12 +2216,21 @@ class DocxEngine:
             return True
         if not markdown_text:
             return False
-        if re.search(
-            r"\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|\[\^comment:|\[\^[a-zA-Z0-9_\-]+\]:",
-            markdown_text,
-            re.DOTALL,
-        ):
+        # Strictly O(N) feature presence probes (no backtracking DOTALL regexes)
+        for open_tok, close_tok in (("{++", "++}"), ("{--", "--}"), ("{>>", "<<}")):
+            oi = markdown_text.find(open_tok)
+            if oi != -1 and markdown_text.find(close_tok, oi + len(open_tok)) != -1:
+                return True
+        sub_i = markdown_text.find("{~~")
+        if sub_i != -1:
+            arr_i = markdown_text.find("~>", sub_i + 3)
+            if arr_i != -1 and markdown_text.find("~~}", arr_i + 2) != -1:
+                return True
+        if "[^comment:" in markdown_text:
             return True
+        if "]:" in markdown_text and "[^" in markdown_text:
+            if re.search(r"\[\^[a-zA-Z0-9_\-]+\]:", markdown_text):
+                return True
         return False
 
     @classmethod
@@ -1854,9 +2341,10 @@ class DocxEngine:
         header_text = _xml_safe_text(header_text) if header_text is not None else None
         footer_text = _xml_safe_text(footer_text) if footer_text is not None else None
 
-        # Bypass python-docx when pro OOXML features are requested because python-docx
-        # lacks native <w:ins>/<w:del> Track Changes, word/comments.xml, and word/footnotes.xml emitters.
-        use_native_ooxml = cls._has_ooxml_pro_features(
+        # Bypass python-docx when pro OOXML features are requested (python-docx lacks native
+        # <w:ins>/<w:del> Track Changes, word/comments.xml, and word/footnotes.xml emitters)
+        # or for large (>32 KiB) documents where pure OOXML avoids lxml DOM bloat.
+        use_native_ooxml = len(markdown_text) >= 32_768 or cls._has_ooxml_pro_features(
             markdown_text, comments, track_changes, footnotes,
             page_margins_in, header_text, footer_text,
         )
@@ -2380,9 +2868,10 @@ class DocxEngine:
                 line_idx += 1
                 stripped = line.strip()
                 if stripped.startswith("```"):
-                    if in_table:
-                        _flush_table()
                     if in_code_block:
+                        if stripped.strip("`") != "":
+                            code_lines.append(line)
+                            continue
                         in_code_block = False
                         block_src = "\n".join(code_lines)
                         block_lang = code_lang
@@ -2403,6 +2892,8 @@ class DocxEngine:
                             cls._add_docx_code_block(doc, block_src, block_lang)
                             has_section_md_content = True
                     else:
+                        if in_table:
+                            _flush_table()
                         in_code_block = True
                         code_lines = []
                         code_lang = stripped[3:].strip()
@@ -2795,40 +3286,57 @@ class DocxEngine:
         p_code.paragraph_format.space_after = Pt(0)
         p_code.paragraph_format.line_spacing = 1.15
 
-        # Emit one Word run per lexical token at strict 10 pt monospace (w:sz="20", w:szCs="20"), preserving spaces
+        # Emit one Word run per lexical token at strict 10 pt monospace (w:sz="20", w:szCs="20"), preserving spaces.
+        # Build elements directly inside p_code._p via lxml SubElement to avoid cross-document namespace reconciliation.
+        from lxml import etree as _lxml_et
+
         code_sz_val = str(int(round(CODE_BLOCK_FONT_SIZE_PT * 2)))
-        tokens = tokenize_code(code_text, norm_lang)
+        tokens = [("plain", code_text)] if len(code_text) > 32768 else tokenize_code(code_text, norm_lang)
+        sub_el = _lxml_et.SubElement
+        r_tag = qn("w:r")
+        rpr_tag = qn("w:rPr")
+        rfonts_tag = qn("w:rFonts")
+        color_tag = qn("w:color")
+        sz_tag = qn("w:sz")
+        szcs_tag = qn("w:szCs")
+        b_tag = qn("w:b")
+        i_tag = qn("w:i")
+        t_tag = qn("w:t")
+        br_tag = qn("w:br")
+        val_attr = qn("w:val")
+        sp_attr = "{http://www.w3.org/XML/1998/namespace}space"
+        font_attrs = {qn(f"w:{a}"): "Consolas" for a in ("ascii", "hAnsi", "cs", "eastAsia")}
+        p_node = p_code._p
+
         for tok_type, tok_text in tokens:
             hex_rgb, is_bold, is_italic = LIGHT_PALETTE.get(tok_type, LIGHT_PALETTE["plain"])
-            rgb = RGBColor.from_string(hex_rgb)
-            parts = tok_text.split("\n")
-            for idx_part, seg in enumerate(parts):
-                if seg:
-                    r = p_code.add_run(seg)
-                    r.font.name = "Consolas"
-                    r.font.size = Pt(CODE_BLOCK_FONT_SIZE_PT)
-                    r.font.color.rgb = rgb
-                    r.bold = is_bold
-                    r.italic = is_italic
-                    rPr = r._r.get_or_add_rPr()
-                    rFonts = rPr.find(qn("w:rFonts"))
-                    if rFonts is None:
-                        rFonts = parse_xml(f'<w:rFonts {nsdecls("w")}/>')
-                        rPr.insert(0, rFonts)
-                    for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
-                        rFonts.set(qn(f"w:{attr}"), "Consolas")
-                    for sz_tag in ("sz", "szCs"):
-                        sz_el = rPr.find(qn(f"w:{sz_tag}"))
-                        if sz_el is None:
-                            sz_el = parse_xml(f'<w:{sz_tag} {nsdecls("w")} w:val="{code_sz_val}"/>')
-                            rPr.append(sz_el)
-                        else:
-                            sz_el.set(qn("w:val"), code_sz_val)
-                    # Force xml:space="preserve" so leading/internal indentation never collapses
-                    for t_el in r._r.findall(qn("w:t")):
-                        t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-                if idx_part < len(parts) - 1:
-                    p_code.add_run().add_break()
+            clean_tok = _xml_safe_text(tok_text)
+            if not clean_tok:
+                continue
+            r_node = sub_el(p_node, r_tag)
+            rpr_node = sub_el(r_node, rpr_tag)
+            sub_el(rpr_node, rfonts_tag, font_attrs)
+            sub_el(rpr_node, color_tag, {val_attr: hex_rgb})
+            sub_el(rpr_node, sz_tag, {val_attr: code_sz_val})
+            sub_el(rpr_node, szcs_tag, {val_attr: code_sz_val})
+            if is_bold:
+                sub_el(rpr_node, b_tag)
+            if is_italic:
+                sub_el(rpr_node, i_tag)
+            if "\n" in clean_tok:
+                parts = clean_tok.split("\n")
+                last_idx = len(parts) - 1
+                for idx_part, seg in enumerate(parts):
+                    if seg:
+                        t_node = sub_el(r_node, t_tag)
+                        t_node.set(sp_attr, "preserve")
+                        t_node.text = seg
+                    if idx_part < last_idx:
+                        sub_el(r_node, br_tag)
+            else:
+                t_node = sub_el(r_node, t_tag)
+                t_node.set(sp_attr, "preserve")
+                t_node.text = clean_tok
 
     @classmethod
     def _add_styled_runs(
@@ -3059,19 +3567,8 @@ class DocxEngine:
             else:
                 _emit_plain_run(label_text)
 
-        # Match CriticMarkup, inline comments, inline `code`, inline $math$ / \(math\), Markdown links & autolinks BEFORE emphasis
-        token_pattern = (
-            r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|"
-            r"\[\^comment:\s*[^\]]+\]|"
-            r"`[^`\n]+?`|"
-            + _INLINE_DOLLAR_MATH_RE_STR + r"|"
-            + _INLINE_PAREN_MATH_RE_STR + r"|"
-            + _MD_LINK_TOKEN_RE_STR + r"|"
-            + _ANGLE_AUTOLINK_RE_STR + r"|"
-            + _BARE_URL_RE_STR + r"|"
-            r"\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
-        )
-        tokens = re.split(token_pattern, work)
+        # Match CriticMarkup, inline comments, inline `code`, inline $math$ / \(math\), Markdown links & autolinks in O(N) time
+        tokens = _tokenize_docx_inline_linear(work, include_footnotes=False)
         for token in tokens:
             if not token:
                 continue
@@ -3479,23 +3976,34 @@ class DocxEngine:
                 )
 
             run_chunks: List[str] = []
-            for tok_type, tok_text in tokenize_code(code_text, norm_lang):
+            code_toks = [("plain", code_text)] if len(code_text) > 32768 else tokenize_code(code_text, norm_lang)
+            code_sz_val = str(int(round(CODE_BLOCK_FONT_SIZE_PT * 2)))
+            for tok_type, tok_text in code_toks:
                 hex_rgb, is_bold, is_italic = LIGHT_PALETTE.get(tok_type, LIGHT_PALETTE["plain"])
-                parts = tok_text.split("\n")
-                for idx_part, seg in enumerate(parts):
-                    if seg:
-                        run_chunks.append(
-                            _run_xml(
-                                seg,
-                                bold=is_bold,
-                                italic=is_italic,
-                                size_pt=CODE_BLOCK_FONT_SIZE_PT,
-                                font="Consolas",
-                                color=hex_rgb,
-                            )
-                        )
-                    if idx_part < len(parts) - 1:
-                        run_chunks.append("<w:r><w:br/></w:r>")
+                rpr_bits = [
+                    '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas" w:eastAsia="Consolas"/>',
+                    f'<w:color w:val="{hex_rgb}"/>',
+                    f'<w:sz w:val="{code_sz_val}"/>',
+                    f'<w:szCs w:val="{code_sz_val}"/>',
+                ]
+                if is_bold:
+                    rpr_bits.append("<w:b/>")
+                if is_italic:
+                    rpr_bits.append("<w:i/>")
+                rpr_xml = f"<w:rPr>{''.join(rpr_bits)}</w:rPr>"
+                esc_tok = html.escape(_xml_safe_text(tok_text), quote=False)
+                if "\n" in esc_tok:
+                    inner_xml = (
+                        '<w:t xml:space="preserve">'
+                        + '</w:t><w:br/><w:t xml:space="preserve">'.join(esc_tok.split("\n"))
+                        + "</w:t>"
+                    )
+                elif esc_tok:
+                    inner_xml = f'<w:t xml:space="preserve">{esc_tok}</w:t>'
+                else:
+                    inner_xml = ""
+                if inner_xml:
+                    run_chunks.append(f"<w:r>{rpr_xml}{inner_xml}</w:r>")
 
             cell_paras.append(
                 '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="276" w:lineRule="auto"/></w:pPr>'
@@ -3693,18 +4201,6 @@ class DocxEngine:
                 return ""
             return _run_xml(label_text, bold=base_bold, italic=base_italic, size_pt=size_pt, font=font)
 
-        inline_token_re = re.compile(
-            r"(%%MW_TC_\d+%%|\{\+\+.*?\+\+\}|\{--.*?--\}|\{~~.*?~>.*?~~\}|\{>>.*?<<\}|"
-            r"\[\^comment:\s*[^\]]+\]|\[\^[a-zA-Z0-9_\-]+\]|"
-            r"`[^`\n]+?`|"
-            + _INLINE_DOLLAR_MATH_RE_STR + r"|"
-            + _INLINE_PAREN_MATH_RE_STR + r"|"
-            + _MD_LINK_TOKEN_RE_STR + r"|"
-            + _ANGLE_AUTOLINK_RE_STR + r"|"
-            + _BARE_URL_RE_STR + r"|"
-            r"\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*]+?\*|__[^_]+?__|~~[^~]+?~~)"
-        )
-
         def _build_inline_xml(text: str, base_bold=False, base_italic=False, size_pt=11, font="Georgia") -> str:
             # First inject any explicit anchored track changes via sentinel placeholders (%%MW_TC_N%%)
             # so subsequent inline Markdown tokenization does not split or escape raw revision XML.
@@ -3788,7 +4284,7 @@ class DocxEngine:
                         return
                 xml_runs.append(_run_xml(segment, bold=base_bold, italic=base_italic, size_pt=size_pt, font=font))
 
-            for tok in inline_token_re.split(work):
+            for tok in _tokenize_docx_inline_linear(work, include_footnotes=True):
                 if not tok:
                     continue
                 inline_math_inner = _extract_inline_math_inner(tok)
@@ -4277,11 +4773,10 @@ class DocxEngine:
                 stripped = line.strip()
 
                 if stripped.startswith("```"):
-                    if in_table:
-                        in_table = False
-                        body_elements.append(_render_pure_table(table_rows))
-                        table_rows = []
                     if in_code:
+                        if stripped.strip("`") != "":
+                            code_buf.append(line)
+                            continue
                         in_code = False
                         block_src = "\n".join(code_buf)
                         block_lang = code_lang
@@ -4302,6 +4797,10 @@ class DocxEngine:
                             body_elements.append(_build_ooxml_code_block(block_src, block_lang))
                             has_pure_md_content = True
                     else:
+                        if in_table:
+                            in_table = False
+                            body_elements.append(_render_pure_table(table_rows))
+                            table_rows = []
                         in_code = True
                         code_buf = []
                         code_lang = stripped[3:].strip()
@@ -5165,15 +5664,13 @@ class DocxEngine:
         """
         if mode == "accept_all":
             res = accept_all_changes(text)
-            res = _CRITIC_COMMENT_RE.sub("", res)
-            res = re.sub(r"\[\^comment:[^\]]+\]", "", res)
-            res = re.sub(r"<!--\s*comment:[^>]+-->", "", res)
+            res = _strip_critic_comments_linear(res)
+            res = _strip_comment_notes_linear(res)
             return res
         elif mode == "reject_all":
             res = reject_all_changes(text)
-            res = _CRITIC_COMMENT_RE.sub("", res)
-            res = re.sub(r"\[\^comment:[^\]]+\]", "", res)
-            res = re.sub(r"<!--\s*comment:[^>]+-->", "", res)
+            res = _strip_critic_comments_linear(res)
+            res = _strip_comment_notes_linear(res)
             return res
         else:
             return text
@@ -5277,16 +5774,20 @@ class DocxEngine:
         """
         footnotes: Dict[str, str] = {}
         endnotes: Dict[str, str] = {}
+        src = text or ""
+        if "[^" not in src or "]:" not in src:
+            return "\n".join(src.splitlines()), footnotes, endnotes
 
         # Match multiline or single-line note definitions outside fenced code blocks: [^label]: text
         note_def_pattern = re.compile(r"^\[\^([a-zA-Z0-9_\-]+)\]:\s*(.*)$")
+        fence_pattern = re.compile(r"^(`{3,}|~{3,})")
         cleaned_lines = []
         in_fence = False
         fence_char = ""
         fence_len = 0
-        for line in (text or "").splitlines():
+        for line in src.splitlines():
             s = line.strip()
-            m_f = re.match(r"^(`{3,}|~{3,})", s)
+            m_f = fence_pattern.match(s)
             if m_f:
                 tok = m_f.group(1)
                 if not in_fence:
@@ -5329,16 +5830,29 @@ class DocxEngine:
         for record in data_records:
             doc = template_text
 
-            # 1. Process conditionals: {{#if Field}}content{{/if}}
-            cond_pattern = re.compile(r"\{\{#if\s+([a-zA-Z0-9_]+)\}\}(.*?)\{\{/if\}\}", re.DOTALL)
-            def replace_cond(match):
-                var = match.group(1)
-                body = match.group(2)
-                val = record.get(var)
-                if val and str(val).strip() and str(val).lower() not in ("false", "0", "no"):
-                    return body
-                return ""
-            doc = cond_pattern.sub(replace_cond, doc)
+            # 1. Process conditionals: {{#if Field}}content{{/if}} in strictly O(N) time
+            if "{{#if" in doc and "{{/if}}" in doc:
+                cond_open_re = re.compile(r"\{\{#if\s+([a-zA-Z0-9_]+)\}\}")
+                out_c: List[str] = []
+                pos_c = 0
+                n_c = len(doc)
+                while pos_c < n_c:
+                    mc = cond_open_re.search(doc, pos_c)
+                    if not mc:
+                        out_c.append(doc[pos_c:])
+                        break
+                    end_c = doc.find("{{/if}}", mc.end())
+                    if end_c == -1:
+                        out_c.append(doc[pos_c:])
+                        break
+                    out_c.append(doc[pos_c : mc.start()])
+                    var = mc.group(1)
+                    body_c = doc[mc.end() : end_c]
+                    val = record.get(var)
+                    if val and str(val).strip() and str(val).lower() not in ("false", "0", "no"):
+                        out_c.append(body_c)
+                    pos_c = end_c + 7
+                doc = "".join(out_c)
 
             # 2. Single-pass field token substitution (prevents double-substitution when values contain {{OtherKey}})
             if record:
@@ -5414,30 +5928,24 @@ class DocxEngine:
 def list_tracked_changes(md_text: str) -> List[Dict[str, Any]]:
     """List every CriticMarkup redline (`{++...++}`, `{--...--}`, `{~~old~>new~~}`) outside fenced code blocks."""
     src = md_text or ""
+    spans = _iter_critic_changes_linear(src)
+    if not spans:
+        return []
     code_ranges = _fenced_code_ranges(src)
     changes: List[Dict[str, Any]] = []
     idx = 0
-    for m in _CRITIC_CHANGE_RE.finditer(src):
-        if _in_ranges(m.start(), code_ranges):
+    for start, end, ctype, old_t, new_t in spans:
+        if _in_ranges(start, code_ranges):
             continue
-        if m.group("ins") is not None:
-            ctype = "ins"
-            old_t = ""
-            new_t = m.group("ins")
+        if ctype == "ins":
             summary = new_t
-        elif m.group("del") is not None:
-            ctype = "del"
-            old_t = m.group("del")
-            new_t = ""
+        elif ctype == "del":
             summary = old_t
         else:
-            ctype = "sub"
-            old_t = m.group("sub_old") or ""
-            new_t = m.group("sub_new") or ""
             summary = f"{old_t} -> {new_t}"
-        line_no = src.count("\n", 0, m.start()) + 1
-        ctx_lo = max(0, m.start() - 25)
-        ctx_hi = min(len(src), m.end() + 25)
+        line_no = src.count("\n", 0, start) + 1
+        ctx_lo = max(0, start - 25)
+        ctx_hi = min(len(src), end + 25)
         context = src[ctx_lo:ctx_hi].replace("\n", " ").strip()
         changes.append({
             "index": idx,
@@ -5445,9 +5953,9 @@ def list_tracked_changes(md_text: str) -> List[Dict[str, Any]]:
             "old_text": old_t,
             "new_text": new_t,
             "text": summary,
-            "raw": m.group(0),
-            "start": m.start(),
-            "end": m.end(),
+            "raw": src[start:end],
+            "start": start,
+            "end": end,
             "line": line_no,
             "context": context,
         })
@@ -5458,35 +5966,49 @@ def list_tracked_changes(md_text: str) -> List[Dict[str, Any]]:
 def accept_all_changes(md_text: str) -> str:
     """Accept all CriticMarkup insertions (`{++...++}`), deletions (`{--...--}`), and substitutions (`{~~old~>new~~}`)."""
     src = md_text or ""
+    spans = _iter_critic_changes_linear(src)
+    if not spans:
+        return src
     code_ranges = _fenced_code_ranges(src)
-
-    def _repl(m: re.Match) -> str:
-        if _in_ranges(m.start(), code_ranges):
-            return m.group(0)
-        if m.group("ins") is not None:
-            return m.group("ins")
-        if m.group("del") is not None:
-            return ""
-        return m.group("sub_new") or ""
-
-    return _CRITIC_CHANGE_RE.sub(_repl, src)
+    out: List[str] = []
+    pos = 0
+    for start, end, ctype, _old_t, new_t in spans:
+        out.append(src[pos:start])
+        if _in_ranges(start, code_ranges):
+            out.append(src[start:end])
+        elif ctype == "ins":
+            out.append(new_t)
+        elif ctype == "del":
+            pass
+        else:
+            out.append(new_t)
+        pos = end
+    out.append(src[pos:])
+    return "".join(out)
 
 
 def reject_all_changes(md_text: str) -> str:
     """Reject all CriticMarkup insertions, restoring deleted and original substituted text."""
     src = md_text or ""
+    spans = _iter_critic_changes_linear(src)
+    if not spans:
+        return src
     code_ranges = _fenced_code_ranges(src)
-
-    def _repl(m: re.Match) -> str:
-        if _in_ranges(m.start(), code_ranges):
-            return m.group(0)
-        if m.group("ins") is not None:
-            return ""
-        if m.group("del") is not None:
-            return m.group("del")
-        return m.group("sub_old") or ""
-
-    return _CRITIC_CHANGE_RE.sub(_repl, src)
+    out: List[str] = []
+    pos = 0
+    for start, end, ctype, old_t, _new_t in spans:
+        out.append(src[pos:start])
+        if _in_ranges(start, code_ranges):
+            out.append(src[start:end])
+        elif ctype == "ins":
+            pass
+        elif ctype == "del":
+            out.append(old_t)
+        else:
+            out.append(old_t)
+        pos = end
+    out.append(src[pos:])
+    return "".join(out)
 
 
 def resolve_change_at(md_text: str, index: int, accept: bool = True) -> str:

@@ -34,7 +34,9 @@ import operator
 import posixpath
 import re
 import html
+import struct
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 from typing import List, Dict, Any, Optional, Tuple, Callable
 from dataclasses import dataclass
@@ -47,6 +49,32 @@ _MAX_EXCEL_ROWS = 1_048_576
 _MAX_EXCEL_COLS = 16_384
 _MAX_EXCEL_DENSE_CELLS = 5_000_000
 _XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_XML_XXE_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_XML_XXE_TEXT_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _assert_no_xml_xxe(xml_bytes: bytes, member_name: str = "XML") -> None:
+    """Fail-closed guard blocking XML <!DOCTYPE / <!ENTITY (XXE & Billion-Laughs) across UTF-8/16/32 + NUL-stripped bytes."""
+    if not xml_bytes:
+        return
+    if _XML_XXE_RE.search(xml_bytes):
+        raise ValueError(
+            f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in XLSX member {member_name!r}."
+        )
+    if b"\x00" in xml_bytes and _XML_XXE_RE.search(xml_bytes.replace(b"\x00", b"")):
+        raise ValueError(
+            f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in XLSX member {member_name!r}."
+        )
+    for enc in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+        if _XML_XXE_TEXT_RE.search(xml_bytes.decode(enc, errors="replace")):
+            raise ValueError(
+                f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in XLSX member {member_name!r}."
+            )
+        if enc.startswith("utf-16") and len(xml_bytes) > 1:
+            if _XML_XXE_TEXT_RE.search(xml_bytes[1:].decode(enc, errors="replace")):
+                raise ValueError(
+                    f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in XLSX member {member_name!r}."
+                )
 _STRICT_NUMERIC_STR_RE = re.compile(
     r"^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$"
 )
@@ -1920,7 +1948,9 @@ class TabularDataLoader:
 
         return cls.load_csv_string(content, delimiter=delimiter, name=name)
 
+    _MAX_ZIP_FILES = 4_000
     _MAX_ZIP_MEMBER_BYTES = 50 * 1024 * 1024  # 50 MiB per XML member
+    _MAX_ZIP_TOTAL_BYTES = 150 * 1024 * 1024  # 150 MiB cumulative across archive
     _MAX_ZIP_RATIO = 200.0
 
     @classmethod
@@ -1939,23 +1969,118 @@ class TabularDataLoader:
         return norm
 
     @classmethod
-    def _safe_read_zip_member(cls, z: zipfile.ZipFile, member: str, max_bytes: Optional[int] = None) -> bytes:
-        """Safely reads a single zip archive member with path-traversal and Zip Bomb guards."""
-        # Guard against Zip Slip (path traversal) and spoofed-header Zip Bombs by
-        # checking archive metadata AND bounding the actual decompressed byte read.
+    def _safe_read_zip_member(
+        cls,
+        z: zipfile.ZipFile,
+        member: str,
+        max_bytes: Optional[int] = None,
+        budget: Optional[List[int]] = None,
+        *,
+        force_xxe_check: bool = False,
+    ) -> bytes:
+        """Safely reads a single zip archive member with path-traversal, Zip-Bomb, and multi-encoding XML XXE guards."""
         limit = max_bytes or cls._MAX_ZIP_MEMBER_BYTES
         norm = cls._validate_zip_member_path(member)
-        info = z.getinfo(norm)
+        try:
+            try:
+                info = z.getinfo(member)
+            except KeyError:
+                info = z.getinfo(norm)
+        except KeyError as exc:
+            raise ValueError(f"Missing XLSX archive member {norm!r}: {exc}") from exc
         if info.file_size > limit:
             raise ValueError(f"Zip member {norm!r} exceeds size limit ({info.file_size} > {limit} bytes)")
-        if info.compress_size > 0 and info.file_size > 1024 * 1024:
-            if (info.file_size / info.compress_size) > cls._MAX_ZIP_RATIO:
+        if info.compress_size > 0 and info.file_size > 256 * 1024:
+            if (info.file_size / float(info.compress_size)) > cls._MAX_ZIP_RATIO:
                 raise ValueError(f"Zip Bomb detected in member {norm!r} (extreme compression ratio)")
-        with z.open(info, "r") as stream:
-            data = stream.read(limit + 1)
-        if len(data) > limit:
-            raise ValueError(f"Zip member {norm!r} expanded beyond {limit} bytes")
+        chunks: List[bytes] = []
+        read_total = 0
+        try:
+            with z.open(info, "r") as stream:
+                while True:
+                    buf = stream.read(65536)
+                    if not buf:
+                        break
+                    read_total += len(buf)
+                    if read_total > limit:
+                        raise ValueError(f"Zip member {norm!r} expanded beyond {limit} bytes")
+                    if budget is not None:
+                        budget[0] += len(buf)
+                        if budget[0] > cls._MAX_ZIP_TOTAL_BYTES:
+                            raise ValueError(
+                                f"XLSX archive cumulative decompressed size exceeds limit ({cls._MAX_ZIP_TOTAL_BYTES} bytes)"
+                            )
+                    if read_total > 256 * 1024 and info.compress_size > 0:
+                        if (read_total / float(info.compress_size)) > cls._MAX_ZIP_RATIO:
+                            raise ValueError(f"Zip Bomb detected during streaming read of member {norm!r}")
+                    chunks.append(buf)
+        except ValueError:
+            raise
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            UnicodeDecodeError,
+            EOFError,
+            RuntimeError,
+            NotImplementedError,
+            struct.error,
+            OSError,
+        ) as exc:
+            raise ValueError(f"Corrupt or unreadable XLSX archive member {norm!r}: {exc}") from exc
+        data = b"".join(chunks)
+        if force_xxe_check or norm.lower().endswith((".xml", ".rels")):
+            _assert_no_xml_xxe(data, norm)
         return data
+
+    @classmethod
+    def _validate_and_screen_xlsx_archive(
+        cls,
+        z: zipfile.ZipFile,
+        budget: List[int],
+    ) -> Dict[str, bytes]:
+        """Validate paths, symlinks, normalized-duplicate ZIP entries, and XXE-screen ALL XML/rels members."""
+        try:
+            infos = z.infolist()
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            UnicodeDecodeError,
+            EOFError,
+            RuntimeError,
+            NotImplementedError,
+            struct.error,
+            OSError,
+        ) as exc:
+            raise ValueError(f"Corrupt XLSX archive directory: {exc}") from exc
+        if len(infos) > cls._MAX_ZIP_FILES:
+            raise ValueError(f"XLSX archive contains too many entries ({len(infos)} > {cls._MAX_ZIP_FILES}).")
+        seen_norm_paths: set = set()
+        xml_cache: Dict[str, bytes] = {}
+        for info in infos:
+            raw_name = info.filename
+            if "\x00" in raw_name:
+                raise ValueError(f"Unsafe NUL byte in XLSX archive member: {raw_name!r}")
+            if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                raise ValueError(f"Unsafe symlink entry in XLSX archive: {raw_name!r}")
+            norm_slashes = raw_name.replace("\\", "/")
+            if norm_slashes.startswith("/") or re.match(r"^[A-Za-z]:", norm_slashes):
+                raise ValueError(f"Unsafe absolute path in XLSX archive: {raw_name!r}")
+            if ".." in norm_slashes.split("/"):
+                raise ValueError(f"Path traversal detected in XLSX archive member: {raw_name!r}")
+            if info.is_dir():
+                continue
+            dup_key = posixpath.normpath(norm_slashes).lstrip("/").lower()
+            if dup_key in seen_norm_paths:
+                raise ValueError(f"Duplicate ZIP archive member blocked in XLSX: {raw_name!r}")
+            seen_norm_paths.add(dup_key)
+            cls._validate_zip_member_path(raw_name)
+            if raw_name.lower().endswith((".xml", ".rels")):
+                xml_cache[raw_name] = cls._safe_read_zip_member(
+                    z, raw_name, budget=budget, force_xxe_check=True
+                )
+        return xml_cache
 
     @classmethod
     def get_sheet_names(cls, excel_path: str) -> List[str]:
@@ -1967,13 +2092,14 @@ class TabularDataLoader:
             with zipfile.ZipFile(excel_path, 'r') as z:
                 if 'xl/workbook.xml' not in z.namelist():
                     return []
-                wb_xml = cls._safe_read_zip_member(z, 'xl/workbook.xml')
+                wb_xml = cls._safe_read_zip_member(z, 'xl/workbook.xml', force_xxe_check=True)
                 root = ET.fromstring(wb_xml)
                 ns = {'main': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
                 sheets = root.findall('.//main:sheet', ns) or root.findall('.//{*}sheet')
                 names = [s.attrib.get('name', f"Sheet{i+1}") for i, s in enumerate(sheets)]
                 return names if names else ["Sheet1"]
-        except Exception:
+        except Exception as exc:
+            log_suppressed(_logger, f"Failed listing Excel sheet names for {excel_path!r}", exc)
             return ["Sheet1"]
 
     @classmethod
@@ -1986,99 +2112,166 @@ class TabularDataLoader:
             raise FileNotFoundError(f"Excel file not found: {excel_path}")
 
         file_name = os.path.basename(excel_path)
-        sheet_names = cls.get_sheet_names(excel_path)
-        target_sheet = sheet_name if sheet_name and sheet_name in sheet_names else (sheet_names[0] if sheet_names else "Sheet1")
+        budget = [0]
+        try:
+            zf_ctx = zipfile.ZipFile(excel_path, 'r')
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            UnicodeDecodeError,
+            EOFError,
+            RuntimeError,
+            NotImplementedError,
+            struct.error,
+            OSError,
+        ) as exc:
+            raise ValueError(f"Corrupt or unreadable Excel archive {file_name!r}: {exc}") from exc
 
-        with zipfile.ZipFile(excel_path, 'r') as z:
-            namelist = set(z.namelist())
-            # 1. Parse Shared Strings table (wildcard {*} handles Transitional & Strict OOXML namespaces)
-            shared_strings: List[str] = []
-            if 'xl/sharedStrings.xml' in namelist:
-                ss_root = ET.fromstring(cls._safe_read_zip_member(z, 'xl/sharedStrings.xml'))
-                for si in ss_root.findall('.//{*}si'):
-                    # Accumulate text from all <t> children (handles formatted runs)
-                    text_parts = [t.text or "" for t in si.findall('.//{*}t')]
-                    shared_strings.append("".join(text_parts))
+        try:
+            with zf_ctx as z:
+                xml_cache = cls._validate_and_screen_xlsx_archive(z, budget)
+                namelist = set(z.namelist())
 
-            # 2. Map sheet name to XML file (validating xl/_rels/workbook.xml.rels against traversal)
-            sheet_file = 'xl/worksheets/sheet1.xml'
-            if 'xl/workbook.xml' in namelist and 'xl/_rels/workbook.xml.rels' in namelist:
-                wb_root = ET.fromstring(cls._safe_read_zip_member(z, 'xl/workbook.xml'))
-                rel_root = ET.fromstring(cls._safe_read_zip_member(z, 'xl/_rels/workbook.xml.rels'))
-                rel_map = {
-                    r.attrib['Id']: r.attrib['Target']
-                    for r in rel_root.findall('.//{*}Relationship')
-                    if 'Id' in r.attrib and 'Target' in r.attrib
-                }
-                for s in wb_root.findall('.//{*}sheet'):
-                    if s.attrib.get('name') == target_sheet:
-                        r_id = s.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id')
-                        if r_id and r_id in rel_map:
-                            target = rel_map[r_id]
-                            if "\\" in target or "\x00" in target or ".." in target.split("/"):
-                                raise ValueError(f"Unsafe worksheet relationship target: {target!r}")
-                            candidate = target.lstrip("/") if target.lstrip("/").startswith("xl/") else posixpath.join("xl", target.lstrip("/"))
-                            sheet_file = cls._validate_zip_member_path(candidate, required_prefix="xl/")
-                        break
+                def _parse_xml(member: str) -> ET.Element:
+                    raw_bytes = (
+                        xml_cache[member]
+                        if member in xml_cache
+                        else cls._safe_read_zip_member(z, member, budget=budget, force_xxe_check=True)
+                    )
+                    _assert_no_xml_xxe(raw_bytes, member)
+                    try:
+                        return ET.fromstring(raw_bytes)
+                    except ET.ParseError as exc:
+                        raise ValueError(f"Malformed XML in Excel member {member!r}: {exc}") from exc
 
-            if sheet_file not in namelist:
-                # Fallback to sheet1.xml or first available sheet XML
-                for n in z.namelist():
-                    if n.startswith('xl/worksheets/sheet') and n.endswith('.xml'):
-                        sheet_file = cls._validate_zip_member_path(n, required_prefix="xl/")
-                        break
+                # Resolve available sheet names from validated workbook.xml
+                wb_root: Optional[ET.Element] = None
+                sheet_names: List[str] = []
+                if 'xl/workbook.xml' in namelist:
+                    wb_root = _parse_xml('xl/workbook.xml')
+                    sheet_names = [
+                        s.attrib.get('name', f"Sheet{i+1}")
+                        for i, s in enumerate(wb_root.findall('.//{*}sheet'))
+                    ]
+                target_sheet = (
+                    sheet_name
+                    if sheet_name and sheet_name in sheet_names
+                    else (sheet_names[0] if sheet_names else "Sheet1")
+                )
 
-            # 3. Parse Worksheet data
-            ws_root = ET.fromstring(cls._safe_read_zip_member(z, sheet_file))
-            raw_rows: List[Dict[int, Any]] = []
-            max_col_idx = 0
+                # 1. Parse Shared Strings table (wildcard {*} handles Transitional & Strict OOXML namespaces)
+                shared_strings: List[str] = []
+                if 'xl/sharedStrings.xml' in namelist:
+                    ss_root = _parse_xml('xl/sharedStrings.xml')
+                    for si in ss_root.findall('.//{*}si'):
+                        text_parts = [t.text or "" for t in si.findall('.//{*}t')]
+                        shared_strings.append("".join(text_parts))
 
-            for row_el in ws_root.findall('.//{*}row'):
-                col_dict: Dict[int, Any] = {}
-                for cell in row_el.findall('.//{*}c'):
-                    ref = cell.attrib.get('r', '')
-                    col_letters = "".join(filter(str.isalpha, ref))
-                    col_num = cls._col_letters_to_index(col_letters) if col_letters else len(col_dict)
-                    if col_num >= _MAX_EXCEL_COLS:
-                        raise ValueError(
-                            f"Excel column index {col_num + 1} exceeds OOXML limit ({_MAX_EXCEL_COLS})"
-                        )
-                    if col_num > max_col_idx:
-                        max_col_idx = col_num
+                # 2. Map sheet name to XML file (validating xl/_rels/workbook.xml.rels against traversal & non-XML XXE)
+                sheet_file = 'xl/worksheets/sheet1.xml'
+                if wb_root is not None and 'xl/_rels/workbook.xml.rels' in namelist:
+                    rel_root = _parse_xml('xl/_rels/workbook.xml.rels')
+                    rel_map: Dict[str, str] = {}
+                    for r in rel_root.findall('.//{*}Relationship'):
+                        if 'Id' in r.attrib and 'Target' in r.attrib:
+                            rel_map[r.attrib['Id']] = r.attrib['Target']
+                            t_mode = (r.attrib.get('TargetMode') or '').strip().lower()
+                            t_val = r.attrib['Target']
+                            if t_mode != 'external' and '\\' not in t_val and '\x00' not in t_val and '..' not in t_val.split('/'):
+                                cand_t = t_val.lstrip('/') if t_val.lstrip('/').startswith('xl/') else posixpath.join('xl', t_val.lstrip('/'))
+                                try:
+                                    norm_t = cls._validate_zip_member_path(cand_t, required_prefix='xl/')
+                                except ValueError:
+                                    norm_t = ''
+                                if norm_t and norm_t in namelist and norm_t not in xml_cache:
+                                    xml_cache[norm_t] = cls._safe_read_zip_member(
+                                        z, norm_t, budget=budget, force_xxe_check=True
+                                    )
+                    for s in wb_root.findall('.//{*}sheet'):
+                        if s.attrib.get('name') == target_sheet:
+                            r_id = s.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id')
+                            if r_id and r_id in rel_map:
+                                target = rel_map[r_id]
+                                if "\\" in target or "\x00" in target or ".." in target.split("/"):
+                                    raise ValueError(f"Unsafe worksheet relationship target: {target!r}")
+                                candidate = target.lstrip("/") if target.lstrip("/").startswith("xl/") else posixpath.join("xl", target.lstrip("/"))
+                                sheet_file = cls._validate_zip_member_path(candidate, required_prefix="xl/")
+                            break
 
-                    cell_type = cell.attrib.get('t', 'n')
-                    val_el = cell.find('.//{*}v')
-                    raw_val = val_el.text if (val_el is not None and val_el.text is not None) else ""
+                if sheet_file not in namelist:
+                    for n in z.namelist():
+                        if n.startswith('xl/worksheets/sheet') and n.endswith('.xml'):
+                            sheet_file = cls._validate_zip_member_path(n, required_prefix="xl/")
+                            break
 
-                    if cell_type == 's':  # Shared string
-                        try:
-                            s_idx = int(raw_val)
-                            final_val = shared_strings[s_idx] if 0 <= s_idx < len(shared_strings) else ""
-                        except (ValueError, IndexError):
-                            final_val = raw_val
-                    elif cell_type == 'b':  # Boolean
-                        final_val = (raw_val == '1')
-                    elif cell_type == 'inlineStr':
-                        t_nodes = cell.findall('.//{*}t')
-                        final_val = "".join(t.text or "" for t in t_nodes)
-                    else:  # Number or raw text
-                        try:
-                            if '.' in raw_val or 'e' in raw_val.lower():
-                                fv = float(raw_val)
-                                final_val = fv if math.isfinite(fv) else raw_val
-                            elif raw_val:
-                                final_val = int(raw_val)
-                            else:
-                                final_val = ""
-                        except ValueError:
-                            final_val = raw_val
+                # 3. Parse Worksheet data
+                ws_root = _parse_xml(sheet_file)
+                raw_rows: List[Dict[int, Any]] = []
+                max_col_idx = 0
 
-                    col_dict[col_num] = final_val
+                for row_el in ws_root.findall('.//{*}row'):
+                    col_dict: Dict[int, Any] = {}
+                    for cell in row_el.findall('.//{*}c'):
+                        ref = cell.attrib.get('r', '')
+                        col_letters = "".join(filter(str.isalpha, ref))
+                        col_num = cls._col_letters_to_index(col_letters) if col_letters else len(col_dict)
+                        if col_num >= _MAX_EXCEL_COLS:
+                            raise ValueError(
+                                f"Excel column index {col_num + 1} exceeds OOXML limit ({_MAX_EXCEL_COLS})"
+                            )
+                        if col_num > max_col_idx:
+                            max_col_idx = col_num
 
-                if col_dict:
-                    if len(raw_rows) >= _MAX_EXCEL_ROWS:
-                        raise ValueError(f"Excel row count exceeds OOXML limit ({_MAX_EXCEL_ROWS})")
-                    raw_rows.append(col_dict)
+                        cell_type = cell.attrib.get('t', 'n')
+                        val_el = cell.find('.//{*}v')
+                        raw_val = val_el.text if (val_el is not None and val_el.text is not None) else ""
+
+                        if cell_type == 's':  # Shared string
+                            try:
+                                s_idx = int(raw_val)
+                                final_val = shared_strings[s_idx] if 0 <= s_idx < len(shared_strings) else ""
+                            except (ValueError, IndexError):
+                                final_val = raw_val
+                        elif cell_type == 'b':  # Boolean
+                            final_val = (raw_val == '1')
+                        elif cell_type == 'inlineStr':
+                            t_nodes = cell.findall('.//{*}t')
+                            final_val = "".join(t.text or "" for t in t_nodes)
+                        else:  # Number or raw text
+                            try:
+                                if '.' in raw_val or 'e' in raw_val.lower():
+                                    fv = float(raw_val)
+                                    final_val = fv if math.isfinite(fv) else raw_val
+                                elif raw_val:
+                                    final_val = int(raw_val)
+                                else:
+                                    final_val = ""
+                            except ValueError:
+                                final_val = raw_val
+
+                        col_dict[col_num] = final_val
+
+                    if col_dict:
+                        if len(raw_rows) >= _MAX_EXCEL_ROWS:
+                            raise ValueError(f"Excel row count exceeds OOXML limit ({_MAX_EXCEL_ROWS})")
+                        raw_rows.append(col_dict)
+        except ValueError:
+            raise
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            UnicodeDecodeError,
+            ET.ParseError,
+            EOFError,
+            RuntimeError,
+            NotImplementedError,
+            struct.error,
+            OSError,
+            KeyError,
+        ) as exc:
+            raise ValueError(f"Corrupt or unreadable Excel archive {file_name!r}: {exc}") from exc
 
         if not raw_rows:
             return TabularDataset(f"{file_name} ({target_sheet})", [], [])
@@ -2273,11 +2466,16 @@ class TabularDataLoader:
         except sqlite3.Error:
             # Fallback to immutable=1 when reading databases on read-only mounts
             # where SQLite cannot create/lock -wal or -shm sidecar files.
-            return sqlite3.connect(uri + "?mode=ro&immutable=1", uri=True)
+            try:
+                return sqlite3.connect(uri + "?mode=ro&immutable=1", uri=True)
+            except sqlite3.Error as exc:
+                raise ValueError(f"Invalid SQLite database: {exc}") from exc
 
     @classmethod
     def list_sqlite_tables(cls, db_path: str) -> List[str]:
         """Lists user tables and views in a SQLite database in strict read-only mode."""
+        import sqlite3
+
         conn = cls._connect_sqlite_ro(db_path)
         try:
             cur = conn.cursor()
@@ -2286,6 +2484,8 @@ class TabularDataLoader:
                 "AND name NOT LIKE 'sqlite_%' ORDER BY name"
             )
             return [str(row[0]) for row in cur.fetchall()]
+        except sqlite3.Error as exc:
+            raise ValueError(f"Invalid SQLite database: {exc}") from exc
         finally:
             conn.close()
 
@@ -2300,6 +2500,8 @@ class TabularDataLoader:
         Loads a table/view from a SQLite database in strict read-only URI mode (``mode=ro``).
         Validates ``table_name`` against ``sqlite_master`` to eliminate SQL injection.
         """
+        import sqlite3
+
         conn = cls._connect_sqlite_ro(db_path)
         try:
             cur = conn.cursor()
@@ -2332,6 +2534,8 @@ class TabularDataLoader:
                 columns=cols,
                 rows=rows,
             )
+        except sqlite3.Error as exc:
+            raise ValueError(f"Invalid SQLite database: {exc}") from exc
         finally:
             conn.close()
 

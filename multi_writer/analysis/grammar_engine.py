@@ -39,6 +39,14 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
+from .grammar import (
+    COMMONWEALTH_ENGLISH_LOCALES,
+    DEFAULT_ENGLISH_LOCALE,
+    ENGLISH_LOCALE_LABELS,
+    REGIONAL_SPELLING_EXEMPTIONS,
+    SUPPORTED_ENGLISH_LOCALES,
+    normalize_english_locale,
+)
 
 _logger = get_logger("analysis.grammar_engine")
 
@@ -284,11 +292,8 @@ def _match_case(template: str, replacement: str) -> str:
     return replacement
 
 
-def _normalize_dialect(dialect: str) -> str:
-    raw = str(dialect or "en_GB").strip().lower().replace("-", "_")
-    if raw in ("en_us", "us", "american"):
-        return "en_US"
-    return "en_GB"
+def _normalize_dialect(dialect: Optional[str]) -> str:
+    return normalize_english_locale(dialect, default=DEFAULT_ENGLISH_LOCALE)
 
 
 def _build_line_starts(text: str) -> List[int]:
@@ -639,7 +644,7 @@ class OfflineGrammarEngine:
     and an opt-in loopback-only LanguageTool bridge.
     """
 
-    def __init__(self, default_dialect: str = "en_GB") -> None:
+    def __init__(self, default_dialect: str = DEFAULT_ENGLISH_LOCALE) -> None:
         self.default_dialect: str = _normalize_dialect(default_dialect)
 
     @staticmethod
@@ -932,12 +937,17 @@ class OfflineGrammarEngine:
         dialect: str,
     ) -> List[GrammarIssue]:
         issues: List[GrammarIssue] = []
-        lookup = _US_TO_GB_MAP if dialect == "en_GB" else _GB_TO_US_MAP
-        target_label = "British/SA (en_GB)" if dialect == "en_GB" else "US (en_US)"
+        norm_dialect = _normalize_dialect(dialect)
+        is_us = norm_dialect == "en-US"
+        lookup = _GB_TO_US_MAP if is_us else _US_TO_GB_MAP
+        exempt = frozenset() if is_us else REGIONAL_SPELLING_EXEMPTIONS.get(norm_dialect, frozenset())
+        target_label = ENGLISH_LOCALE_LABELS.get(norm_dialect, f"British English ({DEFAULT_ENGLISH_LOCALE})")
 
         for match in _WORD_TOKEN_RE.finditer(scan_text):
             tok = match.group(0)
             low = tok.lower()
+            if low in exempt:
+                continue
             preferred = lookup.get(low)
             if preferred is None:
                 continue
@@ -1039,7 +1049,8 @@ class OfflineGrammarEngine:
     ) -> List[GrammarIssue]:
         """Query an optional strictly loopback-only LanguageTool server; fail soft if offline."""
         safe_url = _validate_loopback_lt_url(lt_url)
-        lt_lang = "en-GB" if dialect == "en_GB" else "en-US"
+        norm_dialect = _normalize_dialect(dialect)
+        lt_lang = "en-GB" if norm_dialect == "en-IN" else norm_dialect
         form_data = urllib.parse.urlencode({"text": text, "language": lt_lang}).encode("utf-8")
         req = urllib.request.Request(
             safe_url,
@@ -1088,7 +1099,7 @@ class OfflineGrammarEngine:
     def check_text(
         self,
         text: str,
-        dialect: str = "en_GB",
+        dialect: Optional[str] = None,
         allow_local_lt: bool = False,
         lt_url: str = "http://127.0.0.1:8081/v2/check",
     ) -> List[GrammarIssue]:
@@ -1163,6 +1174,11 @@ class OfflineGrammarEngine:
 
 
 __all__ = [
+    "SUPPORTED_ENGLISH_LOCALES",
+    "DEFAULT_ENGLISH_LOCALE",
+    "COMMONWEALTH_ENGLISH_LOCALES",
+    "ENGLISH_LOCALE_LABELS",
+    "normalize_english_locale",
     "GrammarIssue",
     "OfflineGrammarEngine",
 ]

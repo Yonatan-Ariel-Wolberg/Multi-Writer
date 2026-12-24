@@ -206,9 +206,311 @@ def _normalize_bibtex_entry_type(entry_type: str) -> str:
     return "misc"
 
 
+_DANGEROUS_BIBTEX_CORE_ALTS = (
+    r"write\s*18|write|immediate|openin|openout|closein|closeout|newwrite|newread|newhelp|"
+    r"@@input|@input|@nameuse|@namedef|@iffileexists|@@end|makeatletter|makeatother|UseName|ExpandArgs|"
+    r"NewEnvironmentCopy|RenewEnvironmentCopy|DeclareEnvironmentCopy|"
+    r"csuse|csdef|csgdef|csedef|csxdef|csletcs|cslet|letcs|csundef|undef|"
+    r"csappto|cseappto|csgappto|csxappto|cspreto|csepreto|csgpreto|csxpreto|"
+    r"IfFileExists|InputIfFileExists|inputminted|inputfrom|subinputfrom|input|"
+    r"includepdfmerge|includepdf|includestandalone|includeonly|includefrom|subincludefrom|include|"
+    r"import|subimport|subfileinclude|subfile|externaldocument|"
+    r"pgfplotstabletypeset|pgfplotstableread|pgfplotstablesave|tcbinputlisting|tcbverbatimwrite|tcboutputlisting|tcbwritetemp|"
+    r"embedfile|textattachfile|attachfile|"
+    r"DTLloadrawdb|DTLloaddb|csvreader|csvautotabular|csvautolongtable|csvloop|"
+    r"ExecuteMetaData|CatchFileBetweenTags|CatchFileEdef|CatchFileDef|"
+    r"lstinputlisting|BVerbatimInput|LVerbatimInput|verbatimtabinput|verbatiminput|verbatimwrite|listinginput|VerbatimOut|"
+    r"LoadClassWithOptions|LoadClass|filecontentsdef\*?|filecontentsoverwrite\*?|filecontents\*?|"
+    r"directlua|luadirect|latelua|luaexec|luacode|luafunction|luabytecodecall|luabytecode|luadef|luaescapestring|"
+    r"catcode|special|readline|read|ShellEscape|tikzexternalize|"
+    r"csname|endcsname|expandafter|scantokens|"
+    r"pdfprimitive|pdffilesize|pdffiledump|pdfmdfivesum|pdffilemoddate|pdfextension|pdffeedback|pdfobj|"
+    r"pdf(?:annot|catalog|startlink|endlink|names|literal|trailer|ximage|refximage|xform|refxform|info|pageattr|pagesattr|pageresources|outline|dest|thread)|"
+    r"ProvidesExplFile|ProvidesExplPackage|ProvidesExplClass|ExplSyntaxOn|ExplSyntaxOff|"
+    r"_*(?:[A-Za-z@]+)(?:_+[A-Za-z@]+)*:[A-Za-z]*|"
+    r"cs_[A-Za-z0-9_:]*|tex_[A-Za-z0-9_:]*|luatex_[A-Za-z0-9_:]*|sys_[A-Za-z0-9_:]*|"
+    r"iow_[A-Za-z0-9_:]*|ior_[A-Za-z0-9_:]*|file_[A-Za-z0-9_:]*|"
+    r"lua_now[A-Za-z0-9_:]*|lua_shipout[A-Za-z0-9_:]*|"
+    r"def|edef|xdef|gdef|let|futurelet|usepackage|PassOptionsToPackage|PassOptionsToClass|"
+    r"RequirePackageWithOptions|RequirePackage"
+)
+_DANGEROUS_BIBTEX_TEX_RE = re.compile(
+    r"\\((?:" + _DANGEROUS_BIBTEX_CORE_ALTS + r")(?![A-Za-z])"
+    r"|begin\s*\{\s*(?:luacode|filecontentsdef|filecontentsoverwrite|filecontents|minted|VerbatimOut|verbatimwrite|"
+    r"tcbverbatimwrite|tcboutputlisting|tcbwritetemp|tcblisting|"
+    r"pycode|bashful|gnuplot|asy|sageblock|sagesilent|pyconsole|pyverbatim)\*?\s*\})",
+    re.IGNORECASE,
+)
+_BIBTEX_DANGEROUS_ENV_NAME_RE = re.compile(
+    r"^(?:"
+    + _DANGEROUS_BIBTEX_CORE_ALTS
+    + r"|documentclass|usetikzlibrary|usepgfplotslibrary|tcbuselibrary|tikzset|pgfplotsset|"
+    + r"pgfkeysalso|pgfqkeysalso|pgfkeys|pgfqkeys|tcbsetforeverylayer|tcbset)\*?$",
+    re.IGNORECASE,
+)
+_BIBTEX_DANGEROUS_PACKAGES = frozenset({
+    "shellesc", "luacode", "luatexbase", "bashful", "pythontex", "pyluatex",
+    "perltex", "texosquery", "newfile", "filecontents", "catchfile",
+    "verbatim", "epstopdf", "minted", "svg", "gnuplottex", "asymptote",
+    "sagetex", "auto-pst-pdf", "pst-pdf", "pdftricks", "tikzexternalize",
+})
+_BIBTEX_DANGEROUS_ENVS = frozenset({
+    "luacode", "luacode*", "filecontentsdef", "filecontentsdef*",
+    "filecontentsoverwrite", "filecontentsoverwrite*", "filecontents",
+    "filecontents*", "minted", "minted*", "verbatimout", "verbatimout*",
+    "verbatimwrite", "verbatimwrite*",
+    "tcbverbatimwrite", "tcbverbatimwrite*", "tcboutputlisting", "tcboutputlisting*",
+    "tcbwritetemp", "tcbwritetemp*", "tcblisting", "tcblisting*",
+    "pycode", "pycode*", "bashful", "bashful*", "gnuplot", "gnuplot*",
+    "asy", "asy*", "sageblock", "sageblock*", "sagesilent", "sagesilent*",
+    "pyconsole", "pyconsole*", "pyverbatim", "pyverbatim*",
+})
+_BIBTEX_ENV_OR_TIKZ_RE = re.compile(
+    r"\\(begin|end|documentclass|usetikzlibrary|usepgfplotslibrary|tcbuselibrary|"
+    r"tikzset|pgfplotsset|pgfkeysalso|pgfqkeysalso|pgfkeys|pgfqkeys|tcbsetforeverylayer|tcbset)(?![A-Za-z])",
+    re.IGNORECASE,
+)
+
+
+def _is_dangerous_bibtex_env_name(env_compact: str) -> bool:
+    """Return True if a comment/ws-stripped ``\\begin``/``\\end`` env name can launch any dangerous TeX/Lua/expl3 primitive or env."""
+    if not env_compact:
+        return False
+    if "@" in env_compact or ":" in env_compact or "\\" in env_compact:
+        return True
+    if env_compact.lower() in _BIBTEX_DANGEROUS_ENVS:
+        return True
+    return bool(_BIBTEX_DANGEROUS_ENV_NAME_RE.fullmatch(env_compact))
+_BIBTEX_CITEKEY_DISALLOWED_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
+
+
+def _advance_past_bibtex_tex_eol(text: str, pos: int) -> int:
+    """Advance immediately past the next TeX EOL (``\\r\\n``, ``\\n``, or bare ``\\r``), or return ``len(text)``."""
+    n = len(text)
+    nl = text.find("\n", pos)
+    cr = text.find("\r", pos)
+    if nl == -1 and cr == -1:
+        return n
+    if cr == -1:
+        return nl + 1
+    if nl == -1:
+        return cr + 1
+    if cr < nl:
+        return (cr + 2) if (cr + 1 == nl) else (cr + 1)
+    return nl + 1
+
+
+def _strip_bibtex_tex_comments(text: str) -> str:
+    """Strip unescaped TeX ``%...(\\r\\n|\\n|\\r)[ \\t]*`` comment joins to defeat comment-split smuggling."""
+    if "%" not in text:
+        return text
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(text[i : i + 2])
+            i += 2
+            continue
+        if ch == "%":
+            nxt = _advance_past_bibtex_tex_eol(text, i + 1)
+            if nxt >= n:
+                break
+            i = nxt
+            while i < n and text[i] in " \t":
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _skip_bibtex_tex_ws_and_comments(text: str, pos: int) -> int:
+    """Advance past TeX whitespace and unescaped ``%...(\\r\\n|\\n|\\r)`` comments."""
+    n = len(text)
+    while pos < n:
+        ch = text[pos]
+        if ch in " \t\r\n":
+            pos += 1
+            continue
+        if ch == "%":
+            pos = _advance_past_bibtex_tex_eol(text, pos + 1)
+            continue
+        break
+    return pos
+
+
+def _scan_bibtex_tex_balanced_arg(
+    text: str,
+    open_idx: int,
+    open_ch: str,
+    close_ch: str,
+    no_close_after: List[int],
+) -> int:
+    """Scan balanced ``{...}`` or ``[...]`` (respecting nested ``{...}`` inside ``[...]`` and ``%`` comments) in O(N)."""
+    n = len(text)
+    if open_idx >= n or text[open_idx] != open_ch or open_idx >= no_close_after[0]:
+        return -1
+    i = open_idx + 1
+    if open_ch == "{":
+        depth = 1
+        while i < n:
+            ch = text[i]
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "%":
+                i = _advance_past_bibtex_tex_eol(text, i + 1)
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return i
+            i += 1
+        no_close_after[0] = min(no_close_after[0], open_idx)
+        return -1
+    brace_depth = 0
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "%":
+            i = _advance_past_bibtex_tex_eol(text, i + 1)
+            continue
+        if ch == "{":
+            brace_depth += 1
+        elif ch == "}" and brace_depth > 0:
+            brace_depth -= 1
+        elif ch == close_ch and brace_depth == 0:
+            return i
+        i += 1
+    no_close_after[0] = min(no_close_after[0], open_idx)
+    return -1
+
+
+def _neutralize_bibtex_smuggled_calls(text: str) -> str:
+    """Neutralize comment-split ``\\begin{min%\\nted}``, ``\\documentclass[minted]{...}``, key-setters, and library loaders in BibTeX."""
+    if "\\" not in text:
+        return text
+    n = len(text)
+    no_rbrace_after = [n]
+    no_rbracket_after = [n]
+    out: List[str] = []
+    last = 0
+    for m in _BIBTEX_ENV_OR_TIKZ_RE.finditer(text):
+        start = m.start()
+        bs = 0
+        k = start - 1
+        while k >= 0 and text[k] == "\\":
+            bs += 1
+            k -= 1
+        if bs % 2 == 1:
+            continue
+        cur = _skip_bibtex_tex_ws_and_comments(text, m.end())
+        cmd = m.group(1).lower()
+        hit = False
+        if cmd == "documentclass":
+            if cur < n and text[cur] == "*":
+                cur = _skip_bibtex_tex_ws_and_comments(text, cur + 1)
+            if cur < n and text[cur] == "[":
+                end_opt = _scan_bibtex_tex_balanced_arg(text, cur, "[", "]", no_rbracket_after)
+                raw_opt = text[cur + 1 : (end_opt if end_opt != -1 else n)]
+                opt_joined = _strip_bibtex_tex_comments(raw_opt)
+                opt_tokens = [
+                    re.sub(r"[\s{}]+", "", t).lower()
+                    for t in opt_joined.split(",")
+                    if t.strip()
+                ]
+                for tok in opt_tokens:
+                    if (
+                        tok == "all"
+                        or tok.startswith("all=")
+                        or tok.endswith("=all")
+                        or "minted" in tok
+                        or "shell" in tok
+                        or "external" in tok
+                        or "write18" in tok
+                    ):
+                        hit = True
+                        break
+                cur = _skip_bibtex_tex_ws_and_comments(text, end_opt + 1) if end_opt != -1 else n
+            if not hit and cur < n and text[cur] == "{":
+                end_cls = _scan_bibtex_tex_balanced_arg(text, cur, "{", "}", no_rbrace_after)
+                raw_cls = text[cur + 1 : (end_cls if end_cls != -1 else n)]
+                cls_norm = re.sub(r"[\s{}]+", "", _strip_bibtex_tex_comments(raw_cls)).lower()
+                if (
+                    cls_norm in _BIBTEX_DANGEROUS_PACKAGES
+                    or "/" in cls_norm
+                    or ".." in cls_norm
+                    or "\\" in cls_norm
+                ):
+                    hit = True
+        elif cmd in ("pgfqkeys", "pgfqkeysalso"):
+            if cur < n and text[cur] == "{":
+                end_b1 = _scan_bibtex_tex_balanced_arg(text, cur, "{", "}", no_rbrace_after)
+                raw_b1 = text[cur + 1 : (end_b1 if end_b1 != -1 else n)]
+                raw_b2 = ""
+                if end_b1 != -1:
+                    cur2 = _skip_bibtex_tex_ws_and_comments(text, end_b1 + 1)
+                    if cur2 < n and text[cur2] == "{":
+                        end_b2 = _scan_bibtex_tex_balanced_arg(text, cur2, "{", "}", no_rbrace_after)
+                        raw_b2 = text[cur2 + 1 : (end_b2 if end_b2 != -1 else n)]
+                compact = re.sub(
+                    r"[\s{}]+", "", _strip_bibtex_tex_comments(raw_b1) + _strip_bibtex_tex_comments(raw_b2)
+                ).lower()
+                hit = any(
+                    kw in compact
+                    for kw in ("external", "systemcall", "shell", "listingfile", "minted", "write18")
+                )
+        else:
+            if cur >= n or text[cur] != "{":
+                continue
+            end_brace = _scan_bibtex_tex_balanced_arg(text, cur, "{", "}", no_rbrace_after)
+            joined = _strip_bibtex_tex_comments(text[cur + 1 : (end_brace if end_brace != -1 else n)])
+            if cmd in ("begin", "end"):
+                hit = _is_dangerous_bibtex_env_name(re.sub(r"\s+", "", joined))
+            elif cmd in ("usetikzlibrary", "usepgfplotslibrary"):
+                hit = any("external" in re.sub(r"[\s{}]+", "", p).lower() for p in joined.split(","))
+            elif cmd == "tcbuselibrary":
+                hit = any(
+                    (t == "all" or "minted" in t or "external" in t or "shell" in t or "write18" in t)
+                    for t in (re.sub(r"[\s{}]+", "", p).lower() for p in joined.split(","))
+                )
+            elif cmd in ("tikzset", "pgfplotsset", "pgfkeys", "pgfkeysalso", "tcbset", "tcbsetforeverylayer"):
+                compact = re.sub(r"[\s{}]+", "", joined).lower()
+                hit = any(
+                    kw in compact
+                    for kw in ("external", "systemcall", "shell", "listingfile", "minted", "write18")
+                )
+        if hit:
+            out.append(text[last:start])
+            out.append(r"\textbackslash{}" + m.group(1))
+            last = m.end()
+    if not out:
+        return text
+    out.append(text[last:])
+    return "".join(out)
+
+
+def _sanitize_bibtex_citekey(citekey: str) -> str:
+    """Strictly restrict BibTeX citekey to `[A-Za-z0-9_.:-]+` (defeating `}`, `,`, `\\`, whitespace breakouts)."""
+    cleaned = _BIBTEX_CITEKEY_DISALLOWED_RE.sub("_", str(citekey or "").strip()).strip("_")
+    return cleaned or "ref"
+
+
 def _sanitize_bibtex_value(val: str) -> str:
-    """Escapes unbalanced `{` or `}` inside a BibTeX field value while keeping balanced protective braces."""
+    """Neutralize dangerous TeX primitives, ``^^`` caret/hex sequences, and unbalanced `{` or `}` inside a BibTeX field value."""
     text = str(val or "")
+    # Unconditionally neutralize TeX ^^ caret/hex notation without short-circuiting on '\'
+    if "^^" in text:
+        text = text.replace("^^", r"\textasciicircum{}\textasciicircum{}")
+    if "\\" in text:
+        text = _DANGEROUS_BIBTEX_TEX_RE.sub(lambda m: r"\textbackslash{}" + m.group(1), text)
+        text = _neutralize_bibtex_smuggled_calls(text)
     if "{" not in text and "}" not in text:
         return text
     chars = list(text)
@@ -701,9 +1003,10 @@ class ReferenceItem:
         )
 
     def to_bibtex(self) -> str:
-        """Converts item to syntactically valid BibTeX entry string (normalized type, balanced braces, abstract preserved)."""
+        """Converts item to syntactically valid BibTeX entry string (sanitized citekey, normalized type, balanced braces, safe TeX)."""
         bib_type = _normalize_bibtex_entry_type(self.entry_type)
-        lines = [f"@{bib_type}{{{self.citekey},"]
+        safe_key = _sanitize_bibtex_citekey(self.citekey)
+        lines = [f"@{bib_type}{{{safe_key},"]
         if self.title:
             lines.append(f"  title = {{{_sanitize_bibtex_value(self.title)}}},")
         if self.authors:
@@ -2873,16 +3176,117 @@ def _strip_inline_latex_comments(text: str) -> str:
     return "\n".join(out_lines)
 
 
+def _strip_fenced_code_blocks_linear(text: str, replacement: str = " ") -> str:
+    """Strictly O(N) line-by-line Markdown fenced code block stripper (zero regex backtracking)."""
+    if "```" not in text and "~~~" not in text:
+        return text
+    lines = text.splitlines(keepends=True)
+    out: List[str] = []
+    fence_char = ""
+    fence_len = 0
+    buf: List[str] = []
+    for ln in lines:
+        stripped = ln.lstrip(" \t")
+        if not fence_char:
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                ch = stripped[0]
+                cnt = 0
+                while cnt < len(stripped) and stripped[cnt] == ch:
+                    cnt += 1
+                if cnt >= 3:
+                    fence_char = ch
+                    fence_len = cnt
+                    buf = [ln]
+                    continue
+            out.append(ln)
+        else:
+            buf.append(ln)
+            s_end = stripped.rstrip(" \t\r\n")
+            if len(s_end) >= fence_len and set(s_end) == {fence_char}:
+                out.append(replacement + ("\n" if ln.endswith("\n") else ""))
+                fence_char = ""
+                fence_len = 0
+                buf = []
+    if buf:
+        out.extend(buf)
+    return "".join(out)
+
+
+def _strip_inline_backtick_spans_linear(text: str, replacement: str = " ") -> str:
+    """Strictly O(N) linear scanner replacing Markdown inline backtick spans without catastrophic backtracking."""
+    if "`" not in text:
+        return text
+    out: List[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        line_end = text.find("\n", i)
+        if line_end == -1:
+            line_end = n
+        line = text[i:line_end]
+        if "`" not in line:
+            out.append(line)
+        else:
+            runs: List[Tuple[int, int]] = []
+            p = 0
+            ln = len(line)
+            while p < ln:
+                idx = line.find("`", p)
+                if idx == -1:
+                    break
+                end = idx + 1
+                while end < ln and line[end] == "`":
+                    end += 1
+                runs.append((idx, end - idx))
+                p = end
+            next_same: Dict[int, int] = {}
+            last_seen: Dict[int, int] = {}
+            for r_idx in range(len(runs) - 1, -1, -1):
+                r_len = runs[r_idx][1]
+                if r_len in last_seen:
+                    next_same[r_idx] = last_seen[r_len]
+                last_seen[r_len] = r_idx
+            cur_pos = 0
+            r_idx = 0
+            line_parts: List[str] = []
+            while r_idx < len(runs):
+                r_start, r_len = runs[r_idx]
+                if r_start < cur_pos:
+                    r_idx += 1
+                    continue
+                match_idx = next_same.get(r_idx)
+                if match_idx is not None:
+                    m_start, m_len = runs[match_idx]
+                    if m_start > r_start + r_len:
+                        line_parts.append(line[cur_pos:r_start])
+                        line_parts.append(replacement)
+                        cur_pos = m_start + m_len
+                        r_idx = match_idx + 1
+                        continue
+                r_idx += 1
+            line_parts.append(line[cur_pos:])
+            out.append("".join(line_parts))
+        if line_end < n:
+            out.append("\n")
+            i = line_end + 1
+        else:
+            break
+    return "".join(out)
+
+
 def _strip_non_citation_regions(text: str) -> str:
-    """Masks fenced code, inline code, LaTeX verbatim/lstlisting/minted blocks, and inline `%` comments."""
+    """Masks fenced code, inline code, LaTeX verbatim/lstlisting/minted blocks, and inline `%` comments in linear time."""
     if not text:
         return ""
     # Replace code blocks, verbatim/lstlisting environments, and comments so examples never trigger false audits
-    out = _CODE_FENCE_MASK_RE.sub(" ", text)
-    out = _LATEX_VERBATIM_BLOCK_RE.sub(" ", out)
-    out = _LATEX_VERB_INLINE_RE.sub(" ", out)
-    out = _LATEX_LSTINLINE_RE.sub(" ", out)
-    out = _INLINE_CODE_MASK_RE.sub(" ", out)
+    out = _strip_fenced_code_blocks_linear(text, " ")
+    if "\\end{" in out:
+        out = _LATEX_VERBATIM_BLOCK_RE.sub(" ", out)
+    if "\\verb" in out:
+        out = _LATEX_VERB_INLINE_RE.sub(" ", out)
+    if "\\lstinline" in out:
+        out = _LATEX_LSTINLINE_RE.sub(" ", out)
+    out = _strip_inline_backtick_spans_linear(out, " ")
     out = _strip_inline_latex_comments(out)
     return out
 

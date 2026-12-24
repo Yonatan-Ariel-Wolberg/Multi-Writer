@@ -1,5 +1,5 @@
 """
-Multi-Writer — InkFlow / Folio Canvas / Typeset Studio: Typography & 536 Symbols
+Multi-Writer — InkFlow / Folio Canvas / Typeset Studio: Typography & 509 Symbols
 ==============================================================================
 Module:       multi_writer.core.typography_symbols
 Layer:        Core — Shared Typography, Fonts & Symbol Catalog
@@ -9,32 +9,43 @@ Dependencies: Python stdlib (dataclasses, re, typing);
 
 Purpose:
     Provides the shared SIL OFL 1.1 / Apache-2.0 commercial-safe font catalog
-    (including 4 Hebrew & Rashi script SIL OFL typefaces), the 8–72 pt scale
-    with custom size parser, the unified 536-symbol 15-category catalog
-    (including Hebrew, Niqqud & Rashi script), and headless-safe
+    (including 6 Hebrew, Rashi & Cursive Ktav/Solitreo SIL OFL typefaces),
+    the 8–72 pt scale with custom size parser, the unified 509-symbol
+    14-category catalog (including Hebrew & Niqqud), and headless-safe
     `SymbolPickerDialog` / `CodeBlockDialog` widgets for all three editors.
 
 Security & Rootless Invariants:
     - Strictly offline, commercial-safe SIL OFL / MIT catalogs, XSS-escaped
-      HTML/OOXML Rashi spans, and headless-safe Qt compatibility via `qt_compat`.
+      HTML/OOXML Hebrew script spans, and headless-safe Qt compatibility via
+      `qt_compat`.
 
 Key Exports:
     - `FontCatalogEntry`, `SIL_OFL_FONT_CATALOG`, `get_font_families`,
-      `get_font_entry`, `FONT_SIZE_SCALE_PT`, `FONT_SIZE_LABELS`,
+      `get_font_entry`, `get_bundled_rashi_font_path`,
+      `get_bundled_hebrew_font_paths`, `load_bundled_hebrew_fonts`,
+      `FONT_SIZE_SCALE_PT`, `FONT_SIZE_LABELS`,
       `format_font_size_label`, `parse_custom_font_size`
     - `SYMBOL_CATEGORIES`, `SymbolEntry`, `SYMBOL_CATALOG`, `RASHI_FONT_STACK`,
-      `DOTTED_CIRCLE`, `format_rashi_html_span`, `format_rashi_docx_run_xml`,
+      `KTAV_FONT_STACK`, `SOLITREO_FONT_STACK`, `DOTTED_CIRCLE`,
+      `format_rashi_html_span`, `format_rashi_docx_run_xml`,
+      `format_hebrew_script_html_span`, `format_hebrew_script_docx_run_xml`,
       `search_symbols`
 """
 
 from __future__ import annotations
 
+import html
+import logging
+import math
+from pathlib import Path
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
+from .logging_utils import get_logger, log_suppressed
 from ..ui.headless_qt import (
     QT_AVAILABLE,
+    QApplication,
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -48,7 +59,7 @@ from ..ui.headless_qt import (
     QVBoxLayout,
     _DummySignal,
 )
-from ..ui.qt_compat import pyqtSignal
+from ..ui.qt_compat import QtGui, pyqtSignal
 from ..utils.syntax_highlighter import (
     CODE_BLOCK_FONT_SIZE_PT,
     LANGUAGE_SPECS,
@@ -56,6 +67,8 @@ from ..utils.syntax_highlighter import (
     format_latex_code_block,
     format_markdown_code_block,
 )
+
+_logger = get_logger("core.typography_symbols")
 
 
 # ==============================================================================
@@ -67,7 +80,7 @@ class FontCatalogEntry:
     """Metadata entry for a commercial-safe font family or Office metric alias."""
 
     family: str
-    category: str  # "Serif" | "Sans" | "Monospace" | "Math"
+    category: str  # "Serif" | "Sans" | "Monospace" | "Math" | "Cursive"
     license: str  # "SIL OFL 1.1" | "Apache-2.0" | "System Metric Reference"
     metric_equivalent: str
     latex_package: str
@@ -280,6 +293,22 @@ SIL_OFL_FONT_CATALOG: Tuple[FontCatalogEntry, ...] = (
         css_stack="'Noto Rashi Hebrew', 'Rashi', 'Guttman Rashi', 'Frank Ruhl Libre', serif",
     ),
     FontCatalogEntry(
+        family="Gveret Levin",
+        category="Cursive",
+        license="SIL OFL 1.1",
+        metric_equivalent="Cursive Hebrew (Ktav Yad)",
+        latex_package="fontspec",
+        css_stack="'Gveret Levin', cursive, serif",
+    ),
+    FontCatalogEntry(
+        family="Solitreo",
+        category="Cursive",
+        license="SIL OFL 1.1",
+        metric_equivalent="Sephardic Cursive Hebrew (Solitreo)",
+        latex_package="fontspec",
+        css_stack="'Solitreo', cursive, serif",
+    ),
+    FontCatalogEntry(
         family="Noto Serif Hebrew",
         category="Serif",
         license="SIL OFL 1.1",
@@ -371,6 +400,146 @@ def get_font_entry(family: str) -> Optional[FontCatalogEntry]:
     return _FONT_BY_LOWER.get(str(family or "").strip().lower())
 
 
+_VALID_SFNT_FONT_HEADERS: Tuple[bytes, ...] = (
+    b"\x00\x01\x00\x00",  # TrueType (TTF)
+    b"OTTO",              # OpenType CFF (OTF)
+    b"true",              # Apple TrueType
+    b"typ1",              # PostScript Type 1 sfnt
+    b"ttcf",              # TrueType Collection (TTC)
+)
+_LOADED_BUNDLED_FONT_PATHS: Set[str] = set()
+_LOADED_BUNDLED_FONT_FAMILIES: List[str] = []
+
+
+def _has_valid_ttf_otf_header(font_path: Path) -> bool:
+    """Return True if `font_path` exists and starts with a valid TTF/OTF header."""
+    try:
+        with font_path.open("rb") as fh:
+            magic = fh.read(4)
+        return magic in _VALID_SFNT_FONT_HEADERS
+    except OSError as exc:
+        log_suppressed(_logger, f"Could not inspect font header for {font_path}", exc)
+        return False
+
+
+BUNDLED_HEBREW_FONT_FILES: Tuple[Tuple[str, str, str], ...] = (
+    ("Noto Rashi Hebrew", "NotoRashiHebrew-Regular.ttf", "OFL.txt"),
+    ("Gveret Levin", "GveretLevin-Regular.ttf", "GveretLevin-OFL.txt"),
+    ("Solitreo", "Solitreo-Regular.ttf", "Solitreo-OFL.txt"),
+)
+
+
+def _resolve_bundled_font_path(filename: str) -> Optional[str]:
+    """Resolve an offline bundled SIL OFL TTF/OTF font file across package and repo mirrors."""
+    pkg_root = Path(__file__).resolve().parent.parent
+    repo_root = pkg_root.parent
+    candidates = (
+        pkg_root / "assets" / "fonts" / filename,
+        repo_root / "fonts" / filename,
+        repo_root / "docs" / "fonts" / filename,
+    )
+    for candidate in candidates:
+        if candidate.is_file() and _has_valid_ttf_otf_header(candidate):
+            return str(candidate)
+    return None
+
+
+def get_bundled_rashi_font_path() -> Optional[str]:
+    """Return the absolute path to the bundled SIL OFL 1.1 `NotoRashiHebrew-Regular.ttf` file, if present."""
+    return _resolve_bundled_font_path("NotoRashiHebrew-Regular.ttf")
+
+
+def get_bundled_hebrew_font_paths() -> Dict[str, str]:
+    """Return mapping of bundled offline SIL OFL 1.1 Hebrew script font family -> `.ttf` path."""
+    found: Dict[str, str] = {}
+    for family, filename, _license_file in BUNDLED_HEBREW_FONT_FILES:
+        resolved = _resolve_bundled_font_path(filename)
+        if resolved:
+            found[family] = resolved
+    return found
+
+
+def load_bundled_hebrew_fonts(font_dir: Optional[str] = None) -> List[str]:
+    """Register all 3 bundled SIL OFL 1.1 Hebrew script TTF/OTF fonts with PySide6 `QFontDatabase`.
+
+    Loads `NotoRashiHebrew-Regular.ttf`, `GveretLevin-Regular.ttf` (Modern Cursive *Ktav Yad*),
+    and `Solitreo-Regular.ttf` (Sephardic Cursive) idempotently. Headless-safe: returns registered
+    font family names when a Qt GUI application instance is active, and degrades cleanly otherwise.
+    """
+    candidate_paths: List[Path] = []
+    seen_resolved: Set[str] = set()
+
+    def _add_candidate(path_obj: Path) -> None:
+        try:
+            key = str(path_obj.resolve())
+        except OSError as exc:
+            log_suppressed(_logger, f"Could not resolve candidate font path {path_obj}", exc)
+            return
+        if key not in seen_resolved:
+            seen_resolved.add(key)
+            candidate_paths.append(path_obj)
+
+    if font_dir:
+        base_dir = Path(font_dir)
+        if base_dir.is_dir():
+            for pattern in ("*.ttf", "*.otf"):
+                for p in sorted(base_dir.glob(pattern)):
+                    _add_candidate(p)
+    else:
+        for bundled_path in get_bundled_hebrew_font_paths().values():
+            _add_candidate(Path(bundled_path))
+        assets_dir = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+        if assets_dir.is_dir():
+            for pattern in ("*.ttf", "*.otf"):
+                for p in sorted(assets_dir.glob(pattern)):
+                    _add_candidate(p)
+
+    valid_paths = [p for p in candidate_paths if p.is_file() and _has_valid_ttf_otf_header(p)]
+    if not valid_paths or not QT_AVAILABLE or QtGui is None:
+        return list(_LOADED_BUNDLED_FONT_FAMILIES)
+
+    app_inst = None
+    if QApplication is not None and hasattr(QApplication, "instance"):
+        try:
+            app_inst = QApplication.instance()
+        except RuntimeError as exc:
+            log_suppressed(_logger, "QApplication.instance() unavailable during bundled font load", exc)
+            app_inst = None
+    if app_inst is None:
+        gui_app_cls = getattr(QtGui, "QGuiApplication", None)
+        if gui_app_cls is not None and hasattr(gui_app_cls, "instance"):
+            try:
+                app_inst = gui_app_cls.instance()
+            except RuntimeError as exc:
+                log_suppressed(_logger, "QGuiApplication.instance() unavailable during bundled font load", exc)
+                app_inst = None
+    if app_inst is None:
+        return list(_LOADED_BUNDLED_FONT_FAMILIES)
+
+    font_db = getattr(QtGui, "QFontDatabase", None)
+    if font_db is None or not hasattr(font_db, "addApplicationFont"):
+        return list(_LOADED_BUNDLED_FONT_FAMILIES)
+
+    loaded_families: List[str] = list(_LOADED_BUNDLED_FONT_FAMILIES)
+    for font_path in valid_paths:
+        resolved = str(font_path.resolve())
+        if resolved in _LOADED_BUNDLED_FONT_PATHS:
+            continue
+        try:
+            font_id = font_db.addApplicationFont(resolved)
+            if font_id >= 0:
+                _LOADED_BUNDLED_FONT_PATHS.add(resolved)
+                for fam in font_db.applicationFontFamilies(font_id):
+                    if fam and fam not in _LOADED_BUNDLED_FONT_FAMILIES:
+                        _LOADED_BUNDLED_FONT_FAMILIES.append(fam)
+                    if fam and fam not in loaded_families:
+                        loaded_families.append(fam)
+        except Exception as exc:
+            log_suppressed(_logger, f"QFontDatabase.addApplicationFont failed for {resolved}", exc)
+
+    return loaded_families
+
+
 # ==============================================================================
 # 2. Full 8-72 pt Scale & Custom Font Size Parser
 # ==============================================================================
@@ -412,7 +581,7 @@ def parse_custom_font_size(
         if not m:
             raise ValueError(f"Invalid font size: {value!r}")
         num = float(m.group(1))
-    if num != num:  # NaN guard
+    if not math.isfinite(num):  # NaN / ±Inf guard
         raise ValueError(f"Invalid font size: {value!r}")
     lo = float(min_pt)
     hi = float(max_pt)
@@ -424,10 +593,12 @@ def parse_custom_font_size(
 
 
 # ==============================================================================
-# 3. Unified 530+ 15-Category Scientific, Editorial & Hebrew/Rashi Symbol Catalog
+# 3. Unified 509-Symbol 14-Category Scientific, Editorial & Hebrew/Niqqud Catalog
 # ==============================================================================
 
 RASHI_FONT_STACK: str = "'Noto Rashi Hebrew', 'Rashi', 'Guttman Rashi', 'Frank Ruhl Libre', serif"
+KTAV_FONT_STACK: str = "'Gveret Levin', cursive, serif"
+SOLITREO_FONT_STACK: str = "'Solitreo', cursive, serif"
 DOTTED_CIRCLE: str = "\u25CC"
 
 SYMBOL_CATEGORIES: Tuple[str, ...] = (
@@ -445,7 +616,6 @@ SYMBOL_CATEGORIES: Tuple[str, ...] = (
     "Currency, Super/Subscripts & Fractions",
     "Hebrew Letters & Punctuation",
     "Hebrew Vowelisation (Niqqud & Vocalised)",
-    "Hebrew Rashi Script (27 Letters)",
 )
 
 
@@ -474,36 +644,76 @@ class SymbolEntry:
         return self.script == "rashi"
 
 
-def format_rashi_html_span(glyph: str) -> str:
-    """Return an RTL HTML span styled with the commercial-safe Noto Rashi Hebrew font stack."""
-    escaped = (
-        str(glyph)
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
+_XML_INVALID_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
+
+
+def _sanitize_xml_text(glyph: str) -> str:
+    """Strip XML 1.0 illegal control/surrogate characters and escape XML/HTML metacharacters."""
+    clean = _XML_INVALID_CTRL_RE.sub("", str(glyph))
+    return html.escape(clean, quote=True)
+
+
+_HEBREW_SCRIPT_SPECS: Dict[str, Tuple[str, str, str]] = {
+    "rashi": ("rashi-hebrew", "'Noto Rashi Hebrew','Rashi',serif", "Noto Rashi Hebrew"),
+    "rashi-hebrew": ("rashi-hebrew", "'Noto Rashi Hebrew','Rashi',serif", "Noto Rashi Hebrew"),
+    "noto rashi hebrew": ("rashi-hebrew", "'Noto Rashi Hebrew','Rashi',serif", "Noto Rashi Hebrew"),
+    "noto_rashi_hebrew": ("rashi-hebrew", "'Noto Rashi Hebrew','Rashi',serif", "Noto Rashi Hebrew"),
+    "ktav": ("ktav-hebrew", "'Gveret Levin',cursive,serif", "Gveret Levin"),
+    "ktav yad": ("ktav-hebrew", "'Gveret Levin',cursive,serif", "Gveret Levin"),
+    "ktav_yad": ("ktav-hebrew", "'Gveret Levin',cursive,serif", "Gveret Levin"),
+    "ktav rahut": ("ktav-hebrew", "'Gveret Levin',cursive,serif", "Gveret Levin"),
+    "ktav_rahut": ("ktav-hebrew", "'Gveret Levin',cursive,serif", "Gveret Levin"),
+    "ktav-hebrew": ("ktav-hebrew", "'Gveret Levin',cursive,serif", "Gveret Levin"),
+    "gveret levin": ("ktav-hebrew", "'Gveret Levin',cursive,serif", "Gveret Levin"),
+    "gveret_levin": ("ktav-hebrew", "'Gveret Levin',cursive,serif", "Gveret Levin"),
+    "cursive": ("ktav-hebrew", "'Gveret Levin',cursive,serif", "Gveret Levin"),
+    "solitreo": ("solitreo-hebrew", "'Solitreo',cursive,serif", "Solitreo"),
+    "solitreo-hebrew": ("solitreo-hebrew", "'Solitreo',cursive,serif", "Solitreo"),
+    "sephardic cursive": ("solitreo-hebrew", "'Solitreo',cursive,serif", "Solitreo"),
+}
+
+
+def _resolve_hebrew_script_spec(script: str) -> Tuple[str, str, str]:
+    """Resolve Hebrew script alias to `(css_class, css_font_family, docx_font_name)`."""
+    key = str(script or "").strip().lower()
+    spec = _HEBREW_SCRIPT_SPECS.get(key)
+    if spec is None:
+        raise ValueError(f"Unsupported Hebrew script font identifier: {script!r}")
+    return spec
+
+
+def format_hebrew_script_html_span(glyph: str, script: str = "rashi") -> str:
+    """Return an XSS-escaped RTL HTML span for `'rashi'`, `'ktav'` (`'Gveret Levin'`), or `'solitreo'` (`'Solitreo'`)."""
+    css_class, css_family, _font_name = _resolve_hebrew_script_spec(script)
+    escaped = _sanitize_xml_text(glyph)
     return (
-        '<span class="rashi-hebrew" '
-        "style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" "
+        f'<span class="{css_class}" '
+        f'style="font-family:{css_family}" '
         f'dir="rtl">{escaped}</span>'
     )
 
 
-def format_rashi_docx_run_xml(glyph: str) -> str:
-    """Return a WordprocessingML `<w:r>` run XML fragment for Rashi Script (`w:cs="Noto Rashi Hebrew"` + `<w:rtl/>`)."""
-    escaped = (
-        str(glyph)
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
+def format_hebrew_script_docx_run_xml(glyph: str, script: str = "rashi") -> str:
+    """Return an XML-safe WordprocessingML `<w:r>` run for `'rashi'`, `'ktav'` (`'Gveret Levin'`), or `'solitreo'` (`'Solitreo'`)."""
+    _css_class, _css_family, font_name = _resolve_hebrew_script_spec(script)
+    escaped = _sanitize_xml_text(glyph)
     return (
         '<w:r><w:rPr>'
-        '<w:rFonts w:ascii="Noto Rashi Hebrew" w:hAnsi="Noto Rashi Hebrew" w:cs="Noto Rashi Hebrew"/>'
+        f'<w:rFonts w:ascii="{font_name}" w:hAnsi="{font_name}" w:cs="{font_name}"/>'
         '<w:rtl/>'
         '</w:rPr>'
         f'<w:t xml:space="preserve">{escaped}</w:t></w:r>'
     )
+
+
+def format_rashi_html_span(glyph: str) -> str:
+    """Return an RTL HTML span styled with the commercial-safe Noto Rashi Hebrew font stack."""
+    return format_hebrew_script_html_span(glyph, "rashi")
+
+
+def format_rashi_docx_run_xml(glyph: str) -> str:
+    """Return a WordprocessingML `<w:r>` run XML fragment for Rashi Script (`w:cs="Noto Rashi Hebrew"` + `<w:rtl/>`)."""
+    return format_hebrew_script_docx_run_xml(glyph, "rashi")
 
 
 def _compute_unicode_hex(glyph: str) -> str:
@@ -1146,54 +1356,6 @@ def _build_symbol_catalog() -> Tuple[SymbolEntry, ...]:
                 )
             )
 
-    # 15. Hebrew Rashi Script (27 Letters: all 22 Hebrew letters + 5 Sofit finals)
-    rashi_letters: List[Tuple[str, str, str]] = [
-        ("\u05D0", "Rashi Alef", "rashi script commentary talmud alef aleph hebrew rtl"),
-        ("\u05D1", "Rashi Bet", "rashi script commentary talmud bet vet hebrew rtl"),
-        ("\u05D2", "Rashi Gimel", "rashi script commentary talmud gimel gimmel hebrew rtl"),
-        ("\u05D3", "Rashi Dalet", "rashi script commentary talmud dalet daled hebrew rtl"),
-        ("\u05D4", "Rashi He", "rashi script commentary talmud he hey hebrew rtl"),
-        ("\u05D5", "Rashi Vav", "rashi script commentary talmud vav waw hebrew rtl"),
-        ("\u05D6", "Rashi Zayin", "rashi script commentary talmud zayin zain hebrew rtl"),
-        ("\u05D7", "Rashi Chet", "rashi script commentary talmud chet het hebrew rtl"),
-        ("\u05D8", "Rashi Tet", "rashi script commentary talmud tet teth hebrew rtl"),
-        ("\u05D9", "Rashi Yod", "rashi script commentary talmud yod yud hebrew rtl"),
-        ("\u05DB", "Rashi Kaf", "rashi script commentary talmud kaf kaph khaf hebrew rtl"),
-        ("\u05DC", "Rashi Lamed", "rashi script commentary talmud lamed hebrew rtl"),
-        ("\u05DE", "Rashi Mem", "rashi script commentary talmud mem hebrew rtl"),
-        ("\u05E0", "Rashi Nun", "rashi script commentary talmud nun hebrew rtl"),
-        ("\u05E1", "Rashi Samekh", "rashi script commentary talmud samekh samech hebrew rtl"),
-        ("\u05E2", "Rashi Ayin", "rashi script commentary talmud ayin ain hebrew rtl"),
-        ("\u05E4", "Rashi Pe", "rashi script commentary talmud pe pey fe hebrew rtl"),
-        ("\u05E6", "Rashi Tsadi", "rashi script commentary talmud tsadi tzadi hebrew rtl"),
-        ("\u05E7", "Rashi Qof", "rashi script commentary talmud qof kof hebrew rtl"),
-        ("\u05E8", "Rashi Resh", "rashi script commentary talmud resh hebrew rtl"),
-        ("\u05E9", "Rashi Shin", "rashi script commentary talmud shin sin hebrew rtl"),
-        ("\u05EA", "Rashi Tav", "rashi script commentary talmud tav taf hebrew rtl"),
-        ("\u05DA", "Rashi Final Kaf (Kaf Sofit)", "rashi script commentary talmud kaf sofit final hebrew rtl"),
-        ("\u05DD", "Rashi Final Mem (Mem Sofit)", "rashi script commentary talmud mem sofit final hebrew rtl"),
-        ("\u05DF", "Rashi Final Nun (Nun Sofit)", "rashi script commentary talmud nun sofit final hebrew rtl"),
-        ("\u05E3", "Rashi Final Pe (Pe Sofit)", "rashi script commentary talmud pe fe sofit final hebrew rtl"),
-        ("\u05E5", "Rashi Final Tsadi (Tsadi Sofit)", "rashi script commentary talmud tsadi tzadi sofit final hebrew rtl"),
-    ]
-    cat_rashi = "Hebrew Rashi Script (27 Letters)"
-    for glyph, name, kw in rashi_letters:
-        pair = (glyph, cat_rashi)
-        if pair not in seen_pairs:
-            seen_pairs.add(pair)
-            entries.append(
-                SymbolEntry(
-                    symbol=glyph,
-                    name=name,
-                    latex=f"\\rashi{{{glyph}}}",
-                    unicode_hex=_compute_unicode_hex(glyph),
-                    category=cat_rashi,
-                    script="rashi",
-                    font_stack=RASHI_FONT_STACK,
-                    keywords=kw,
-                )
-            )
-
     return tuple(entries)
 
 
@@ -1243,10 +1405,10 @@ def format_symbol_for_editor(
         return entry.latex
     if m in ("unicode", "plain"):
         return entry.symbol
-    if entry.script == "rashi":
+    if entry.script in ("rashi", "ktav", "solitreo"):
         if m in ("docx_ooxml", "ooxml", "word_ooxml"):
-            return format_rashi_docx_run_xml(entry.symbol)
-        return format_rashi_html_span(entry.symbol)
+            return format_hebrew_script_docx_run_xml(entry.symbol, entry.script)
+        return format_hebrew_script_html_span(entry.symbol, entry.script)
     return entry.symbol
 
 
@@ -1255,7 +1417,7 @@ def format_symbol_for_editor(
 # ==============================================================================
 
 class SymbolPickerDialog(QDialog):
-    """Unified searchable 530+ 15-Category Symbol Picker (PySide6 + Headless safe)."""
+    """Unified searchable 509-Symbol 14-Category Symbol Picker (PySide6 + Headless safe)."""
 
     if QT_AVAILABLE:
         symbol_selected = pyqtSignal(str)
@@ -1269,6 +1431,7 @@ class SymbolPickerDialog(QDialog):
         self.mode: str = (mode or "markdown").strip().lower()
         self.selected_entry: Optional[SymbolEntry] = None
         self._filtered_entries: List[SymbolEntry] = list(SYMBOL_CATALOG)
+        load_bundled_hebrew_fonts()
 
         if hasattr(self, "setWindowTitle"):
             self.setWindowTitle(
@@ -1283,7 +1446,7 @@ class SymbolPickerDialog(QDialog):
         self.search_input = QLineEdit()
         if hasattr(self.search_input, "setPlaceholderText"):
             self.search_input.setPlaceholderText(
-                "Search 530+ symbols by name, LaTeX (\\alpha, \\rashi), Hebrew/Niqqud, or U+hex..."
+                "Search 500+ symbols by name, LaTeX (\\alpha), Hebrew/Niqqud, or U+hex..."
             )
         self.search_input.textChanged.connect(lambda _t="": self.filter_symbols())
         top_row.addWidget(self.search_input)
@@ -1326,6 +1489,10 @@ class SymbolPickerDialog(QDialog):
             item = QListWidgetItem(label)
             if hasattr(item, "setData"):
                 item.setData(Qt.ItemDataRole.UserRole, entry)
+            if entry.is_rashi and QT_AVAILABLE and QtGui is not None and hasattr(item, "setFont"):
+                qfont_cls = getattr(QtGui, "QFont", None)
+                if qfont_cls is not None:
+                    item.setFont(qfont_cls("Noto Rashi Hebrew", 12))
             self.symbol_list.addItem(item)
         if hasattr(self.lbl_count, "setText"):
             self.lbl_count.setText(f"Showing {len(self._filtered_entries)} of {len(SYMBOL_CATALOG)} symbols")
@@ -1501,8 +1668,12 @@ class CodeBlockDialog(QDialog):
 __all__ = [
     "FontCatalogEntry",
     "SIL_OFL_FONT_CATALOG",
+    "BUNDLED_HEBREW_FONT_FILES",
     "get_font_families",
     "get_font_entry",
+    "get_bundled_rashi_font_path",
+    "get_bundled_hebrew_font_paths",
+    "load_bundled_hebrew_fonts",
     "FONT_SIZE_SCALE_PT",
     "FONT_SIZE_LABELS",
     "format_font_size_label",
@@ -1511,9 +1682,13 @@ __all__ = [
     "SymbolEntry",
     "SYMBOL_CATALOG",
     "RASHI_FONT_STACK",
+    "KTAV_FONT_STACK",
+    "SOLITREO_FONT_STACK",
     "DOTTED_CIRCLE",
     "format_rashi_html_span",
     "format_rashi_docx_run_xml",
+    "format_hebrew_script_html_span",
+    "format_hebrew_script_docx_run_xml",
     "search_symbols",
     "format_symbol_for_editor",
     "SymbolPickerDialog",

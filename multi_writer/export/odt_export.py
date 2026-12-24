@@ -36,6 +36,7 @@ import re
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.recovery import atomic_write_bytes
@@ -70,8 +71,157 @@ _INVALID_XML_CTRL_RE = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
 )
 _MAX_ODT_IMAGE_BYTES = 50 * 1024 * 1024
+_XML_XXE_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_XML_XXE_TEXT_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _ODT_SVG_DOCTYPE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b[^>]*>", re.IGNORECASE | re.DOTALL)
-_ODT_SVG_STYLE_EXT_URL_RE = re.compile(r"url\s*\(\s*['\"]?\s*(?!#)", re.IGNORECASE)
+
+
+def _assert_no_xml_xxe(xml_bytes: bytes, member_name: str = "XML") -> None:
+    """Fail-closed guard blocking XML <!DOCTYPE / <!ENTITY (XXE & Billion-Laughs) declarations across all encodings."""
+    if not xml_bytes:
+        return
+    if _XML_XXE_RE.search(xml_bytes):
+        raise ValueError(
+            f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in ODT member {member_name!r}."
+        )
+    if b"\x00" in xml_bytes:
+        if _XML_XXE_RE.search(xml_bytes.replace(b"\x00", b"")):
+            raise ValueError(
+                f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in ODT member {member_name!r}."
+            )
+    for enc in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+        decoded = xml_bytes.decode(enc, errors="replace")
+        if _XML_XXE_TEXT_RE.search(decoded):
+            raise ValueError(
+                f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in ODT member {member_name!r}."
+            )
+        if enc.startswith("utf-16") and len(xml_bytes) > 1:
+            if _XML_XXE_TEXT_RE.search(xml_bytes[1:].decode(enc, errors="replace")):
+                raise ValueError(
+                    f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in ODT member {member_name!r}."
+                )
+
+
+_ODT_CSS_HEX_ESCAPE_RE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
+_ODT_CSS_CHAR_ESCAPE_RE = re.compile(r"\\([^\r\n\f0-9a-fA-F])")
+_ODT_CSS_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+_ODT_DANGEROUS_CSS_RE = re.compile(
+    r"(?:@import\b|javascript\s*:|vbscript\s*:|data\s*:\s*text/html|data\s*:\s*image/svg\+xml|"
+    r"expression\s*\(|behavior\s*:|-moz-binding\s*:|"
+    r"(?<![A-Za-z0-9_-])(?:-(?:webkit|moz|o|ms)-)?(?:src|image|image-set|cross-fade|element)\s*\(|"
+    r"url\s*\(\s*(?:['\"]\s*(?![\s#])|(?![\s'\"#])))",
+    re.IGNORECASE,
+)
+_ODT_SVG_ALLOWED_NS = "http://www.w3.org/2000/svg"
+_ODT_SVG_BLOCKED_ATTRS = frozenset({
+    "srcset", "poster", "ping", "codebase", "archive",
+    "longdesc", "usemap", "dynsrc", "lowsrc",
+    "base", "manifest", "profile", "background",
+})
+_ODT_SVG_PRESENTATION_URL_ATTRS = frozenset({
+    "filter", "fill", "stroke", "clip-path", "mask", "mask-image",
+    "marker", "marker-start", "marker-mid", "marker-end",
+    "cursor", "shape-inside", "shape-subtract", "offset-path",
+    "background", "background-image", "list-style", "list-style-image",
+    "border-image", "border-image-source", "content",
+})
+_ODT_SVG_ATTR_URL_FUNC_HINT_RE = re.compile(
+    r"(?:url|src|image|image-set|cross-fade|element|expression)\s*\(|"
+    r"(?:javascript|vbscript)\s*:|"
+    r"data\s*:\s*(?:text/html|image/svg\+xml)",
+    re.IGNORECASE,
+)
+_ODT_SVG_SAFE_RASTER_DATA_RE = re.compile(
+    r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=\s]+$",
+    re.IGNORECASE,
+)
+_ODT_SVG_STYLE_EXT_URL_RE = _ODT_DANGEROUS_CSS_RE
+
+
+def _strip_odt_css_comments_linear(css: str) -> str:
+    """Strictly O(N) CSS ``/* ... */`` comment stripper (truncates trailing unclosed ``/*`` immediately)."""
+    if "/*" not in css:
+        return css
+    out: List[str] = []
+    pos = 0
+    n = len(css)
+    while pos < n:
+        start = css.find("/*", pos)
+        if start == -1:
+            out.append(css[pos:])
+            break
+        out.append(css[pos:start])
+        end = css.find("*/", start + 2)
+        if end == -1:
+            break
+        pos = end + 2
+    return "".join(out)
+
+
+def _normalize_odt_css(css: str) -> str:
+    """Strip CSS comments in O(N) time and decode backslash/hex escapes to defeat obfuscation."""
+    s = str(css or "")
+    for _ in range(4):
+        prev = s
+        s = _strip_odt_css_comments_linear(s)
+
+        def _dec_hex(m: re.Match) -> str:
+            cp = int(m.group(1), 16)
+            if cp == 0 or cp > 0x10FFFF or (0xD800 <= cp <= 0xDFFF):
+                return "\ufffd"
+            return chr(cp)
+
+        s = _ODT_CSS_HEX_ESCAPE_RE.sub(_dec_hex, s)
+        s = _ODT_CSS_CHAR_ESCAPE_RE.sub(r"\1", s)
+        s = _INVALID_XML_CTRL_RE.sub("", s)
+        if s == prev:
+            break
+    return s
+
+
+def _sanitize_odt_css_inline(style_val: str) -> str:
+    norm = _normalize_odt_css(style_val)
+    if not norm.strip():
+        return ""
+    safe_decls = [d.strip() for d in norm.split(";") if d.strip() and not _ODT_DANGEROUS_CSS_RE.search(d)]
+    joined = "; ".join(safe_decls)
+    return "" if _ODT_DANGEROUS_CSS_RE.search(joined) else joined
+
+
+def _sanitize_odt_css_stylesheet(css_text: str) -> str:
+    norm = _normalize_odt_css(css_text)
+    if not norm.strip() or "{" not in norm or "}" not in norm:
+        return ""
+    norm = re.sub(r"@import\b[^;\n]*(?:;|$)", "", norm, flags=re.IGNORECASE)
+    out_rules: List[str] = []
+    pos = 0
+    n = len(norm)
+    while pos < n:
+        open_b = norm.find("{", pos)
+        if open_b == -1:
+            break
+        close_b = norm.find("}", open_b + 1)
+        if close_b == -1:
+            break
+        inner_open = norm.rfind("{", open_b + 1, close_b)
+        if inner_open != -1:
+            sel_start = norm.rfind("{", pos, inner_open) + 1
+            open_b = inner_open
+        else:
+            sel_start = pos
+        sel_raw = norm[sel_start:open_b]
+        if "@" in sel_raw:
+            sel_raw = sel_raw.rsplit("@", 1)[-1]
+        sel = sel_raw.strip()
+        body = norm[open_b + 1 : close_b]
+        pos = close_b + 1
+        if not sel or _ODT_DANGEROUS_CSS_RE.search(sel):
+            continue
+        safe_decls = _sanitize_odt_css_inline(body)
+        if safe_decls:
+            out_rules.append(f"{sel} {{{safe_decls}}}")
+    result = "\n".join(out_rules).strip()
+    return "" if _ODT_DANGEROUS_CSS_RE.search(result) else result
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
 _SECTION_ORIENT_RE = re.compile(
     r"^<!--\s*section\s*:\s*(landscape|portrait)\s*-->$",
@@ -188,45 +338,123 @@ def _detect_odt_image_magic(raw: bytes, ext_low: str) -> bool:
 
 
 def _sanitize_odt_svg_bytes(raw: bytes) -> Optional[bytes]:
-    """Strip DTD/XXE, <script>, <foreignObject>, on* handlers, and external href/url() from embedded SVG."""
+    """Strip DTD/XXE, <script>, SMIL, <ev:listener>, <foreignObject>, on* handlers, and unsafe CSS/href from SVG."""
     try:
-        text = _INVALID_XML_CTRL_RE.sub("", raw.decode("utf-8", errors="replace"))
-        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
-            text = _ODT_SVG_DOCTYPE_RE.sub("", text)
+        _assert_no_xml_xxe(raw, "embedded_svg")
+        if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+            decoded = raw.decode("utf-32", errors="replace")
+        elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            decoded = raw.decode("utf-16", errors="replace")
+        else:
+            decoded = raw.decode("utf-8", errors="replace")
+        text = _INVALID_XML_CTRL_RE.sub("", decoded)
+        if _XML_XXE_TEXT_RE.search(text):
+            return None
         root = ET.fromstring(text.encode("utf-8"))
     except Exception as exc:
         log_suppressed(_logger, "Rejected invalid SVG asset during ODT export", exc)
         return None
 
     def _local(tag: str) -> str:
-        return tag.split("}", 1)[-1].lower() if "}" in tag else tag.lower()
+        s = tag.rsplit("}", 1)[-1] if "}" in tag else tag
+        return s.rsplit(":", 1)[-1].lower()
 
-    if _local(root.tag) != "svg":
+    def _ns_uri(tag: str) -> str:
+        if isinstance(tag, str) and tag.startswith("{"):
+            end_b = tag.find("}")
+            if end_b != -1:
+                return tag[1:end_b].strip()
+        return ""
+
+    root_ns = _ns_uri(root.tag)
+    if _local(root.tag) != "svg" or (root_ns and root_ns != _ODT_SVG_ALLOWED_NS):
         return None
-    blocked = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video"}
+    blocked = {
+        "script", "foreignobject", "iframe", "object", "embed", "applet",
+        "handler", "listener", "set", "animate", "animatecolor",
+        "animatetransform", "animatemotion", "discard",
+        "img", "source", "video", "audio", "track", "link", "meta", "base",
+        "form", "input", "button", "textarea", "select", "frame", "frameset", "picture",
+        "body", "html", "head", "table", "thead", "tbody", "tfoot", "tr", "td", "th",
+    }
 
     def _clean(el: ET.Element) -> None:
         for ch in list(el):
-            if _local(ch.tag) in blocked:
+            if not isinstance(ch.tag, str):
                 el.remove(ch)
+                continue
+            ch_ns = _ns_uri(ch.tag)
+            if ch_ns and ch_ns != _ODT_SVG_ALLOWED_NS:
+                el.remove(ch)
+                continue
+            ltag = _local(ch.tag)
+            if ltag in blocked:
+                el.remove(ch)
+            elif ltag == "style":
+                raw_css = "".join(ch.itertext())
+                for sub in list(ch):
+                    ch.remove(sub)
+                clean_css = _sanitize_odt_css_stylesheet(raw_css)
+                if clean_css:
+                    ch.text = clean_css
+                else:
+                    el.remove(ch)
             else:
                 _clean(ch)
+        el_tag = _local(el.tag)
         for ak in list(el.attrib):
             lk = _local(ak)
             val = _INVALID_XML_CTRL_RE.sub("", el.attrib[ak])
-            if lk.startswith("on"):
+            if lk.startswith("on") or lk in _ODT_SVG_BLOCKED_ATTRS:
                 del el.attrib[ak]
                 continue
-            if lk in ("href", "src"):
+            if lk in ("href", "src", "action", "formaction"):
                 compact = re.sub(r"[\x00-\x20\x7f]+", "", val).lower()
-                if compact.startswith("#") or re.match(r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,", compact):
+                allowed = False
+                if lk == "href":
+                    if el_tag == "a":
+                        allowed = (
+                            compact.startswith("#")
+                            or compact.startswith("http://")
+                            or compact.startswith("https://")
+                        )
+                    elif el_tag in ("image", "feimage"):
+                        allowed = compact.startswith("#") or bool(
+                            _ODT_SVG_SAFE_RASTER_DATA_RE.match(compact)
+                        )
+                    else:
+                        # <use> and all other elements allow internal #fragment refs ONLY
+                        allowed = compact.startswith("#")
+                if allowed:
                     el.attrib[ak] = val
                 else:
                     del el.attrib[ak]
                 continue
-            if lk == "style" and _ODT_SVG_STYLE_EXT_URL_RE.search(val):
-                el.attrib[ak] = _ODT_SVG_STYLE_EXT_URL_RE.sub("url(#blocked-", val)
+            if lk == "style":
+                clean_style = _sanitize_odt_css_inline(val)
+                if clean_style:
+                    el.attrib[ak] = clean_style
+                else:
+                    del el.attrib[ak]
                 continue
+            if (
+                lk in _ODT_SVG_PRESENTATION_URL_ATTRS
+                or "(" in val
+                or "\\" in val
+                or "/*" in val
+                or ":" in val
+            ):
+                norm_val = _normalize_odt_css(val)
+                if lk in _ODT_SVG_PRESENTATION_URL_ATTRS:
+                    if _ODT_DANGEROUS_CSS_RE.search(norm_val):
+                        del el.attrib[ak]
+                        continue
+                elif (
+                    _ODT_SVG_ATTR_URL_FUNC_HINT_RE.search(norm_val)
+                    and _ODT_DANGEROUS_CSS_RE.search(norm_val)
+                ):
+                    del el.attrib[ak]
+                    continue
             el.attrib[ak] = val
 
     _clean(root)
@@ -278,27 +506,214 @@ _ODT_MD_LINK_RE_STR = r"(?<!\!)\[[^\]]+\]\((?:[^()\n]|\([^()\n]*\))+\)"
 _ODT_ANGLE_AUTOLINK_RE_STR = r"<(?:https?://|mailto:|ftp://|javascript:|data:|vbscript:)[^<>\s]+>"
 _ODT_BARE_URL_RE_STR = r"https?://[^\s<>]+"
 
-_INLINE_TOKEN_RE = re.compile(
-    r"(`[^`\n]+?`|"
-    r"\{\+\+.*?\+\+\}|"
-    r"\{--.*?--\}|"
-    r"\{~~.*?~>.*?~~\}|"
-    r"\{>>.*?<<\}|"
-    r"\[\^comment:\s*[^\]]+\]|"
-    r"\[\^[a-zA-Z0-9_\-]+\]|"
-    + _ODT_MD_LINK_RE_STR + r"|"
-    + _ODT_ANGLE_AUTOLINK_RE_STR + r"|"
-    + _ODT_BARE_URL_RE_STR + r"|"
-    r"\*\*\*[^*]+?\*\*\*|"
-    r"\*\*[^*]+?\*\*|"
-    r"\*[^*\n]+?\*|"
-    r"__[^_\n]+?__|"
-    r"~~[^~\n]+?~~)"
-)
+_ODT_ANGLE_AUTOLINK_RE = re.compile(_ODT_ANGLE_AUTOLINK_RE_STR)
+_ODT_BARE_URL_RE = re.compile(_ODT_BARE_URL_RE_STR)
+_ODT_FOOTNOTE_ID_RE = re.compile(r"^[a-zA-Z0-9_\-]+$")
+_ODT_INLINE_TRIGGER_FULL_RE = re.compile(r"`|\{(?:\+\+|--|~~|>>)|\[|<|https?://|\*|__|~~")
+_ODT_INLINE_TRIGGER_LABEL_RE = re.compile(r"`|\*|__|~~")
 
-_INLINE_LINK_LABEL_RE = re.compile(
-    r"(`[^`\n]+?`|\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|\*[^*\n]+?\*|__[^_\n]+?__|~~[^~\n]+?~~)"
-)
+
+def _tokenize_odt_inline_linear(text: str, *, include_links_and_critic: bool = True) -> List[str]:
+    """Strictly O(N) monotonic close-watermark tokenizer for inline ODT Markdown & CriticMarkup.
+
+    Immune to ReDoS / quadratic backtracking on unclosed ``{++``, ``{~~a~>``, ``{--``, ``{>>``,
+    and Markdown link ``[a](x `` repetitions while preserving exact token parity.
+    """
+    src = text or ""
+    if not src:
+        return []
+    # Fast C-level pre-check: build minimal active trigger set so unclosed repeated delimiters
+    # with no matching closer anywhere in `src` short-circuit in O(N) C-scan (<1 ms).
+    active_alts: List[str] = []
+    if "`" in src:
+        first_bt = src.find("`")
+        if src.find("`", first_bt + 1) != -1:
+            active_alts.append("`")
+    if include_links_and_critic:
+        critic_openers: List[str] = []
+        if "++}" in src:
+            critic_openers.append(r"\+\+")
+        if "--}" in src:
+            critic_openers.append("--")
+        if "~~}" in src and "~>" in src:
+            critic_openers.append("~~")
+        if "<<}" in src:
+            critic_openers.append(">>")
+        if critic_openers:
+            active_alts.append(r"\{(?:" + "|".join(critic_openers) + r")")
+        if "[" in src and "]" in src and ("[^" in src or ("](" in src and ")" in src)):
+            active_alts.append(r"\[")
+        if "<" in src and ">" in src:
+            active_alts.append("<")
+        if "http://" in src or "https://" in src:
+            active_alts.append("https?://")
+    if "*" in src:
+        first_st = src.find("*")
+        if src.find("*", first_st + 1) != -1:
+            active_alts.append(r"\*")
+    if "__" in src:
+        first_us = src.find("__")
+        if src.find("__", first_us + 2) != -1:
+            active_alts.append("__")
+    if "~~" in src:
+        first_tl = src.find("~~")
+        if src.find("~~", first_tl + 2) != -1:
+            active_alts.append("~~")
+    if not active_alts:
+        return [src]
+    trigger_re = re.compile("|".join(active_alts))
+    n = len(src)
+    tokens: List[str] = []
+    plain_chunks: List[str] = []
+    wm: Dict[str, int] = {}
+    pos = 0
+    line_end = -1
+
+    def _flush_plain() -> None:
+        if plain_chunks:
+            tokens.append("".join(plain_chunks))
+            plain_chunks.clear()
+
+    def _next_delim(delim: str, start_pos: int) -> int:
+        cached = wm.get(delim, -2)
+        if cached != -1 and cached < start_pos:
+            cached = src.find(delim, start_pos)
+            wm[delim] = cached
+        return cached
+
+    def _ensure_line_end(idx: int) -> int:
+        nonlocal line_end
+        if idx >= line_end:
+            nl = src.find("\n", idx)
+            line_end = n if nl == -1 else nl
+        return line_end
+
+    while pos < n:
+        m = trigger_re.search(src, pos)
+        if not m:
+            plain_chunks.append(src[pos:])
+            break
+        idx = m.start()
+        if idx > pos:
+            plain_chunks.append(src[pos:idx])
+        ch = src[idx]
+        matched_end = -1
+
+        if ch == "`":
+            le = _ensure_line_end(idx + 1)
+            cl = _next_delim("`", idx + 1)
+            if cl != -1 and cl < le and cl > idx + 1:
+                matched_end = cl + 1
+
+        elif ch == "{" and include_links_and_critic:
+            le = _ensure_line_end(idx)
+            three = src[idx : idx + 3]
+            if three == "{++":
+                cl = _next_delim("++}", idx + 3)
+                if cl != -1 and cl < le:
+                    matched_end = cl + 3
+            elif three == "{--":
+                cl = _next_delim("--}", idx + 3)
+                if cl != -1 and cl < le:
+                    matched_end = cl + 3
+            elif three == "{~~":
+                cl_end = _next_delim("~~}", idx + 3)
+                if cl_end != -1 and cl_end < le:
+                    arr = _next_delim("~>", idx + 3)
+                    if arr != -1 and arr < cl_end:
+                        cl = _next_delim("~~}", arr + 2)
+                        if cl != -1 and cl < le:
+                            matched_end = cl + 3
+            elif three == "{>>":
+                cl = _next_delim("<<}", idx + 3)
+                if cl != -1 and cl < le:
+                    matched_end = cl + 3
+
+        elif ch == "[" and include_links_and_critic:
+            # 1. Footnote / comment footnote: [^comment: ...] or [^id]
+            if idx + 1 < n and src[idx + 1] == "^":
+                rb = _next_delim("]", idx + 2)
+                if rb != -1:
+                    inner_fn = src[idx + 2 : rb]
+                    if inner_fn.startswith("comment:") and len(inner_fn[8:].lstrip()) > 0:
+                        matched_end = rb + 1
+                    elif _ODT_FOOTNOTE_ID_RE.fullmatch(inner_fn):
+                        matched_end = rb + 1
+            # 2. Markdown link: (?<!\!)[label](dest) with 1-level balanced parens
+            if matched_end == -1 and (idx == 0 or src[idx - 1] != "!"):
+                rb = _next_delim("]", idx + 1)
+                if rb != -1 and rb > idx + 1 and rb + 1 < n and src[rb + 1] == "(":
+                    le = _ensure_line_end(rb + 2)
+                    next_rp = _next_delim(")", rb + 2)
+                    if next_rp != -1 and next_rp < le:
+                        j = rb + 2
+                        depth = 0
+                        while j < le:
+                            cj = src[j]
+                            if cj == "(":
+                                if depth == 0:
+                                    depth = 1
+                                else:
+                                    break
+                            elif cj == ")":
+                                if depth == 1:
+                                    depth = 0
+                                else:
+                                    if j > rb + 2:
+                                        matched_end = j + 1
+                                    break
+                            j += 1
+
+        elif ch == "<" and include_links_and_critic:
+            ma = _ODT_ANGLE_AUTOLINK_RE.match(src, idx)
+            if ma:
+                matched_end = ma.end()
+
+        elif ch == "h" and include_links_and_critic:
+            mb = _ODT_BARE_URL_RE.match(src, idx)
+            if mb:
+                matched_end = mb.end()
+
+        elif ch == "*":
+            if src[idx : idx + 3] == "***":
+                cl = _next_delim("***", idx + 3)
+                if cl != -1 and cl > idx + 3 and _next_delim("*", idx + 3) == cl:
+                    matched_end = cl + 3
+            if matched_end == -1 and src[idx : idx + 2] == "**":
+                cl = _next_delim("**", idx + 2)
+                if cl != -1 and cl > idx + 2 and _next_delim("*", idx + 2) == cl:
+                    matched_end = cl + 2
+            if matched_end == -1:
+                le = _ensure_line_end(idx + 1)
+                cl = _next_delim("*", idx + 1)
+                if cl != -1 and cl < le and cl > idx + 1:
+                    matched_end = cl + 1
+
+        elif ch == "_":
+            if src[idx : idx + 2] == "__":
+                le = _ensure_line_end(idx + 2)
+                cl = _next_delim("__", idx + 2)
+                if cl != -1 and cl < le and cl > idx + 2 and _next_delim("_", idx + 2) == cl:
+                    matched_end = cl + 2
+
+        elif ch == "~":
+            if src[idx : idx + 2] == "~~":
+                le = _ensure_line_end(idx + 2)
+                cl = _next_delim("~~", idx + 2)
+                if cl != -1 and cl < le and cl > idx + 2 and _next_delim("~", idx + 2) == cl:
+                    matched_end = cl + 2
+
+        if matched_end != -1:
+            _flush_plain()
+            tokens.append(src[idx:matched_end])
+            pos = matched_end
+        else:
+            step = m.end() - idx
+            plain_chunks.append(src[idx : idx + step])
+            pos = idx + step
+
+    _flush_plain()
+    return tokens
 
 
 def _classify_odt_link_target(raw_target: str) -> Tuple[str, str]:
@@ -502,30 +917,39 @@ def _fit_odt_image_cm(
 
     # Fallback: check SVG viewBox/width/height attributes if SVG file
     if img_path and img_path.lower().endswith(".svg") and os.path.isfile(img_path):
+        svg_raw = b""
         try:
-            root = ET.parse(img_path).getroot()
-            vb = (root.get("viewBox") or "").strip()
-            w_val, h_val = 0.0, 0.0
-            if vb:
-                parts = [p for p in re.split(r"[\s,]+", vb) if p]
-                if len(parts) == 4:
-                    w_val = float(parts[2])
-                    h_val = float(parts[3])
-            if w_val <= 0 or h_val <= 0:
-                m_w = re.match(r"^\s*([0-9.]+)", root.get("width") or "")
-                m_h = re.match(r"^\s*([0-9.]+)", root.get("height") or "")
-                if m_w and m_h:
-                    w_val, h_val = float(m_w.group(1)), float(m_h.group(1))
-            if w_val > 0 and h_val > 0:
-                aspect = h_val / w_val
-                target_w = max_w_cm
-                target_h = target_w * aspect
-                if target_h > max_h_cm:
-                    target_h = max_h_cm
-                    target_w = target_h / aspect
-                return max(1.5, round(target_w, 3)), max(1.0, round(target_h, 3))
-        except Exception as exc:
-            log_suppressed(_logger, f"Could not inspect SVG viewBox for {img_path!r}", exc)
+            with open(img_path, "rb") as _svg_fh:
+                svg_raw = _svg_fh.read(_MAX_ODT_IMAGE_BYTES + 1)
+        except OSError as exc:
+            log_suppressed(_logger, f"Could not read SVG file {img_path!r}", exc)
+            svg_raw = b""
+        if svg_raw and len(svg_raw) <= _MAX_ODT_IMAGE_BYTES:
+            _assert_no_xml_xxe(svg_raw, img_path)
+            try:
+                root = ET.fromstring(svg_raw)
+                vb = (root.get("viewBox") or "").strip()
+                w_val, h_val = 0.0, 0.0
+                if vb:
+                    parts = [p for p in re.split(r"[\s,]+", vb) if p]
+                    if len(parts) == 4:
+                        w_val = float(parts[2])
+                        h_val = float(parts[3])
+                if w_val <= 0 or h_val <= 0:
+                    m_w = re.match(r"^\s*([0-9.]+)", root.get("width") or "")
+                    m_h = re.match(r"^\s*([0-9.]+)", root.get("height") or "")
+                    if m_w and m_h:
+                        w_val, h_val = float(m_w.group(1)), float(m_h.group(1))
+                if w_val > 0 and h_val > 0:
+                    aspect = h_val / w_val
+                    target_w = max_w_cm
+                    target_h = target_w * aspect
+                    if target_h > max_h_cm:
+                        target_h = max_h_cm
+                        target_w = target_h / aspect
+                    return max(1.5, round(target_w, 3)), max(1.0, round(target_h, 3))
+            except Exception as exc:
+                log_suppressed(_logger, f"Could not inspect SVG viewBox for {img_path!r}", exc)
 
     return round(max_w_cm, 3), round(max_w_cm * 0.6, 3)
 
@@ -649,6 +1073,8 @@ class OdtExporter:
             )
 
         total_claimed = 0
+        seen_names: Set[str] = set()
+        seen_raw: Set[str] = set()
         for info in infos:
             raw_name = info.filename
             if "\x00" in raw_name:
@@ -665,6 +1091,14 @@ class OdtExporter:
             # Double-check POSIX normalization never escapes relative root
             if segments and posixpath.normpath("/".join(segments)).startswith(".."):
                 raise ValueError(f"Zip-Slip blocked (escaped normalized path): {raw_name!r}")
+            if norm_slashes in seen_raw:
+                raise ValueError(f"Duplicate ZIP member entry blocked in ODT archive: {raw_name!r}")
+            seen_raw.add(norm_slashes)
+            if not info.is_dir():
+                norm_key = posixpath.normpath(norm_slashes).lower()
+                if norm_key in seen_names:
+                    raise ValueError(f"Duplicate ZIP member entry blocked in ODT archive: {raw_name!r}")
+                seen_names.add(norm_key)
 
             if info.file_size > cls.MAX_ODT_MEMBER_BYTES:
                 raise ValueError(
@@ -697,29 +1131,39 @@ class OdtExporter:
             raise ValueError(f"ODT member {member!r} exceeds safe byte limit ({cap} bytes).")
         chunks: List[bytes] = []
         total = 0
-        with zf.open(info, "r") as stream:
-            while True:
-                buf = stream.read(65536)
-                if not buf:
-                    break
-                total += len(buf)
-                if total > cap:
-                    raise ValueError(
-                        f"ODT member {member!r} exceeded streaming decompression limit ({cap} bytes)."
-                    )
-                if total_budget is not None:
-                    total_budget[0] += len(buf)
-                    if total_budget[0] > cls.MAX_ODT_TOTAL_BYTES:
+        try:
+            with zf.open(info, "r") as stream:
+                while True:
+                    buf = stream.read(65536)
+                    if not buf:
+                        break
+                    total += len(buf)
+                    if total > cap:
                         raise ValueError(
-                            f"ODT archive exceeded cumulative decompression limit ({cls.MAX_ODT_TOTAL_BYTES} bytes)."
+                            f"ODT member {member!r} exceeded streaming decompression limit ({cap} bytes)."
                         )
-                if total > 256 * 1024 and info.compress_size > 0:
-                    if (total / float(info.compress_size)) > cls.MAX_ODT_COMPRESSION_RATIO:
-                        raise ValueError(
-                            f"Zip-Bomb suspected during streaming read of ODT member {member!r}."
-                        )
-                chunks.append(buf)
-        return b"".join(chunks)
+                    if total_budget is not None:
+                        total_budget[0] += len(buf)
+                        if total_budget[0] > cls.MAX_ODT_TOTAL_BYTES:
+                            raise ValueError(
+                                f"ODT archive exceeded cumulative decompression limit ({cls.MAX_ODT_TOTAL_BYTES} bytes)."
+                            )
+                    if total > 256 * 1024 and info.compress_size > 0:
+                        if (total / float(info.compress_size)) > cls.MAX_ODT_COMPRESSION_RATIO:
+                            raise ValueError(
+                                f"Zip-Bomb suspected during streaming read of ODT member {member!r}."
+                            )
+                    chunks.append(buf)
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Corrupt or unreadable ODT archive member {member!r}: {exc}") from exc
+        except ValueError:
+            raise
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError) as exc:
+            raise ValueError(f"Corrupt or unreadable ODT archive member {member!r}: {exc}") from exc
+        data = b"".join(chunks)
+        if member.lower().endswith((".xml", ".rels", ".rdf")):
+            _assert_no_xml_xxe(data, member)
+        return data
 
     @classmethod
     def _render_mermaid_to_svg_and_png(
@@ -1089,7 +1533,7 @@ class OdtExporter:
 
         def _render_link_label_odf(label_txt: str, *, bold_all: bool = False) -> str:
             sub_parts: List[str] = []
-            for stok in _INLINE_LINK_LABEL_RE.split(label_txt or ""):
+            for stok in _tokenize_odt_inline_linear(label_txt or "", include_links_and_critic=False):
                 if not stok:
                     continue
                 if stok.startswith("`") and stok.endswith("`") and len(stok) > 2:
@@ -1128,7 +1572,7 @@ class OdtExporter:
 
         def _render_inline_odf(text: str, *, bold_all: bool = False) -> str:
             parts: List[str] = []
-            for tok in _INLINE_TOKEN_RE.split(text or ""):
+            for tok in _tokenize_odt_inline_linear(text or "", include_links_and_critic=True):
                 if not tok:
                     continue
                 if tok.startswith("`") and tok.endswith("`") and len(tok) > 2:
@@ -1871,7 +2315,10 @@ class OdtExporter:
                 if bad_member is not None:
                     raise ValueError(f"Generated ODT failed ZIP integrity check on member: {bad_member}")
                 for xml_part in ("META-INF/manifest.xml", "meta.xml", "styles.xml", "content.xml"):
-                    ET.fromstring(check_zf.read(xml_part))
+                    try:
+                        ET.fromstring(check_zf.read(xml_part))
+                    except ET.ParseError as exc:
+                        raise ValueError(f"Generated ODT contains malformed XML in {xml_part!r}: {exc}") from exc
 
             atomic_write_bytes(output_path, odt_payload)
             return output_path
@@ -2123,20 +2570,40 @@ class OdtExporter:
         if not odt_path or not os.path.exists(odt_path):
             raise FileNotFoundError(f"ODT file not found: {odt_path}")
 
-        with zipfile.ZipFile(odt_path, "r") as zf:
-            cls._validate_archive_safety(zf)
-            names = set(zf.namelist())
-            if "content.xml" not in names:
-                raise ValueError("Invalid ODT format: content.xml missing")
-            total_budget = [0]
-            content_bytes = cls._read_zip_member_streaming(zf, "content.xml", total_budget=total_budget)
-            styles_bytes = (
-                cls._read_zip_member_streaming(zf, "styles.xml", total_budget=total_budget)
-                if "styles.xml" in names
-                else None
-            )
+        try:
+            zf_ctx = zipfile.ZipFile(odt_path, "r")
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"Corrupt or unreadable ODT archive {os.path.basename(odt_path)!r}: {exc}") from exc
 
-        content_root = ET.fromstring(content_bytes)
+        with zf_ctx as zf:
+            try:
+                cls._validate_archive_safety(zf)
+                names = set(zf.namelist())
+                if "content.xml" not in names:
+                    raise ValueError("Invalid ODT format: content.xml missing")
+                total_budget = [0]
+                xml_cache: Dict[str, bytes] = {}
+                # Pre-flight stream-check and XXE/DTD-screen ALL .xml/.rels/.rdf members BEFORE ET.fromstring()
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    if info.filename.lower().endswith((".xml", ".rels", ".rdf")):
+                        xml_cache[info.filename] = cls._read_zip_member_streaming(
+                            zf, info.filename, total_budget=total_budget
+                        )
+                content_bytes = xml_cache["content.xml"]
+                styles_bytes = xml_cache.get("styles.xml")
+            except UnicodeDecodeError as exc:
+                raise ValueError(f"Corrupt or unreadable ODT archive {os.path.basename(odt_path)!r}: {exc}") from exc
+            except ValueError:
+                raise
+            except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError) as exc:
+                raise ValueError(f"Corrupt or unreadable ODT archive {os.path.basename(odt_path)!r}: {exc}") from exc
+
+        try:
+            content_root = ET.fromstring(content_bytes)
+        except ET.ParseError as exc:
+            raise ValueError(f"Malformed XML in ODT archive 'content.xml': {exc}") from exc
         styles_root: Optional[ET.Element] = None
         if styles_bytes:
             try:

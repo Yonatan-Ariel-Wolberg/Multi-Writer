@@ -45,26 +45,54 @@ _logger = get_logger("data_studio.stat_engine")
 # 1. Statistical Distributions & Special Functions (Approximations)
 # ==============================================================================
 
+def _require_finite_float(val: Any, name: str) -> float:
+    """Validate that ``val`` is a finite real number (rejects bool, None, NaN, Inf)."""
+    if isinstance(val, bool) or val is None:
+        raise ValueError(f"{name} must be a finite number, got {val!r}")
+    try:
+        fv = float(val)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a finite number, got {val!r}") from exc
+    if not math.isfinite(fv):
+        raise ValueError(f"{name} must be finite, got {val!r}")
+    return fv
+
+
+def _require_positive_finite(val: Any, name: str) -> float:
+    """Validate that ``val`` is strictly positive and finite (rejects bool, None, NaN, Inf, <= 0)."""
+    fv = _require_finite_float(val, name)
+    if fv <= 0.0:
+        raise ValueError(f"{name} must be positive and finite, got {val!r}")
+    return fv
+
+
 class StatDistributions:
     """Standard statistical distribution functions (Normal, Student-t, F, Chi-Square)."""
 
     @staticmethod
     def erf(x: float) -> float:
         """Exact error function erf(x) via Python standard library math.erf."""
-        return math.erf(x)
+        x_f = _require_finite_float(x, "x")
+        return math.erf(x_f)
 
     @classmethod
     def pnorm(cls, q: float, mean: float = 0.0, sd: float = 1.0) -> float:
         """Cumulative distribution function for Normal(mean, sd)."""
-        if sd <= 0:
-            raise ValueError("Standard deviation must be positive")
-        z = (q - mean) / sd
-        return 0.5 * (1.0 + cls.erf(z / math.sqrt(2.0)))
+        q_f = _require_finite_float(q, "q")
+        mean_f = _require_finite_float(mean, "mean")
+        sd_f = _require_positive_finite(sd, "sd")
+        z = (q_f - mean_f) / sd_f
+        if math.isinf(z):
+            return 1.0 if z > 0.0 else 0.0
+        return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
 
     @classmethod
     def qnorm(cls, p: float, mean: float = 0.0, sd: float = 1.0) -> float:
         """Quantile function (inverse CDF) for Normal(mean, sd) via rational approximation."""
-        if not (0.0 < p < 1.0):
+        p_f = _require_finite_float(p, "p")
+        mean_f = _require_finite_float(mean, "mean")
+        sd_f = _require_positive_finite(sd, "sd")
+        if not (0.0 < p_f < 1.0):
             raise ValueError("Probability p must be in (0, 1)")
         # Beasley-Springer-Moro rational approximation: central region |p-0.5| < 0.42 uses a rational
         # quotient, while extreme tails switch to a Chebyshev-style polynomial in log(-log(r))
@@ -73,17 +101,17 @@ class StatDistributions:
         c = [0.3374754822726147, 0.9761690190917186, 0.1607979714918209,
              0.0276438810338635, 0.0038405729373609, 0.0003951896511919,
              0.0000321767881768, 0.0000002888167364, 0.0000003960315187]
-        y = p - 0.5
+        y = p_f - 0.5
         if abs(y) < 0.42:
             r = y * y
             z = y * (((a[4] * r + a[3]) * r + a[2]) * r + a[1]) / ((((b[4] * r + b[3]) * r + b[2]) * r + b[1]) * r + 1.0)
         else:
-            r = p if y < 0 else 1.0 - p
+            r = p_f if y < 0 else 1.0 - p_f
             s = math.log(-math.log(r))
             z = c[0] + s * (c[1] + s * (c[2] + s * (c[3] + s * (c[4] + s * (c[5] + s * (c[6] + s * (c[7] + s * c[8])))))))
             if y < 0:
                 z = -z
-        return mean + z * sd
+        return mean_f + z * sd_f
 
     @staticmethod
     def _betacf(a: float, b: float, x: float, max_iter: int = 300, eps: float = 3e-14) -> float:
@@ -130,22 +158,33 @@ class StatDistributions:
     @classmethod
     def _betainc(cls, a: float, b: float, x: float) -> float:
         """Regularized incomplete beta function I_x(a, b) via Lentz's continued fraction."""
+        a = _require_positive_finite(a, "a")
+        b = _require_positive_finite(b, "b")
+        x = _require_finite_float(x, "x")
         if x <= 0.0:
             return 0.0
         if x >= 1.0:
             return 1.0
         # Compute prefactor in log-space via lgamma to avoid Gamma overflow on large df;
-        # guard log_bt > -745 against IEEE-754 exp() underflow
-        log_bt = (
-            math.lgamma(a + b)
-            - math.lgamma(a)
-            - math.lgamma(b)
-            + a * math.log(x)
-            + b * math.log(1.0 - x)
-        )
-        bt = math.exp(log_bt) if log_bt > -745.0 else 0.0
+        # guard log_bt > -745 against IEEE-754 exp() underflow and catch lgamma overflow cleanly
+        ab = a + b
+        if not math.isfinite(ab):
+            raise ValueError(f"Numeric overflow in incomplete beta parameters: a={a!r}, b={b!r}")
+        try:
+            log_bt = (
+                math.lgamma(ab)
+                - math.lgamma(a)
+                - math.lgamma(b)
+                + a * math.log(x)
+                + b * math.log(1.0 - x)
+            )
+            bt = math.exp(log_bt) if log_bt > -745.0 else 0.0
+        except (OverflowError, ZeroDivisionError, ValueError, TypeError) as exc:
+            raise ValueError(f"Numeric overflow/domain error in regularized incomplete beta: {exc}") from exc
+        if not math.isfinite(bt):
+            raise ValueError("Regularized incomplete beta prefactor overflowed to non-finite value")
         # Use symmetry identity I_x(a, b) = 1 - I_{1-x}(b, a) above (a+1)/(a+b+2) for fast CF convergence
-        if x < (a + 1.0) / (a + b + 2.0):
+        if x < (a + 1.0) / (ab + 2.0):
             res = bt * cls._betacf(a, b, x) / a
         else:
             res = 1.0 - bt * cls._betacf(b, a, 1.0 - x) / b
@@ -154,11 +193,16 @@ class StatDistributions:
     @staticmethod
     def _gammainc(a: float, x: float, max_iter: int = 500, eps: float = 3e-14) -> float:
         """Regularized lower incomplete gamma function P(a, x) via series and Lentz's CF."""
+        a = _require_positive_finite(a, "a")
+        x = _require_finite_float(x, "x")
         if x <= 0.0:
             return 0.0
-        if math.isinf(x):
-            return 1.0
-        log_pref = -x + a * math.log(x) - math.lgamma(a)
+        try:
+            log_pref = -x + a * math.log(x) - math.lgamma(a)
+        except (OverflowError, ZeroDivisionError, ValueError, TypeError) as exc:
+            raise ValueError(f"Numeric overflow/domain error in regularized incomplete gamma: {exc}") from exc
+        if math.isnan(log_pref) or log_pref == float("inf"):
+            raise ValueError("Regularized incomplete gamma log-prefactor overflowed")
         # Split at x = a + 1: power series converges rapidly below the inflection point,
         # whereas modified Lentz's CF for upper tail Q(a, x) converges rapidly for x >= a + 1
         if x < a + 1.0:
@@ -170,15 +214,20 @@ class StatDistributions:
                 ap += 1.0
                 term *= x / ap
                 total += term
+                if not math.isfinite(total):
+                    raise ValueError("Regularized incomplete gamma series overflowed")
                 if abs(term) < abs(total) * eps:
                     break
-            val = total * math.exp(log_pref) if log_pref > -745.0 else 0.0
+            try:
+                val = total * math.exp(log_pref) if log_pref > -745.0 else 0.0
+            except OverflowError as exc:
+                raise ValueError(f"Regularized incomplete gamma exp overflow: {exc}") from exc
             return min(1.0, max(0.0, val))
         # Modified Lentz's continued fraction for upper Q(a, x) = 1 - P(a, x)
         fpmin = 1e-300
         b = x + 1.0 - a
         c = 1.0 / fpmin
-        d = 1.0 / b
+        d = 1.0 / b if abs(b) >= fpmin else (1.0 / fpmin)
         h = d
         for i in range(1, max_iter + 1):
             an = -i * (i - a)
@@ -194,54 +243,86 @@ class StatDistributions:
             h *= delta
             if abs(delta - 1.0) < eps:
                 break
-        q_val = (math.exp(log_pref) * h) if log_pref > -745.0 else 0.0
+        try:
+            q_val = (math.exp(log_pref) * h) if log_pref > -745.0 else 0.0
+        except OverflowError as exc:
+            raise ValueError(f"Regularized incomplete gamma upper-tail exp overflow: {exc}") from exc
+        if not math.isfinite(q_val):
+            return 1.0 if log_pref <= -745.0 else 0.0
         return min(1.0, max(0.0, 1.0 - q_val))
 
     @classmethod
     def pt(cls, t: float, df: float) -> float:
         """Exact cumulative distribution function for Student's t-distribution."""
-        if df <= 0:
-            raise ValueError("Degrees of freedom must be positive")
-        if math.isnan(t):
-            return float("nan")
-        if math.isinf(t):
-            return 1.0 if t > 0 else 0.0
-        if t == 0.0:
+        t_f = _require_finite_float(t, "t")
+        df_f = _require_positive_finite(df, "df")
+        if t_f == 0.0:
             return 0.5
         # For huge df (> 1e7), Student-t converges to N(0, 1) and avoids lgamma cancellation
-        if df > 1e7:
-            return cls.pnorm(t)
+        if df_f > 1e7:
+            return cls.pnorm(t_f)
         # Exact identity mapping two-tailed Student-t probability onto regularized incomplete beta
-        x = df / (df + t * t)
-        ib = cls._betainc(df / 2.0, 0.5, x)
-        return (1.0 - 0.5 * ib) if t > 0.0 else (0.5 * ib)
+        t_sq = t_f * t_f
+        if not math.isfinite(t_sq):
+            return 1.0 if t_f > 0.0 else 0.0
+        x = df_f / (df_f + t_sq)
+        ib = cls._betainc(df_f / 2.0, 0.5, x)
+        return (1.0 - 0.5 * ib) if t_f > 0.0 else (0.5 * ib)
 
     @classmethod
     def pchisq(cls, q: float, df: float) -> float:
-        """Exact cumulative distribution function for Chi-Square distribution."""
-        if df <= 0:
-            raise ValueError("Degrees of freedom must be positive")
-        if math.isnan(q):
-            return float("nan")
-        if q <= 0.0:
+        """Exact cumulative distribution function for Chi-Square distribution (overflow-safe for huge df)."""
+        q_f = _require_finite_float(q, "q")
+        df_f = _require_positive_finite(df, "df")
+        if q_f <= 0.0:
             return 0.0
-        if math.isinf(q):
-            return 1.0
-        return cls._gammainc(df / 2.0, q / 2.0)
+        # For huge df (> 1e7), Wilson-Hilferty cube-root normal approximation is exact and avoids lgamma overflow
+        if df_f > 1e7:
+            ratio = q_f / df_f
+            if not math.isfinite(ratio):
+                return 1.0
+            c = 2.0 / (9.0 * df_f)
+            if c <= 0.0 or not math.isfinite(c):
+                return 1.0 if ratio > 1.0 else (0.5 if ratio == 1.0 else 0.0)
+            z = (ratio ** (1.0 / 3.0) - (1.0 - c)) / math.sqrt(c)
+            if not math.isfinite(z):
+                return 1.0 if ratio > 1.0 else 0.0
+            return cls.pnorm(z)
+        return cls._gammainc(df_f / 2.0, q_f / 2.0)
 
     @classmethod
     def pf(cls, f: float, df1: float, df2: float) -> float:
-        """Exact cumulative distribution function for F-distribution."""
-        if df1 <= 0 or df2 <= 0:
-            raise ValueError("Degrees of freedom must be positive")
-        if math.isnan(f):
-            return float("nan")
-        if f <= 0.0:
+        """Exact cumulative distribution function for F-distribution (overflow-safe for huge df)."""
+        f_f = _require_finite_float(f, "f")
+        df1_f = _require_positive_finite(df1, "df1")
+        df2_f = _require_positive_finite(df2, "df2")
+        if f_f <= 0.0:
             return 0.0
-        if math.isinf(f):
+        # Scale-safe asymptotic branches for huge df (> 1e7) prevent lgamma/addition overflow
+        if df1_f > 1e7 and df2_f > 1e7:
+            var = 2.0 / df1_f + 2.0 / df2_f
+            if var <= 0.0 or not math.isfinite(var):
+                return 1.0 if f_f > 1.0 else (0.5 if f_f == 1.0 else 0.0)
+            z = (f_f - 1.0) / math.sqrt(var)
+            if not math.isfinite(z):
+                return 1.0 if f_f > 1.0 else 0.0
+            return cls.pnorm(z)
+        if df2_f > 1e7:
+            q_eq = df1_f * f_f
+            if not math.isfinite(q_eq):
+                return 1.0
+            return cls.pchisq(q_eq, df1_f)
+        if df1_f > 1e7:
+            q_eq = df2_f / f_f
+            if not math.isfinite(q_eq):
+                return 0.0
+            return min(1.0, max(0.0, 1.0 - cls.pchisq(q_eq, df2_f)))
+        num = df1_f * f_f
+        if not math.isfinite(num):
             return 1.0
-        x = (df1 * f) / (df1 * f + df2)
-        return cls._betainc(df1 / 2.0, df2 / 2.0, x)
+        scale = max(num, df2_f)
+        x = (num / scale) / ((num / scale) + (df2_f / scale))
+        return cls._betainc(df1_f / 2.0, df2_f / 2.0, x)
 
 
 # ==============================================================================
@@ -361,15 +442,33 @@ class RLibrary:
         xty = MatrixEngine.mat_vec_mul(xt, y_vec)
         beta = MatrixEngine.mat_vec_mul(xtx_inv, xty)
 
-        # Fitted values and residuals
-        y_mean = sum(y_vec) / n
-        tss = sum((y - y_mean) ** 2 for y in y_vec)
-        residuals = []
-        for i in range(n):
-            y_hat = sum(x_mat[i][j] * beta[j] for j in range(p + 1))
-            residuals.append(y_vec[i] - y_hat)
+        # Fitted values and residuals (scale-safe to prevent OverflowError on extreme finite inputs)
+        try:
+            y_scale = max((abs(y) for y in y_vec), default=0.0)
+            if y_scale == 0.0:
+                y_mean = 0.0
+                tss = 0.0
+            else:
+                y_scaled = [y / y_scale for y in y_vec]
+                y_mean_s = sum(y_scaled) / n
+                y_mean = y_mean_s * y_scale
+                tss_s = sum((ys - y_mean_s) ** 2 for ys in y_scaled)
+                tss = (tss_s * y_scale) * y_scale
+            residuals = []
+            for i in range(n):
+                y_hat = sum(x_mat[i][j] * beta[j] for j in range(p + 1))
+                residuals.append(y_vec[i] - y_hat)
 
-        rss = sum(e * e for e in residuals)
+            r_scale = max((abs(e) for e in residuals), default=0.0)
+            if r_scale == 0.0:
+                rss = 0.0
+            elif not math.isfinite(r_scale):
+                rss = float("inf")
+            else:
+                rss_s = sum((e / r_scale) ** 2 for e in residuals)
+                rss = (rss_s * r_scale) * r_scale
+        except OverflowError as exc:
+            raise ValueError(f"Numerical overflow during OLS residual computation: {exc}") from exc
         df_res = n - p - 1
         # Snap floating-point noise on exact noiseless linear fits (e.g. y = 2x + 1) to rss = 0.0
         # so R^2 == 1.0 and F/t statistics transition cleanly to +/-inf without spurious finite p-values
@@ -489,16 +588,6 @@ class RLibrary:
             raise ValueError(f"t_test null mean mu must be finite, got {mu!r}")
         mu = mu_f
 
-        def _safe_var(vals: List[float], mean_v: float) -> float:
-            # Scaled sum of squares prevents OverflowError on extreme values like [1e308, -1e308].
-            scale = max((abs(v - mean_v) for v in vals), default=0.0)
-            if scale == 0.0:
-                return 0.0
-            if not math.isfinite(scale):
-                return float("inf")
-            ss_scaled = sum(((v - mean_v) / scale) ** 2 for v in vals)
-            return (scale * scale) * (ss_scaled / (len(vals) - 1))
-
         def _clamp_prob(p: float) -> float:
             if not math.isfinite(p):
                 raise ValueError(f"Computed non-finite p-value: {p!r}")
@@ -509,22 +598,29 @@ class RLibrary:
         if n_x < 2:
             raise ValueError("Sample x must have at least 2 observations")
 
-        mean_x = sum(x_clean) / n_x
-        var_x = _safe_var(x_clean, mean_x)
-
         if y is None:
-            # One-sample t-test
-            se = math.sqrt(var_x / n_x) if math.isfinite(var_x) else float("inf")
-            diff = mean_x - mu
-            df = n_x - 1
-            if se <= 1e-15:
-                if abs(diff) <= 1e-15:
-                    t_stat, p_val = 0.0, 1.0
-                else:
-                    t_stat, p_val = math.copysign(float("inf"), diff), 0.0
+            # Scale-invariant one-sample t-test (prevents OverflowError on [1e200, -1e200] or [1e308, -1e308])
+            scale = max(max((abs(v) for v in x_clean), default=0.0), abs(mu))
+            if scale == 0.0:
+                mean_x, t_stat, p_val = 0.0, 0.0, 1.0
+                df = n_x - 1
             else:
-                t_stat = diff / se
-                p_val = 2.0 * (1.0 - StatDistributions.pt(abs(t_stat), df))
+                xs = [v / scale for v in x_clean]
+                mu_s = mu / scale
+                mean_xs = sum(xs) / n_x
+                mean_x = mean_xs * scale
+                var_xs = sum((v - mean_xs) ** 2 for v in xs) / (n_x - 1)
+                se_s = math.sqrt(var_xs / n_x)
+                diff_s = mean_xs - mu_s
+                df = n_x - 1
+                if se_s <= 1e-15:
+                    if abs(diff_s) <= 1e-15:
+                        t_stat, p_val = 0.0, 1.0
+                    else:
+                        t_stat, p_val = math.copysign(float("inf"), diff_s), 0.0
+                else:
+                    t_stat = diff_s / se_s
+                    p_val = 0.0 if math.isinf(t_stat) else 2.0 * (1.0 - StatDistributions.pt(abs(t_stat), df))
             return {
                 "test": "One Sample t-test",
                 "t_statistic": t_stat,
@@ -538,24 +634,40 @@ class RLibrary:
         n_y = len(y_clean)
         if n_y < 2:
             raise ValueError("Sample y must have at least 2 observations")
-        mean_y = sum(y_clean) / n_y
-        var_y = _safe_var(y_clean, mean_y)
 
-        # Welch's Two-Sample t-test (unequal variance)
-        se = math.sqrt(var_x / n_x + var_y / n_y)
-        diff = mean_x - mean_y - mu
-        # Welch-Satterthwaite degrees of freedom
-        num = (var_x / n_x + var_y / n_y) ** 2
-        den = ((var_x / n_x) ** 2) / (n_x - 1) + ((var_y / n_y) ** 2) / (n_y - 1)
-        df = num / den if den > 0 else n_x + n_y - 2
-        if se <= 1e-15:
-            if abs(diff) <= 1e-15:
-                t_stat, p_val = 0.0, 1.0
-            else:
-                t_stat, p_val = math.copysign(float("inf"), diff), 0.0
+        # Scale-invariant Welch's Two-Sample t-test (prevents OverflowError in Welch-Satterthwaite (v/n)**2)
+        scale = max(
+            max((abs(v) for v in x_clean), default=0.0),
+            max((abs(v) for v in y_clean), default=0.0),
+            abs(mu),
+        )
+        if scale == 0.0:
+            mean_x, mean_y, df, t_stat, p_val = 0.0, 0.0, float(n_x + n_y - 2), 0.0, 1.0
         else:
-            t_stat = diff / se
-            p_val = 2.0 * (1.0 - StatDistributions.pt(abs(t_stat), df))
+            xs = [v / scale for v in x_clean]
+            ys = [v / scale for v in y_clean]
+            mu_s = mu / scale
+            mean_xs = sum(xs) / n_x
+            mean_ys = sum(ys) / n_y
+            mean_x = mean_xs * scale
+            mean_y = mean_ys * scale
+            var_xs = sum((v - mean_xs) ** 2 for v in xs) / (n_x - 1)
+            var_ys = sum((v - mean_ys) ** 2 for v in ys) / (n_y - 1)
+            vx_n = var_xs / n_x
+            vy_n = var_ys / n_y
+            se_s = math.sqrt(vx_n + vy_n)
+            diff_s = mean_xs - mean_ys - mu_s
+            num = (vx_n + vy_n) ** 2
+            den = (vx_n * vx_n) / (n_x - 1) + (vy_n * vy_n) / (n_y - 1)
+            df = num / den if den > 0 else n_x + n_y - 2
+            if se_s <= 1e-15:
+                if abs(diff_s) <= 1e-15:
+                    t_stat, p_val = 0.0, 1.0
+                else:
+                    t_stat, p_val = math.copysign(float("inf"), diff_s), 0.0
+            else:
+                t_stat = diff_s / se_s
+                p_val = 0.0 if math.isinf(t_stat) else 2.0 * (1.0 - StatDistributions.pt(abs(t_stat), df))
 
         return {
             "test": "Welch Two Sample t-test",
@@ -564,7 +676,7 @@ class RLibrary:
             "p_value": _clamp_prob(p_val),
             "mean_x": mean_x,
             "mean_y": mean_y,
-            "mean_difference": mean_x - mean_y
+            "mean_difference": (mean_x - mean_y) if math.isfinite(mean_x - mean_y) else ((mean_xs - mean_ys) * scale if scale > 0 else 0.0)
         }
 
     @staticmethod
@@ -592,26 +704,48 @@ class RLibrary:
         n_total = sum(len(g) for g in clean_groups)
         if k < 2 or n_total <= k:
             raise ValueError("ANOVA requires at least 2 non-empty groups and more observations than groups")
-        all_vals = [v for g in clean_groups for v in g]
-        grand_mean = sum(all_vals) / n_total
 
-        ss_between = sum(len(g) * ((sum(g) / len(g)) - grand_mean) ** 2 for g in clean_groups)
-        ss_within = sum(sum((v - (sum(g) / len(g))) ** 2 for v in g) for g in clean_groups)
-
+        # Scale by max_abs so F-statistic and p-value are exact and NEVER raise OverflowError on [1e200, -1e200]
+        scale = max((abs(v) for g in clean_groups for v in g), default=0.0)
         df_between = k - 1
         df_within = n_total - k
-        ms_between = ss_between / df_between if df_between > 0 else 0.0
-        ms_within = ss_within / df_within if df_within > 0 else 0.0
+        if scale == 0.0:
+            return {
+                "ss_between": 0.0,
+                "df_between": df_between,
+                "ms_between": 0.0,
+                "ss_within": 0.0,
+                "df_within": df_within,
+                "ms_within": 0.0,
+                "f_statistic": 0.0,
+                "p_value": 1.0,
+            }
+
+        scaled_groups = [[v / scale for v in g] for g in clean_groups]
+        all_scaled = [v for g in scaled_groups for v in g]
+        grand_mean_s = sum(all_scaled) / n_total
+
+        group_means_s = [sum(g) / len(g) for g in scaled_groups]
+        ss_between_s = sum(len(g) * ((gm - grand_mean_s) ** 2) for g, gm in zip(scaled_groups, group_means_s))
+        ss_within_s = sum(sum((v - gm) ** 2 for v in g) for g, gm in zip(scaled_groups, group_means_s))
+
+        ms_between_s = ss_between_s / df_between if df_between > 0 else 0.0
+        ms_within_s = ss_within_s / df_within if df_within > 0 else 0.0
 
         # Guard zero within-group variance so identical groups yield F=0, distinct constant groups yield F=inf
-        if ms_within <= 1e-24:
-            if ms_between > 1e-24:
+        if ms_within_s <= 1e-24:
+            if ms_between_s > 1e-24:
                 f_stat, p_val = float("inf"), 0.0
             else:
                 f_stat, p_val = 0.0, 1.0
         else:
-            f_stat = ms_between / ms_within
-            p_val = max(0.0, 1.0 - StatDistributions.pf(f_stat, df_between, df_within))
+            f_stat = ms_between_s / ms_within_s
+            p_val = max(0.0, min(1.0, 1.0 - StatDistributions.pf(f_stat, df_between, df_within)))
+
+        ss_between = (ss_between_s * scale) * scale
+        ss_within = (ss_within_s * scale) * scale
+        ms_between = (ms_between_s * scale) * scale
+        ms_within = (ms_within_s * scale) * scale
 
         return {
             "ss_between": ss_between,
@@ -628,7 +762,7 @@ class RLibrary:
 
     @staticmethod
     def cor_test(x: List[float], y: List[float]) -> Dict[str, Any]:
-        """Pearson correlation coefficient test with t-test and p-value."""
+        """Pearson correlation coefficient test with t-test and p-value (scale-safe against OverflowError)."""
         pairs = []
         for i in range(min(len(x), len(y))):
             xi, yi = x[i], y[i]
@@ -645,13 +779,21 @@ class RLibrary:
             raise ValueError("Need at least 3 finite pairs for correlation test")
         xs = [p[0] for p in pairs]
         ys = [p[1] for p in pairs]
-        mx = sum(xs) / n
-        my = sum(ys) / n
-        cov = sum((xs[i] - mx) * (ys[i] - my) for i in range(n))
-        var_x = sum((xs[i] - mx) ** 2 for i in range(n))
-        var_y = sum((ys[i] - my) ** 2 for i in range(n))
+        sx = max((abs(v) for v in xs), default=0.0)
+        sy = max((abs(v) for v in ys), default=0.0)
+        if sx == 0.0 or sy == 0.0:
+            r = 0.0
+        else:
+            xs_s = [v / sx for v in xs]
+            ys_s = [v / sy for v in ys]
+            mx = sum(xs_s) / n
+            my = sum(ys_s) / n
+            cov = sum((xs_s[i] - mx) * (ys_s[i] - my) for i in range(n))
+            var_x = sum((xs_s[i] - mx) ** 2 for i in range(n))
+            var_y = sum((ys_s[i] - my) ** 2 for i in range(n))
+            denom = math.sqrt(var_x * var_y)
+            r = max(-1.0, min(1.0, cov / denom)) if denom > 0.0 else 0.0
 
-        r = cov / math.sqrt(var_x * var_y) if var_x > 0 and var_y > 0 else 0.0
         df = n - 2
         # Guard |r| == 1 against division by zero in sqrt(df / (1 - r^2))
         if abs(r) >= 1.0 - 1e-12:
@@ -737,17 +879,26 @@ class ExcelEngine:
             - Pass ``signed=True`` to match Excel / ``CalcWorkbook`` signed cashflow semantics
               (negative outflow for positive present value ``pv``).
         """
-        if nper <= 0:
-            raise ValueError("Number of periods (nper) must be positive")
-        if rate == 0:
-            raw_pmt = -(pv + fv) / nper
-        else:
-            pvif = (1.0 + rate) ** nper
-            if pvif == 1.0:
-                raise ValueError("Invalid rate/nper combination causing zero annuity factor")
-            raw_pmt = -(rate / (pvif - 1.0)) * (pv * pvif + fv)
-            if not end_period:
-                raw_pmt /= (1.0 + rate)
+        rate_f = _require_finite_float(rate, "rate")
+        if rate_f <= -1.0:
+            raise ValueError("PMT rate must be greater than -1.0")
+        nper_f = _require_positive_finite(nper, "nper")
+        pv_f = _require_finite_float(pv, "pv")
+        fv_f = _require_finite_float(fv, "fv")
+        try:
+            if rate_f == 0:
+                raw_pmt = -(pv_f + fv_f) / nper_f
+            else:
+                pvif = (1.0 + rate_f) ** nper_f
+                if not math.isfinite(pvif) or pvif == 1.0:
+                    raise ValueError("Invalid rate/nper combination causing invalid annuity factor")
+                raw_pmt = -(rate_f / (pvif - 1.0)) * (pv_f * pvif + fv_f)
+                if not end_period:
+                    raw_pmt /= (1.0 + rate_f)
+        except (OverflowError, ZeroDivisionError, ValueError, TypeError) as exc:
+            raise ValueError(f"PMT calculation failed due to numeric overflow or invalid parameters: {exc}") from exc
+        if not math.isfinite(raw_pmt):
+            raise ValueError("PMT calculation overflowed to a non-finite value")
         return raw_pmt if signed else abs(raw_pmt)
 
     @staticmethod
@@ -768,33 +919,79 @@ class ExcelEngine:
               semantics (every cashflow discounted starting at ``t=1``).
             - Pass ``discount_initial=False`` to always keep ``flows[0]`` undiscounted at ``t=0``.
         """
-        if rate <= -1.0:
+        rate_f = _require_finite_float(rate, "rate")
+        if rate_f <= -1.0:
             raise ValueError("Discount rate must be greater than -1.0")
         if "cash_flows" in kwargs:
-            flows = list(kwargs["cash_flows"])
+            raw_flows = list(kwargs["cash_flows"])
         elif values and isinstance(values[0], (list, tuple)):
-            flows = list(values[0])
+            raw_flows = list(values[0])
         else:
-            flows = list(values)
-        if not flows:
+            raw_flows = list(values)
+        if not raw_flows:
             return 0.0
+        flows = [_require_finite_float(v, f"cash_flows[{i}]") for i, v in enumerate(raw_flows)]
         treat_first_as_t0 = (flows[0] < 0) if discount_initial is None else (not discount_initial)
-        if treat_first_as_t0:
-            return flows[0] + sum(val / ((1.0 + rate) ** i) for i, val in enumerate(flows[1:], 1))
-        return sum(val / ((1.0 + rate) ** (i + 1)) for i, val in enumerate(flows))
+        total = flows[0] if treat_first_as_t0 else 0.0
+        iter_flows = enumerate(flows[1:], 1) if treat_first_as_t0 else enumerate(flows, 1)
+        for period, val in iter_flows:
+            try:
+                denom = (1.0 + rate_f) ** period
+            except (OverflowError, ZeroDivisionError, ValueError, TypeError) as exc:
+                raise ValueError(f"NPV discount factor overflow at period {period}: {exc}") from exc
+            if not math.isfinite(denom) or denom == 0.0:
+                raise ValueError(f"NPV discount factor became invalid ({denom!r}) at period {period}")
+            total += val / denom
+            if not math.isfinite(total):
+                raise ValueError("NPV calculation overflowed to a non-finite value")
+        return total
 
     @staticmethod
     def IRR(values: Any = None, guess: float = 0.1, **kwargs) -> float:
         """Internal Rate of Return (Excel IRR) via Newton-Raphson."""
+        guess_f = _require_finite_float(guess, "guess")
+        if guess_f <= -1.0:
+            raise ValueError("IRR initial guess must be greater than -1.0")
         if "cash_flows" in kwargs:
-            flows = kwargs["cash_flows"]
-        elif values is not None and isinstance(values, (list, tuple)):
-            flows = list(values)
+            raw_flows = kwargs["cash_flows"]
+        elif values is not None:
+            raw_flows = values
         else:
-            flows = []
-        def npv_func(r):
-            return sum(v / ((1.0 + r) ** i) for i, v in enumerate(flows))
-        return OptimizeEngine.root_newton(npv_func, guess)
+            raw_flows = []
+        if not isinstance(raw_flows, (list, tuple)):
+            raise ValueError("IRR cashflows must be a list or tuple of finite numbers")
+
+        flows: List[float] = []
+        for idx, item in enumerate(raw_flows):
+            flows.append(_require_finite_float(item, f"cash_flows[{idx}]"))
+
+        if len(flows) < 2:
+            raise ValueError(f"IRR requires at least 2 finite cash flows, got {len(flows)}")
+        has_pos = any(v > 0.0 for v in flows)
+        has_neg = any(v < 0.0 for v in flows)
+        if not (has_pos and has_neg):
+            raise ValueError("IRR requires at least one positive and one negative cash flow")
+
+        def npv_func(r: float) -> float:
+            if not math.isfinite(r) or r <= -1.0:
+                raise ValueError(f"IRR rate diverged to invalid value: {r!r}")
+            total = 0.0
+            for i, v in enumerate(flows):
+                try:
+                    denom = (1.0 + r) ** i
+                except (OverflowError, ZeroDivisionError, ValueError, TypeError) as exc:
+                    raise ValueError(f"IRR discount factor overflow at period {i}: {exc}") from exc
+                if not math.isfinite(denom) or denom == 0.0:
+                    raise ValueError(f"IRR discount factor became invalid ({denom!r}) at period {i}")
+                total += v / denom
+                if not math.isfinite(total):
+                    raise ValueError("IRR objective overflowed to a non-finite value")
+            return total
+
+        root = OptimizeEngine.root_newton(npv_func, guess_f)
+        if not math.isfinite(root) or root <= -1.0:
+            raise ValueError(f"IRR did not converge to a valid finite rate: {root!r}")
+        return root
 
     # Lowercase aliases
     vlookup = VLOOKUP
@@ -815,36 +1012,49 @@ class StataEngine:
 
     @staticmethod
     def summarize(values: List[float], detail: bool = True) -> Dict[str, Any]:
-        """Stata 'summarize var, detail' output metrics."""
+        """Stata 'summarize var, detail' output metrics (scale-safe against OverflowError)."""
         clean = sorted(_clean_finite_floats(values))
         n = len(clean)
         if n == 0:
             return {"obs": 0}
-        mean = sum(clean) / n
-        var = sum((x - mean) ** 2 for x in clean) / (n - 1) if n > 1 else 0.0
-        sd = math.sqrt(var)
 
-        # Percentiles via linear interpolation
+        scale = max(abs(clean[0]), abs(clean[-1]))
+        if scale == 0.0:
+            mean = 0.0
+            var = 0.0
+            sd = 0.0
+            skew = 0.0
+            kurt = 3.0
+        else:
+            scaled = [x / scale for x in clean]
+            mean_s = sum(scaled) / n
+            mean = mean_s * scale
+            var_s = sum((x - mean_s) ** 2 for x in scaled) / (n - 1) if n > 1 else 0.0
+            sd = math.sqrt(var_s) * scale
+            var = (var_s * scale) * scale
+
+            # Consistent N-denominator central moments (scale-invariant skewness and kurtosis)
+            m2_s = sum((x - mean_s) ** 2 for x in scaled) / n
+            if m2_s > 0.0 and n > 2:
+                m3_s = sum((x - mean_s) ** 3 for x in scaled) / n
+                skew = m3_s / (m2_s ** 1.5)
+            else:
+                skew = 0.0
+            if m2_s > 0.0 and n > 3:
+                m4_s = sum((x - mean_s) ** 4 for x in scaled) / n
+                kurt = m4_s / (m2_s * m2_s)
+            else:
+                kurt = 3.0
+
+        # Percentiles via overflow-safe convex linear interpolation
         def pctl(p):
             idx = (n - 1) * p
             low = int(math.floor(idx))
             high = int(math.ceil(idx))
             if low == high:
                 return clean[low]
-            return clean[low] + (idx - low) * (clean[high] - clean[low])
-
-        # Consistent N-denominator central moments (matches Stata summarize, detail & scipy.stats bias=True)
-        m2 = sum((x - mean) ** 2 for x in clean) / n
-        if m2 > 0.0 and n > 2:
-            m3 = sum((x - mean) ** 3 for x in clean) / n
-            skew = m3 / (m2 ** 1.5)
-        else:
-            skew = 0.0
-        if m2 > 0.0 and n > 3:
-            m4 = sum((x - mean) ** 4 for x in clean) / n
-            kurt = m4 / (m2 * m2)
-        else:
-            kurt = 3.0
+            frac = idx - low
+            return (1.0 - frac) * clean[low] + frac * clean[high]
 
         res = {
             "obs": n,
@@ -1007,38 +1217,47 @@ class StatisticaEngine:
     @staticmethod
     def process_capability(values: List[float], usl: float, lsl: float) -> Dict[str, float]:
         """
-        Calculates Six Sigma process capability indices Cp, Cpk, Pp, Ppk, and defect PPM.
+        Calculates Six Sigma process capability indices Cp, Cpk, Pp, Ppk, and defect PPM
+        using scale-invariant normalization to prevent OverflowError on extreme finite inputs.
         """
-        usl_f, lsl_f = float(usl), float(lsl)
-        if not (math.isfinite(usl_f) and math.isfinite(lsl_f)) or usl_f <= lsl_f:
+        usl_f = _require_finite_float(usl, "usl")
+        lsl_f = _require_finite_float(lsl, "lsl")
+        if usl_f <= lsl_f:
             raise ValueError("USL and LSL must be finite with USL > LSL")
         clean = _clean_finite_floats(values)
         n = len(clean)
         if n < 3:
             raise ValueError("Need at least 3 finite points for capability analysis")
-        mean = sum(clean) / n
-        var = sum((x - mean) ** 2 for x in clean) / (n - 1)
-        sigma = math.sqrt(var)
 
-        tolerance = usl_f - lsl_f
-        if sigma > 0.0:
-            cp = tolerance / (6.0 * sigma)
-            cpu = (usl_f - mean) / (3.0 * sigma)
-            cpl = (mean - lsl_f) / (3.0 * sigma)
+        scale = max(max(abs(v) for v in clean), abs(usl_f), abs(lsl_f))
+        scaled = [x / scale for x in clean]
+        usl_s = usl_f / scale
+        lsl_s = lsl_f / scale
+        mean_s = sum(scaled) / n
+        mean = mean_s * scale
+        var_s = sum((x - mean_s) ** 2 for x in scaled) / (n - 1)
+        sigma_s = math.sqrt(var_s)
+        sigma = sigma_s * scale
+
+        tolerance_s = usl_s - lsl_s
+        if sigma_s > 0.0:
+            cp = tolerance_s / (6.0 * sigma_s)
+            cpu = (usl_s - mean_s) / (3.0 * sigma_s)
+            cpl = (mean_s - lsl_s) / (3.0 * sigma_s)
             cpk = min(cpu, cpl)
-            p_above = 1.0 - StatDistributions.pnorm((usl_f - mean) / sigma)
-            p_below = StatDistributions.pnorm((lsl_f - mean) / sigma)
+            p_above = 1.0 - StatDistributions.pnorm((usl_s - mean_s) / sigma_s)
+            p_below = StatDistributions.pnorm((lsl_s - mean_s) / sigma_s)
             ppm = (p_above + p_below) * 1_000_000.0
         else:
             cp = float("inf")
-            if lsl_f <= mean <= usl_f:
+            if lsl_s <= mean_s <= usl_s:
                 cpu = float("inf")
                 cpl = float("inf")
                 cpk = float("inf")
                 ppm = 0.0
             else:
-                cpu = float("inf") if mean <= usl_f else float("-inf")
-                cpl = float("inf") if mean >= lsl_f else float("-inf")
+                cpu = float("inf") if mean_s <= usl_s else float("-inf")
+                cpl = float("inf") if mean_s >= lsl_s else float("-inf")
                 cpk = float("-inf")
                 ppm = 1_000_000.0
 
@@ -1139,14 +1358,45 @@ class StatisticaEngine:
         if n < 2 or not matrix[0]:
             raise ValueError("PCA requires at least 2 observations and 1 variable")
         p = len(matrix[0])
+        clean_mat: List[List[float]] = []
+        for r_idx, row in enumerate(matrix):
+            if len(row) != p:
+                raise ValueError(f"PCA matrix has inconsistent row length at row {r_idx}")
+            clean_row: List[float] = []
+            for c_idx, val in enumerate(row):
+                if isinstance(val, bool) or val is None:
+                    raise ValueError(f"PCA matrix contains non-numeric value at [{r_idx}][{c_idx}]: {val!r}")
+                try:
+                    fv = float(val)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError(f"PCA matrix contains non-numeric value at [{r_idx}][{c_idx}]: {val!r}") from exc
+                if not math.isfinite(fv):
+                    raise ValueError(f"PCA matrix contains non-finite value at [{r_idx}][{c_idx}]: {val!r}")
+                clean_row.append(fv)
+            clean_mat.append(clean_row)
+        matrix = clean_mat
         var_names = var_names or [f"Var_{i+1}" for i in range(p)]
 
-        # 1. Standardize matrix (Z-scores) so correlation-matrix PCA weights all feature scales equally;
-        # zero-SD constant features divide by 1.0 to avoid NaN propagation
-        means = [sum(matrix[r][c] for r in range(n)) / n for c in range(p)]
-        sds = [math.sqrt(sum((matrix[r][c] - means[c]) ** 2 for r in range(n)) / (n - 1)) for c in range(p)]
-
-        z = [[(matrix[r][c] - means[c]) / (sds[c] if sds[c] > 0 else 1.0) for c in range(p)] for r in range(n)]
+        # 1. Scale-invariant standardization (Z-scores): divide each column by its max |x|
+        # before squaring so large finite inputs (e.g. 1e200..1e308) NEVER overflow ** 2 or sum()
+        z = [[0.0 for _ in range(p)] for _ in range(n)]
+        try:
+            for c in range(p):
+                col_scale = max(abs(matrix[r][c]) for r in range(n))
+                if col_scale == 0.0:
+                    continue
+                scaled = [matrix[r][c] / col_scale for r in range(n)]
+                mean_s = sum(scaled) / n
+                var_s = sum((v - mean_s) ** 2 for v in scaled) / (n - 1)
+                sd_s = math.sqrt(var_s) if var_s > 0.0 else 0.0
+                if sd_s > 0.0:
+                    for r in range(n):
+                        val_z = (scaled[r] - mean_s) / sd_s
+                        if not math.isfinite(val_z):
+                            raise ValueError("PCA standardization overflowed to non-finite value")
+                        z[r][c] = val_z
+        except (OverflowError, ZeroDivisionError, ValueError, TypeError) as exc:
+            raise ValueError(f"PCA standardization failed: {exc}") from exc
 
         # 2. Correlation matrix R = (1 / (n-1)) Z^T Z
         zt = MatrixEngine.transpose(z)
@@ -2153,21 +2403,26 @@ def shapiro_wilk_approx(x: List[float], use_scipy: bool = True) -> Dict[str, Any
     if n < 3:
         raise ValueError("Shapiro-Wilk test requires at least 3 finite observations.")
 
-    mean_x = sum(xc) / n
-    ss = sum((v - mean_x) ** 2 for v in xc)
+    scale = max(abs(xc[0]), abs(xc[-1]))
+    if scale == 0.0:
+        return {"test": "Shapiro-Wilk normality test", "w_statistic": 1.0, "p_value": 1.0, "n": n, "is_normal_05": True}
+    xc_s = [v / scale for v in xc]
+    mean_s = sum(xc_s) / n
+    ss = sum((v - mean_s) ** 2 for v in xc_s)
     if ss <= 1e-24:
         return {"test": "Shapiro-Wilk normality test", "w_statistic": 1.0, "p_value": 1.0, "n": n, "is_normal_05": True}
 
     if use_scipy and _SCIPY_AVAILABLE and _scipy_stats is not None:
         try:
-            sc_w, sc_p = _scipy_stats.shapiro(xc)
-            return {
-                "test": "Shapiro-Wilk normality test",
-                "w_statistic": float(sc_w),
-                "p_value": float(sc_p),
-                "n": n,
-                "is_normal_05": bool(sc_p >= 0.05),
-            }
+            sc_w, sc_p = _scipy_stats.shapiro(xc_s)
+            if math.isfinite(float(sc_w)) and math.isfinite(float(sc_p)):
+                return {
+                    "test": "Shapiro-Wilk normality test",
+                    "w_statistic": float(sc_w),
+                    "p_value": float(sc_p),
+                    "n": n,
+                    "is_normal_05": bool(sc_p >= 0.05),
+                }
         except Exception as exc:
             log_suppressed(_logger, "scipy.stats.shapiro fallback to pure-Python", exc)
 
@@ -2175,7 +2430,7 @@ def shapiro_wilk_approx(x: List[float], use_scipy: bool = True) -> Dict[str, Any
     m = [StatDistributions.qnorm((i + 1 - 0.375) / (n + 0.25)) for i in range(n)]
     m_norm = math.sqrt(sum(v * v for v in m)) or 1.0
     a = [v / m_norm for v in m]
-    num = sum(a[i] * xc[i] for i in range(n))
+    num = sum(a[i] * xc_s[i] for i in range(n))
     w_stat = min(1.0, max(0.0, (num * num) / ss))
 
     if w_stat >= 1.0 - 1e-12:
@@ -2244,22 +2499,61 @@ def compute_vif(X: Any, feature_names: Optional[List[str]] = None) -> Dict[str, 
     """
     Computes Variance Inflation Factor (VIF) for every predictor column in X.
     VIF_j = 1 / (1 - R_j^2) where R_j^2 comes from regressing X_j on all other predictors.
+    Columns are scale-normalized by max_abs prior to OLS to remain overflow-free on extreme finite magnitudes.
     """
     if not X or not isinstance(X[0], (list, tuple)):
         raise ValueError("compute_vif requires a 2D matrix X with at least 2 columns.")
-    rows = [[float(v) for v in r] for r in X]
+    rows: List[List[float]] = []
+    p = len(X[0])
+    for r in X:
+        if not isinstance(r, (list, tuple)) or len(r) != p:
+            raise ValueError("compute_vif requires a rectangular 2D matrix X.")
+        row_f: List[float] = []
+        for v in r:
+            if isinstance(v, bool):
+                raise ValueError("compute_vif requires numeric values, not bool.")
+            fv = float(v)
+            if not math.isfinite(fv):
+                raise ValueError("compute_vif requires finite numeric values.")
+            row_f.append(fv)
+        rows.append(row_f)
     n = len(rows)
-    p = len(rows[0])
     if p < 2 or n <= p:
         raise ValueError(f"compute_vif requires at least 2 predictors and n > p (got n={n}, p={p}).")
 
     names = list(feature_names) if feature_names and len(feature_names) == p else [f"x{j + 1}" for j in range(p)]
+
+    # Scale-invariant & shift-invariant column normalization (R_j^2 and VIF_j are strictly affine-invariant):
+    # divide by max_abs first so sum() and squaring can never overflow on values like +/-1e200.
+    scaled_cols: List[List[float]] = []
+    is_constant_col: List[bool] = []
+    for c in range(p):
+        raw_c = [rows[i][c] for i in range(n)]
+        max_abs = max(abs(v) for v in raw_c)
+        if max_abs == 0.0:
+            scaled_cols.append([0.0] * n)
+            is_constant_col.append(True)
+            continue
+        unit_c = [v / max_abs for v in raw_c]
+        u_mean = sum(unit_c) / n
+        centered = [v - u_mean for v in unit_c]
+        c_scale = max(abs(v) for v in centered)
+        if c_scale <= 1e-15:
+            scaled_cols.append([0.0] * n)
+            is_constant_col.append(True)
+        else:
+            scaled_cols.append([v / c_scale for v in centered])
+            is_constant_col.append(False)
+
     vifs: Dict[str, float] = {}
 
     for j in range(p):
-        y_j = [rows[i][j] for i in range(n)]
+        if is_constant_col[j]:
+            vifs[names[j]] = float("inf")
+            continue
+        y_j = scaled_cols[j]
         other_cols = [c for c in range(p) if c != j]
-        x_other = [[1.0] + [rows[i][c] for c in other_cols] for i in range(n)]
+        x_other = [[1.0] + [scaled_cols[c][i] for c in other_cols] for i in range(n)]
         y_mean = sum(y_j) / n
         tss = sum((v - y_mean) ** 2 for v in y_j)
         if tss <= 1e-24:
@@ -2276,7 +2570,8 @@ def compute_vif(X: Any, feature_names: Optional[List[str]] = None) -> Dict[str, 
             )
             r2 = max(0.0, min(1.0, 1.0 - rss / tss))
             vifs[names[j]] = float("inf") if r2 >= 1.0 - 1e-12 else float(1.0 / (1.0 - r2))
-        except Exception:
+        except Exception as exc:
+            log_suppressed(_logger, f"Singular predictor matrix in compute_vif for {names[j]!r}", exc)
             vifs[names[j]] = float("inf")
 
     return vifs
@@ -2325,8 +2620,13 @@ def bootstrap_ci(
             return replicates[lo]
         return replicates[lo] + (pos - lo) * (replicates[hi] - replicates[lo])
 
-    mean_rep = sum(replicates) / m
-    se = math.sqrt(sum((r - mean_rep) ** 2 for r in replicates) / max(1, m - 1))
+    r_scale = max(abs(replicates[0]), abs(replicates[-1]))
+    if r_scale == 0.0:
+        se = 0.0
+    else:
+        rep_s = [r / r_scale for r in replicates]
+        mean_rep_s = sum(rep_s) / m
+        se = r_scale * math.sqrt(sum((r - mean_rep_s) ** 2 for r in rep_s) / max(1, m - 1))
 
     return {
         "estimate": estimate,

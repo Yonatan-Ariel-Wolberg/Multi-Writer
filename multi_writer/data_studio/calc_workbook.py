@@ -931,37 +931,89 @@ class CalcWorkbook:
         except (ValueError, TypeError):
             return str(a).strip().lower() == str(b).strip().lower()
 
-    @staticmethod
-    def _wildcard_to_regex(pattern: str) -> re.Pattern:
-        """Converts Excel wildcard syntax (*, ?, ~*, ~?, ~~) to an anchored case-insensitive regex."""
-        out: List[str] = ["^"]
-        i = 0
-        n = len(pattern)
-        while i < n:
-            ch = pattern[i]
-            if ch == "~" and i + 1 < n and pattern[i + 1] in ("*", "?", "~"):
-                out.append(re.escape(pattern[i + 1]))
-                i += 2
-            elif ch == "*":
-                out.append(".*")
-                i += 1
-            elif ch == "?":
-                out.append(".")
-                i += 1
-            else:
-                out.append(re.escape(ch))
-                i += 1
-        out.append("$")
-        return re.compile("".join(out), re.IGNORECASE | re.DOTALL)
+    MAX_WILDCARD_PATTERN_LEN = 1_024
+
+    class _LinearWildcardMatcher:
+        """
+        Strictly O(N * M) iterative two-pointer Excel wildcard matcher supporting
+        ``*``, ``?``, and ``~*`` / ``~?`` / ``~~`` escapes with zero regex backtracking.
+        """
+
+        __slots__ = ("_tokens",)
+
+        def __init__(self, pattern: str) -> None:
+            raw = "" if pattern is None else str(pattern)
+            if len(raw) > CalcWorkbook.MAX_WILDCARD_PATTERN_LEN:
+                raise ValueError(
+                    f"Wildcard pattern length ({len(raw)}) exceeds safety cap ({CalcWorkbook.MAX_WILDCARD_PATTERN_LEN})."
+                )
+            # Token kind: 0 = literal char (lowercased), 1 = '?', 2 = '*' (collapsed)
+            tokens: List[Tuple[int, str]] = []
+            i = 0
+            n = len(raw)
+            while i < n:
+                ch = raw[i]
+                if ch == "~" and i + 1 < n and raw[i + 1] in ("*", "?", "~"):
+                    tokens.append((0, raw[i + 1].lower()))
+                    i += 2
+                elif ch == "*":
+                    if not tokens or tokens[-1][0] != 2:
+                        tokens.append((2, "*"))
+                    i += 1
+                elif ch == "?":
+                    tokens.append((1, "?"))
+                    i += 1
+                else:
+                    tokens.append((0, ch.lower()))
+                    i += 1
+            self._tokens = tokens
+
+        def match(self, text: str) -> bool:
+            s = ("" if text is None else str(text)).lower()
+            tokens = self._tokens
+            sn = len(s)
+            pn = len(tokens)
+            si = 0
+            pi = 0
+            star_pi = -1
+            star_si = 0
+            while si < sn:
+                if pi < pn:
+                    kind, ch = tokens[pi]
+                    if kind == 2:
+                        star_pi = pi
+                        star_si = si
+                        pi += 1
+                        continue
+                    if kind == 1 or ch == s[si]:
+                        si += 1
+                        pi += 1
+                        continue
+                if star_pi != -1:
+                    star_si += 1
+                    si = star_si
+                    pi = star_pi + 1
+                else:
+                    return False
+            while pi < pn and tokens[pi][0] == 2:
+                pi += 1
+            return pi == pn
+
+        fullmatch = match
+        __call__ = match
+
+    @classmethod
+    def _wildcard_to_regex(cls, pattern: str) -> "_LinearWildcardMatcher":
+        """Returns a strictly O(N * M) non-backtracking Excel wildcard matcher (no regex ReDoS)."""
+        return cls._LinearWildcardMatcher(pattern)
 
     @classmethod
     def _has_wildcard(cls, text: str) -> bool:
         i = 0
         n = len(text)
         while i < n:
-            if text[i] == "~" and i + 1 < n:
-                i += 2
-                continue
+            if text[i] == "~" and i + 1 < n and text[i + 1] in ("*", "?", "~"):
+                return True
             if text[i] in ("*", "?"):
                 return True
             i += 1
@@ -2071,30 +2123,105 @@ class CalcWorkbook:
     # -------------------------------------------------------------------------
     # 3. Export Formats: ODS (LibreOffice Calc), XLSX, CSV, TSV
     # -------------------------------------------------------------------------
-    def export_csv(self, filepath: str, sheet_name: Optional[str] = None):
-        """Exports sheet as CSV."""
+    _SAFE_SIGNED_CSV_NUM_RE = re.compile(
+        r"^[+-](?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\Z"
+    )
+    _CSV_LEADING_WS_CTRL_RE = re.compile(
+        r"^[\s\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+"
+    )
+
+    _CSV_FORMULA_TRIGGERS = (
+        "=", "+", "-", "@",
+        "\uff1d", "\uff0b", "\uff0d", "\uff20",
+        "\ufe66", "\ufe62", "\ufe63", "\ufe6b", "\u2212",
+    )
+
+    @classmethod
+    def _neutralize_csv_cell(cls, val: Any) -> Any:
+        if not isinstance(val, str) or not val:
+            return val
+        if cls._SAFE_SIGNED_CSV_NUM_RE.match(val):
+            try:
+                if math.isfinite(float(val)):
+                    return val
+            except (ValueError, OverflowError) as exc:
+                log_suppressed(_logger, f"Signed numeric CSV probe fell back to neutralization for {val!r}", exc)
+        stripped = cls._CSV_LEADING_WS_CTRL_RE.sub("", val)
+        if (
+            val[0] in cls._CSV_FORMULA_TRIGGERS
+            or val[0] in ("\t", "\r", "\n")
+            or stripped.startswith(cls._CSV_FORMULA_TRIGGERS)
+        ):
+            return "'" + val
+        return val
+
+    def export_csv(
+        self,
+        filepath: str,
+        sheet_name: Optional[str] = None,
+        *,
+        sanitize_formulas: bool = True,
+    ):
+        """Exports sheet as CSV with formula-injection neutralization enabled by default."""
         sheet = self.get_sheet(sheet_name)
         matrix = sheet.to_matrix()
         with open(filepath, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             for row in matrix:
-                writer.writerow(row)
+                if sanitize_formulas:
+                    writer.writerow([self._neutralize_csv_cell(v) for v in row])
+                else:
+                    writer.writerow(row)
 
-    def export_tsv(self, filepath: str, sheet_name: Optional[str] = None):
-        """Exports sheet as TSV."""
+    def export_tsv(
+        self,
+        filepath: str,
+        sheet_name: Optional[str] = None,
+        *,
+        sanitize_formulas: bool = True,
+    ):
+        """Exports sheet as TSV with formula-injection neutralization enabled by default."""
         sheet = self.get_sheet(sheet_name)
         matrix = sheet.to_matrix()
         with open(filepath, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f, delimiter="\t")
             for row in matrix:
-                writer.writerow(row)
+                if sanitize_formulas:
+                    writer.writerow([self._neutralize_csv_cell(v) for v in row])
+                else:
+                    writer.writerow(row)
 
-    def export_ods(self, filepath: str) -> str:
+    def export_ods(self, filepath: str, allow_dangerous_formulas: bool = False) -> str:
         """
         Exports workbook to pure-Python OpenDocument Spreadsheet (.ods) for LibreOffice Calc.
+
+        Dangerous DDE / exfiltration / external-link formulas (``|``, ``file://``, ``http://``,
+        ``https://``, ``ftp://``, ``#$``, ``CMD``, ``WEBSERVICE``, ``HYPERLINK``, ``IMPORTXML``,
+        ``INFO``, ``CELL``, ``CUBEVALUE``, ``CUBEMEMBER``, ``CUBESET``, ``CUBESETCOUNT``,
+        ``CUBEKPIMEMBER``, ``CUBERANKEDMEMBER``, ``CUBEMEMBERPROPERTY``, ``FIELDVALUE``,
+        ``ENCODEURL``, ``TRANSLATE``, ``DETECTLANGUAGE``, ``COPILOT``,
+        ``PY``, ``IMAGE``, ``STOCKHISTORY``, ``REGISTER``, ``REGISTER.ID``, ``SQL.REQUEST``,
+        ``EUROCONVERT``, ``RTD``, ``CALL``, ``DDE``, Excel 4.0 XLM macro functions
+        (``EVALUATE``, ``FILE.DELETE``, ``SEND.MAIL``, ``DIRECTORY``, ``GET.WORKBOOK``,
+        ``GET.NAME``, ``GET.FORMULA``, ``SET.NAME``, ``DEFINE.NAME``, ``DELETE.NAME``,
+        ``FORMULA``, ``FORMULA.ARRAY``, ``FORMULA.REPLACE``, ``FREADLN``, ``FPOS``, ``FSIZE``,
+        ``OPEN``, ``SAVE.AS``, ``SAVE.COPY.AS``, ``UPDATE.LINK``, ``SEND.KEYS``, ``ON.TIME``,
+        ``ON.KEY``, ``ON.DATA``, ``ON.ENTRY``, ``ON.SHEET``, ``ON.WINDOW``, ``ON.DOUBLECLICK``,
+        ``ON.RECALC``, ``GOTO``, ``ACTIVATE``, ``APP.ACTIVATE``, ``CALLER``, ``WORKBOOK.SELECT``,
+        ``WORKBOOK.INSERT``, ``WORKBOOK.ACTIVATE``, ``WORKBOOK.ADD``, ``WORKBOOK.MOVE``,
+        ``WORKBOOK.COPY``, ``CHANGE.LINK``, ``SAVE.WORKSPACE``, ``VBA.INSERT.FILE``,
+        ``INSERT.OBJECT``, ``CREATE.OBJECT``, ``UNREGISTER``, ``DIALOG.BOX``, ``LINKS``,
+        ``NAMES``, ``DOCUMENTS``, ``WINDOWS``, ``STEP``, ``RESUME``, ``RETURN``, ``NEW``,
+        ``CLOSE``, etc., including arbitrary dotted namespaces)
+        are downgraded to neutralized literal strings unless ``allow_dangerous_formulas=True``.
         """
         if not filepath.lower().endswith(".ods"):
             filepath += ".ods"
+
+        from .xlsx_export import _DANGEROUS_FORMULA_FUNC_RE, _is_dangerous_formula
+
+        allowed_sheets = {str(k).strip().lower() for k in self.sheets.keys()}
+        _ods_ext_uri_re = re.compile(r"(?:file://|https?://|ftp://|://|#\$)", re.IGNORECASE)
 
         sheets_xml = []
         for s_name, sheet in self.sheets.items():
@@ -2110,7 +2237,14 @@ class CalcWorkbook:
                         clean_f = _XML_CTRL_RE.sub("", str(cell.formula).strip())
                         if not clean_f.startswith("="):
                             clean_f = "=" + clean_f
-                        formula_attr = f' table:formula="of:{html.escape(clean_f, quote=True)}"'
+                        if not allow_dangerous_formulas and (
+                            _ods_ext_uri_re.search(clean_f)
+                            or _DANGEROUS_FORMULA_FUNC_RE.search(clean_f)
+                            or _is_dangerous_formula(clean_f, allowed_sheet_names=allowed_sheets)
+                        ):
+                            val = "'" + clean_f
+                        else:
+                            formula_attr = f' table:formula="of:{html.escape(clean_f, quote=True)}"'
                     if val is None and not formula_attr:
                         cells_xml.append('<table:table-cell/>')
                     elif val is None:

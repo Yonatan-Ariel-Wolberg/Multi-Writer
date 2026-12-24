@@ -29,7 +29,13 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from ..core.logging_utils import get_logger
 from ..editors.spellcheck import OfflineSpellChecker
-from .grammar import OfflineGrammarChecker
+from .grammar import (
+    COMMONWEALTH_ENGLISH_LOCALES,
+    DEFAULT_ENGLISH_LOCALE,
+    SUPPORTED_ENGLISH_LOCALES,
+    OfflineGrammarChecker,
+    normalize_english_locale,
+)
 from .nlp_context import LocalEntityTracker
 from .readability_linter import ReadabilityStyleLinter
 from .stats import compute_text_statistics
@@ -57,6 +63,33 @@ STYLE_PROFILES: Dict[str, Dict[str, Any]] = {
         "check_nominalisations": True,
         "passive_tolerance": 0.25,
     },
+    "academic_in": {
+        "spelling_standard": "en-IN",
+        "terminology_spelling": "en-IN",
+        "hard_sentence_words": 28,
+        "very_hard_sentence_words": 40,
+        "check_acronyms": True,
+        "check_nominalisations": True,
+        "passive_tolerance": 0.25,
+    },
+    "academic_au": {
+        "spelling_standard": "en-AU",
+        "terminology_spelling": "en-AU",
+        "hard_sentence_words": 28,
+        "very_hard_sentence_words": 40,
+        "check_acronyms": True,
+        "check_nominalisations": True,
+        "passive_tolerance": 0.25,
+    },
+    "academic_za": {
+        "spelling_standard": "en-ZA",
+        "terminology_spelling": "en-ZA",
+        "hard_sentence_words": 28,
+        "very_hard_sentence_words": 40,
+        "check_acronyms": True,
+        "check_nominalisations": True,
+        "passive_tolerance": 0.25,
+    },
     "creative": {
         "spelling_standard": "off",
         "terminology_spelling": "auto",
@@ -73,12 +106,29 @@ _PROFILE_ALIASES: Dict[str, str] = {
     "academic-gb": "academic_gb",
     "academic_uk": "academic_gb",
     "en-gb": "academic_gb",
-    "en-za": "academic_gb",
+    "en_gb": "academic_gb",
     "uk": "academic_gb",
+    "gb": "academic_gb",
     "academic_us": "academic_us",
     "academic-us": "academic_us",
     "en-us": "academic_us",
+    "en_us": "academic_us",
     "us": "academic_us",
+    "academic_in": "academic_in",
+    "academic-in": "academic_in",
+    "en-in": "academic_in",
+    "en_in": "academic_in",
+    "in": "academic_in",
+    "academic_au": "academic_au",
+    "academic-au": "academic_au",
+    "en-au": "academic_au",
+    "en_au": "academic_au",
+    "au": "academic_au",
+    "academic_za": "academic_za",
+    "academic-za": "academic_za",
+    "en-za": "academic_za",
+    "en_za": "academic_za",
+    "za": "academic_za",
     "creative": "creative",
     "fiction": "creative",
     "novel": "creative",
@@ -144,10 +194,14 @@ class WritingQualityEngine:
 
     def __init__(self, project_root: Optional[str] = None) -> None:
         self.project_root = project_root
-        self._grammar_gb = OfflineGrammarChecker(offline_only=True, language="en-GB")
-        self._grammar_us = OfflineGrammarChecker(offline_only=True, language="en-US")
-        self._readability = ReadabilityStyleLinter(project_root=project_root, default_spelling="en-GB")
-        self._spellchecker = OfflineSpellChecker(project_root=project_root)
+        self._grammar_by_locale: Dict[str, OfflineGrammarChecker] = {
+            loc: OfflineGrammarChecker(offline_only=True, language=loc)
+            for loc in SUPPORTED_ENGLISH_LOCALES
+        }
+        self._grammar_gb = self._grammar_by_locale["en-GB"]
+        self._grammar_us = self._grammar_by_locale["en-US"]
+        self._readability = ReadabilityStyleLinter(project_root=project_root, default_spelling=DEFAULT_ENGLISH_LOCALE)
+        self._spellchecker = OfflineSpellChecker(project_root=project_root, locale=DEFAULT_ENGLISH_LOCALE)
         self._entity_tracker = LocalEntityTracker()
 
     @staticmethod
@@ -191,6 +245,7 @@ class WritingQualityEngine:
         text: str,
         *,
         style_profile: str = "academic_gb",
+        locale: Optional[str] = None,
         terminology_terms: Optional[Union[Dict[str, str], Iterable[str]]] = None,
         full_project_text: Optional[str] = None,
         document_title: str = "Document",
@@ -201,8 +256,11 @@ class WritingQualityEngine:
 
         Args:
             text: Raw Markdown, LaTeX, or plain prose document text.
-            style_profile: One of ``"academic_gb"``, ``"academic_us"``, or
-                ``"creative"``.
+            style_profile: One of ``"academic_gb"``, ``"academic_us"``,
+                ``"academic_in"``, ``"academic_au"``, ``"academic_za"``,
+                regional locale tag (``"en-GB"``..``"en-ZA"``), or ``"creative"``.
+            locale: Optional explicit regional English locale override
+                (``"en-GB"``, ``"en-US"``, ``"en-IN"``, ``"en-AU"``, ``"en-ZA"``).
             terminology_terms: Optional dict ``{deprecated_term: preferred_term}``
                 or iterable of canonical domain terms to protect from spelling
                 false positives.
@@ -212,12 +270,21 @@ class WritingQualityEngine:
 
         Returns:
             Structured report dict containing:
-            ``score``, ``grade``, ``style_profile``, ``issues``, ``readability``,
-            ``grammar_hits``, ``spelling_hits``, ``terminology_hits``,
-            ``passive_ratio``, ``entities``, ``issue_counts``, and ``summary``.
+            ``score``, ``grade``, ``style_profile``, ``locale``, ``issues``,
+            ``readability``, ``grammar_hits``, ``spelling_hits``,
+            ``terminology_hits``, ``passive_ratio``, ``entities``,
+            ``issue_counts``, and ``summary``.
         """
         raw_text = str(text or "")
         profile_name, profile_cfg = self.resolve_profile(style_profile)
+        if locale is not None:
+            norm_loc = normalize_english_locale(locale)
+            profile_cfg["spelling_standard"] = norm_loc
+            profile_cfg["terminology_spelling"] = norm_loc
+            active_locale: Optional[str] = norm_loc
+        else:
+            sp_std = profile_cfg["spelling_standard"]
+            active_locale = sp_std if sp_std in SUPPORTED_ENGLISH_LOCALES else None
         preferred_map, protected_words = self._normalize_terminology_terms(terminology_terms)
 
         base_stats = compute_text_statistics(raw_text)
@@ -239,6 +306,7 @@ class WritingQualityEngine:
                 "score": 100.0,
                 "grade": "A",
                 "style_profile": profile_name,
+                "locale": active_locale or DEFAULT_ENGLISH_LOCALE,
                 "issues": [],
                 "readability": readability_empty,
                 "grammar_hits": [],
@@ -259,7 +327,7 @@ class WritingQualityEngine:
         line_starts = _build_line_starts(raw_text)
 
         # 1. Grammar & Clarity Pass (grammar.py)
-        grammar_checker = self._grammar_us if profile_name == "academic_us" else self._grammar_gb
+        grammar_checker = self._grammar_by_locale.get(active_locale or DEFAULT_ENGLISH_LOCALE, self._grammar_gb)
         raw_grammar = grammar_checker.check(raw_text)
         grammar_hits: List[Dict[str, Any]] = []
         for gi in raw_grammar:
@@ -348,7 +416,9 @@ class WritingQualityEngine:
             "category_counts": dict(lint_report.get("category_counts", {})),
         }
 
-        # 3. Offline Spellcheck Pass (spellcheck.py)
+        # 3. Offline Spellcheck Pass (spellcheck.py) — synchronised to active regional English locale
+        if self._spellchecker.get_locale() != active_locale:
+            self._spellchecker.set_locale(active_locale)
         raw_spelling = self._spellchecker.check_text(
             raw_text,
             include_suggestions=True,
@@ -434,22 +504,23 @@ class WritingQualityEngine:
                 )
 
         for item in term_report.get("spelling_conflicts", []):
+            suggested_variant = []
+            if active_locale == "en-US":
+                suggested_variant = [item["us"]]
+            elif active_locale in COMMONWEALTH_ENGLISH_LOCALES:
+                suggested_variant = [item["uk"]]
             terminology_hits.append(
                 {
                     "source": "terminology",
                     "category": "Terminology",
                     "severity": "warning",
                     "rule_id": "SPELLING_DRIFT",
-                    "message": str(item.get("reason", "UK/US spelling drift detected.")),
+                    "message": str(item.get("reason", "Regional English spelling drift detected.")),
                     "offset": -1,
                     "length": 0,
                     "line_no": 0,
                     "excerpt": f"{item.get('uk', '')} / {item.get('us', '')}",
-                    "replacements": [
-                        item["uk"] if profile_name == "academic_gb" else item["us"]
-                    ]
-                    if profile_name in ("academic_gb", "academic_us")
-                    else [],
+                    "replacements": suggested_variant,
                 }
             )
 
@@ -577,6 +648,7 @@ class WritingQualityEngine:
             "score": score,
             "grade": grade,
             "style_profile": profile_name,
+            "locale": active_locale or DEFAULT_ENGLISH_LOCALE,
             "issues": unified_issues,
             "readability": readability_summary,
             "grammar_hits": grammar_hits,
@@ -599,6 +671,7 @@ def audit_document(
     text: str,
     *,
     style_profile: str = "academic_gb",
+    locale: Optional[str] = None,
     terminology_terms: Optional[Union[Dict[str, str], Iterable[str]]] = None,
     project_root: Optional[str] = None,
     full_project_text: Optional[str] = None,
@@ -609,7 +682,19 @@ def audit_document(
     return engine.audit_document(
         text,
         style_profile=style_profile,
+        locale=locale,
         terminology_terms=terminology_terms,
         full_project_text=full_project_text,
         document_title=document_title,
     )
+
+
+__all__ = [
+    "SUPPORTED_ENGLISH_LOCALES",
+    "DEFAULT_ENGLISH_LOCALE",
+    "COMMONWEALTH_ENGLISH_LOCALES",
+    "normalize_english_locale",
+    "STYLE_PROFILES",
+    "WritingQualityEngine",
+    "audit_document",
+]

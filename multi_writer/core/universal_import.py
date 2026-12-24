@@ -57,6 +57,7 @@ _logger = get_logger("core.universal_import")
 
 _OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _XML_XXE_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_XML_XXE_TEXT_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
 _CTRL_KEEP_WS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -66,6 +67,9 @@ MAX_TOTAL_BYTES: int = 150 * 1024 * 1024     # 150 MiB total uncompressed
 MAX_COMPRESSION_RATIO: float = 200.0         # guard on >1 MiB untrusted ZIP entries
 MAX_LATEX_INCLUDE_NODES: int = 256
 MAX_LATEX_INCLUDE_DEPTH: int = 16
+MAX_PDF_STREAM_BYTES: int = 32 * 1024 * 1024          # 32 MiB per PDF stream
+MAX_PDF_TOTAL_DECOMPRESSED_BYTES: int = 50 * 1024 * 1024  # 50 MiB cumulative across all streams
+MAX_PDF_DECOMPRESSION_RATIO: float = 100.0            # 100:1 max expansion (>256 KiB)
 
 SUPPORTED_INPUT_EXTENSIONS: Tuple[str, ...] = (
     ".md", ".markdown", ".txt",
@@ -146,22 +150,191 @@ def _decode_text_bytes(raw: bytes) -> str:
         return _clean_text(raw.decode("cp1252", errors="replace"))
 
 
+def _strip_fenced_code_linear(text: str) -> str:
+    """Strictly O(N) unwrapping of ```` ```lang\n...``` ```` fences."""
+    if "```" not in text:
+        return text
+    out: List[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        idx = text.find("```", pos)
+        if idx == -1:
+            out.append(text[pos:])
+            break
+        nl = text.find("\n", idx + 3)
+        if nl == -1:
+            out.append(text[pos:])
+            break
+        close = text.find("```", nl + 1)
+        if close == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:idx])
+        out.append(text[nl + 1 : close])
+        pos = close + 3
+    return "".join(out)
+
+
+def _strip_md_links_linear(text: str, *, images: bool) -> str:
+    """Strictly O(N) monotonic close-watermark scanner replacing ``![alt](url)`` or ``[label](url)``."""
+    open_tok = "![" if images else "["
+    if open_tok not in text or "](" not in text:
+        return text
+    out: List[str] = []
+    pos = 0
+    n = len(text)
+    olen = len(open_tok)
+    next_rb = -2
+    next_rp = -2
+    while pos < n:
+        idx = text.find(open_tok, pos)
+        if idx == -1:
+            out.append(text[pos:])
+            break
+        if next_rb != -1 and next_rb < idx + olen:
+            next_rb = text.find("]", idx + olen)
+        if next_rb == -1:
+            out.append(text[pos:])
+            break
+        if (not images and next_rb == idx + olen) or next_rb + 1 >= n or text[next_rb + 1] != "(":
+            out.append(text[pos : idx + olen])
+            pos = idx + olen
+            continue
+        if next_rp != -1 and next_rp < next_rb + 2:
+            next_rp = text.find(")", next_rb + 2)
+        if next_rp == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:idx])
+        out.append(text[idx + olen : next_rb])
+        pos = next_rp + 1
+    return "".join(out)
+
+
 def _markdown_to_plain(md: str) -> str:
-    txt = re.sub(r"```[^\n]*\n([\s\S]*?)```", r"\1", md or "")
-    txt = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", txt)
-    txt = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", txt)
+    txt = _strip_fenced_code_linear(md or "")
+    txt = _strip_md_links_linear(txt, images=True)
+    txt = _strip_md_links_linear(txt, images=False)
     txt = re.sub(r"(?m)^#{1,6}\s+", "", txt)
     txt = re.sub(r"[*_`~]+", "", txt)
     return txt.strip()
 
 
-def _parse_xml_bytes_safe(xml_bytes: bytes, label: str = "xml") -> ET.Element:
-    """Reject DOCTYPE/ENTITY declarations fail-closed before parsing XML via ElementTree."""
-    if _XML_XXE_RE.search(xml_bytes):
+_BARE_HTML5_DOCTYPE_BYTES_RE = re.compile(rb"<!\s*DOCTYPE\s+html\s*>", re.IGNORECASE)
+_BARE_HTML5_DOCTYPE_TEXT_RE = re.compile(r"<!\s*DOCTYPE\s+html\s*>", re.IGNORECASE)
+_XML_ARCHIVE_SCREEN_EXTS = (".xml", ".rels", ".xhtml", ".opf", ".ncx", ".svg", ".rdf")
+
+
+def _assert_no_xml_xxe(
+    xml_bytes: bytes,
+    label: str = "xml",
+    *,
+    allow_bare_html5_doctype: bool = False,
+) -> None:
+    """Reject DOCTYPE/ENTITY declarations fail-closed across all encodings (UTF-8/16/32 + NUL-stripped)."""
+    if not xml_bytes:
+        return
+    raw_check = _BARE_HTML5_DOCTYPE_BYTES_RE.sub(b"", xml_bytes) if allow_bare_html5_doctype else xml_bytes
+    if _XML_XXE_RE.search(raw_check):
         raise UniversalImportError(
             f"Blocked unsafe XML DOCTYPE/ENTITY declaration inside {label!r} (XXE/Billion-Laughs guard).",
             error_code="MW-E008",
         )
+    if b"\x00" in xml_bytes:
+        nul_stripped = xml_bytes.replace(b"\x00", b"")
+        if allow_bare_html5_doctype:
+            nul_stripped = _BARE_HTML5_DOCTYPE_BYTES_RE.sub(b"", nul_stripped)
+        if _XML_XXE_RE.search(nul_stripped):
+            raise UniversalImportError(
+                f"Blocked unsafe XML DOCTYPE/ENTITY declaration inside {label!r} (XXE/Billion-Laughs guard).",
+                error_code="MW-E008",
+            )
+    for enc in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+        decoded = xml_bytes.decode(enc, errors="replace")
+        if allow_bare_html5_doctype:
+            decoded = _BARE_HTML5_DOCTYPE_TEXT_RE.sub("", decoded)
+        if _XML_XXE_TEXT_RE.search(decoded):
+            raise UniversalImportError(
+                f"Blocked unsafe XML DOCTYPE/ENTITY declaration inside {label!r} (XXE/Billion-Laughs guard).",
+                error_code="MW-E008",
+            )
+        if enc.startswith("utf-16") and len(xml_bytes) > 1:
+            shifted = xml_bytes[1:].decode(enc, errors="replace")
+            if allow_bare_html5_doctype:
+                shifted = _BARE_HTML5_DOCTYPE_TEXT_RE.sub("", shifted)
+            if _XML_XXE_TEXT_RE.search(shifted):
+                raise UniversalImportError(
+                    f"Blocked unsafe XML DOCTYPE/ENTITY declaration inside {label!r} (XXE/Billion-Laughs guard).",
+                    error_code="MW-E008",
+                )
+
+
+def _screen_zip_xml_members(
+    members: Dict[str, bytes],
+    *,
+    allow_xhtml_html5_doctype: bool = False,
+) -> None:
+    """Screen ALL XML-family archive members AND any non-XML-extension targets referenced from .rels/.opf."""
+    screened: Set[str] = set()
+    for mname, mbytes in members.items():
+        low = mname.lower()
+        if low.endswith(_XML_ARCHIVE_SCREEN_EXTS):
+            allow_h5 = allow_xhtml_html5_doctype and low.endswith(".xhtml")
+            _assert_no_xml_xxe(mbytes, mname, allow_bare_html5_doctype=allow_h5)
+            screened.add(mname)
+
+    # Also screen any non-XML-extension targets referenced from .rels or .opf manifests
+    for mname, mbytes in members.items():
+        low = mname.lower()
+        if low.endswith(".rels"):
+            try:
+                rels_root = ET.fromstring(mbytes)
+            except ET.ParseError as exc:
+                log_suppressed(_logger, f"Skipped malformed .rels during XXE target scan: {mname!r}", exc)
+                continue
+            rels_dir = posixpath.dirname(mname)
+            base_dir = posixpath.dirname(rels_dir) if posixpath.basename(rels_dir).lower() == "_rels" else rels_dir
+            for rel_el in rels_root.iter():
+                if _local_tag(rel_el.tag) != "Relationship":
+                    continue
+                t_mode = str(rel_el.attrib.get("TargetMode") or "").strip().lower()
+                if t_mode == "external":
+                    continue
+                target = str(rel_el.attrib.get("Target") or "").replace("\\", "/").strip()
+                if not target or "://" in target:
+                    continue
+                if target.startswith("/"):
+                    cand = posixpath.normpath(target.lstrip("/"))
+                elif base_dir:
+                    cand = posixpath.normpath(posixpath.join(base_dir, target))
+                else:
+                    cand = posixpath.normpath(target)
+                if cand in members and cand not in screened:
+                    _assert_no_xml_xxe(members[cand], cand)
+                    screened.add(cand)
+        elif low.endswith(".opf"):
+            try:
+                opf_root = ET.fromstring(mbytes)
+            except ET.ParseError as exc:
+                log_suppressed(_logger, f"Skipped malformed .opf during XXE target scan: {mname!r}", exc)
+                continue
+            opf_dir = posixpath.dirname(mname)
+            for item_el in opf_root.iter():
+                if _local_tag(item_el.tag) != "item":
+                    continue
+                href = str(item_el.attrib.get("href") or "").replace("\\", "/").strip()
+                if not href or "://" in href:
+                    continue
+                cand = posixpath.normpath(posixpath.join(opf_dir, href)) if opf_dir else posixpath.normpath(href)
+                if cand in members and cand not in screened:
+                    _assert_no_xml_xxe(members[cand], cand)
+                    screened.add(cand)
+
+
+def _parse_xml_bytes_safe(xml_bytes: bytes, label: str = "xml") -> ET.Element:
+    """Reject DOCTYPE/ENTITY declarations fail-closed across all encodings before parsing XML via ElementTree."""
+    _assert_no_xml_xxe(xml_bytes, label)
     try:
         return ET.fromstring(xml_bytes)
     except ET.ParseError as exc:
@@ -187,8 +360,22 @@ def _read_hardened_zip(
     total_streamed = 0
     seen_lower: Set[str] = set()
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        infos = zf.infolist()
+    try:
+        zf_ctx = zipfile.ZipFile(zip_path, "r")
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+        raise UniversalImportError(
+            f"Corrupt or unreadable ZIP archive {os.path.basename(zip_path)!r}: {exc}",
+            error_code="MW-E009",
+        ) from exc
+
+    with zf_ctx as zf:
+        try:
+            infos = zf.infolist()
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+            raise UniversalImportError(
+                f"Corrupt ZIP directory in {os.path.basename(zip_path)!r}: {exc}",
+                error_code="MW-E009",
+            ) from exc
         if len(infos) > max_files:
             raise UniversalImportError(
                 f"Zip-Bomb protection: archive has {len(infos)} entries (limit: {max_files}).",
@@ -217,7 +404,7 @@ def _read_hardened_zip(
             if info.is_dir():
                 continue
 
-            low = norm.lower()
+            low = posixpath.normpath(norm).lstrip("/").lower()
             if low in seen_lower:
                 raise UniversalImportError(
                     f"Archive contains duplicate/colliding member {raw_name!r}.",
@@ -243,24 +430,32 @@ def _read_hardened_zip(
 
             chunks: List[bytes] = []
             member_read = 0
-            with zf.open(info, "r") as src:
-                while True:
-                    chunk = src.read(65536)
-                    if not chunk:
-                        break
-                    member_read += len(chunk)
-                    total_streamed += len(chunk)
-                    if member_read > max_member_bytes:
-                        raise UniversalImportError(
-                            f"Zip-Bomb protection: streamed member {raw_name!r} exceeded {max_member_bytes} bytes.",
-                            error_code="MW-E008",
-                        )
-                    if total_streamed > max_total_bytes:
-                        raise UniversalImportError(
-                            f"Zip-Bomb protection: total uncompressed size exceeded {max_total_bytes} bytes.",
-                            error_code="MW-E008",
-                        )
-                    chunks.append(chunk)
+            try:
+                with zf.open(info, "r") as src:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        member_read += len(chunk)
+                        total_streamed += len(chunk)
+                        if member_read > max_member_bytes:
+                            raise UniversalImportError(
+                                f"Zip-Bomb protection: streamed member {raw_name!r} exceeded {max_member_bytes} bytes.",
+                                error_code="MW-E008",
+                            )
+                        if total_streamed > max_total_bytes:
+                            raise UniversalImportError(
+                                f"Zip-Bomb protection: total uncompressed size exceeded {max_total_bytes} bytes.",
+                                error_code="MW-E008",
+                            )
+                        chunks.append(chunk)
+            except UniversalImportError:
+                raise
+            except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+                raise UniversalImportError(
+                    f"Corrupt or unreadable ZIP archive member {raw_name!r}: {exc}",
+                    error_code="MW-E009",
+                ) from exc
             members[norm] = b"".join(chunks)
 
     return members
@@ -454,10 +649,65 @@ class _SimpleHtmlToMarkdown(HTMLParser):
         return title, "\n\n".join(b for b in self._blocks if b.strip())
 
 
+def _strip_html_tags_linear(text: str) -> str:
+    """Strictly O(N) HTML tag stripper immune to unclosed ``<`` repetitions."""
+    if "<" not in text:
+        return text
+    out: List[str] = []
+    pos = 0
+    n = len(text)
+    while pos < n:
+        lt = text.find("<", pos)
+        if lt == -1:
+            out.append(text[pos:])
+            break
+        gt = text.find(">", lt + 1)
+        if gt == -1:
+            out.append(text[pos:])
+            break
+        if gt == lt + 1:
+            out.append(text[pos : gt + 1])
+            pos = gt + 1
+            continue
+        out.append(text[pos:lt])
+        pos = gt + 1
+    return "".join(out)
+
+
+def _extract_html_title_linear(raw_html: str) -> str:
+    """Strictly O(N) `<title>...</title>` extractor immune to repeated unclosed `<title>` tags."""
+    src = raw_html or ""
+    if not src:
+        return ""
+    low = src.lower()
+    first_close = low.find("</title>")
+    if first_close == -1:
+        return ""
+    n = len(low)
+    pos = 0
+    next_gt = -2
+    while pos < first_close:
+        idx = low.find("<title", pos, first_close)
+        if idx == -1:
+            return ""
+        after = idx + 6
+        if after < n and (low[after].isalnum() or low[after] == "_"):
+            pos = after
+            continue
+        if next_gt != -1 and next_gt < after:
+            next_gt = low.find(">", after)
+        if next_gt == -1 or next_gt >= first_close:
+            return ""
+        close_idx = low.find("</title>", next_gt + 1)
+        if close_idx == -1:
+            return ""
+        return html.unescape(_strip_html_tags_linear(src[next_gt + 1 : close_idx])).strip()
+    return ""
+
+
 def _html_to_markdown_safe(raw_html: str) -> Tuple[str, str]:
-    """Extract `<title>` safely, run `HTMLSanitizer.sanitize()`, then convert to Markdown."""
-    m_title = re.search(r"<title\b[^>]*>(.*?)</title>", raw_html or "", re.IGNORECASE | re.DOTALL)
-    extracted_title = html.unescape(re.sub(r"<[^>]+>", "", m_title.group(1))).strip() if m_title else ""
+    """Extract `<title>` safely in O(N) time, run `HTMLSanitizer.sanitize()`, then convert to Markdown."""
+    extracted_title = _extract_html_title_linear(raw_html or "")
     sanitized = HTMLSanitizer.sanitize(raw_html or "")
     parser = _SimpleHtmlToMarkdown()
     parser.feed(sanitized)
@@ -477,8 +727,13 @@ _LATEX_AUTHOR_RE = re.compile(r"\\author(?:\[[^\]]*\])?\s*\{([^{}]+)\}")
 
 
 def _strip_tex_comments(tex: str) -> str:
+    if "%" not in tex:
+        return tex
     out_lines: List[str] = []
     for line in tex.splitlines():
+        if "%" not in line:
+            out_lines.append(line)
+            continue
         res: List[str] = []
         i = 0
         n = len(line)
@@ -499,23 +754,119 @@ def _strip_tex_comments(tex: str) -> str:
     return "\n".join(out_lines)
 
 
+def _extract_latex_cmd_arg_linear(text: str, cmd: str) -> str:
+    """Strictly O(N) extractor for first ``\\cmd[opt?]{arg}`` with flat braces and monotonic close-watermarks."""
+    prefix = f"\\{cmd}"
+    if prefix not in text:
+        return ""
+    n = len(text)
+    plen = len(prefix)
+    pos = 0
+    next_rb = -2
+    next_ce = -2
+    while pos < n:
+        idx = text.find(prefix, pos)
+        if idx == -1:
+            return ""
+        cur = idx + plen
+        if cur < n and text[cur].isalpha():
+            pos = cur
+            continue
+        if cur < n and text[cur] == "[":
+            if next_rb != -1 and next_rb < cur + 1:
+                next_rb = text.find("]", cur + 1)
+            if next_rb != -1:
+                cur = next_rb + 1
+            else:
+                pos = cur + 1
+                continue
+        while cur < n and text[cur].isspace():
+            cur += 1
+        if cur >= n or text[cur] != "{":
+            pos = idx + plen
+            continue
+        if next_ce != -1 and next_ce < cur + 1:
+            next_ce = text.find("}", cur + 1)
+        if next_ce == -1:
+            return ""
+        inner = text[cur + 1 : next_ce]
+        if "{" not in inner and inner:
+            return inner.strip()
+        pos = cur + 1
+    return ""
+
+
+def _replace_latex_heading_linear(text: str, cmd: str, md_prefix: str) -> str:
+    """Strictly O(N) replacement for ``\\cmd*?[opt?]{inner}`` using monotonic close-watermarks."""
+    needle = f"\\{cmd}"
+    if needle not in text:
+        return text
+    out: List[str] = []
+    pos = 0
+    n = len(text)
+    nlen = len(needle)
+    next_rb = -2
+    next_ce = -2
+    while pos < n:
+        idx = text.find(needle, pos)
+        if idx == -1:
+            out.append(text[pos:])
+            break
+        cur = idx + nlen
+        if cur < n and text[cur].isalpha():
+            out.append(text[pos:cur])
+            pos = cur
+            continue
+        if cur < n and text[cur] == "*":
+            cur += 1
+        if cur < n and text[cur] == "[":
+            if next_rb != -1 and next_rb < cur + 1:
+                next_rb = text.find("]", cur + 1)
+            if next_rb != -1:
+                cur = next_rb + 1
+            else:
+                out.append(text[pos : idx + nlen])
+                pos = idx + nlen
+                continue
+        while cur < n and text[cur].isspace():
+            cur += 1
+        if cur >= n or text[cur] != "{":
+            out.append(text[pos : idx + nlen])
+            pos = idx + nlen
+            continue
+        if next_ce != -1 and next_ce < cur + 1:
+            next_ce = text.find("}", cur + 1)
+        if next_ce == -1:
+            out.append(text[pos:])
+            break
+        if text.find("{", cur + 1, next_ce) != -1:
+            out.append(text[pos : cur + 1])
+            pos = cur + 1
+            continue
+        out.append(text[pos:idx])
+        out.append(f"\n{md_prefix} {text[cur + 1 : next_ce]}\n")
+        pos = next_ce + 1
+    return "".join(out)
+
+
 def _tex_to_markdown(tex: str) -> Tuple[str, str, str]:
-    """Convert LaTeX source to readable Markdown and extract `(title, author, markdown)`."""
+    """Convert LaTeX source to readable Markdown and extract `(title, author, markdown)` in O(N) time."""
     cleaned = _strip_tex_comments(_clean_text(tex))
-    m_title = _LATEX_TITLE_RE.search(cleaned)
-    title = m_title.group(1).strip() if m_title else ""
-    m_author = _LATEX_AUTHOR_RE.search(cleaned)
-    author = m_author.group(1).strip() if m_author else ""
+    title = _extract_latex_cmd_arg_linear(cleaned, "title")
+    author = _extract_latex_cmd_arg_linear(cleaned, "author")
 
     body = cleaned
-    m_body = re.search(r"\\begin\{document\}([\s\S]*?)\\end\{document\}", cleaned)
-    if m_body:
-        body = m_body.group(1)
+    doc_start = cleaned.find("\\begin{document}")
+    if doc_start != -1:
+        body_start = doc_start + len("\\begin{document}")
+        doc_end = cleaned.find("\\end{document}", body_start)
+        if doc_end != -1:
+            body = cleaned[body_start:doc_end]
 
-    body = re.sub(r"\\chapter\*?(?:\[[^\]]*\])?\s*\{([^{}]*)\}", r"\n# \1\n", body)
-    body = re.sub(r"\\section\*?(?:\[[^\]]*\])?\s*\{([^{}]*)\}", r"\n## \1\n", body)
-    body = re.sub(r"\\subsection\*?(?:\[[^\]]*\])?\s*\{([^{}]*)\}", r"\n### \1\n", body)
-    body = re.sub(r"\\subsubsection\*?(?:\[[^\]]*\])?\s*\{([^{}]*)\}", r"\n#### \1\n", body)
+    body = _replace_latex_heading_linear(body, "chapter", "#")
+    body = _replace_latex_heading_linear(body, "section", "##")
+    body = _replace_latex_heading_linear(body, "subsection", "###")
+    body = _replace_latex_heading_linear(body, "subsubsection", "####")
     body = re.sub(r"\\textbf\{([^{}]*)\}", r"**\1**", body)
     body = re.sub(r"\\(?:textit|emph)\{([^{}]*)\}", r"*\1*", body)
     body = re.sub(r"\\texttt\{([^{}]*)\}", r"`\1`", body)
@@ -702,13 +1053,8 @@ def _import_ooxml_word(abs_path: str, fmt_name: str) -> ImportedDocument:
             f"Malformed {fmt_name.upper()} archive: missing `word/document.xml`.",
             error_code="MW-E009",
         )
-    # Validate all XML members against XXE / Billion-Laughs before parsing document.xml
-    for mname, mbytes in members.items():
-        if mname.lower().endswith((".xml", ".rels")) and _XML_XXE_RE.search(mbytes):
-            raise UniversalImportError(
-                f"Blocked unsafe XML DOCTYPE/ENTITY declaration in {mname!r}.",
-                error_code="MW-E008",
-            )
+    # Validate ALL XML-family members AND any non-XML .rels targets against XXE across all encodings
+    _screen_zip_xml_members(members)
 
     root = _parse_xml_bytes_safe(members["word/document.xml"], "word/document.xml")
     blocks: List[str] = []
@@ -835,11 +1181,224 @@ def _import_legacy_ole2_dot(abs_path: str, ext: str) -> ImportedDocument:
     )
 
 
-_PDF_ENCRYPT_RE = re.compile(rb"/Encrypt\s+(?:\d+\s+\d+\s+R|<<)")
-_PDF_STREAM_RE = re.compile(rb"(<<[\s\S]{0,4096}?>>)\s*stream\r?\n([\s\S]*?)\r?\n?endstream")
+_PDF_NAME_TOKEN_RE = re.compile(rb"/[^\s<>()\[\]{}/%]+")
+_PDF_NAME_HEX_RE = re.compile(rb"#([0-9A-Fa-f]{2})")
+_PDF_ENCRYPT_RE = re.compile(rb"/Encrypt(?:\s|%[^\r\n]*[\r\n])*(?:<<|\d+\s+\d+\s+R)")
 _PDF_TJ_STR_RE = re.compile(rb"\(((?:\\.|[^\\()])*)\)\s*Tj")
 _PDF_TJ_ARR_RE = re.compile(rb"\[([\s\S]{0,8192}?)\]\s*TJ")
 _PDF_LIT_RE = re.compile(rb"\(((?:\\.|[^\\()])*)\)")
+
+
+def _strip_pdf_streams_linear(raw: bytes) -> bytes:
+    """Strictly O(N) removal of PDF stream<EOL>...endstream bodies (breaks immediately when endstream absent)."""
+    if b"stream" not in raw:
+        return raw
+    out: List[bytes] = []
+    pos = 0
+    n = len(raw)
+    while pos < n:
+        idx = raw.find(b"stream", pos)
+        if idx == -1:
+            out.append(raw[pos:])
+            break
+        after = idx + 6
+        if after >= n:
+            out.append(raw[pos:])
+            break
+        if raw[after : after + 2] == b"\r\n":
+            body_start = after + 2
+        elif raw[after] in (10, 13):
+            body_start = after + 1
+        else:
+            out.append(raw[pos:after])
+            pos = after
+            continue
+        end_idx = raw.find(b"endstream", body_start)
+        if end_idx == -1:
+            out.append(raw[pos:])
+            break
+        out.append(raw[pos:idx])
+        out.append(b"stream\nendstream")
+        pos = end_idx + 9
+    return b"".join(out)
+
+
+def _strip_pdf_literal_strings_linear(raw: bytes) -> bytes:
+    """Strictly O(N) removal of non-nested PDF literal string payloads ``(...)``."""
+    if b"(" not in raw:
+        return raw
+    out: List[bytes] = []
+    pos = 0
+    n = len(raw)
+    while pos < n:
+        idx = raw.find(b"(", pos)
+        if idx == -1:
+            out.append(raw[pos:])
+            break
+        j = idx + 1
+        closed = False
+        restarted = False
+        while j < n:
+            b = raw[j]
+            if b == 92:  # '\\'
+                j += 2
+                continue
+            if b == 40:  # '('
+                out.append(raw[pos:j])
+                pos = j
+                restarted = True
+                break
+            if b == 41:  # ')'
+                out.append(raw[pos:idx])
+                out.append(b"()")
+                pos = j + 1
+                closed = True
+                break
+            j += 1
+        if closed or restarted:
+            continue
+        out.append(raw[pos:])
+        break
+    return b"".join(out)
+
+
+def _iter_pdf_streams_linear(raw: bytes):
+    """Strictly O(N) PDF stream iterator yielding ``(header_dict_bytes, body_bytes)`` (breaks immediately if endstream absent)."""
+    n = len(raw)
+    pos = 0
+    while pos < n:
+        s_idx = raw.find(b"stream", pos)
+        if s_idx == -1:
+            break
+        after = s_idx + 6
+        if after >= n:
+            break
+        if raw[after : after + 2] == b"\r\n":
+            body_start = after + 2
+        elif raw[after] in (10, 13):
+            body_start = after + 1
+        else:
+            pos = after
+            continue
+        e_idx = raw.find(b"endstream", body_start)
+        if e_idx == -1:
+            break
+        body_end = e_idx
+        if body_end >= body_start + 2 and raw[body_end - 2 : body_end] == b"\r\n":
+            body_end -= 2
+        elif body_end > body_start and raw[body_end - 1] in (10, 13):
+            body_end -= 1
+        ws_end = s_idx
+        while ws_end > pos and raw[ws_end - 1] in (9, 10, 12, 13, 32):
+            ws_end -= 1
+        if ws_end >= pos + 2 and raw[ws_end - 2 : ws_end] == b">>":
+            search_lo = max(pos, ws_end - 4096)
+            depth = 1
+            k = ws_end - 4
+            found_start = -1
+            while k >= search_lo:
+                two = raw[k : k + 2]
+                if two == b">>":
+                    depth += 1
+                    k -= 2
+                    continue
+                if two == b"<<":
+                    depth -= 1
+                    if depth == 0:
+                        found_start = k
+                        break
+                    k -= 2
+                    continue
+                k -= 1
+            if found_start != -1:
+                yield raw[found_start:ws_end], raw[body_start:body_end]
+        pos = e_idx + 9
+
+
+def _decode_pdf_name_escapes(raw: bytes) -> bytes:
+    """Decode ISO 32000-1 `#XX` hex escapes inside PDF name tokens (e.g., `/#45ncrypt` -> `/Encrypt`)."""
+    if b"#" not in raw:
+        return raw
+    return _PDF_NAME_TOKEN_RE.sub(
+        lambda m: _PDF_NAME_HEX_RE.sub(lambda hm: bytes([int(hm.group(1), 16)]), m.group(0))
+        if b"#" in m.group(0)
+        else m.group(0),
+        raw,
+    )
+
+
+def _has_pdf_encryption_marker(raw: bytes) -> bool:
+    """Fail-closed encryption check covering direct dicts (`/Encrypt<<`), `#XX` escapes, and XRef streams."""
+    stripped = _strip_pdf_streams_linear(raw)
+    stripped = _strip_pdf_literal_strings_linear(stripped)
+    decoded_structural = _decode_pdf_name_escapes(stripped)
+    if _PDF_ENCRYPT_RE.search(decoded_structural):
+        return True
+    # Secondary structural verification via pdf_toolkit parser (catches trailer/XRef /Encrypt cleanly)
+    try:
+        from ..references.pdf_toolkit import PdfEncryptionError, _ParsedPdfDocument, _assert_input_pdf_safe
+
+        _assert_input_pdf_safe(raw, label="PDF import")
+        _ParsedPdfDocument(raw)
+    except Exception as exc:
+        if exc.__class__.__name__ == "PdfEncryptionError":
+            return True
+        log_suppressed(_logger, "Non-fatal pdf_toolkit structural check during universal PDF import", exc)
+    return False
+
+
+def _decompress_pdf_flate_bounded(compressed: bytes, total_decompressed: List[int]) -> bytes:
+    """Stream-decompress a PDF FlateDecode stream under strict per-stream, ratio, and total byte caps."""
+    decomp = zlib.decompressobj()
+    chunks: List[bytes] = []
+    stream_out = 0
+    comp_len = len(compressed)
+    pending = compressed
+
+    while True:
+        piece = decomp.decompress(pending, 65536)
+        pending = decomp.unconsumed_tail
+        if piece:
+            n_piece = len(piece)
+            stream_out += n_piece
+            total_decompressed[0] += n_piece
+            if stream_out > MAX_PDF_STREAM_BYTES:
+                raise UniversalImportError(
+                    f"PDF FlateDecode stream exceeds safe decompression cap ({MAX_PDF_STREAM_BYTES} bytes).",
+                    error_code="MW-E008",
+                )
+            if total_decompressed[0] > MAX_PDF_TOTAL_DECOMPRESSED_BYTES:
+                raise UniversalImportError(
+                    f"PDF cumulative FlateDecode decompression exceeds safe cap ({MAX_PDF_TOTAL_DECOMPRESSED_BYTES} bytes).",
+                    error_code="MW-E008",
+                )
+            if stream_out > 256 * 1024 and comp_len > 0:
+                ratio = stream_out / float(comp_len)
+                if ratio > MAX_PDF_DECOMPRESSION_RATIO:
+                    raise UniversalImportError(
+                        f"PDF FlateDecode compression ratio ({ratio:.1f}x) exceeds safe cap ({MAX_PDF_DECOMPRESSION_RATIO:.0f}x).",
+                        error_code="MW-E008",
+                    )
+            chunks.append(piece)
+        if not pending:
+            break
+
+    tail = decomp.flush(65536)
+    if tail:
+        stream_out += len(tail)
+        total_decompressed[0] += len(tail)
+        if (
+            stream_out > MAX_PDF_STREAM_BYTES
+            or total_decompressed[0] > MAX_PDF_TOTAL_DECOMPRESSED_BYTES
+            or (stream_out > 256 * 1024 and comp_len > 0 and (stream_out / float(comp_len)) > MAX_PDF_DECOMPRESSION_RATIO)
+        ):
+            raise UniversalImportError(
+                "PDF FlateDecode stream exceeded safe decompression or ratio cap.",
+                error_code="MW-E008",
+            )
+        chunks.append(tail)
+
+    return b"".join(chunks)
 
 
 def _unescape_pdf_literal(raw_lit: bytes) -> str:
@@ -880,17 +1439,14 @@ def _unescape_pdf_literal(raw_lit: bytes) -> str:
 
 
 def _extract_pdf_text_stdlib(raw: bytes) -> List[str]:
-    """Pure-stdlib PDF content-stream text extractor (supports uncompressed & FlateDecode)."""
+    """Pure-stdlib PDF content-stream text extractor (supports uncompressed & bounded FlateDecode)."""
     lines: List[str] = []
-    for m in _PDF_STREAM_RE.finditer(raw):
-        hdr = m.group(1)
-        body = m.group(2)
+    total_decompressed = [0]
+    for raw_hdr, body in _iter_pdf_streams_linear(raw):
+        hdr = _decode_pdf_name_escapes(raw_hdr)
         if b"/FlateDecode" in hdr:
             try:
-                decomp = zlib.decompressobj()
-                body = decomp.decompress(body, MAX_MEMBER_BYTES + 1)
-                if len(body) > MAX_MEMBER_BYTES or decomp.unconsumed_tail:
-                    continue
+                body = _decompress_pdf_flate_bounded(body, total_decompressed)
             except zlib.error as exc:
                 log_suppressed(_logger, "Skipped non-text or malformed FlateDecode PDF stream", exc)
                 continue
@@ -915,9 +1471,9 @@ def _import_pdf(abs_path: str) -> ImportedDocument:
     """
     Hardened `.pdf` importer:
       - Enforces size cap and `%PDF-` magic verification.
-      - Detects password-encrypted PDFs (`/Encrypt`) and raises structured
-        `UniversalImportError(..., error_code="MW-E018")`.
-      - Extracts readable text cleanly via pure-stdlib stream decoding.
+      - Detects password-encrypted PDFs (`/Encrypt`, `/#45ncrypt`, `/Encrypt<<`, XRef `/Encrypt`)
+        and raises structured `UniversalImportError(..., error_code="MW-E018")`.
+      - Extracts readable text cleanly via bounded pure-stdlib stream decoding.
     """
     with open(abs_path, "rb") as fh:
         raw = fh.read(MAX_MEMBER_BYTES + 1)
@@ -931,7 +1487,7 @@ def _import_pdf(abs_path: str) -> ImportedDocument:
             f"Invalid PDF file header in {os.path.basename(abs_path)!r}.",
             error_code="MW-E009",
         )
-    if _PDF_ENCRYPT_RE.search(raw):
+    if _has_pdf_encryption_marker(raw):
         raise UniversalImportError(
             "Password-protected or encrypted PDF detected: a password is required before importing. "
             "Decrypt the PDF first and retry with an unlocked copy.",
@@ -971,6 +1527,8 @@ def _import_odf_text(abs_path: str, fmt_name: str) -> ImportedDocument:
             f"Malformed {fmt_name.upper()} archive: missing `content.xml`.",
             error_code="MW-E009",
         )
+    # Screen ALL XML-family members AND any non-XML targets across all encodings
+    _screen_zip_xml_members(members)
     root = _parse_xml_bytes_safe(members["content.xml"], "content.xml")
     blocks: List[str] = []
     title = ""
@@ -1117,6 +1675,7 @@ def _natural_num_key(name: str) -> Tuple[int, str]:
 def _import_pptx(abs_path: str, fmt_name: str) -> ImportedDocument:
     """Pure-stdlib hardened `.pptx` / `.potx` importer extracting slides AND speaker notes."""
     members = _read_hardened_zip(abs_path)
+    _screen_zip_xml_members(members)
     slide_keys = sorted(
         (k for k in members if re.fullmatch(r"ppt/slides/slide\d+\.xml", k, re.IGNORECASE)),
         key=_natural_num_key,
@@ -1221,6 +1780,7 @@ def _col_ref_to_index(cell_ref: str) -> int:
 def _import_xlsx(abs_path: str) -> ImportedDocument:
     """Pure-stdlib hardened `.xlsx` workbook importer (renders every sheet as a Markdown table)."""
     members = _read_hardened_zip(abs_path)
+    _screen_zip_xml_members(members)
     shared_strings: List[str] = []
     if "xl/sharedStrings.xml" in members:
         ss_root = _parse_xml_bytes_safe(members["xl/sharedStrings.xml"], "xl/sharedStrings.xml")
@@ -1322,6 +1882,7 @@ def _import_delimited(abs_path: str, fmt_name: str) -> ImportedDocument:
 def _import_epub(abs_path: str) -> ImportedDocument:
     """Hardened EPUB 2/3 importer following `META-INF/container.xml` -> OPF spine -> XHTML."""
     members = _read_hardened_zip(abs_path)
+    _screen_zip_xml_members(members, allow_xhtml_html5_doctype=True)
     if "META-INF/container.xml" not in members:
         raise UniversalImportError("Malformed EPUB: missing `META-INF/container.xml`.", error_code="MW-E009")
 
@@ -1355,6 +1916,12 @@ def _import_epub(abs_path: str) -> ImportedDocument:
             if item_id and href:
                 full_href = posixpath.normpath(posixpath.join(opf_dir, href)) if opf_dir else posixpath.normpath(href)
                 manifest_map[item_id] = full_href
+                if full_href in members:
+                    _assert_no_xml_xxe(
+                        members[full_href],
+                        full_href,
+                        allow_bare_html5_doctype=full_href.lower().endswith(".xhtml"),
+                    )
         elif ltag == "itemref":
             idref = str(el.attrib.get("idref") or "")
             if idref:
@@ -1479,24 +2046,163 @@ def _import_ipynb(abs_path: str) -> ImportedDocument:
     )
 
 
+def _parse_bibtex_entries_linear(raw_text: str) -> List[Dict[str, str]]:
+    """
+    Strictly O(N) brace-balanced BibTeX scanner using a precomputed delimiter stack map.
+    Immune to ReDoS / O(N^2) rescanning on unclosed entries such as ``"@article{" * 11000``.
+    """
+    n = len(raw_text)
+    if n == 0:
+        return []
+
+    # Single O(N) stack pass to precompute matching '{' -> '}' and '(' -> ')' indices
+    brace_match: Dict[int, int] = {}
+    paren_match: Dict[int, int] = {}
+    brace_stack: List[int] = []
+    paren_stack: List[int] = []
+    in_quote = False
+    i = 0
+    while i < n:
+        ch = raw_text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == '"' and not brace_stack:
+            in_quote = not in_quote
+        elif not in_quote:
+            if ch == "{":
+                brace_stack.append(i)
+            elif ch == "}":
+                if brace_stack:
+                    brace_match[brace_stack.pop()] = i
+            elif ch == "(" and not brace_stack:
+                paren_stack.append(i)
+            elif ch == ")" and not brace_stack:
+                if paren_stack:
+                    paren_match[paren_stack.pop()] = i
+        i += 1
+
+    entries: List[Dict[str, str]] = []
+    pos = 0
+    while pos < n:
+        at_idx = raw_text.find("@", pos)
+        if at_idx == -1:
+            break
+        j = at_idx + 1
+        while j < n and raw_text[j].isalpha():
+            j += 1
+        if j == at_idx + 1:
+            pos = at_idx + 1
+            continue
+        etype = raw_text[at_idx + 1 : j].lower()
+        while j < n and raw_text[j].isspace():
+            j += 1
+        if j >= n or raw_text[j] not in ("{", "("):
+            pos = j
+            continue
+        open_ch = raw_text[j]
+        close_idx = brace_match.get(j) if open_ch == "{" else paren_match.get(j)
+        if close_idx is None:
+            # Unclosed entry: skip past opener in O(1) without rescanning to EOF
+            pos = j + 1
+            continue
+
+        inner = raw_text[j + 1 : close_idx]
+        pos = close_idx + 1
+        if etype in ("comment", "preamble", "string"):
+            continue
+
+        comma_idx = inner.find(",")
+        if comma_idx == -1:
+            continue
+        citekey = inner[:comma_idx].strip()
+        if not citekey or any(c.isspace() for c in citekey):
+            continue
+
+        rec: Dict[str, str] = {"type": etype, "citekey": citekey}
+        body = inner[comma_idx + 1 :]
+        blen = len(body)
+        k = 0
+        while k < blen:
+            while k < blen and (body[k].isspace() or body[k] == ","):
+                k += 1
+            if k >= blen:
+                break
+            k_start = k
+            while k < blen and (body[k].isalnum() or body[k] in ("_", "-")):
+                k += 1
+            fkey = body[k_start:k].lower()
+            while k < blen and body[k].isspace():
+                k += 1
+            if not fkey or k >= blen or body[k] != "=":
+                # Advance past unrecognized token safely
+                if k == k_start:
+                    k += 1
+                continue
+            k += 1  # skip '='
+            while k < blen and body[k].isspace():
+                k += 1
+            if k >= blen:
+                break
+            val_parts: List[str] = []
+            while k < blen:
+                ch_v = body[k]
+                if ch_v == "{":
+                    depth = 1
+                    v_start = k + 1
+                    k += 1
+                    while k < blen and depth > 0:
+                        if body[k] == "\\" and k + 1 < blen:
+                            k += 2
+                            continue
+                        if body[k] == "{":
+                            depth += 1
+                        elif body[k] == "}":
+                            depth -= 1
+                        k += 1
+                    v_end = k - 1 if depth == 0 else blen
+                    val_parts.append(body[v_start:v_end])
+                elif ch_v == '"':
+                    v_start = k + 1
+                    k += 1
+                    depth = 0
+                    while k < blen:
+                        if body[k] == "\\" and k + 1 < blen:
+                            k += 2
+                            continue
+                        if body[k] == "{":
+                            depth += 1
+                        elif body[k] == "}":
+                            depth = max(0, depth - 1)
+                        elif body[k] == '"' and depth == 0:
+                            break
+                        k += 1
+                    val_parts.append(body[v_start:k])
+                    if k < blen and body[k] == '"':
+                        k += 1
+                else:
+                    v_start = k
+                    while k < blen and body[k] not in (",", "#", "\n", "\r"):
+                        k += 1
+                    val_parts.append(body[v_start:k].strip())
+                while k < blen and body[k].isspace():
+                    k += 1
+                if k < blen and body[k] == "#":
+                    k += 1
+                    while k < blen and body[k].isspace():
+                        k += 1
+                    continue
+                break
+            rec[fkey] = re.sub(r"\s+", " ", "".join(val_parts)).strip()
+        entries.append(rec)
+    return entries
+
+
 def _import_bibtex(abs_path: str) -> ImportedDocument:
     with open(abs_path, "rb") as fh:
         raw_text = _decode_text_bytes(fh.read()).lstrip("\ufeff")
 
-    entries: List[Dict[str, str]] = []
-    entry_starts = list(re.finditer(r"@([A-Za-z]+)\s*\{\s*([^,\s]+)\s*,", raw_text))
-    for i, m in enumerate(entry_starts):
-        etype = m.group(1).lower()
-        citekey = m.group(2).strip()
-        body_start = m.end()
-        body_end = entry_starts[i + 1].start() if (i + 1 < len(entry_starts)) else len(raw_text)
-        chunk = raw_text[body_start:body_end]
-        rec: Dict[str, str] = {"type": etype, "citekey": citekey}
-        for fm in re.finditer(r"([A-Za-z0-9_-]+)\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|\"([^\"]*)\"|(\d+))", chunk):
-            fkey = fm.group(1).lower()
-            fval = fm.group(2) if fm.group(2) is not None else (fm.group(3) if fm.group(3) is not None else (fm.group(4) or ""))
-            rec[fkey] = re.sub(r"\s+", " ", fval).strip()
-        entries.append(rec)
+    entries = _parse_bibtex_entries_linear(raw_text)
 
     md_lines = ["# References (BibTeX)"]
     for rec in entries:

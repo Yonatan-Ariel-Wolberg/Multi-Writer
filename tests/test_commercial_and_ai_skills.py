@@ -404,7 +404,7 @@ class TestModularOfflineAISkillEngine(unittest.TestCase):
             "reviewer_rebuttal_drafter",
         ]
         actual_ids = [s.skill_id for s in BUILTIN_SKILLS]
-        self.assertEqual(len(actual_ids), 65)
+        self.assertEqual(len(actual_ids), 67)
         for legacy_id in expected_ids:
             self.assertIn(legacy_id, actual_ids)
         self.assertEqual([s.skill_id for s in list_skills(self.temp_dir)], actual_ids)

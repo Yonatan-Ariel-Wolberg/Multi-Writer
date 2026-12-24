@@ -56,8 +56,6 @@ _INLINE_IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
 _INLINE_CITE_RE = re.compile(r"\[([^\[\]\n]*(?<![A-Za-z0-9_.])@[A-Za-z0-9_][^\[\]\n]*)\]")
 _INLINE_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _CITE_KEYS_RE = re.compile(r"(?<![A-Za-z0-9_.])@([A-Za-z0-9_][A-Za-z0-9_:\-.]*)")
-_SVG_DOCTYPE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b[^>]*>", re.IGNORECASE | re.DOTALL)
-_SVG_STYLE_EXT_URL_RE = re.compile(r"url\s*\(\s*['\"]?\s*(?!#)", re.IGNORECASE)
 
 
 def _strip_xml_illegal(text: Any) -> str:
@@ -73,59 +71,67 @@ def _xml_escape(text: Any, *, quote: bool = True) -> str:
 
 
 def _sanitize_svg_bytes(raw_bytes: bytes) -> bytes:
-    """Strip DTD/XXE, <script>, <foreignObject>, on* handlers, and external href/src/url() from SVG."""
+    """
+    Fail-closed multi-encoding XXE + unified hardened SVG sanitizer for EPUB assets.
+    Blocks DTD/ENTITY across UTF-8/16/32 & NUL-stripped payloads, unconditionally strips
+    <style>, SMIL (<animate*>/<set>/<discard>), <script>, <foreignObject>, <handler>/<listener>,
+    on* handlers, CSS escapes/comments, src()/image()/image-set()/cross-fade()/element(),
+    and external url(...)/href across all presentation attributes.
+    """
+    if not raw_bytes or not isinstance(raw_bytes, (bytes, bytearray, memoryview)):
+        return b""
+    raw = bytes(raw_bytes)
+    if len(raw) > _MAX_EPUB_IMAGE_BYTES:
+        return b""
     try:
-        text = raw_bytes.decode("utf-8", errors="replace")
-    except Exception as exc:
-        log_suppressed(_logger, "Failed decoding SVG bytes for EPUB sanitization", exc)
-        return b""
-    text = _strip_xml_illegal(text)
-    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
-        text = _SVG_DOCTYPE_RE.sub("", text)
-    try:
-        root = ET.fromstring(text.encode("utf-8"))
-    except ET.ParseError as exc:
-        log_suppressed(_logger, "Rejected malformed SVG during EPUB sanitization", exc)
-        return b""
+        from .odt_export import _assert_no_xml_xxe, _sanitize_odt_svg_bytes
 
-    def _local(tag: str) -> str:
-        return tag.split("}", 1)[-1].lower() if "}" in tag else tag.lower()
+        _assert_no_xml_xxe(raw, "epub_svg")
+        cleaned = _sanitize_odt_svg_bytes(raw)
+        if not cleaned:
+            return b""
+        root = ET.fromstring(cleaned)
+        svg_ns = "http://www.w3.org/2000/svg"
+        root_ns = root.tag[1 : root.tag.find("}")] if root.tag.startswith("{") and "}" in root.tag else ""
+        local_root = root.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
+        if local_root != "svg" or (root_ns and root_ns != svg_ns):
+            return b""
+        removed_nodes = False
+        _epub_blocked_attrs = frozenset({"base", "manifest", "profile", "background"})
 
-    if _local(root.tag) != "svg":
-        return b""
-
-    dangerous_tags = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video"}
-
-    def _clean(elem: ET.Element) -> None:
-        for child in list(elem):
-            if _local(child.tag) in dangerous_tags:
-                elem.remove(child)
-            else:
-                _clean(child)
-        for attr in list(elem.attrib):
-            lname = _local(attr)
-            val = _strip_xml_illegal(elem.attrib[attr])
-            if lname.startswith("on"):
-                del elem.attrib[attr]
-                continue
-            if lname in ("href", "src"):
-                compact = re.sub(r"[\x00-\x20\x7f]+", "", val).lower()
-                if compact.startswith("#"):
-                    elem.attrib[attr] = val
-                elif re.match(r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,", compact):
-                    elem.attrib[attr] = val
+        def _strip_style_and_foreign(el: ET.Element) -> None:
+            nonlocal removed_nodes
+            for ak in list(el.attrib.keys()):
+                alk = ak.rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
+                if alk in _epub_blocked_attrs:
+                    del el.attrib[ak]
+                    removed_nodes = True
+            for ch in list(el):
+                if not isinstance(ch.tag, str):
+                    el.remove(ch)
+                    removed_nodes = True
+                    continue
+                ch_ns = ch.tag[1 : ch.tag.find("}")] if ch.tag.startswith("{") and "}" in ch.tag else ""
+                if ch_ns and ch_ns != svg_ns:
+                    el.remove(ch)
+                    removed_nodes = True
+                    continue
+                ltag = ch.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
+                if ltag == "style":
+                    el.remove(ch)
+                    removed_nodes = True
                 else:
-                    del elem.attrib[attr]
-                continue
-            if lname == "style" and _SVG_STYLE_EXT_URL_RE.search(val):
-                elem.attrib[attr] = _SVG_STYLE_EXT_URL_RE.sub("url(#blocked-", val)
-                continue
-            elem.attrib[attr] = val
+                    _strip_style_and_foreign(ch)
 
-    _clean(root)
-    ET.register_namespace("", "http://www.w3.org/2000/svg")
-    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
-    return ET.tostring(root, encoding="utf-8", xml_declaration=False)
+        _strip_style_and_foreign(root)
+        if removed_nodes:
+            ET.register_namespace("", svg_ns)
+            ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+            return ET.tostring(root, encoding="utf-8", xml_declaration=False)
+        return cleaned
+    except (ValueError, ET.ParseError) as exc:
+        log_suppressed(_logger, "Rejected unsafe or malformed SVG during EPUB sanitization", exc)
+        return b""
 
 
 # =============================================================================
@@ -1633,7 +1639,7 @@ class FountainParser:
             return False
         # Strip trailing dual-dialogue caret and parenthetical extensions like (V.O.)
         core = s[:-1].strip() if s.endswith("^") else s
-        core_no_ext = re.sub(r"\s*\([^)]*\)\s*", " ", core).strip()
+        core_no_ext = re.sub(r"\s*\([^)]*\)\s*", " ", core).strip() if "(" in core else core
         if not core_no_ext:
             return False
         has_alpha = any(ch.isalpha() for ch in core_no_ext)
@@ -1693,20 +1699,51 @@ class FountainParser:
         # 2. Extract block / inline [[notes]] while recording them in doc.notes & elements
         cleaned_lines: List[str] = []
         body_str = "\n".join(body_lines)
-        # Strip boneyard /* ... */
-        body_str = re.sub(r"/\*.*?\*/", "", body_str, flags=re.DOTALL)
+        # Strip boneyard /* ... */ in strictly O(N) time
+        if "/*" in body_str:
+            by_parts: List[str] = []
+            pos_by = 0
+            n_by = len(body_str)
+            while pos_by < n_by:
+                s_by = body_str.find("/*", pos_by)
+                if s_by == -1:
+                    by_parts.append(body_str[pos_by:])
+                    break
+                e_by = body_str.find("*/", s_by + 2)
+                if e_by == -1:
+                    by_parts.append(body_str[pos_by:])
+                    break
+                by_parts.append(body_str[pos_by:s_by])
+                pos_by = e_by + 2
+            body_str = "".join(by_parts)
 
-        # Replace standalone note lines with per-call nonced sentinel tokens so user text cannot collide
+        # Replace standalone/inline [[notes]] with per-call nonced sentinel tokens in strictly O(N) time
         note_prefix = f"%%FOUNTAIN_NOTE_{secrets.token_hex(6)}_"
+        while note_prefix in body_str:
+            note_prefix = f"%%FOUNTAIN_NOTE_{secrets.token_hex(6)}_"
         note_tokens: Dict[str, str] = {}
-        def _capture_note(match):
-            note_txt = match.group(1).strip()
-            doc.notes.append(note_txt)
-            tok = f"{note_prefix}{len(note_tokens)}%%"
-            note_tokens[tok] = note_txt
-            return tok
-
-        body_str = cls.NOTE_RE.sub(_capture_note, body_str)
+        if "[[" in body_str:
+            nt_parts: List[str] = []
+            pos_nt = 0
+            n_nt = len(body_str)
+            while pos_nt < n_nt:
+                s_nt = body_str.find("[[", pos_nt)
+                if s_nt == -1:
+                    nt_parts.append(body_str[pos_nt:])
+                    break
+                e_nt = body_str.find("]]", s_nt + 2)
+                if e_nt == -1:
+                    nt_parts.append(body_str[pos_nt:])
+                    break
+                nt_parts.append(body_str[pos_nt:s_nt])
+                note_txt = body_str[s_nt + 2 : e_nt].strip()
+                doc.notes.append(note_txt)
+                tok = f"{note_prefix}{len(note_tokens)}%%"
+                note_tokens[tok] = note_txt
+                nt_parts.append(tok)
+                pos_nt = e_nt + 2
+            body_str = "".join(nt_parts)
+        note_tok_re = re.compile(re.escape(note_prefix) + r"\d+%%") if note_tokens else None
         cleaned_lines = body_str.split("\n")
 
         # 3. Line-by-line screenplay AST parsing
@@ -1730,30 +1767,36 @@ class FountainParser:
                 i += 1
                 continue
 
-            # Inline note stripping (notes already captured in doc.notes)
-            if note_prefix in s:
-                for tok, ntxt in note_tokens.items():
-                    if tok in s:
-                        s = s.replace(tok, "").strip()
+            # Inline note stripping (notes already captured in doc.notes) — strictly O(N) single-pass lookup
+            if note_tok_re is not None and note_prefix in s:
+                def _pop_inline_note(m: re.Match) -> str:
+                    tok = m.group(0)
+                    ntxt = note_tokens.get(tok)
+                    if ntxt is not None:
                         elements.append(FountainElement(type="note", text=ntxt))
+                        return ""
+                    return tok
+
+                s = note_tok_re.sub(_pop_inline_note, s).strip()
                 if not s:
                     i += 1
                     continue
 
             # Page break ===
-            if re.fullmatch(r"={3,}", s):
+            if s[0] == "=" and len(s) >= 3 and s.strip("=") == "":
                 elements.append(FountainElement(type="page_break", text=""))
                 i += 1
                 continue
 
             # Section # ...
-            m_sec = re.match(r"^(#{1,6})\s*(.+)$", s)
-            if m_sec:
-                sec_el = FountainElement(type="section", text=m_sec.group(2).strip(), depth=len(m_sec.group(1)))
-                elements.append(sec_el)
-                doc.sections.append(sec_el)
-                i += 1
-                continue
+            if s[0] == "#":
+                m_sec = re.match(r"^(#{1,6})\s*(.+)$", s)
+                if m_sec:
+                    sec_el = FountainElement(type="section", text=m_sec.group(2).strip(), depth=len(m_sec.group(1)))
+                    elements.append(sec_el)
+                    doc.sections.append(sec_el)
+                    i += 1
+                    continue
 
             # Synopsis = ...
             if s.startswith("=") and not s.startswith("==="):
@@ -1835,11 +1878,9 @@ class FountainParser:
                             i += 1
                             continue
                         break
-                    # Strip any inline notes captured
-                    if note_prefix in d_s:
-                        for tok, ntxt in note_tokens.items():
-                            if tok in d_s:
-                                d_s = d_s.replace(tok, "").strip()
+                    # Strip any inline notes captured — strictly O(N) C-speed single-pass strip
+                    if note_tok_re is not None and note_prefix in d_s:
+                        d_s = note_tok_re.sub("", d_s).strip()
                         if not d_s:
                             i += 1
                             continue
@@ -1886,9 +1927,8 @@ class FountainParser:
                 nxt = cleaned_lines[i].strip()
                 if nxt in note_tokens or nxt.startswith(("#", "=", ">", ".")):
                     break
-                if note_prefix in nxt:
-                    for tok in note_tokens:
-                        nxt = nxt.replace(tok, "").strip()
+                if note_tok_re is not None and note_prefix in nxt:
+                    nxt = note_tok_re.sub("", nxt).strip()
                 if nxt:
                     action_lines.append(nxt)
                 i += 1

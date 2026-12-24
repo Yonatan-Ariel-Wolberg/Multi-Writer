@@ -73,9 +73,11 @@ EXPECTED_60_SKILLS = [
     ("section_altitude_and_redundancy_guard", "B"),
     ("acronym_and_nomenclature_auditor", "B"),
     ("executive_summarizer", "B"),
-    # Suite C (6)
+    # Suite C (8)
     ("academic_rigor_style", "C"),
     ("anti_slop_de_ai_humanizer", "C"),
+    ("ai_signature_watermark_auditor", "C"),
+    ("ai_provenance_c2pa_and_forensics_playbook", "C"),
     ("conciseness_bloat_trimmer", "C"),
     ("dialect_and_grammar_consistency_auditor", "C"),
     ("readability_and_cognitive_load_coach", "C"),
@@ -140,7 +142,8 @@ EXPECTED_SUITE_K_SKILLS = [
     ("stageplay_poetry_and_prose_rhythm_coach", "K"),
 ]
 
-EXPECTED_65_SKILLS = EXPECTED_60_SKILLS + EXPECTED_SUITE_K_SKILLS
+EXPECTED_67_SKILLS = EXPECTED_60_SKILLS + EXPECTED_SUITE_K_SKILLS
+EXPECTED_66_SKILLS = EXPECTED_67_SKILLS
 
 LEGACY_15_IDS = [
     "academic_rigor_style",
@@ -417,22 +420,22 @@ class TestUnified60SkillCatalogueMetadata(unittest.TestCase):
     """Validates all 60 skills, Suites A–J counts, compact token budgets, aliases, and AST hygiene."""
 
     def test_exact_60_builtin_skills_suites_metadata_and_token_budgets(self):
-        self.assertEqual(len(BUILTIN_SKILLS), 65)
+        self.assertEqual(len(BUILTIN_SKILLS), 67)
         actual_pairs = [(s.skill_id, s.suite) for s in BUILTIN_SKILLS]
-        self.assertEqual(actual_pairs, EXPECTED_65_SKILLS)
+        self.assertEqual(actual_pairs, EXPECTED_67_SKILLS)
 
         # Every legacy 15 skill ID remains present and callable
         actual_ids = {s.skill_id for s in BUILTIN_SKILLS}
-        self.assertEqual(len(actual_ids), 65)
+        self.assertEqual(len(actual_ids), 67)
         for legacy_id in LEGACY_15_IDS:
             self.assertIn(legacy_id, actual_ids)
             self.assertIsNotNone(get_skill(legacy_id))
 
-        # Exact suite distribution A..K = 6,6,6,6,5,5,4,5,3,14,5
+        # Exact suite distribution A..K = 6,6,8,6,5,5,4,5,3,14,5
         suites = list_suites()
         self.assertEqual(len(suites), 11)
         expected_counts = {
-            "A": 6, "B": 6, "C": 6, "D": 6, "E": 5, "F": 5,
+            "A": 6, "B": 6, "C": 8, "D": 6, "E": 5, "F": 5,
             "G": 4, "H": 5, "I": 3, "J": 14, "K": 5,
         }
         for info in suites:

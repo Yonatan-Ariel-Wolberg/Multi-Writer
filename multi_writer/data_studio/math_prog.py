@@ -24,12 +24,51 @@ Key Exports:
 
 import math
 from dataclasses import dataclass
-from typing import List, Tuple, Optional, Callable, Dict, Any, Union
+from typing import List, Tuple, Optional, Callable, Dict, Any, Union, Sequence
 
 
 # ==============================================================================
 # 1. Pure Python Matrix & Vector Algebra
 # ==============================================================================
+
+_MAX_NUMERICAL_STEPS = 1_000_000
+
+
+def _require_finite_float(val: Any, name: str = "value") -> float:
+    if isinstance(val, bool) or val is None:
+        raise ValueError(f"{name} must be a finite numeric value, got {val!r}")
+    try:
+        fv = float(val)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a finite numeric value, got {val!r}") from exc
+    if not math.isfinite(fv):
+        raise ValueError(f"{name} must be finite (got {val!r})")
+    return fv
+
+
+def _require_step_count(val: Any, name: str = "n_intervals", max_steps: int = _MAX_NUMERICAL_STEPS) -> int:
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"{name} must be a non-bool integer in [1, {max_steps}], got {val!r}")
+    if val < 1 or val > max_steps:
+        raise ValueError(f"{name} must be in [1, {max_steps}], got {val!r}")
+    return val
+
+
+def _validate_finite_vector(vec: Sequence[Any], name: str = "vector") -> List[float]:
+    return [_require_finite_float(x, f"{name}[{i}]") for i, x in enumerate(vec)]
+
+
+def _validate_finite_matrix(matrix: Sequence[Sequence[Any]], name: str = "matrix") -> List[List[float]]:
+    if not matrix:
+        return []
+    out: List[List[float]] = []
+    cols = len(matrix[0])
+    for r_idx, row in enumerate(matrix):
+        if len(row) != cols:
+            raise ValueError(f"{name} has inconsistent row lengths at row {r_idx}")
+        out.append([_require_finite_float(v, f"{name}[{r_idx}][{c_idx}]") for c_idx, v in enumerate(row)])
+    return out
+
 
 class MatrixEngine:
     """High-precision matrix algebra and linear system solver."""
@@ -49,41 +88,58 @@ class MatrixEngine:
     def transpose(matrix: List[List[float]]) -> List[List[float]]:
         if not matrix or not matrix[0]:
             return []
-        rows = len(matrix)
-        cols = len(matrix[0])
-        return [[matrix[r][c] for r in range(rows)] for c in range(cols)]
+        mat = _validate_finite_matrix(matrix, "matrix")
+        rows = len(mat)
+        cols = len(mat[0])
+        return [[mat[r][c] for r in range(rows)] for c in range(cols)]
 
     @staticmethod
     def matmul(a: List[List[float]], b: List[List[float]]) -> List[List[float]]:
-        rows_a, cols_a = len(a), len(a[0])
-        rows_b, cols_b = len(b), len(b[0])
+        if not a or not a[0] or not b or not b[0]:
+            raise ValueError("Matrix multiplication requires non-empty matrices")
+        ma = _validate_finite_matrix(a, "a")
+        mb = _validate_finite_matrix(b, "b")
+        rows_a, cols_a = len(ma), len(ma[0])
+        rows_b, cols_b = len(mb), len(mb[0])
         if cols_a != rows_b:
             raise ValueError(f"Matrix dimension mismatch for multiplication: {cols_a} != {rows_b}")
         res = [[0.0 for _ in range(cols_b)] for _ in range(rows_a)]
         # Iterate in i-k-j order so a[i][k] is hoisted and row b[k] is traversed contiguously
         for i in range(rows_a):
             for k in range(cols_a):
-                aik = a[i][k]
+                aik = ma[i][k]
                 for j in range(cols_b):
-                    res[i][j] += aik * b[k][j]
+                    res[i][j] += aik * mb[k][j]
         return res
 
     @staticmethod
     def mat_vec_mul(a: List[List[float]], v: List[float]) -> List[float]:
-        rows, cols = len(a), len(a[0])
-        if cols != len(v):
-            raise ValueError(f"Dimension mismatch for mat-vec multiplication: {cols} != {len(v)}")
-        return [sum(a[r][c] * v[c] for c in range(cols)) for r in range(rows)]
+        if not a or not a[0]:
+            raise ValueError("mat_vec_mul requires a non-empty matrix")
+        ma = _validate_finite_matrix(a, "a")
+        vv = _validate_finite_vector(v, "v")
+        rows, cols = len(ma), len(ma[0])
+        if cols != len(vv):
+            raise ValueError(f"Dimension mismatch for mat-vec multiplication: {cols} != {len(vv)}")
+        return [sum(ma[r][c] * vv[c] for c in range(cols)) for r in range(rows)]
 
     @staticmethod
     def dot_product(u: List[float], v: List[float]) -> float:
-        if len(u) != len(v):
-            raise ValueError(f"Vector length mismatch: {len(u)} != {len(v)}")
-        return sum(u[i] * v[i] for i in range(len(u)))
+        uu = _validate_finite_vector(u, "u")
+        vv = _validate_finite_vector(v, "v")
+        if len(uu) != len(vv):
+            raise ValueError(f"Vector length mismatch: {len(uu)} != {len(vv)}")
+        return sum(uu[i] * vv[i] for i in range(len(uu)))
 
     @staticmethod
     def norm(v: List[float]) -> float:
-        return math.sqrt(sum(x * x for x in v))
+        vv = _validate_finite_vector(v, "v")
+        if not vv:
+            return 0.0
+        res = math.hypot(*vv)
+        if not math.isfinite(res):
+            raise ValueError("Vector Euclidean norm overflowed to a non-finite value")
+        return res
 
     @staticmethod
     def determinant(matrix: List[List[float]]) -> float:
@@ -91,7 +147,7 @@ class MatrixEngine:
         n = len(matrix)
         if any(len(r) != n for r in matrix):
             raise ValueError("Determinant requires a square matrix")
-        a = [list(r) for r in matrix]
+        a = _validate_finite_matrix(matrix, "matrix")
         det = 1.0
         for i in range(n):
             # Partial pivoting maximizes |pivot| in column i to limit rounding error
@@ -119,8 +175,9 @@ class MatrixEngine:
         n = len(matrix)
         if any(len(r) != n for r in matrix):
             raise ValueError("Inverse requires a square matrix")
+        clean_mat = _validate_finite_matrix(matrix, "matrix")
         # Augmented matrix [A | I]; Gauss-Jordan reduces left block to I so right block becomes A^-1
-        aug = [list(matrix[i]) + [1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
+        aug = [list(clean_mat[i]) + [1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
         for i in range(n):
             # Partial pivoting avoids dividing by tiny pivots and improves numerical conditioning
             pivot = i
@@ -148,7 +205,9 @@ class MatrixEngine:
         n = len(a)
         if len(b) != n or any(len(r) != n for r in a):
             raise ValueError("Dimension mismatch in linear system")
-        aug = [list(a[i]) + [b[i]] for i in range(n)]
+        ma = _validate_finite_matrix(a, "a")
+        vb = _validate_finite_vector(b, "b")
+        aug = [list(ma[i]) + [vb[i]] for i in range(n)]
         # Forward elimination
         for i in range(n):
             pivot = i
@@ -174,33 +233,41 @@ class MatrixEngine:
     def cholesky(matrix: List[List[float]]) -> List[List[float]]:
         """Cholesky decomposition A = L L^T for symmetric positive-definite matrix."""
         n = len(matrix)
+        if any(len(r) != n for r in matrix):
+            raise ValueError("Cholesky requires a square matrix")
+        mat = _validate_finite_matrix(matrix, "matrix")
         l = [[0.0] * n for _ in range(n)]
         for i in range(n):
             for j in range(i + 1):
                 s = sum(l[i][k] * l[j][k] for k in range(j))
                 if i == j:
-                    val = matrix[i][i] - s
+                    val = mat[i][i] - s
                     # Positive-definite matrices strictly require positive Schur complements before sqrt
                     if val <= 0:
                         raise ValueError("Matrix is not positive definite")
                     l[i][j] = math.sqrt(val)
                 else:
-                    l[i][j] = (matrix[i][j] - s) / l[j][j]
+                    l[i][j] = (mat[i][j] - s) / l[j][j]
         return l
 
     @staticmethod
     def qr_decomposition(matrix: List[List[float]]) -> Tuple[List[List[float]], List[List[float]]]:
         """True Modified Gram-Schmidt QR decomposition: A = Q R."""
-        m = len(matrix)
-        n = len(matrix[0])
+        if not matrix or not matrix[0]:
+            raise ValueError("QR decomposition requires a non-empty matrix")
+        mat = _validate_finite_matrix(matrix, "matrix")
+        m = len(mat)
+        n = len(mat[0])
         q = [[0.0] * n for _ in range(m)]
         r = [[0.0] * n for _ in range(n)]
         # Working copies of columns updated in-place as each q_j is computed.
         # Modified Gram-Schmidt projects each remaining column k against the newly formed q_j
         # immediately, avoiding the catastrophic loss of orthogonality seen in Classical GS.
-        v_cols = [[float(matrix[row][col]) for row in range(m)] for col in range(n)]
+        v_cols = [[float(mat[row][col]) for row in range(m)] for col in range(n)]
         for j in range(n):
             r_jj = MatrixEngine.norm(v_cols[j])
+            if not math.isfinite(r_jj):
+                raise ValueError("QR decomposition column norm overflowed to a non-finite value")
             r[j][j] = r_jj
             if r_jj > 1e-12:
                 q_j = [v_cols[j][row] / r_jj for row in range(m)]
@@ -209,8 +276,13 @@ class MatrixEngine:
                 # Re-orthogonalize all trailing columns in-place against q_j
                 for k in range(j + 1, n):
                     r_jk = MatrixEngine.dot_product(q_j, v_cols[k])
+                    if not math.isfinite(r_jk):
+                        raise ValueError("QR decomposition projection overflowed to a non-finite value")
                     r[j][k] = r_jk
-                    v_cols[k] = [v_cols[k][row] - r_jk * q_j[row] for row in range(m)]
+                    updated_col = [v_cols[k][row] - r_jk * q_j[row] for row in range(m)]
+                    if not all(math.isfinite(val) for val in updated_col):
+                        raise ValueError("QR decomposition residual column overflowed to a non-finite value")
+                    v_cols[k] = updated_col
             else:
                 # Rank-deficient column: emit zero vector instead of dividing by near-zero norm
                 for row in range(m):
@@ -227,10 +299,12 @@ class MatrixEngine:
         n = len(matrix)
         if n == 0:
             return [], []
+        if any(len(r) != n for r in matrix):
+            raise ValueError("eigenvalues_symmetric requires a square matrix")
+        a = _validate_finite_matrix(matrix, "matrix")
         if n == 1:
-            return [float(matrix[0][0])], [[1.0]]
+            return [float(a[0][0])], [[1.0]]
 
-        a = [[float(val) for val in r] for r in matrix]
         v = MatrixEngine.identity(n)
         # Scale iteration ceiling quadratically with n because each Jacobi sweep visits O(n^2) pairs
         eff_max_iter = max(max_iter, 50 * n * n)
@@ -691,43 +765,62 @@ class OptimizeEngine:
     @staticmethod
     def root_newton(func: Callable[[float], float], x0: float, fprime: Optional[Callable[[float], float]] = None, tol: float = 1e-7, max_iter: int = 100) -> float:
         """1D root finding using Newton-Raphson with numerical derivative fallback."""
-        x = float(x0)
+        x = _require_finite_float(x0, "x0")
+        tol_f = _require_finite_float(tol, "tol")
+        if tol_f <= 0.0:
+            raise ValueError(f"tol must be > 0, got {tol!r}")
+        max_it = _require_step_count(max_iter, "max_iter")
         h = 1e-6
-        for _ in range(max_iter):
-            fx = func(x)
-            if abs(fx) < tol:
+        for _ in range(max_it):
+            fx = _require_finite_float(func(x), "f(x)")
+            if abs(fx) < tol_f:
                 return x
             # Central difference fallback provides O(h^2) derivative accuracy without analytic fprime
-            dfx = fprime(x) if fprime else (func(x + h) - func(x - h)) / (2 * h)
+            dfx = _require_finite_float(
+                fprime(x) if fprime else (func(x + h) - func(x - h)) / (2 * h),
+                "f'(x)",
+            )
             if abs(dfx) < 1e-12:
                 # Perturb to escape local flat spot / stationary point instead of dividing by zero
                 x += 0.01
                 continue
             step = fx / dfx
             x -= step
-            if abs(step) < tol:
+            if not math.isfinite(x):
+                raise ValueError("Newton-Raphson iterate diverged to non-finite value")
+            if abs(step) < tol_f:
                 return x
         return x
 
     @staticmethod
     def root_bisection(func: Callable[[float], float], a: float, b: float, tol: float = 1e-7, max_iter: int = 100) -> float:
-        """Robust 1D root finding via bisection."""
-        fa = func(a)
-        fb = func(b)
-        if fa * fb > 0:
-            raise ValueError(f"Root not bracketed: f({a})={fa}, f({b})={fb}")
-        for _ in range(max_iter):
-            mid = 0.5 * (a + b)
-            fmid = func(mid)
-            if abs(fmid) < tol or (b - a) * 0.5 < tol:
+        """Robust 1D root finding via bisection (underflow-safe sign comparison via math.copysign)."""
+        a_f = _require_finite_float(a, "a")
+        b_f = _require_finite_float(b, "b")
+        tol_f = _require_finite_float(tol, "tol")
+        if tol_f <= 0.0:
+            raise ValueError(f"tol must be > 0, got {tol!r}")
+        max_it = _require_step_count(max_iter, "max_iter")
+        fa = _require_finite_float(func(a_f), "f(a)")
+        fb = _require_finite_float(func(b_f), "f(b)")
+        if fa == 0.0:
+            return a_f
+        if fb == 0.0:
+            return b_f
+        if math.copysign(1.0, fa) == math.copysign(1.0, fb):
+            raise ValueError(f"Root not bracketed: f({a_f})={fa}, f({b_f})={fb}")
+        for _ in range(max_it):
+            mid = a_f + 0.5 * (b_f - a_f)
+            fmid = _require_finite_float(func(mid), "f(mid)")
+            if fmid == 0.0 or abs(fmid) < tol_f or abs(b_f - a_f) * 0.5 < tol_f:
                 return mid
-            if fa * fmid < 0:
-                b = mid
+            if math.copysign(1.0, fa) != math.copysign(1.0, fmid):
+                b_f = mid
                 fb = fmid
             else:
-                a = mid
+                a_f = mid
                 fa = fmid
-        return 0.5 * (a + b)
+        return a_f + 0.5 * (b_f - a_f)
 
     @staticmethod
     def minimize_nelder_mead(func: Callable[[List[float]], float], x0: List[float], tol: float = 1e-6, max_iter: int = 500) -> List[float]:
@@ -735,11 +828,18 @@ class OptimizeEngine:
         Multivariate unconstrained minimization using Nelder-Mead Simplex method.
         Requires no gradient computation.
         """
-        n = len(x0)
+        x0_clean = _validate_finite_vector(x0, "x0")
+        if not x0_clean:
+            raise ValueError("x0 must be a non-empty finite vector")
+        tol_f = _require_finite_float(tol, "tol")
+        if tol_f <= 0.0:
+            raise ValueError(f"tol must be > 0, got {tol!r}")
+        max_it = _require_step_count(max_iter, "max_iter")
+        n = len(x0_clean)
         # Create initial non-degenerate n+1 simplex using a 5% relative step (0.05 floor at zero)
-        simplex = [list(x0)]
+        simplex = [list(x0_clean)]
         for i in range(n):
-            pt = list(x0)
+            pt = list(x0_clean)
             pt[i] += 0.05 if abs(pt[i]) < 1e-12 else 0.05 * abs(pt[i])
             simplex.append(pt)
 
@@ -748,12 +848,12 @@ class OptimizeEngine:
         rho = 0.5    # contraction
         sigma = 0.5  # shrink
 
-        for _ in range(max_iter):
+        for _ in range(max_it):
             # Sort simplex vertices by function value
-            simplex.sort(key=lambda pt: func(pt))
-            f_best = func(simplex[0])
-            f_worst = func(simplex[-1])
-            if abs(f_worst - f_best) < tol:
+            simplex.sort(key=lambda pt: _require_finite_float(func(pt), "f(pt)"))
+            f_best = _require_finite_float(func(simplex[0]), "f_best")
+            f_worst = _require_finite_float(func(simplex[-1]), "f_worst")
+            if abs(f_worst - f_best) < tol_f:
                 break
 
             # Centroid of all points except worst
@@ -761,22 +861,22 @@ class OptimizeEngine:
 
             # 1. Reflection
             xr = [centroid[j] + alpha * (centroid[j] - simplex[-1][j]) for j in range(n)]
-            fr = func(xr)
+            fr = _require_finite_float(func(xr), "f(xr)")
 
-            if f_best <= fr < func(simplex[-2]):
+            if f_best <= fr < _require_finite_float(func(simplex[-2]), "f(simplex[-2])"):
                 simplex[-1] = xr
                 continue
 
             # 2. Expansion
             if fr < f_best:
                 xe = [centroid[j] + gamma * (xr[j] - centroid[j]) for j in range(n)]
-                fe = func(xe)
+                fe = _require_finite_float(func(xe), "f(xe)")
                 simplex[-1] = xe if fe < fr else xr
                 continue
 
             # 3. Contraction
             xc = [centroid[j] + rho * (simplex[-1][j] - centroid[j]) for j in range(n)]
-            fc = func(xc)
+            fc = _require_finite_float(func(xc), "f(xc)")
             if fc < f_worst:
                 simplex[-1] = xc
                 continue
@@ -791,20 +891,36 @@ class OptimizeEngine:
     @staticmethod
     def derivative(func: Callable[[float], float], x: float, h: float = 1e-6) -> float:
         """Central difference numerical derivative f'(x)."""
-        return (func(x + h) - func(x - h)) / (2.0 * h)
+        x_f = _require_finite_float(x, "x")
+        h_f = _require_finite_float(h, "h")
+        if h_f <= 0.0:
+            raise ValueError(f"h must be > 0, got {h!r}")
+        return (_require_finite_float(func(x_f + h_f), "f(x+h)") - _require_finite_float(func(x_f - h_f), "f(x-h)")) / (2.0 * h_f)
 
     @staticmethod
     def integrate_simpson(func: Callable[[float], float], a: float, b: float, n_intervals: int = 100) -> float:
         """Numerical definite integration using composite Simpson's 1/3 rule."""
+        a_f = _require_finite_float(a, "a")
+        b_f = _require_finite_float(b, "b")
+        span = b_f - a_f
+        if not math.isfinite(span):
+            raise ValueError(f"Integration interval (b - a) overflowed to non-finite value: a={a_f!r}, b={b_f!r}")
+        n_eff = _require_step_count(n_intervals, "n_intervals")
         # Composite Simpson's 1/3 rule requires an even number of subintervals so quadratic panels pair cleanly
-        if n_intervals % 2 != 0:
-            n_intervals += 1
-        h = (b - a) / n_intervals
-        total = func(a) + func(b)
-        for i in range(1, n_intervals):
-            x = a + i * h
-            total += 4.0 * func(x) if i % 2 != 0 else 2.0 * func(x)
-        return (h / 3.0) * total
+        if n_eff % 2 != 0:
+            n_eff += 1
+        h = span / n_eff
+        total = _require_finite_float(func(a_f), "f(a)") + _require_finite_float(func(b_f), "f(b)")
+        for i in range(1, n_eff):
+            x = a_f + i * h
+            fx = _require_finite_float(func(x), "f(x)")
+            total += 4.0 * fx if i % 2 != 0 else 2.0 * fx
+            if not math.isfinite(total):
+                raise ValueError("Simpson integration accumulator overflowed to non-finite value")
+        res = (h / 3.0) * total
+        if not math.isfinite(res):
+            raise ValueError("Simpson integration result overflowed to non-finite value")
+        return res
 
     @staticmethod
     def rk4_ode_solve(
@@ -817,20 +933,31 @@ class OptimizeEngine:
         Solves dy/dt = f(t, y), y(t0) = y0 using Runge-Kutta 4th Order.
         Returns: (t_points, y_points)
         """
-        t0, t_end = t_span
-        dt = (t_end - t0) / n_steps
+        y0_f = _require_finite_float(y0, "y0")
+        t0, t_end = _require_finite_float(t_span[0], "t0"), _require_finite_float(t_span[1], "t_end")
+        span = t_end - t0
+        if not math.isfinite(span):
+            raise ValueError(f"ODE time span (t_end - t0) overflowed to non-finite value: t0={t0!r}, t_end={t_end!r}")
+        n_eff = _require_step_count(n_steps, "n_steps")
+        dt = span / n_eff
         t_vals = [t0]
-        y_vals = [y0]
+        y_vals = [y0_f]
         t = t0
-        y = y0
+        y = y0_f
 
-        for _ in range(n_steps):
-            k1 = dt * f(t, y)
-            k2 = dt * f(t + 0.5 * dt, y + 0.5 * k1)
-            k3 = dt * f(t + 0.5 * dt, y + 0.5 * k2)
-            k4 = dt * f(t + dt, y + k3)
+        for _ in range(n_eff):
+            k1 = dt * _require_finite_float(f(t, y), "f(t, y)")
+            k2 = dt * _require_finite_float(f(t + 0.5 * dt, y + 0.5 * k1), "f(t+dt/2, y+k1/2)")
+            k3 = dt * _require_finite_float(f(t + 0.5 * dt, y + 0.5 * k2), "f(t+dt/2, y+k2/2)")
+            k4 = dt * _require_finite_float(f(t + dt, y + k3), "f(t+dt, y+k3)")
+            if not all(math.isfinite(k) for k in (k1, k2, k3, k4)):
+                raise ValueError("RK4 stage slope overflowed to non-finite value")
             y += (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0
+            if not math.isfinite(y):
+                raise ValueError("RK4 integration diverged to non-finite value")
             t += dt
+            if not math.isfinite(t):
+                raise ValueError("RK4 time coordinate overflowed to non-finite value")
             t_vals.append(t)
             y_vals.append(y)
 

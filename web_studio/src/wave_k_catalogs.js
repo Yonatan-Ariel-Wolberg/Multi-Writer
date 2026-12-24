@@ -1,5 +1,5 @@
 /* ============================================================================
- * Multi-Writer Web Studio — Typography, 506-Symbol & Smart Diagram Catalogs
+ * Multi-Writer Web Studio — Typography, 509-Symbol & Smart Diagram Catalogs
  * ============================================================================
  * Module:       web_studio/src/wave_k_catalogs.js
  * Layer / Role: Web Studio (Static Frozen Catalogs for InkFlow / Typeset Studio
@@ -10,10 +10,10 @@
  * Purpose:
  *   Declares immutable `Object.freeze()` static catalogs shared across all
  *   Web Studio editors: SIL OFL 1.1 commercial-safe font stacks (including
- *   Hebrew & Rashi script), 8–72 pt typography scale, 38 code-block language
- *   specifications (10 pt monospace), 506 cross-editor symbols across 15
- *   categories (incl. Hebrew, Niqqud & Rashi), 7 FlowSketch diagram families,
- *   SlideCraft transitions, and UK/US StyleGuard spelling pairs.
+ *   Hebrew, Rashi & Cursive Ktav/Solitreo scripts), 8–72 pt typography scale,
+ *   38 code-block language specifications (10 pt monospace), 509 cross-editor
+ *   symbols across 14 categories (incl. Hebrew & Niqqud), 7 FlowSketch diagram
+ *   families, SlideCraft transitions, and UK/US StyleGuard spelling pairs.
  *
  * Security & Rootless Invariants:
  *   - Pure frozen data definitions: zero network access, zero dynamic code
@@ -21,15 +21,16 @@
  *
  * Key Exports (Studio Scope):
  *   - `CODE_BLOCK_FONT_SIZE_PT`, `FONT_SIZE_PT_PRESETS`, `SIL_OFL_FONT_CATALOG`,
- *     `RASHI_HEBREW_FONT_STACK`, `CODE_LANGUAGE_SPECS`
+ *     `RASHI_HEBREW_FONT_STACK`, `KTAV_HEBREW_FONT_STACK`,
+ *     `SOLITREO_HEBREW_FONT_STACK`, `CODE_LANGUAGE_SPECS`
  *   - `CROSS_EDITOR_SYMBOL_GROUPS`, `CROSS_EDITOR_SYMBOL_CATEGORIES`,
  *     `CROSS_EDITOR_SYMBOL_CATALOG`, `SMART_DIAGRAM_FAMILIES`,
  *     `SLIDE_TRANSITION_SPECS`, `SLIDE_REVEAL_MODES`
  * ============================================================================ */
         // =====================================================================
-        // Wave K Catalogs: SIL OFL 1.1 Fonts (incl. Hebrew & Rashi Script),
-        // 8-72 pt Scale, 38 Code Languages (10 pt monospace), 506 Cross-Editor
-        // Symbols (15 Categories incl. Hebrew, Niqqud & Rashi), 7 Smart Diagram
+        // Wave K Catalogs: SIL OFL 1.1 Fonts (incl. Hebrew, Rashi, Ktav & Solitreo),
+        // 8-72 pt Scale, 38 Code Languages (10 pt monospace), 509 Cross-Editor
+        // Symbols (14 Categories incl. Hebrew & Niqqud), 7 Smart Diagram
         // Families, PPTX Slide Transitions & UK/US Spelling Pairs
         // =====================================================================
 
@@ -68,12 +69,16 @@
             { id: "noto_serif", name: "Noto Serif", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "Book Antiqua", latexPackage: "noto-serif", cssFamily: "'Noto Serif', Georgia, serif" },
             { id: "noto_sans_mono", name: "Noto Sans Mono", license: "SIL OFL 1.1", commercialSafe: true, category: "Monospace", officeAlias: "Lucida Console", latexPackage: "noto-mono", cssFamily: "'Noto Sans Mono', 'Lucida Console', monospace" },
             { id: "noto_rashi_hebrew", name: "Noto Rashi Hebrew", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "Rashi", latexPackage: "fontspec", cssFamily: "'Noto Rashi Hebrew', 'Rashi', 'Guttman Rashi', 'Frank Ruhl Libre', serif", script: "rashi" },
+            { id: "gveret_levin", name: "Gveret Levin", license: "SIL OFL 1.1", commercialSafe: true, category: "Cursive", officeAlias: "Cursive Hebrew (Ktav)", latexPackage: "fontspec", cssFamily: "'Gveret Levin', cursive, serif", script: "ktav" },
+            { id: "solitreo", name: "Solitreo", license: "SIL OFL 1.1", commercialSafe: true, category: "Cursive", officeAlias: "Sephardic Cursive", latexPackage: "fontspec", cssFamily: "'Solitreo', cursive, serif", script: "solitreo" },
             { id: "noto_serif_hebrew", name: "Noto Serif Hebrew", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "David", latexPackage: "fontspec", cssFamily: "'Noto Serif Hebrew', 'Frank Ruhl Libre', 'Ezra SIL', serif", script: "hebrew" },
             { id: "frank_ruhl_libre", name: "Frank Ruhl Libre", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "FrankRuehl", latexPackage: "fontspec", cssFamily: "'Frank Ruhl Libre', 'Noto Serif Hebrew', 'Ezra SIL', serif", script: "hebrew" },
             { id: "ezra_sil", name: "Ezra SIL", license: "SIL OFL 1.1", commercialSafe: true, category: "Serif", officeAlias: "SBL Hebrew", latexPackage: "fontspec", cssFamily: "'Ezra SIL', 'Noto Serif Hebrew', 'Frank Ruhl Libre', serif", script: "hebrew" }
         ]);
 
         const RASHI_HEBREW_FONT_STACK = "'Noto Rashi Hebrew', 'Rashi', 'Guttman Rashi', 'Frank Ruhl Libre', serif";
+        const KTAV_HEBREW_FONT_STACK = "'Gveret Levin', cursive, serif";
+        const SOLITREO_HEBREW_FONT_STACK = "'Solitreo', cursive, serif";
 
         const CODE_LANGUAGE_SPECS = Object.freeze([
             { id: "python", label: "Python", category: "Scientific", lstListingLang: "Python", fenceTag: "python", commentPrefix: "#", fontSizePt: CODE_BLOCK_FONT_SIZE_PT, sample: "def compute_f1(tp: int, fp: int, fn: int) -> float:\n    denom = 2 * tp + fp + fn\n    return (2.0 * tp / denom) if denom > 0 else 0.0" },
@@ -116,7 +121,7 @@
             { id: "awk", label: "AWK", category: "Systems", lstListingLang: "Awk", fenceTag: "awk", commentPrefix: "#", fontSizePt: CODE_BLOCK_FONT_SIZE_PT, sample: "BEGIN { FS = \"\\t\"; sum = 0 }\nNR > 1 { sum += $3 }\nEND { printf \"Total: %.2f\\n\", sum }" }
         ]);
 
-        // Unified 500+ (506) 15-Category Cross-Editor Symbol Catalog (incl. Hebrew, Niqqud & Rashi Script)
+        // Unified 500+ (509) 14-Category Cross-Editor Symbol Catalog (incl. Hebrew & Niqqud)
         const CROSS_EDITOR_SYMBOL_GROUPS = Object.freeze([
             {
                 category: "Greek Lowercase",
@@ -162,7 +167,13 @@
                     ["″", "''", "double prime"], ["‴", "'''", "triple prime"], ["⌊", "\\lfloor", "left floor"],
                     ["⌋", "\\rfloor", "right floor"], ["⌈", "\\lceil", "left ceiling"], ["⌉", "\\rceil", "right ceiling"],
                     ["⟨", "\\langle", "left angle bracket"], ["⟩", "\\rangle", "right angle bracket"], ["‖", "\\|", "double norm bar"],
-                    ["!", "!", "factorial"]
+                    ["!", "!", "factorial"],
+                    ["½", "\\frac{1}{2}", "one half"], ["⅓", "\\frac{1}{3}", "one third"], ["⅔", "\\frac{2}{3}", "two thirds"],
+                    ["¼", "\\frac{1}{4}", "one quarter"], ["¾", "\\frac{3}{4}", "three quarters"], ["⅕", "\\frac{1}{5}", "one fifth"],
+                    ["⅖", "\\frac{2}{5}", "two fifths"], ["⅗", "\\frac{3}{5}", "three fifths"], ["⅘", "\\frac{4}{5}", "four fifths"],
+                    ["⅙", "\\frac{1}{6}", "one sixth"], ["⅚", "\\frac{5}{6}", "five sixths"], ["⅐", "\\frac{1}{7}", "one seventh"],
+                    ["⅛", "\\frac{1}{8}", "one eighth"], ["⅜", "\\frac{3}{8}", "three eighths"], ["⅝", "\\frac{5}{8}", "five eighths"],
+                    ["⅞", "\\frac{7}{8}", "seven eighths"], ["⅑", "\\frac{1}{9}", "one ninth"], ["⅒", "\\frac{1}{10}", "one tenth"]
                 ]
             },
             {
@@ -277,6 +288,10 @@
                     ["⁹", "^9", "superscript 9"], ["⁺", "^+", "cation charge plus"], ["⁻", "^-", "anion charge minus"],
                     ["₀", "_0", "subscript 0"], ["₁", "_1", "subscript 1"], ["₂", "_2", "subscript 2"],
                     ["₃", "_3", "subscript 3"], ["₄", "_4", "subscript 4"], ["₅", "_5", "subscript 5"],
+                    ["₆", "_6", "subscript 6"], ["₇", "_7", "subscript 7"], ["₈", "_8", "subscript 8"],
+                    ["₉", "_9", "subscript 9"], ["₊", "_+", "subscript plus"], ["₋", "_-", "subscript minus"],
+                    ["₌", "_=", "subscript equals"], ["⁼", "^=", "superscript equals"], ["♀", "\\female", "female sex symbol XX"],
+                    ["♂", "\\male", "male sex symbol XY"], ["🧬", "\\text{DNA}", "DNA double helix"], ["🔬", "\\text{assay}", "microscope assay"],
                     ["⚛", "\\text{atom}", "atom symbol"], ["☢", "\\text{rad}", "radioactive hazard"]
                 ]
             },
@@ -423,42 +438,6 @@
                     ["\u05E9\u05B8\u05C1", "\\texthebrew{\u05E9\u05B8\u05C1}", "Shin Kamatz", { keywords: "shin kamatz vocalised niqqud hebrew" }],
                     ["\u05E2\u05B8", "\\texthebrew{\u05E2\u05B8}", "Ayin Kamatz", { keywords: "ayin kamatz vocalised niqqud hebrew" }]
                 ]
-            },
-            {
-                category: "Hebrew Rashi Script (27 Letters)",
-                script: "rashi",
-                rashi: true,
-                dir: "rtl",
-                fontStack: RASHI_HEBREW_FONT_STACK,
-                items: [
-                    ["\u05D0", "\\rashi{\u05D0}", "Rashi Alef", { keywords: "rashi script commentary talmud alef aleph hebrew rtl" }],
-                    ["\u05D1", "\\rashi{\u05D1}", "Rashi Bet", { keywords: "rashi script commentary talmud bet vet hebrew rtl" }],
-                    ["\u05D2", "\\rashi{\u05D2}", "Rashi Gimel", { keywords: "rashi script commentary talmud gimel gimmel hebrew rtl" }],
-                    ["\u05D3", "\\rashi{\u05D3}", "Rashi Dalet", { keywords: "rashi script commentary talmud dalet daled hebrew rtl" }],
-                    ["\u05D4", "\\rashi{\u05D4}", "Rashi He", { keywords: "rashi script commentary talmud he hey hebrew rtl" }],
-                    ["\u05D5", "\\rashi{\u05D5}", "Rashi Vav", { keywords: "rashi script commentary talmud vav waw hebrew rtl" }],
-                    ["\u05D6", "\\rashi{\u05D6}", "Rashi Zayin", { keywords: "rashi script commentary talmud zayin zain hebrew rtl" }],
-                    ["\u05D7", "\\rashi{\u05D7}", "Rashi Chet", { keywords: "rashi script commentary talmud chet het hebrew rtl" }],
-                    ["\u05D8", "\\rashi{\u05D8}", "Rashi Tet", { keywords: "rashi script commentary talmud tet teth hebrew rtl" }],
-                    ["\u05D9", "\\rashi{\u05D9}", "Rashi Yod", { keywords: "rashi script commentary talmud yod yud hebrew rtl" }],
-                    ["\u05DB", "\\rashi{\u05DB}", "Rashi Kaf", { keywords: "rashi script commentary talmud kaf kaph khaf hebrew rtl" }],
-                    ["\u05DC", "\\rashi{\u05DC}", "Rashi Lamed", { keywords: "rashi script commentary talmud lamed hebrew rtl" }],
-                    ["\u05DE", "\\rashi{\u05DE}", "Rashi Mem", { keywords: "rashi script commentary talmud mem hebrew rtl" }],
-                    ["\u05E0", "\\rashi{\u05E0}", "Rashi Nun", { keywords: "rashi script commentary talmud nun hebrew rtl" }],
-                    ["\u05E1", "\\rashi{\u05E1}", "Rashi Samekh", { keywords: "rashi script commentary talmud samekh samech hebrew rtl" }],
-                    ["\u05E2", "\\rashi{\u05E2}", "Rashi Ayin", { keywords: "rashi script commentary talmud ayin ain hebrew rtl" }],
-                    ["\u05E4", "\\rashi{\u05E4}", "Rashi Pe", { keywords: "rashi script commentary talmud pe pey fe hebrew rtl" }],
-                    ["\u05E6", "\\rashi{\u05E6}", "Rashi Tsadi", { keywords: "rashi script commentary talmud tsadi tzadi hebrew rtl" }],
-                    ["\u05E7", "\\rashi{\u05E7}", "Rashi Qof", { keywords: "rashi script commentary talmud qof kof hebrew rtl" }],
-                    ["\u05E8", "\\rashi{\u05E8}", "Rashi Resh", { keywords: "rashi script commentary talmud resh hebrew rtl" }],
-                    ["\u05E9", "\\rashi{\u05E9}", "Rashi Shin", { keywords: "rashi script commentary talmud shin sin hebrew rtl" }],
-                    ["\u05EA", "\\rashi{\u05EA}", "Rashi Tav", { keywords: "rashi script commentary talmud tav taf hebrew rtl" }],
-                    ["\u05DA", "\\rashi{\u05DA}", "Rashi Final Kaf (Kaf Sofit)", { keywords: "rashi script commentary talmud kaf sofit final hebrew rtl" }],
-                    ["\u05DD", "\\rashi{\u05DD}", "Rashi Final Mem (Mem Sofit)", { keywords: "rashi script commentary talmud mem sofit final hebrew rtl" }],
-                    ["\u05DF", "\\rashi{\u05DF}", "Rashi Final Nun (Nun Sofit)", { keywords: "rashi script commentary talmud nun sofit final hebrew rtl" }],
-                    ["\u05E3", "\\rashi{\u05E3}", "Rashi Final Pe (Pe Sofit)", { keywords: "rashi script commentary talmud pe fe sofit final hebrew rtl" }],
-                    ["\u05E5", "\\rashi{\u05E5}", "Rashi Final Tsadi (Tsadi Sofit)", { keywords: "rashi script commentary talmud tsadi tzadi sofit final hebrew rtl" }]
-                ]
             }
         ]);
 
@@ -520,17 +499,48 @@
 
         const SLIDE_REVEAL_MODES = Object.freeze(["none", "by_click", "dim_previous"]);
 
+        const DEFAULT_ENGLISH_LOCALE = "en-GB";
+        const SUPPORTED_ENGLISH_LOCALES = Object.freeze(["en-GB", "en-US", "en-IN", "en-AU", "en-ZA"]);
+        const COMMONWEALTH_ENGLISH_LOCALES = Object.freeze(["en-GB", "en-IN", "en-AU", "en-ZA"]);
+        const ENGLISH_LOCALE_LABELS = Object.freeze({
+            "en-GB": "en-GB (UK — Default)",
+            "en-US": "en-US (US)",
+            "en-IN": "en-IN (India)",
+            "en-AU": "en-AU (Australia)",
+            "en-ZA": "en-ZA (South Africa)"
+        });
+        const REGIONAL_SPELLING_EXEMPTIONS = Object.freeze({
+            "en-GB": Object.freeze([]),
+            "en-US": Object.freeze([]),
+            "en-IN": Object.freeze(["program", "programs", "programmed", "programming", "programmer", "programmers"]),
+            "en-AU": Object.freeze(["program", "programs", "programmed", "programming", "programmer", "programmers"]),
+            "en-ZA": Object.freeze([])
+        });
+        const REGIONAL_ACCEPTED_VOCABULARY = Object.freeze({
+            "en-GB": Object.freeze(["gbp", "nhs", "ukri", "wellcome", "viva", "postgraduate", "bursary", "enrolment", "invigilator"]),
+            "en-US": Object.freeze(["usd", "nih", "nsf", "fda", "hipaa", "irb", "semester", "advisor", "enrollment"]),
+            "en-IN": Object.freeze(["inr", "rupee", "lakh", "crore", "prepone", "marksheet", "invigilator", "icmr", "csir", "aiims", "program", "programs"]),
+            "en-AU": Object.freeze(["aud", "nhmrc", "csiro", "atar", "tafe", "medicare", "bushfire", "canberra", "melbourne", "sydney", "program", "programs"]),
+            "en-ZA": Object.freeze(["zar", "rand", "popia", "hrec", "nrf", "samrc", "wits", "witwatersrand", "ubuntu", "veld", "bursary", "johannesburg", "matric"])
+        });
+
         const UK_US_SPELLING_PAIRS = Object.freeze([
             ["analyse", "analyze"], ["analysed", "analyzed"], ["analysing", "analyzing"],
             ["optimise", "optimize"], ["optimised", "optimized"], ["optimising", "optimizing"],
             ["optimisation", "optimization"], ["colour", "color"], ["colours", "colors"],
             ["behaviour", "behavior"], ["behaviours", "behaviors"], ["modelling", "modeling"],
-            ["labelled", "labeled"], ["labelling", "labeling"], ["centre", "center"],
-            ["metre", "meter"], ["organisation", "organization"], ["generalise", "generalize"],
-            ["summarise", "summarize"], ["visualisation", "visualization"], ["characterise", "characterize"],
-            ["prioritise", "prioritize"], ["normalise", "normalize"], ["standardise", "standardize"],
-            ["catalogue", "catalog"], ["programme", "program"], ["grey", "gray"],
-            ["defence", "defense"], ["paediatric", "pediatric"], ["haemoglobin", "hemoglobin"],
-            ["tumour", "tumor"], ["favour", "favor"], ["honour", "honor"],
+            ["labelled", "labeled"], ["labelling", "labeling"], ["centre", "center"], ["centres", "centers"],
+            ["metre", "meter"], ["litre", "liter"], ["organisation", "organization"],
+            ["organise", "organize"], ["organised", "organized"], ["organising", "organizing"],
+            ["generalise", "generalize"], ["summarise", "summarize"], ["summarised", "summarized"], ["summarising", "summarizing"],
+            ["summariser", "summarizer"], ["visualise", "visualize"], ["visualised", "visualized"], ["visualising", "visualizing"],
+            ["visualisation", "visualization"], ["visualiser", "visualizer"],
+            ["customise", "customize"], ["customised", "customized"], ["customising", "customizing"],
+            ["humanise", "humanize"], ["humanised", "humanized"], ["humanising", "humanizing"], ["humaniser", "humanizer"],
+            ["harmonise", "harmonize"], ["harmonises", "harmonizes"],
+            ["characterise", "characterize"], ["prioritise", "prioritize"], ["normalise", "normalize"],
+            ["standardise", "standardize"], ["catalogue", "catalog"], ["programme", "program"], ["programmes", "programs"],
+            ["grey", "gray"], ["defence", "defense"], ["paediatric", "pediatric"], ["haemoglobin", "hemoglobin"],
+            ["tumour", "tumor"], ["favour", "favor"], ["honour", "honor"], ["rigour", "rigor"],
             ["labour", "labor"], ["neighbour", "neighbor"]
         ]);

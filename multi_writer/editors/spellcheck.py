@@ -35,6 +35,14 @@ import sys
 import threading
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from ..analysis.grammar import (
+    COMMONWEALTH_ENGLISH_LOCALES,
+    DEFAULT_ENGLISH_LOCALE,
+    REGIONAL_ACCEPTED_VOCABULARY,
+    REGIONAL_SPELLING_EXEMPTIONS,
+    SUPPORTED_ENGLISH_LOCALES,
+    normalize_english_locale,
+)
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write
 
@@ -466,6 +474,7 @@ _GB_US_VARIANT_ROOTS: Tuple[Tuple[str, str, str], ...] = (
     ("woollen", "woolen", "plain"),
     ("pyjamas", "pajamas", "plain"),
     ("plough", "plow", "noun"),
+    ("programme", "program", "noun"),
 )
 
 
@@ -512,19 +521,15 @@ _US_TO_GB_VARIANTS, _GB_TO_US_VARIANTS = _build_locale_variant_maps()
 
 
 def normalize_spellcheck_locale(locale: Optional[str]) -> Optional[str]:
-    """Normalize locale string to `'en_GB'`, `'en_US'`, or `None` (permissive dual-variant)."""
+    """Normalize locale string to one of ``SUPPORTED_ENGLISH_LOCALES`` or ``None`` (permissive)."""
     if locale is None:
         return None
-    raw = str(locale).strip().lower().replace("-", "_")
-    if not raw or raw in ("both", "any", "default"):
+    raw = str(locale).strip().lower().replace("_", "-")
+    if not raw or raw in ("both", "any", "off", "none"):
         return None
-    if raw in ("en_gb", "en_za", "gb", "uk", "za", "british"):
-        return "en_GB"
-    if raw in ("en_us", "us", "american"):
-        return "en_US"
-    raise ValueError(
-        f"Unsupported spellcheck locale {locale!r}; expected 'en_GB', 'en_ZA', 'en_US', or None."
-    )
+    if raw == "default":
+        return DEFAULT_ENGLISH_LOCALE
+    return normalize_english_locale(locale, strict=True)
 
 _SYSTEM_DICT_CANDIDATES: Tuple[str, ...] = (
     "/usr/share/dict/words",
@@ -532,6 +537,7 @@ _SYSTEM_DICT_CANDIDATES: Tuple[str, ...] = (
     "/usr/share/dict/american-english",
     "/usr/share/dict/web2",
 )
+_SYSTEM_DICT_CACHE: Dict[Tuple[str, ...], Set[str]] = {}
 
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz"
 MAX_SUGGEST_TOKEN_LEN: int = 40
@@ -720,7 +726,7 @@ class OfflineSpellChecker:
         load_system_dict: bool = True,
         extra_dict_paths: Optional[Iterable[str]] = None,
         custom_words: Optional[Iterable[str]] = None,
-        locale: Optional[str] = None,
+        locale: Optional[str] = DEFAULT_ENGLISH_LOCALE,
     ):
         self.project_root = os.path.abspath(project_root) if project_root else None
         self.dictionary_path = (
@@ -730,6 +736,7 @@ class OfflineSpellChecker:
         )
         self._locale: Optional[str] = normalize_spellcheck_locale(locale)
         self._blocked_variants: Dict[str, str] = self._variant_map_for_locale(self._locale)
+        self._regional_words: Set[str] = set(self._regional_vocab_for_locale(self._locale))
         self._core_words: Set[str] = set(_CORE_ENGLISH_WORDS)
         self._system_words: Set[str] = set()
         self._project_words: Set[str] = set()
@@ -759,11 +766,22 @@ class OfflineSpellChecker:
 
     @staticmethod
     def _variant_map_for_locale(locale: Optional[str]) -> Dict[str, str]:
-        if locale == "en_GB":
-            return _US_TO_GB_VARIANTS
-        if locale == "en_US":
+        if locale is None:
+            return {}
+        if locale == "en-US":
             return _GB_TO_US_VARIANTS
+        if locale in COMMONWEALTH_ENGLISH_LOCALES:
+            exempt = REGIONAL_SPELLING_EXEMPTIONS.get(locale, frozenset())
+            if not exempt:
+                return _US_TO_GB_VARIANTS
+            return {k: v for k, v in _US_TO_GB_VARIANTS.items() if k not in exempt}
         return {}
+
+    @staticmethod
+    def _regional_vocab_for_locale(locale: Optional[str]) -> Set[str]:
+        if locale is None:
+            return set()
+        return set(REGIONAL_ACCEPTED_VOCABULARY.get(locale, frozenset()))
 
     @property
     def locale(self) -> Optional[str]:
@@ -773,9 +791,10 @@ class OfflineSpellChecker:
         return self._locale
 
     def set_locale(self, locale: Optional[str]) -> Optional[str]:
-        """Switch spelling-variant lock (`'en_GB'`, `'en_US'`, or `None`) and clear caches."""
+        """Switch spelling-variant lock across ``SUPPORTED_ENGLISH_LOCALES`` (or ``None``) and clear caches."""
         self._locale = normalize_spellcheck_locale(locale)
         self._blocked_variants = self._variant_map_for_locale(self._locale)
+        self._regional_words = self._regional_vocab_for_locale(self._locale)
         self._suggest_cache.clear()
         self._is_correct_cache.clear()
         return self._locale
@@ -833,9 +852,18 @@ class OfflineSpellChecker:
         paths: List[str] = list(_SYSTEM_DICT_CANDIDATES)
         if extra_dict_paths:
             paths.extend(str(p) for p in extra_dict_paths if p)
+        cache_key = tuple(os.path.abspath(p) for p in paths)
+        cached = _SYSTEM_DICT_CACHE.get(cache_key)
+        if cached is not None:
+            self._system_words.update(cached)
+            return
+        loaded: Set[str] = set()
         for p in paths:
             if os.path.isfile(p):
-                self._load_word_file(p, target=self._system_words)
+                self._load_word_file(p, target=loaded)
+        if not extra_dict_paths:
+            _SYSTEM_DICT_CACHE[cache_key] = loaded
+        self._system_words.update(loaded)
 
     def _rebuild_index(self) -> None:
         priority = self._core_words | self._project_words
@@ -925,8 +953,8 @@ class OfflineSpellChecker:
         return True
 
     def _is_valid_stem(self, candidate: str) -> bool:
-        """Accept `candidate` only if present in dictionary and NOT blocked by active locale lock."""
-        if candidate in self._project_words:
+        """Accept `candidate` only if present in dictionary/regional lexicon and NOT blocked by active locale lock."""
+        if candidate in self._project_words or candidate in self._regional_words:
             return True
         if self._blocked_variants and candidate in self._blocked_variants:
             return False
@@ -1031,7 +1059,7 @@ class OfflineSpellChecker:
             else:
                 low = norm.lower()
                 blocked = self._blocked_variants
-                if low in self._project_words:
+                if low in self._project_words or low in self._regional_words:
                     result = True
                 elif blocked and low in blocked:
                     result = False
@@ -1040,7 +1068,7 @@ class OfflineSpellChecker:
                 elif "-" in low:
                     parts = [p for p in low.split("-") if p]
                     if parts and all(
-                        (p in self._project_words)
+                        (p in self._project_words or p in self._regional_words)
                         or ((not blocked or p not in blocked) and self._matches_known_stem(p))
                         for p in parts
                     ):

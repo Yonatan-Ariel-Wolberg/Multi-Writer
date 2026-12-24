@@ -733,7 +733,7 @@ class TestPySide6QtCompatAndOffscreenSafety(unittest.TestCase):
                              mock.patch.object(ManagedOllamaRuntime, "find_ollama_binary", return_value=None):
                             dock = assistant_pane_mod.AntigravityDock()
                         self.assertEqual(dock.selected_model(), "smollm2:1.7b")
-                        self.assertEqual(len(dock.get_available_skills(td)), 65)
+                        self.assertEqual(len(dock.get_available_skills(td)), 67)
 
                         # Instantiate CompileDialog under PySide6-only mode
                         cdlg = compile_dialog_mod.CompileDialog(proj)
@@ -794,11 +794,11 @@ class TestOfflineOllamaSkillPickerAndCustomCRUD(unittest.TestCase):
         self.assertEqual(combo_models, [m["name"] for m in SAFE_OFFLINE_MODELS])
         self.assertEqual(combo_models, ["smollm2:1.7b", "smollm2:360m", "granite3.1-dense:2b"])
 
-        # 2. Wire project provider & verify all 65 built-in skills loaded in picker
+        # 2. Wire project provider & verify all 67 built-in skills loaded in picker
         dock.set_project_provider(lambda: {"project": self.project, "active_doc_id": self.ch1.id})
         avail = dock.get_available_skills()
-        self.assertEqual(len(avail), 65)
-        self.assertEqual(dock.cb_skill.count(), 65)
+        self.assertEqual(len(avail), 67)
+        self.assertEqual(dock.cb_skill.count(), 67)
         self.assertFalse(dock.btn_delete_custom_skill.isEnabled())
 
         # 3. Run built-in skill offline (zero internet)
@@ -834,7 +834,7 @@ class TestOfflineOllamaSkillPickerAndCustomCRUD(unittest.TestCase):
             max_predict=300,
         )
         self.assertTrue(os.path.isfile(saved_path))
-        self.assertEqual(len(dock.get_available_skills()), 66)
+        self.assertEqual(len(dock.get_available_skills()), 68)
         self.assertEqual(dock.selected_skill_id(), "popia_privacy_check")
         self.assertTrue(dock.btn_delete_custom_skill.isEnabled())
 
@@ -856,13 +856,13 @@ class TestOfflineOllamaSkillPickerAndCustomCRUD(unittest.TestCase):
         self.assertTrue(os.path.isfile(dlg_saved))
 
         dock.refresh_skills()
-        self.assertEqual(len(dock.get_available_skills()), 67)
+        self.assertEqual(len(dock.get_available_skills()), 69)
 
         # Built-in cannot be deleted; custom skills CAN be deleted
         self.assertFalse(dock.remove_custom_skill("academic_rigor_style"))
         self.assertTrue(dock.remove_custom_skill("popia_privacy_check"))
         self.assertTrue(dock.remove_custom_skill("methods_checklist"))
-        self.assertEqual(len(dock.get_available_skills()), 65)
+        self.assertEqual(len(dock.get_available_skills()), 67)
 
         # Theme toggles cleanly with new Skill Picker controls
         dock.apply_theme(True)

@@ -1,9 +1,15 @@
-const CACHE_NAME = 'multiwriter-v4';
+const CACHE_NAME = 'multiwriter-v6';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './icon.png'
+  './icon.png',
+  './fonts/NotoRashiHebrew-Regular.woff',
+  './fonts/NotoRashiHebrew-Regular.ttf',
+  './fonts/GveretLevin-Regular.woff',
+  './fonts/GveretLevin-Regular.ttf',
+  './fonts/Solitreo-Regular.woff',
+  './fonts/Solitreo-Regular.ttf'
 ];
 const OPTIONAL_ASSETS = [
   './assets/icon-192.png',

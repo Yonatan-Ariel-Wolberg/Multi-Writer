@@ -308,8 +308,8 @@ class TestLocalMuse65SkillsAndSpecialistRouter(unittest.TestCase):
     """Tests 60 -> 65 skill expansion, deterministic pre-checks, and #1 Auto-Skill Routing."""
 
     def test_65_skills_11_suites_compact_prompts_and_aliases(self):
-        self.assertEqual(len(BUILTIN_SKILLS), 65)
-        self.assertEqual(len(list_skills()), 65)
+        self.assertEqual(len(BUILTIN_SKILLS), 67)
+        self.assertEqual(len(list_skills()), 67)
         suites = list_suites()
         self.assertEqual(len(suites), 11)
         self.assertIn("K", SKILL_SUITES)

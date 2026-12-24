@@ -31,6 +31,7 @@ import functools
 import itertools
 import os
 import re
+import threading
 from typing import Dict, List, Optional, Tuple
 
 
@@ -41,15 +42,93 @@ _DEFAULT_STRING_MACROS: Dict[str, str] = {
 }
 
 
+_BALANCED_CACHE_TLS = threading.local()
+_BALANCED_CACHE_MAX_ENTRIES = 16
+_LAST_BALANCED_ENTRY: Optional[Tuple[str, str, str, Dict[int, int]]] = None
+
+
+@functools.lru_cache(maxsize=32)
+def _delim_scan_regex(open_ch: str, close_ch: str) -> re.Pattern:
+    return re.compile(f"[{re.escape(open_ch)}{re.escape(close_ch)}\\\\]")
+
+
+def _is_odd_backslashed(s: str, idx: int) -> bool:
+    bs = 0
+    k = idx - 1
+    while k >= 0 and s[k] == "\\":
+        bs += 1
+        k -= 1
+    return (bs % 2) == 1
+
+
+def _get_balanced_match_map(s: str, open_ch: str, close_ch: str) -> Dict[int, int]:
+    """Precompute an exact O(N) open->close index map for `(s, open_ch, close_ch)` cached per-thread."""
+    global _LAST_BALANCED_ENTRY
+    cache = getattr(_BALANCED_CACHE_TLS, "match_cache", None)
+    if cache is None:
+        cache = collections.OrderedDict()
+        _BALANCED_CACHE_TLS.match_cache = cache
+
+    key = (id(s), open_ch, close_ch)
+    hit = cache.get(key)
+    if hit is not None and hit[0] is s:
+        _LAST_BALANCED_ENTRY = (s, open_ch, close_ch, hit[1])
+        return hit[1]
+
+    match_map: Dict[int, int] = {}
+    if close_ch in s:
+        pat = _delim_scan_regex(open_ch, close_ch)
+        stack: List[int] = []
+        skip_until = -1
+        n = len(s)
+        esc_targets = (open_ch, close_ch, "\\")
+        for m in pat.finditer(s):
+            idx = m.start()
+            if idx < skip_until:
+                continue
+            ch = s[idx]
+            if ch == "\\":
+                if idx + 1 < n and s[idx + 1] in esc_targets:
+                    skip_until = idx + 2
+                continue
+            if ch == open_ch:
+                stack.append(idx)
+            else:
+                if stack:
+                    match_map[stack.pop()] = idx
+
+    cache[key] = (s, match_map)
+    if len(cache) > _BALANCED_CACHE_MAX_ENTRIES:
+        cache.popitem(last=False)
+    _LAST_BALANCED_ENTRY = (s, open_ch, close_ch, match_map)
+    return match_map
+
+
 def extract_balanced_arg(s: str, start_idx: int, open_ch: str = "{", close_ch: str = "}") -> Tuple[Optional[str], int]:
     """Extract balanced delimited content starting at `start_idx` (must point to `open_ch`).
 
     Returns `(inner_text, next_index_after_close)` or `(None, start_idx)` if unbalanced.
     Escaped delimiters (`\\{`, `\\}`) do not alter nesting depth.
+    Uses an O(N)-precomputed match table on large strings so repeated calls on
+    unclosed `{` / `{++` / `[` never rescan past EOF (strictly O(N) total instead of O(N^2)).
     """
     n = len(s)
-    if start_idx >= n or s[start_idx] != open_ch:
+    if start_idx < 0 or start_idx >= n or s[start_idx] != open_ch:
         return None, start_idx
+
+    if n >= 256 and open_ch != close_ch and (start_idx == 0 or s[start_idx - 1] != "\\" or not _is_odd_backslashed(s, start_idx)):
+        last = _LAST_BALANCED_ENTRY
+        if last is not None and last[0] is s and last[1] == open_ch and last[2] == close_ch:
+            match_map = last[3]
+        else:
+            match_map = _get_balanced_match_map(s, open_ch, close_ch)
+        if not match_map:
+            return None, start_idx
+        close_idx = match_map.get(start_idx)
+        if close_idx is None:
+            return None, start_idx
+        return s[start_idx + 1 : close_idx], close_idx + 1
+
     depth = 1
     pos = start_idx + 1
     while pos < n and depth > 0:

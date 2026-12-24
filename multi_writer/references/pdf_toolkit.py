@@ -93,6 +93,10 @@ MAX_TOTAL_DECOMPRESSED_BYTES: int = 128 * 1024 * 1024  # 128 MiB cumulative
 MAX_DECOMPRESSION_RATIO: float = 200.0
 MAX_OBJECT_GRAPH_DEPTH: int = 128
 MAX_XREF_CHAIN_HOPS: int = 64
+MAX_XREF_ENTRIES: int = 100_000
+MAX_OBJSTM_OBJECTS: int = 100_000
+MAX_SELECTED_PAGES: int = 5_000
+MAX_PDF_PAGES: int = MAX_SELECTED_PAGES
 
 VALID_ROTATIONS: Tuple[int, ...] = (0, 90, 180, 270)
 VALID_TEXT_NOTE_ICONS: Tuple[str, ...] = (
@@ -717,36 +721,98 @@ def _safe_flate_decompress(
     return out
 
 
-def _decode_png_predictor(data: bytes, columns: int, predictor: int) -> bytes:
+def _parse_decode_parm_int(
+    dp: PdfDict,
+    key: str,
+    default: int,
+    *,
+    min_val: int = 1,
+    max_val: Optional[int] = None,
+) -> int:
+    """Strictly validate a PDF /DecodeParms integer field (rejecting bools, PdfNames, etc.)."""
+    raw_v = dp.get(key)
+    if raw_v is None:
+        return default
+    if isinstance(raw_v, bool) or not isinstance(raw_v, int):
+        raise PdfValidationError(
+            f"Invalid /{key} in PDF /DecodeParms: expected integer, got {raw_v!r}."
+        )
+    if raw_v < min_val or (max_val is not None and raw_v > max_val):
+        raise PdfValidationError(
+            f"Out-of-range /{key} ({raw_v}) in PDF /DecodeParms."
+        )
+    return int(raw_v)
+
+
+def _decode_png_predictor(
+    data: bytes,
+    columns: int,
+    predictor: int,
+    colors: int = 1,
+    bits_per_component: int = 8,
+) -> bytes:
     """Decode PDF PNG predictors (10..15) for PDF 1.5+ XRef/ObjStm FlateDecode streams."""
+    for pname, pval in (
+        ("Predictor", predictor),
+        ("Columns", columns),
+        ("Colors", colors),
+        ("BitsPerComponent", bits_per_component),
+    ):
+        if isinstance(pval, bool) or not isinstance(pval, int):
+            raise PdfValidationError(
+                f"Invalid PNG predictor /{pname}: expected integer, got {pval!r}."
+            )
+    if colors < 1 or colors > 64:
+        raise PdfValidationError(f"Out-of-range PNG predictor /Colors: {colors}.")
+    if bits_per_component not in (1, 2, 4, 8, 16):
+        raise PdfValidationError(
+            f"Invalid PNG predictor /BitsPerComponent: {bits_per_component}."
+        )
+    if columns < 1 or columns > MAX_DECOMPRESSED_STREAM_BYTES:
+        raise PdfValidationError(
+            f"PNG predictor /Columns ({columns}) exceeds safe limit ({MAX_DECOMPRESSED_STREAM_BYTES})."
+        )
+    if predictor < 1 or predictor > 15:
+        raise PdfValidationError(f"Out-of-range PNG predictor /Predictor: {predictor}.")
     if predictor < 10:
         return data
-    row_len = columns + 1
-    if row_len <= 1 or len(data) % row_len != 0:
+    if not data:
+        return b""
+    max_cols = min(MAX_DECOMPRESSED_STREAM_BYTES, len(data))
+    if columns > max_cols:
+        raise PdfValidationError(
+            f"PNG predictor /Columns ({columns}) exceeds safe stream bound ({max_cols})."
+        )
+    bpp = max(1, (colors * bits_per_component + 7) // 8)
+    row_bytes = (columns * colors * bits_per_component + 7) // 8
+    if row_bytes < 1 or row_bytes > max_cols:
+        raise PdfValidationError("PNG predictor row geometry exceeds safe stream bound.")
+    row_len = row_bytes + 1
+    if len(data) % row_len != 0:
         raise PdfValidationError("Invalid PNG predictor stream row geometry.")
     out = bytearray()
-    prev_row = bytearray(columns)
+    prev_row = bytearray(row_bytes)
     for offset in range(0, len(data), row_len):
         ftype = data[offset]
         row = bytearray(data[offset + 1 : offset + row_len])
         if ftype == 0:  # None
             pass
         elif ftype == 1:  # Sub
-            for i in range(1, columns):
-                row[i] = (row[i] + row[i - 1]) & 0xFF
+            for i in range(bpp, row_bytes):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
         elif ftype == 2:  # Up
-            for i in range(columns):
+            for i in range(row_bytes):
                 row[i] = (row[i] + prev_row[i]) & 0xFF
         elif ftype == 3:  # Average
-            for i in range(columns):
-                left = row[i - 1] if i > 0 else 0
+            for i in range(row_bytes):
+                left = row[i - bpp] if i >= bpp else 0
                 up = prev_row[i]
                 row[i] = (row[i] + ((left + up) >> 1)) & 0xFF
         elif ftype == 4:  # Paeth
-            for i in range(columns):
-                a = row[i - 1] if i > 0 else 0
+            for i in range(row_bytes):
+                a = row[i - bpp] if i >= bpp else 0
                 b = prev_row[i]
-                c = prev_row[i - 1] if i > 0 else 0
+                c = prev_row[i - bpp] if i >= bpp else 0
                 p = a + b - c
                 pa = abs(p - a)
                 pb = abs(p - b)
@@ -754,7 +820,10 @@ def _decode_png_predictor(data: bytes, columns: int, predictor: int) -> bytes:
                 pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
                 row[i] = (row[i] + pr) & 0xFF
         else:
-            raise PdfValidationError(f"Unsupported PNG predictor filter type: {ftype}")
+            raise PdfValidationError(
+                f"Unsupported PNG predictor filter type: {ftype}",
+                code="UNSUPPORTED_FILTER",
+            )
         out.extend(row)
         prev_row = row
     return bytes(out)
@@ -772,7 +841,10 @@ def _decode_stream_bytes(stream: PdfStream) -> bytes:
     elif isinstance(filt, list):
         filters = [f.value for f in filt if isinstance(f, PdfName)]
     else:
-        raise PdfValidationError(f"Unsupported stream /Filter type: {filt!r}")
+        raise PdfValidationError(
+            f"Unsupported stream /Filter type: {filt!r}",
+            code="UNSUPPORTED_FILTER",
+        )
 
     data = stream.data
     decode_parms = stream.dictionary.get("DecodeParms")
@@ -781,18 +853,105 @@ def _decode_stream_bytes(stream: PdfStream) -> bytes:
             data = _safe_flate_decompress(data)
             dp = decode_parms[idx] if isinstance(decode_parms, list) and idx < len(decode_parms) else decode_parms
             if isinstance(dp, PdfDict):
-                predictor = int(dp.get("Predictor", 1) or 1)
-                columns = int(dp.get("Columns", 1) or 1)
+                predictor = _parse_decode_parm_int(dp, "Predictor", 1, min_val=1, max_val=15)
+                columns = _parse_decode_parm_int(
+                    dp, "Columns", 1, min_val=1, max_val=MAX_DECOMPRESSED_STREAM_BYTES
+                )
+                colors = _parse_decode_parm_int(dp, "Colors", 1, min_val=1, max_val=64)
+                bpc = _parse_decode_parm_int(dp, "BitsPerComponent", 8, min_val=1, max_val=16)
+                if bpc not in (1, 2, 4, 8, 16):
+                    raise PdfValidationError(
+                        f"Invalid /BitsPerComponent ({bpc}) in PDF /DecodeParms."
+                    )
                 if predictor >= 10:
-                    data = _decode_png_predictor(data, columns, predictor)
+                    data = _decode_png_predictor(
+                        data, columns, predictor, colors=colors, bits_per_component=bpc
+                    )
         else:
-            raise PdfValidationError(f"Unsupported PDF stream filter for pure-Python decode: /{fname}")
+            raise PdfValidationError(
+                f"Unsupported PDF stream filter for pure-Python decode: /{fname}",
+                code="UNSUPPORTED_FILTER",
+            )
     return data
 
 
 # ---------------------------------------------------------------------------
 # Encryption & Input Safety Guards (Fail-Closed)
 # ---------------------------------------------------------------------------
+
+
+def _strip_pdf_streams_linear(raw: bytes) -> bytes:
+    """Strictly O(N) removal of PDF stream<EOL>...endstream bodies (breaks immediately when endstream absent)."""
+    if b"stream" not in raw:
+        return raw
+    out: List[bytes] = []
+    pos = 0
+    n = len(raw)
+    while pos < n:
+        idx = raw.find(b"stream", pos)
+        if idx == -1:
+            out.append(raw[pos:])
+            break
+        after = idx + 6
+        if after >= n:
+            out.append(raw[pos:])
+            break
+        if raw[after : after + 2] == b"\r\n":
+            body_start = after + 2
+        elif raw[after] in (10, 13):
+            body_start = after + 1
+        else:
+            out.append(raw[pos:after])
+            pos = after
+            continue
+        end_idx = raw.find(b"endstream", body_start)
+        if end_idx == -1:
+            out.append(raw[pos:])
+            break
+        out.append(raw[pos:idx])
+        out.append(b"stream\nendstream")
+        pos = end_idx + 9
+    return b"".join(out)
+
+
+def _strip_pdf_literal_strings_linear(raw: bytes) -> bytes:
+    """Strictly O(N) removal of non-nested PDF literal string payloads ``(...)``."""
+    if b"(" not in raw:
+        return raw
+    out: List[bytes] = []
+    pos = 0
+    n = len(raw)
+    while pos < n:
+        idx = raw.find(b"(", pos)
+        if idx == -1:
+            out.append(raw[pos:])
+            break
+        j = idx + 1
+        closed = False
+        restarted = False
+        while j < n:
+            b = raw[j]
+            if b == 92:  # '\\'
+                j += 2
+                continue
+            if b == 40:  # '('
+                out.append(raw[pos:j])
+                pos = j
+                restarted = True
+                break
+            if b == 41:  # ')'
+                out.append(raw[pos:idx])
+                out.append(b"()")
+                pos = j + 1
+                closed = True
+                break
+            j += 1
+        if closed or restarted:
+            continue
+        # Reached EOF without closing ')' or another '(' — emit remainder and stop in O(1)
+        out.append(raw[pos:])
+        break
+    return b"".join(out)
 
 
 def _assert_input_pdf_safe(pdf_bytes: Union[bytes, bytearray], *, label: str = "input PDF") -> bytes:
@@ -812,10 +971,19 @@ def _assert_input_pdf_safe(pdf_bytes: Union[bytes, bytearray], *, label: str = "
         raise PdfValidationError(f"{label} does not start with a valid '%PDF-' header.", code="INVALID_HEADER")
 
     # Fast fail-closed encryption scan in structural regions outside streams & literal strings
-    # Strips binary/content stream bodies and literal string payloads so prose mentioning
-    # '/Encrypt' does not false-positive while catching real and synthetic /Encrypt dicts.
-    stripped = re.sub(rb"stream\r?\n.*?\r?\n?endstream", b"stream\nendstream", raw, flags=re.DOTALL)
-    stripped = re.sub(rb"\((?:\\.|[^()\\])*\)", b"()", stripped)
+    # Strips binary/content stream bodies and literal string payloads in strictly O(N) time
+    # so prose mentioning '/Encrypt' does not false-positive while catching real and synthetic
+    # /Encrypt dicts (including PDF #XX hex-escaped name tokens such as /#45ncrypt).
+    stripped = _strip_pdf_streams_linear(raw)
+    stripped = _strip_pdf_literal_strings_linear(stripped)
+    if b"#" in stripped:
+        stripped = re.sub(
+            rb"/[^\s<>()\[\]{}/%]+",
+            lambda m: re.sub(rb"#([0-9A-Fa-f]{2})", lambda hm: bytes([int(hm.group(1), 16)]), m.group(0))
+            if b"#" in m.group(0)
+            else m.group(0),
+            stripped,
+        )
     if re.search(rb"/Encrypt\b", stripped):
         raise PdfEncryptionError(
             f"{label} is encrypted (/Encrypt detected) and is refused fail-closed.",
@@ -839,6 +1007,7 @@ class _ParsedPdfDocument:
         self.trailer: PdfDict = PdfDict()
         self._obj_cache: Dict[int, PdfObject] = {}
         self._objstm_cache: Dict[int, Dict[int, PdfObject]] = {}
+        self._loading_objs: Set[int] = set()
         self._parse_xref_and_trailer()
 
         # Second fail-closed encryption check directly on parsed trailer
@@ -888,13 +1057,24 @@ class _ParsedPdfDocument:
 
             # Hybrid-reference PDFs may also carry /XRefStm
             xref_stm_off = trailer.get("XRefStm")
-            if isinstance(xref_stm_off, int) and xref_stm_off not in visited_offsets:
+            if isinstance(xref_stm_off, int) and not isinstance(xref_stm_off, bool) and xref_stm_off not in visited_offsets:
+                if not (0 <= xref_stm_off < len(self.raw)):
+                    raise PdfValidationError(
+                        f"Invalid PDF /XRefStm byte offset ({xref_stm_off}) out of bounds [0, {len(self.raw)})."
+                    )
                 visited_offsets.add(xref_stm_off)
                 stm_lexer = _PdfLexer(self.raw, xref_stm_off)
                 self._parse_xref_stream(stm_lexer)
 
             prev = trailer.get("Prev")
-            xref_offset = int(prev) if isinstance(prev, int) else None
+            if isinstance(prev, int) and not isinstance(prev, bool):
+                if not (0 <= prev < len(self.raw)):
+                    raise PdfValidationError(
+                        f"Invalid PDF /Prev xref offset ({prev}) out of bounds [0, {len(self.raw)})."
+                    )
+                xref_offset = int(prev)
+            else:
+                xref_offset = None
 
         if not self.xref or "Root" not in self.trailer:
             self._scan_objects_fallback()
@@ -911,55 +1091,135 @@ class _ParsedPdfDocument:
                 return tr
             first_obj = lexer.read_token_object()
             count = lexer.read_token_object()
-            if not (isinstance(first_obj, int) and isinstance(count, int)):
+            if (
+                isinstance(first_obj, bool)
+                or isinstance(count, bool)
+                or not (isinstance(first_obj, int) and isinstance(count, int))
+                or first_obj < 0
+                or count < 0
+            ):
                 raise PdfValidationError("Malformed xref subsection header.")
+            remaining_bytes = max(0, lexer.n - lexer.pos)
+            max_entries = min(MAX_XREF_ENTRIES, max(1, remaining_bytes // 4)) if remaining_bytes > 0 else 0
+            if count > max_entries:
+                raise PdfValidationError(
+                    f"PDF xref subsection count ({count}) exceeds safe bound ({max_entries})."
+                )
+            if len(self.xref) + count > MAX_XREF_ENTRIES:
+                raise PdfValidationError(
+                    f"PDF total xref entries exceed safe bound ({MAX_XREF_ENTRIES})."
+                )
             for idx in range(count):
+                if lexer.pos >= lexer.n:
+                    raise PdfValidationError("Unexpected EOF inside PDF xref subsection.")
                 off = lexer.read_token_object()
                 gen = lexer.read_token_object()
                 flag = lexer.read_token_object()
-                obj_num = first_obj + idx
                 if (
-                    isinstance(off, int)
-                    and isinstance(gen, int)
-                    and isinstance(flag, _PdfKeyword)
-                    and flag.word == b"n"
-                    and obj_num not in self.xref
+                    off is None
+                    or gen is None
+                    or flag is None
+                    or isinstance(off, bool)
+                    or isinstance(gen, bool)
+                    or not isinstance(off, int)
+                    or not isinstance(gen, int)
+                    or not isinstance(flag, _PdfKeyword)
+                    or flag.word not in (b"n", b"f")
+                    or gen < 0
+                    or off < 0
                 ):
-                    self.xref[obj_num] = ("offset", off, gen)
+                    raise PdfValidationError("Malformed, negative, or truncated PDF xref entry.")
+                obj_num = first_obj + idx
+                if flag.word == b"n":
+                    if not (0 <= off < len(self.raw)):
+                        raise PdfValidationError(
+                            f"PDF xref byte offset ({off}) for object {obj_num} is out of bounds [0, {len(self.raw)})."
+                        )
+                    if obj_num not in self.xref:
+                        self.xref[obj_num] = ("offset", off, gen)
         raise PdfValidationError("Missing PDF trailer after xref table.")
 
     def _parse_xref_stream(self, lexer: _PdfLexer) -> PdfDict:
         obj_num = lexer.read_token_object()
         gen_num = lexer.read_token_object()
         kw = lexer.read_token_object()
-        if not (isinstance(obj_num, int) and isinstance(gen_num, int) and isinstance(kw, _PdfKeyword) and kw.word == b"obj"):
+        if (
+            isinstance(obj_num, bool)
+            or isinstance(gen_num, bool)
+            or not (isinstance(obj_num, int) and isinstance(gen_num, int) and isinstance(kw, _PdfKeyword) and kw.word == b"obj")
+        ):
             raise PdfValidationError("Invalid PDF 1.5+ XRef stream object header.")
-        val = self._read_indirect_body(lexer)
+        if obj_num in self._loading_objs:
+            raise PdfValidationError(f"Circular indirect object reference detected (object {obj_num}).")
+        self._loading_objs.add(obj_num)
+        try:
+            val = self._read_indirect_body(lexer)
+        finally:
+            self._loading_objs.discard(obj_num)
         if not isinstance(val, PdfStream):
             raise PdfValidationError("Expected PdfStream for PDF 1.5+ XRef object.")
         d = val.dictionary
         if "Encrypt" in d and d.get("Encrypt") is not None:
             raise PdfEncryptionError("Encrypted PDF (/Encrypt in XRef stream) refused fail-closed.")
         w = d.get("W")
-        if not isinstance(w, list) or len(w) != 3 or not all(isinstance(x, int) and x >= 0 for x in w):
+        if not isinstance(w, list) or len(w) != 3 or not all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in w):
             raise PdfValidationError("Invalid /W entry in PDF XRef stream.")
         w1, w2, w3 = int(w[0]), int(w[1]), int(w[2])
         entry_size = w1 + w2 + w3
-        if entry_size <= 0:
-            raise PdfValidationError("Zero-width /W entry in PDF XRef stream.")
-        size = int(d.get("Size", 0) or 0)
+        if entry_size <= 0 or w1 > 16 or w2 > 16 or w3 > 16 or entry_size > 48:
+            raise PdfValidationError("Invalid or oversized /W entry in PDF XRef stream.")
+        raw_size = d.get("Size", 0)
+        if raw_size is None:
+            raw_size = 0
+        if isinstance(raw_size, bool) or not isinstance(raw_size, int) or raw_size < 0:
+            raise PdfValidationError("Invalid /Size entry in PDF XRef stream.")
+        size = int(raw_size)
         index_arr = d.get("Index")
-        if isinstance(index_arr, list) and len(index_arr) >= 2 and len(index_arr) % 2 == 0:
-            ranges = [(int(index_arr[i]), int(index_arr[i + 1])) for i in range(0, len(index_arr), 2)]
+        if index_arr is not None:
+            if not isinstance(index_arr, list) or len(index_arr) < 2 or len(index_arr) % 2 != 0:
+                raise PdfValidationError("Malformed /Index array in PDF XRef stream.")
+            if len(index_arr) > MAX_XREF_ENTRIES * 2:
+                raise PdfValidationError("PDF XRef stream /Index array exceeds safe ceiling.")
+            ranges: List[Tuple[int, int]] = []
+            for i in range(0, len(index_arr), 2):
+                a, b = index_arr[i], index_arr[i + 1]
+                if isinstance(a, bool) or isinstance(b, bool) or not (isinstance(a, int) and isinstance(b, int)) or a < 0 or b < 0:
+                    raise PdfValidationError("Malformed /Index entry in PDF XRef stream.")
+                if b > MAX_XREF_ENTRIES:
+                    raise PdfValidationError(
+                        f"PDF XRef stream /Index entry count ({b}) exceeds safe ceiling ({MAX_XREF_ENTRIES})."
+                    )
+                ranges.append((int(a), int(b)))
         else:
+            if size > MAX_XREF_ENTRIES:
+                raise PdfValidationError(
+                    f"PDF XRef stream /Size ({size}) exceeds safe ceiling ({MAX_XREF_ENTRIES})."
+                )
             ranges = [(0, size)]
 
+        total_declared = sum(count for _, count in ranges)
+        if total_declared > MAX_XREF_ENTRIES or len(self.xref) + total_declared > MAX_XREF_ENTRIES:
+            raise PdfValidationError(
+                f"PDF XRef stream total entries ({total_declared}) exceed safe ceiling ({MAX_XREF_ENTRIES})."
+            )
+
         decoded = _decode_stream_bytes(val)
+        max_stream_entries = min(MAX_XREF_ENTRIES, max(1, len(decoded) // entry_size)) if decoded else 0
         cursor = 0
+        processed = 0
         for first_id, count in ranges:
+            if count > MAX_XREF_ENTRIES:
+                raise PdfValidationError(
+                    f"PDF XRef stream entry count ({count}) exceeds safe ceiling ({MAX_XREF_ENTRIES})."
+                )
             for offset_idx in range(count):
                 if cursor + entry_size > len(decoded):
                     break
+                processed += 1
+                if processed > max_stream_entries or len(self.xref) >= MAX_XREF_ENTRIES:
+                    raise PdfValidationError(
+                        f"PDF XRef stream entries exceed safe ceiling ({MAX_XREF_ENTRIES})."
+                    )
                 f1 = int.from_bytes(decoded[cursor : cursor + w1], "big") if w1 > 0 else 1
                 f2 = int.from_bytes(decoded[cursor + w1 : cursor + w1 + w2], "big") if w2 > 0 else 0
                 f3 = int.from_bytes(decoded[cursor + w1 + w2 : cursor + entry_size], "big") if w3 > 0 else 0
@@ -968,6 +1228,10 @@ class _ParsedPdfDocument:
                 if cur_obj in self.xref:
                     continue
                 if f1 == 1:
+                    if not (0 <= f2 < len(self.raw)):
+                        raise PdfValidationError(
+                            f"PDF XRef stream byte offset ({f2}) for object {cur_obj} is out of bounds [0, {len(self.raw)})."
+                        )
                     self.xref[cur_obj] = ("offset", f2, f3)
                 elif f1 == 2:
                     self.xref[cur_obj] = ("objstm", f2, f3)
@@ -1043,15 +1307,44 @@ class _ParsedPdfDocument:
         if not isinstance(stm, PdfStream):
             raise PdfValidationError(f"Expected PdfStream for /ObjStm object {stm_obj_num}.")
         decoded = _decode_stream_bytes(stm)
-        n_objs = int(stm.dictionary.get("N", 0) or 0)
-        first = int(stm.dictionary.get("First", 0) or 0)
+        raw_n = stm.dictionary.get("N", 0)
+        raw_first = stm.dictionary.get("First", 0)
+        if isinstance(raw_n, PdfRef):
+            raw_n = self.resolve(raw_n)
+        if isinstance(raw_first, PdfRef):
+            raw_first = self.resolve(raw_first)
+        if isinstance(raw_n, bool) or not isinstance(raw_n, int) or raw_n < 0:
+            raise PdfValidationError(f"Invalid /N value in /ObjStm object {stm_obj_num}.")
+        if isinstance(raw_first, bool) or not isinstance(raw_first, int) or raw_first < 0 or raw_first > len(decoded):
+            raise PdfValidationError(f"Invalid /First offset in /ObjStm object {stm_obj_num}.")
+        n_objs = int(raw_n)
+        first = int(raw_first)
+        max_n_objs = min(MAX_OBJSTM_OBJECTS, max(1, len(decoded) // 4)) if decoded else 0
+        if n_objs > max_n_objs:
+            raise PdfValidationError(
+                f"/ObjStm object {stm_obj_num} /N ({n_objs}) exceeds safe ceiling ({max_n_objs})."
+            )
         header_lex = _PdfLexer(decoded, 0)
         pairs: List[Tuple[int, int]] = []
         for _ in range(n_objs):
+            if header_lex.pos >= header_lex.n:
+                raise PdfValidationError(f"Unexpected EOF in /ObjStm {stm_obj_num} header.")
             onum = header_lex.read_token_object()
             rel_off = header_lex.read_token_object()
-            if isinstance(onum, int) and isinstance(rel_off, int):
-                pairs.append((onum, rel_off))
+            if (
+                onum is None
+                or rel_off is None
+                or isinstance(onum, bool)
+                or isinstance(rel_off, bool)
+                or not isinstance(onum, int)
+                or not isinstance(rel_off, int)
+                or onum < 0
+                or rel_off < 0
+            ):
+                raise PdfValidationError(f"Malformed object header pair in /ObjStm {stm_obj_num}.")
+            if first + rel_off >= len(decoded):
+                raise PdfValidationError(f"Out-of-bounds object offset in /ObjStm {stm_obj_num}.")
+            pairs.append((onum, rel_off))
         mapping: Dict[int, PdfObject] = {}
         for onum, rel_off in pairs:
             body_lex = _PdfLexer(decoded, first + rel_off)
@@ -1062,32 +1355,48 @@ class _ParsedPdfDocument:
     def get_object(self, obj_num: int) -> PdfObject:
         if obj_num in self._obj_cache:
             return self._obj_cache[obj_num]
+        if obj_num in self._loading_objs:
+            raise PdfValidationError(
+                f"Circular indirect object reference detected (object {obj_num})."
+            )
+        if len(self._loading_objs) >= MAX_OBJECT_GRAPH_DEPTH:
+            raise PdfValidationError(
+                "Indirect object reference depth exceeds safe limit."
+            )
         entry = self.xref.get(obj_num)
         if entry is None:
             return None
-        kind, val1, _val2 = entry
-        if kind == "objstm":
-            mapping = self._load_objstm(val1)
-            obj = mapping.get(obj_num)
+        self._loading_objs.add(obj_num)
+        try:
+            kind, val1, _val2 = entry
+            if kind == "objstm":
+                mapping = self._load_objstm(val1)
+                obj = mapping.get(obj_num)
+                self._obj_cache[obj_num] = obj
+                return obj
+
+            if not isinstance(val1, int) or isinstance(val1, bool) or not (0 <= val1 < len(self.raw)):
+                raise PdfValidationError(
+                    f"Invalid byte offset {val1!r} for PDF object {obj_num} (file size {len(self.raw)})."
+                )
+            lexer = _PdfLexer(self.raw, val1)
+            read_num = lexer.read_token_object()
+            read_gen = lexer.read_token_object()
+            kw = lexer.read_token_object()
+            if not (
+                isinstance(read_num, int)
+                and isinstance(read_gen, int)
+                and isinstance(kw, _PdfKeyword)
+                and kw.word == b"obj"
+            ):
+                raise PdfValidationError(
+                    f"Corrupt indirect object {obj_num} at byte offset {val1}."
+                )
+            obj = self._read_indirect_body(lexer)
             self._obj_cache[obj_num] = obj
             return obj
-
-        lexer = _PdfLexer(self.raw, val1)
-        read_num = lexer.read_token_object()
-        read_gen = lexer.read_token_object()
-        kw = lexer.read_token_object()
-        if not (
-            isinstance(read_num, int)
-            and isinstance(read_gen, int)
-            and isinstance(kw, _PdfKeyword)
-            and kw.word == b"obj"
-        ):
-            raise PdfValidationError(
-                f"Corrupt indirect object {obj_num} at byte offset {val1}."
-            )
-        obj = self._read_indirect_body(lexer)
-        self._obj_cache[obj_num] = obj
-        return obj
+        finally:
+            self._loading_objs.discard(obj_num)
 
     def resolve(self, obj: PdfObject, _depth: int = 0) -> PdfObject:
         if _depth > MAX_OBJECT_GRAPH_DEPTH:
@@ -1126,11 +1435,22 @@ class _ParsedPdfDocument:
 
         result: List[Tuple[int, PdfDict]] = []
         visited: Set[int] = set()
+        visited_nodes = 0
 
-        def _walk(node_id: int, node: PdfDict, inherited: Dict[str, PdfObject]) -> None:
+        def _walk(node_id: int, node: PdfDict, inherited: Dict[str, PdfObject], depth: int = 0) -> None:
+            nonlocal visited_nodes
+            if depth > MAX_OBJECT_GRAPH_DEPTH:
+                raise PdfValidationError(
+                    f"PDF /Pages tree depth exceeds safe ceiling ({MAX_OBJECT_GRAPH_DEPTH})."
+                )
+            visited_nodes += 1
+            if visited_nodes > MAX_PDF_PAGES * 2:
+                raise PdfValidationError(
+                    f"PDF /Pages tree node count exceeds safe ceiling ({MAX_PDF_PAGES * 2})."
+                )
             if node_id >= 0:
                 if node_id in visited:
-                    raise PdfValidationError("Cycle detected in PDF /Pages tree.")
+                    raise PdfValidationError("Cycle or shared DAG node detected in PDF /Pages tree.")
                 visited.add(node_id)
 
             cur_inh = dict(inherited)
@@ -1140,6 +1460,10 @@ class _ParsedPdfDocument:
 
             ntype = node.get_name("Type")
             if ntype == "Page" or ("Kids" not in node and ntype != "Pages"):
+                if len(result) >= MAX_PDF_PAGES:
+                    raise PdfValidationError(
+                        f"PDF page count exceeds safe ceiling ({MAX_PDF_PAGES})."
+                    )
                 merged = PdfDict(node)
                 for attr, val in cur_inh.items():
                     if attr not in merged:
@@ -1154,18 +1478,99 @@ class _ParsedPdfDocument:
                 kid_id = kid.obj_num if isinstance(kid, PdfRef) else -1
                 kid_obj = self.resolve(kid)
                 if isinstance(kid_obj, PdfDict):
-                    _walk(kid_id, kid_obj, cur_inh)
+                    _walk(kid_id, kid_obj, cur_inh, depth + 1)
 
-        _walk(root_id, pages_node, {})
+        _walk(root_id, pages_node, {}, 0)
         if not result:
             raise PdfValidationError("PDF contains zero readable pages.", code="EMPTY_PAGES")
         return result
 
 
+def _validate_pypdf_page_tree(reader: Any, *, max_pages: int = MAX_PDF_PAGES) -> int:
+    """
+    Validate a `pypdf.PdfReader`'s `/Pages` tree fail-closed BEFORE accessing `reader.pages`,
+    blocking cycles, shared-node DAG page-bombs, excessive depth, and excessive page counts.
+    """
+    try:
+        trailer = getattr(reader, "trailer", None)
+        if trailer is None or not hasattr(trailer, "get"):
+            raise PdfValidationError("PDF reader is missing a valid trailer.")
+        root_ref = trailer.get("/Root")
+        root = root_ref.get_object() if hasattr(root_ref, "get_object") else root_ref
+        if root is None or not hasattr(root, "get"):
+            raise PdfValidationError("PDF is missing a valid /Root catalog dictionary.")
+        pages_ref = root.get("/Pages")
+        if pages_ref is None:
+            raise PdfValidationError("PDF catalog is missing a valid /Pages tree.")
+    except PdfToolkitError:
+        raise
+    except Exception as exc:
+        raise PdfValidationError(f"Malformed PDF /Pages root structure: {exc}") from exc
+
+    visited_refs: Set[Tuple[int, int]] = set()
+    visited_direct_ids: Set[int] = set()
+    visited_nodes = 0
+    leaf_pages = 0
+
+    def _walk_pypdf(ref_or_obj: Any, depth: int = 0) -> None:
+        nonlocal visited_nodes, leaf_pages
+        if depth > MAX_OBJECT_GRAPH_DEPTH:
+            raise PdfValidationError(
+                f"PDF /Pages tree depth exceeds safe ceiling ({MAX_OBJECT_GRAPH_DEPTH})."
+            )
+        visited_nodes += 1
+        if visited_nodes > max_pages * 2:
+            raise PdfValidationError(
+                f"PDF /Pages tree node count exceeds safe ceiling ({max_pages * 2})."
+            )
+        if hasattr(ref_or_obj, "idnum"):
+            key = (int(ref_or_obj.idnum), int(getattr(ref_or_obj, "generation", 0)))
+            if key in visited_refs:
+                raise PdfValidationError("Cycle or shared DAG node detected in PDF /Pages tree.")
+            visited_refs.add(key)
+            node = ref_or_obj.get_object()
+        else:
+            node = ref_or_obj
+            if node is not None:
+                obj_id = id(node)
+                if obj_id in visited_direct_ids:
+                    raise PdfValidationError("Cycle or shared DAG node detected in PDF /Pages tree.")
+                visited_direct_ids.add(obj_id)
+
+        if node is None or not hasattr(node, "get"):
+            return
+
+        ntype = str(node.get("/Type") or "")
+        kids_raw = node.get("/Kids")
+        if ntype == "/Page" or (kids_raw is None and ntype != "/Pages"):
+            leaf_pages += 1
+            if leaf_pages > max_pages:
+                raise PdfValidationError(
+                    f"PDF page count exceeds safe ceiling ({max_pages})."
+                )
+            return
+
+        kids = kids_raw.get_object() if hasattr(kids_raw, "get_object") else kids_raw
+        if kids is None:
+            return
+        try:
+            kids_iter = list(kids)
+        except TypeError:
+            return
+        for kid in kids_iter:
+            _walk_pypdf(kid, depth + 1)
+
+    _walk_pypdf(pages_ref, 0)
+    if leaf_pages <= 0:
+        raise PdfValidationError("PDF contains zero readable pages.", code="EMPTY_PAGES")
+    return leaf_pages
+
+
 def _parse_pdf_document(pdf_bytes: Union[bytes, bytearray], *, label: str = "input PDF") -> _ParsedPdfDocument:
     """
     Parse a PDF using the pure-Python stdlib engine; if an exotic stream filter is
-    encountered and optional BSD-3 `pypdf` is available, normalize in memory cleanly.
+    encountered and optional BSD-3 `pypdf` is available, normalize in memory cleanly
+    while still enforcing fail-closed `/Pages` DAG/cycle/count caps.
     """
     raw = _assert_input_pdf_safe(pdf_bytes, label=label)
     try:
@@ -1175,15 +1580,25 @@ def _parse_pdf_document(pdf_bytes: Union[bytes, bytearray], *, label: str = "inp
     except PdfSizeLimitError:
         raise
     except PdfValidationError as primary_exc:
-        if not PYPDF_AVAILABLE or _pypdf_mod is None:
+        # Fail closed on ALL security/limit/cycle/xref/DoS/malformed-structure errors!
+        # Only benign unsupported stream filters may optionally normalize via pypdf.
+        if primary_exc.code != "UNSUPPORTED_FILTER" or not PYPDF_AVAILABLE or _pypdf_mod is None:
             raise
         # Optional BSD-3 pypdf interoperability fallback for exotic PDF 1.5+ stream filters
         try:
             reader = _pypdf_mod.PdfReader(io.BytesIO(raw))
             if getattr(reader, "is_encrypted", False):
                 raise PdfEncryptionError(f"{label} is encrypted and refused fail-closed.")
+            # Strictly enforce /Pages DAG, cycle, depth, and page-count caps BEFORE reading reader.pages!
+            _validate_pypdf_page_tree(reader, max_pages=MAX_PDF_PAGES)
             writer = _pypdf_mod.PdfWriter()
+            copied_pages = 0
             for page in reader.pages:
+                copied_pages += 1
+                if copied_pages > MAX_PDF_PAGES:
+                    raise PdfValidationError(
+                        f"PDF page count exceeds safe ceiling ({MAX_PDF_PAGES})."
+                    )
                 writer.add_page(page)
             if reader.metadata:
                 meta = {str(k): str(v) for k, v in reader.metadata.items() if v is not None}
@@ -1192,7 +1607,9 @@ def _parse_pdf_document(pdf_bytes: Union[bytes, bytearray], *, label: str = "inp
             buf = io.BytesIO()
             writer.write(buf)
             normalized = buf.getvalue()
-            return _ParsedPdfDocument(_assert_input_pdf_safe(normalized, label=label))
+            norm_doc = _ParsedPdfDocument(_assert_input_pdf_safe(normalized, label=label))
+            norm_doc.get_pages()
+            return norm_doc
         except PdfToolkitError:
             raise
         except Exception as fallback_exc:
@@ -1607,7 +2024,13 @@ def parse_page_spec(page_spec: Union[str, Sequence[int]], total_pages: int) -> L
         cleaned = page_spec.strip()
         if not cleaned:
             raise PdfToolkitError("page_spec string cannot be empty.", code="INVALID_PAGE_SPEC")
-        for part in cleaned.split(","):
+        parts = cleaned.split(",")
+        if len(parts) > MAX_SELECTED_PAGES:
+            raise PdfValidationError(
+                f"page_spec selects too many pages (> {MAX_SELECTED_PAGES}).",
+                code="PAGE_SPEC_LIMIT_EXCEEDED",
+            )
+        for part in parts:
             tok = part.strip()
             if not tok:
                 raise PdfToolkitError(f"Empty token in page_spec: {page_spec!r}", code="INVALID_PAGE_SPEC")
@@ -1627,6 +2050,11 @@ def parse_page_spec(page_spec: Union[str, Sequence[int]], total_pages: int) -> L
                         f"Page range {tok!r} out of bounds for {total_pages}-page PDF.",
                         code="INVALID_PAGE_SPEC",
                     )
+                if len(pages) + (end_p - start_p + 1) > MAX_SELECTED_PAGES:
+                    raise PdfValidationError(
+                        f"page_spec selects more than {MAX_SELECTED_PAGES} total pages.",
+                        code="PAGE_SPEC_LIMIT_EXCEEDED",
+                    )
                 pages.extend(range(start_p, end_p + 1))
             else:
                 if not tok.isdigit():
@@ -1637,10 +2065,20 @@ def parse_page_spec(page_spec: Union[str, Sequence[int]], total_pages: int) -> L
                         f"Page {p} out of bounds for {total_pages}-page PDF.",
                         code="INVALID_PAGE_SPEC",
                     )
+                if len(pages) + 1 > MAX_SELECTED_PAGES:
+                    raise PdfValidationError(
+                        f"page_spec selects more than {MAX_SELECTED_PAGES} total pages.",
+                        code="PAGE_SPEC_LIMIT_EXCEEDED",
+                    )
                 pages.append(p)
     elif isinstance(page_spec, (list, tuple)):
         if not page_spec:
             raise PdfToolkitError("page_spec sequence cannot be empty.", code="INVALID_PAGE_SPEC")
+        if len(page_spec) > MAX_SELECTED_PAGES:
+            raise PdfValidationError(
+                f"page_spec selects more than {MAX_SELECTED_PAGES} total pages.",
+                code="PAGE_SPEC_LIMIT_EXCEEDED",
+            )
         for item in page_spec:
             if isinstance(item, bool) or not isinstance(item, int):
                 raise PdfToolkitError(
@@ -1664,19 +2102,45 @@ def parse_page_spec(page_spec: Union[str, Sequence[int]], total_pages: int) -> L
     return pages
 
 
+_MAX_MEDIABOX_COORD_PT: float = 1e6
+_MAX_STAMP_FONT_SIZE_PT: float = 1000.0
+
+
 def _resolve_media_box(page_dict: PdfDict, doc: Optional[_ParsedPdfDocument] = None) -> Tuple[float, float, float, float]:
     mb = page_dict.get("MediaBox")
     if doc is not None:
         mb = doc.resolve(mb)
-    if isinstance(mb, list) and len(mb) == 4:
-        try:
-            vals = [float(doc.resolve(x) if doc is not None else x) for x in mb]
-            llx, lly, urx, ury = vals
-            if urx > llx and ury > lly:
-                return (llx, lly, urx, ury)
-        except (TypeError, ValueError) as exc:
-            log_suppressed(_logger, "Invalid /MediaBox entries; falling back to A4 dimensions", exc)
-    return (0.0, 0.0, 595.28, 841.89)
+    if mb is None:
+        return (0.0, 0.0, 595.28, 841.89)
+    if not isinstance(mb, list) or len(mb) != 4:
+        raise PdfValidationError(
+            f"Invalid PDF /MediaBox entry (expected 4 numeric coordinates): {mb!r}",
+            code="INVALID_MEDIABOX",
+        )
+    vals: List[float] = []
+    for coord in mb:
+        resolved = doc.resolve(coord) if doc is not None else coord
+        if isinstance(resolved, bool) or not isinstance(resolved, (int, float)):
+            raise PdfValidationError(
+                f"Non-numeric PDF /MediaBox coordinate: {resolved!r}",
+                code="INVALID_MEDIABOX",
+            )
+        fv = float(resolved)
+        if not math.isfinite(fv) or abs(fv) > _MAX_MEDIABOX_COORD_PT:
+            raise PdfValidationError(
+                f"PDF /MediaBox coordinate {fv!r} exceeds safe finite bound (+/-{_MAX_MEDIABOX_COORD_PT:g} pt).",
+                code="INVALID_MEDIABOX",
+            )
+        vals.append(fv)
+    llx, lly, urx, ury = vals
+    width = urx - llx
+    height = ury - lly
+    if not (math.isfinite(width) and math.isfinite(height) and width > 0.0 and height > 0.0):
+        raise PdfValidationError(
+            f"PDF /MediaBox must have finite positive width and height, got [{llx}, {lly}, {urx}, {ury}].",
+            code="INVALID_MEDIABOX",
+        )
+    return (llx, lly, urx, ury)
 
 
 def _utc_pdf_date(dt: Optional[datetime.datetime] = None) -> str:
@@ -2495,13 +2959,52 @@ def stamp_pdf(
     all_pages = doc.get_pages()
     total_pages = len(all_pages)
 
-    if not math.isfinite(float(watermark_opacity)) or not (0.02 <= float(watermark_opacity) <= 1.0):
+    if (
+        isinstance(watermark_opacity, bool)
+        or not isinstance(watermark_opacity, (int, float))
+        or not math.isfinite(float(watermark_opacity))
+        or not (0.02 <= float(watermark_opacity) <= 1.0)
+    ):
         raise PdfToolkitError(
             f"watermark_opacity must be in [0.02, 1.0], got {watermark_opacity!r}.",
             code="INVALID_STAMP_OPTION",
         )
-    if not math.isfinite(float(watermark_angle)):
+    if (
+        isinstance(watermark_angle, bool)
+        or not isinstance(watermark_angle, (int, float))
+        or not math.isfinite(float(watermark_angle))
+    ):
         raise PdfToolkitError("watermark_angle must be finite.", code="INVALID_STAMP_OPTION")
+
+    def _validate_stamp_font_size(opt_name: str, val: Any) -> float:
+        if (
+            isinstance(val, bool)
+            or not isinstance(val, (int, float))
+            or not math.isfinite(val)
+            or val <= 0
+            or val > _MAX_STAMP_FONT_SIZE_PT
+        ):
+            raise PdfValidationError(
+                f"{opt_name} must be a finite number in (0, {_MAX_STAMP_FONT_SIZE_PT:g}], got {val!r}.",
+                code="INVALID_STAMP_OPTION",
+            )
+        return float(val)
+
+    def _assert_finite_pdf_nums(label_op: str, *nums: float) -> None:
+        for num in nums:
+            if not math.isfinite(num):
+                raise PdfValidationError(
+                    f"Non-finite coordinate/matrix value computed while emitting PDF {label_op} operator.",
+                    code="INVALID_STAMP_OPTION",
+                )
+
+    validated_wm_font_size: Optional[float] = (
+        _validate_stamp_font_size("watermark_font_size", watermark_font_size)
+        if watermark_font_size is not None
+        else None
+    )
+    validated_header_font_size: float = _validate_stamp_font_size("header_font_size", header_font_size)
+    validated_footer_font_size: float = _validate_stamp_font_size("footer_font_size", footer_font_size)
 
     wm_rgb = _normalize_rgb_color(watermark_color)
     target_pages: Set[int] = (
@@ -2543,11 +3046,12 @@ def stamp_pdf(
         if not has_any_stamp or page_num not in target_pages:
             continue
 
-        llx, lly, urx, ury = _resolve_media_box(new_pdict)
+        llx, lly, urx, ury = _resolve_media_box(pdict, doc)
         pw = max(72.0, urx - llx)
         ph = max(72.0, ury - lly)
         cx = llx + pw / 2.0
         cy = lly + ph / 2.0
+        _assert_finite_pdf_nums("page geometry", llx, lly, urx, ury, pw, ph, cx, cy)
 
         # Inject collision-free font and ExtGState resource names
         res_dict = _ensure_page_resources_dict(builder, new_pdict)
@@ -2569,8 +3073,8 @@ def stamp_pdf(
             wm_clean = _sanitize_winansi_text(watermark).strip()
             if wm_clean:
                 diag = math.hypot(pw, ph)
-                if watermark_font_size is not None and watermark_font_size > 0:
-                    wm_size = float(watermark_font_size)
+                if validated_wm_font_size is not None:
+                    wm_size = validated_wm_font_size
                 else:
                     # Fit watermark cleanly across ~65% of page diagonal
                     unit_w = max(1.0, _approx_helvetica_width(wm_clean, 1.0, bold=True))
@@ -2585,6 +3089,7 @@ def stamp_pdf(
                 tx = cx - (half_w * cos_a - half_h * sin_a)
                 ty = cy - (half_w * sin_a + half_h * cos_a)
                 r_c, g_c, b_c = wm_rgb
+                _assert_finite_pdf_nums("watermark", wm_size, cos_a, sin_a, tx, ty, r_c, g_c, b_c)
                 ops.append(
                     (
                         f"q /{gs_name} gs {r_c:.3f} {g_c:.3f} {b_c:.3f} rg "
@@ -2604,10 +3109,11 @@ def stamp_pdf(
             )
             hdr_clean = _sanitize_winansi_text(hdr_text).strip()
             if hdr_clean:
-                hsize = max(6.0, min(24.0, float(header_font_size)))
+                hsize = max(6.0, min(24.0, validated_header_font_size))
                 hw = _approx_helvetica_width(hdr_clean, hsize)
                 hx = max(llx + 36.0, cx - hw / 2.0)
                 hy = ury - 24.0
+                _assert_finite_pdf_nums("header", hsize, hx, hy)
                 ops.append(
                     (
                         f"q 0.30 g BT /{reg_name} {hsize:.2f} Tf "
@@ -2636,7 +3142,7 @@ def stamp_pdf(
             )
             pn_clean = _sanitize_winansi_text(pn_text).strip()
 
-        fsize = max(6.0, min(24.0, float(footer_font_size)))
+        fsize = max(6.0, min(24.0, validated_footer_font_size))
         fy = lly + 20.0
 
         if ftr_clean and pn_clean:
@@ -2644,6 +3150,7 @@ def stamp_pdf(
             fx = llx + 48.0
             pn_w = _approx_helvetica_width(pn_clean, fsize)
             px = max(llx + 48.0, urx - 48.0 - pn_w)
+            _assert_finite_pdf_nums("footer+pagenum", fsize, fx, px, fy)
             ops.append(
                 (
                     f"q 0.30 g BT /{reg_name} {fsize:.2f} Tf "
@@ -2663,6 +3170,7 @@ def stamp_pdf(
         elif ftr_clean:
             fw = _approx_helvetica_width(ftr_clean, fsize)
             fx = max(llx + 36.0, cx - fw / 2.0)
+            _assert_finite_pdf_nums("footer", fsize, fx, fy)
             ops.append(
                 (
                     f"q 0.30 g BT /{reg_name} {fsize:.2f} Tf "
@@ -2674,6 +3182,7 @@ def stamp_pdf(
         elif pn_clean:
             pn_w = _approx_helvetica_width(pn_clean, fsize)
             px = max(llx + 36.0, cx - pn_w / 2.0)
+            _assert_finite_pdf_nums("pagenum", fsize, px, fy)
             ops.append(
                 (
                     f"q 0.30 g BT /{reg_name} {fsize:.2f} Tf "
@@ -2845,12 +3354,15 @@ def extract_pdf_text_pages(pdf_bytes: Union[bytes, bytearray]) -> List[str]:
     (or optional BSD-3 `pypdf` for CMap/ToUnicode-encoded fonts).
     """
     doc = _parse_pdf_document(pdf_bytes, label="extract_pdf_text_pages input")
+    # Always enforce pure-Python /Pages DAG, cycle, depth, and page-count checks FIRST!
+    pages = doc.get_pages()
 
     if PYPDF_AVAILABLE and _pypdf_mod is not None:
         try:
             reader = _pypdf_mod.PdfReader(io.BytesIO(doc.raw))
             if getattr(reader, "is_encrypted", False):
                 raise PdfEncryptionError("Encrypted PDF refused fail-closed.")
+            _validate_pypdf_page_tree(reader, max_pages=MAX_PDF_PAGES)
             return [page.extract_text() or "" for page in reader.pages]
         except PdfToolkitError:
             raise
@@ -2858,7 +3370,7 @@ def extract_pdf_text_pages(pdf_bytes: Union[bytes, bytearray]) -> List[str]:
             log_suppressed(_logger, "pypdf text extraction failed; falling back to pure-Python stream parser", exc)
 
     pages_text: List[str] = []
-    for _pid, pdict in doc.get_pages():
+    for _pid, pdict in pages:
         contents = doc.resolve(pdict.get("Contents"))
         streams: List[PdfStream] = []
         if isinstance(contents, PdfStream):

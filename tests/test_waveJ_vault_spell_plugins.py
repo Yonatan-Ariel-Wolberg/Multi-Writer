@@ -330,7 +330,8 @@ class TestSpellcheckVariantsHighlighterAndTts(unittest.TestCase):
 
     def test_en_gb_vs_en_us_variant_lock_and_scientific_vocab(self):
         sc_gb = OfflineSpellChecker(load_system_dict=False, locale="en_GB")
-        self.assertEqual(sc_gb.get_locale(), "en_GB")
+        self.assertEqual(sc_gb.get_locale(), "en-GB")
+        self.assertEqual(OfflineSpellChecker(load_system_dict=False, locale="en-GB").get_locale(), "en-GB")
         for us_word, gb_expected in (
             ("color", "colour"),
             ("analyze", "analyse"),
@@ -340,8 +341,8 @@ class TestSpellcheckVariantsHighlighterAndTts(unittest.TestCase):
             ("colors", "colours"),
             ("analyzed", "analysed"),
         ):
-            self.assertFalse(sc_gb.is_correct(us_word), f"en_GB should flag US variant {us_word!r}")
-            self.assertTrue(sc_gb.is_correct(gb_expected), f"en_GB should accept GB variant {gb_expected!r}")
+            self.assertFalse(sc_gb.is_correct(us_word), f"en-GB should flag US variant {us_word!r}")
+            self.assertTrue(sc_gb.is_correct(gb_expected), f"en-GB should accept GB variant {gb_expected!r}")
             suggs = sc_gb.suggest(us_word, max_suggestions=5)
             self.assertGreater(len(suggs), 0)
             self.assertEqual(suggs[0], gb_expected)
@@ -351,7 +352,8 @@ class TestSpellcheckVariantsHighlighterAndTts(unittest.TestCase):
             self.assertTrue(sc_gb.is_correct(term), f"Expected scientific term {term!r} to be accepted")
 
         sc_us = OfflineSpellChecker(load_system_dict=False, locale="en_US")
-        self.assertEqual(sc_us.get_locale(), "en_US")
+        self.assertEqual(sc_us.get_locale(), "en-US")
+        self.assertEqual(OfflineSpellChecker(load_system_dict=False, locale="en-US").get_locale(), "en-US")
         for gb_word, us_expected in (
             ("colour", "color"),
             ("analyse", "analyze"),
@@ -359,13 +361,14 @@ class TestSpellcheckVariantsHighlighterAndTts(unittest.TestCase):
             ("behaviour", "behavior"),
             ("paediatric", "pediatric"),
         ):
-            self.assertFalse(sc_us.is_correct(gb_word), f"en_US should flag GB variant {gb_word!r}")
-            self.assertTrue(sc_us.is_correct(us_expected), f"en_US should accept US variant {us_expected!r}")
+            self.assertFalse(sc_us.is_correct(gb_word), f"en-US should flag GB variant {gb_word!r}")
+            self.assertTrue(sc_us.is_correct(us_expected), f"en-US should accept US variant {us_expected!r}")
             suggs = sc_us.suggest(gb_word, max_suggestions=5)
             self.assertEqual(suggs[0], us_expected)
 
-        # Dynamic locale switch clears caches cleanly
+        # Dynamic locale switch clears caches cleanly (accepting legacy underscore alias too)
         sc_us.set_locale("en_GB")
+        self.assertEqual(sc_us.get_locale(), "en-GB")
         self.assertTrue(sc_us.is_correct("colour"))
         self.assertFalse(sc_us.is_correct("color"))
 

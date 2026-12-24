@@ -25,7 +25,156 @@ Key Exports:
 """
 
 import re
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+
+from ..core.logging_utils import get_logger, log_suppressed
+
+_logger = get_logger("analysis.grammar")
+
+# Canonical UK English default + 5 regional English variants
+SUPPORTED_ENGLISH_LOCALES: Tuple[str, ...] = (
+    "en-GB",
+    "en-US",
+    "en-IN",
+    "en-AU",
+    "en-ZA",
+)
+DEFAULT_ENGLISH_LOCALE: str = "en-GB"
+COMMONWEALTH_ENGLISH_LOCALES: Tuple[str, ...] = (
+    "en-GB",
+    "en-IN",
+    "en-AU",
+    "en-ZA",
+)
+
+ENGLISH_LOCALE_LABELS: Dict[str, str] = {
+    "en-GB": "British English (en-GB)",
+    "en-US": "American English (en-US)",
+    "en-IN": "Indian English (en-IN)",
+    "en-AU": "Australian English (en-AU)",
+    "en-ZA": "South African English (en-ZA)",
+}
+
+_ENGLISH_LOCALE_ALIAS_MAP: Dict[str, str] = {
+    "en-gb": "en-GB",
+    "gb": "en-GB",
+    "uk": "en-GB",
+    "en-uk": "en-GB",
+    "british": "en-GB",
+    "uk-english": "en-GB",
+    "british-english": "en-GB",
+    "en-us": "en-US",
+    "us": "en-US",
+    "usa": "en-US",
+    "american": "en-US",
+    "us-english": "en-US",
+    "american-english": "en-US",
+    "en-in": "en-IN",
+    "in": "en-IN",
+    "ind": "en-IN",
+    "india": "en-IN",
+    "indian": "en-IN",
+    "indian-english": "en-IN",
+    "en-au": "en-AU",
+    "au": "en-AU",
+    "aus": "en-AU",
+    "australia": "en-AU",
+    "australian": "en-AU",
+    "australian-english": "en-AU",
+    "en-za": "en-ZA",
+    "za": "en-ZA",
+    "zaf": "en-ZA",
+    "sa": "en-ZA",
+    "south-africa": "en-ZA",
+    "south-african": "en-ZA",
+    "south-african-english": "en-ZA",
+}
+
+# Variant-specific spelling exemptions from generic US->Commonwealth replacement
+REGIONAL_SPELLING_EXEMPTIONS: Dict[str, FrozenSet[str]] = {
+    "en-GB": frozenset(),
+    "en-US": frozenset(),
+    # Australian & Indian English use Commonwealth -ise/-our/-re/-ogue/-ll- while
+    # widely accepting computing/general 'program(s)' alongside 'programme(s)'.
+    "en-AU": frozenset({
+        "program", "programs", "programmed", "programming", "programmer", "programmers",
+    }),
+    "en-IN": frozenset({
+        "program", "programs", "programmed", "programming", "programmer", "programmers",
+    }),
+    "en-ZA": frozenset(),
+}
+
+# Variant-specific accepted regional vocabulary (academic, civic, financial, institutional)
+REGIONAL_ACCEPTED_VOCABULARY: Dict[str, FrozenSet[str]] = {
+    "en-GB": frozenset({
+        "gbp", "nhs", "ukri", "mrc", "epsrc", "bbsrc", "wellcome", "oxbridge",
+        "viva", "postgraduate", "postgraduates", "bursary", "bursaries",
+        "invigilator", "invigilators", "timetabling", "enrolment", "enrolments",
+    }),
+    "en-US": frozenset({
+        "usd", "nih", "nsf", "fda", "cdc", "hipaa", "ferpa", "irb", "freshman",
+        "sophomore", "semester", "semesters", "advisor", "advisors", "zipcode",
+        "zipcodes", "enrollment", "enrollments",
+    }),
+    "en-IN": frozenset({
+        "inr", "rupee", "rupees", "lakh", "lakhs", "crore", "crores",
+        "prepone", "preponed", "preponing", "passout", "backlog", "backlogs",
+        "topper", "toppers", "marksheet", "marksheets", "invigilator",
+        "invigilators", "invigilation", "proforma", "gazetted", "aadhaar",
+        "panchayat", "panchayats", "taluka", "tehsil", "aicte", "ugc", "icmr",
+        "csir", "dbt", "dst", "iit", "iits", "iisc", "aiims", "nit", "nits",
+        "naac", "nirf", "bengaluru", "mumbai", "chennai", "kolkata", "hyderabad",
+        "pune", "delhi", "gurugram", "noida", "ayurveda", "ayurvedic", "monsoon",
+        "monsoons", "biodata", "empanelled", "empanelment", "updation",
+        "deputation", "gurukul", "shastra", "viva", "syllabi",
+    }),
+    "en-AU": frozenset({
+        "aud", "nhmrc", "csiro", "atar", "tafe", "medicare", "superannuation",
+        "bushfire", "bushfires", "outback", "eucalypt", "eucalypts", "billabong",
+        "macquarie", "canberra", "melbourne", "sydney", "brisbane", "adelaide",
+        "perth", "hobart", "darwin", "wallaby", "platypus", "quokka", "koala",
+        "kangaroo", "anzac", "arvo", "esky", "ute", "footy", "program",
+        "programs", "programmed", "programming", "programmer", "programmers",
+    }),
+    "en-ZA": frozenset({
+        "zar", "rand", "rands", "popia", "hrec", "nrf", "samrc", "wits",
+        "witwatersrand", "ubuntu", "bakkie", "braai", "veld", "karoo", "fynbos",
+        "township", "townships", "matric", "matriculant", "matriculants",
+        "spaza", "indaba", "imbizo", "sangoma", "donga", "koppie", "koppies",
+        "kloof", "vlei", "biltong", "boerewors", "rooibos", "marula", "protea",
+        "proteas", "gauteng", "johannesburg", "pretoria", "tshwane", "ethekwini",
+        "durban", "polokwane", "bloemfontein", "soweto", "khayelitsha",
+        "stellenbosch", "kwazulu", "mpumalanga", "limpopo", "bursary",
+        "bursaries", "eskom", "loadshedding", "voetstoots", "madiba",
+    }),
+}
+
+
+def normalize_english_locale(
+    locale: Optional[str],
+    *,
+    default: str = DEFAULT_ENGLISH_LOCALE,
+    strict: bool = False,
+) -> str:
+    """Normalize an English regional locale alias into one of ``SUPPORTED_ENGLISH_LOCALES``.
+
+    Supports ``en-GB`` (UK default), ``en-US``, ``en-IN``, ``en-AU``, and ``en-ZA``
+    across underscore, hyphen, lowercase, and short country-code forms.
+    """
+    if locale is None:
+        return default
+    raw = str(locale).strip().lower().replace("_", "-")
+    if not raw or raw in ("default", "en", "english"):
+        return default
+    mapped = _ENGLISH_LOCALE_ALIAS_MAP.get(raw)
+    if mapped is not None:
+        return mapped
+    if strict:
+        raise ValueError(
+            f"Unsupported English locale {locale!r}; expected one of {SUPPORTED_ENGLISH_LOCALES}."
+        )
+    return default
 
 
 class GrammarIssue:
@@ -107,7 +256,7 @@ class OfflineGrammarChecker:
         (r'\btheir\s+(is|are|was|were)\b', "there", "Use 'there' to indicate existence or location."),
         (r'\bthey\'re\s+(car|house|paper|research|results)\b', "their", "Use the possessive 'their'."),
         (r'\bits\s+a\b', "it's a", "Use 'it's' as a contraction for 'it is'."),
-        (r'\bit\'s\s+(color|size|weight|impact|purpose|design)\b', "its", "Use the possessive 'its' without an apostrophe."),
+        (r'\bit\'s\s+(color|colour|size|weight|impact|purpose|design)\b', "its", "Use the possessive 'its' without an apostrophe."),
         (r'\bbetter\s+then\b', "better than", "Use 'than' for comparisons."),
         (r'\bmore\s+then\b', "more than", "Use 'than' for comparisons."),
         (r'\bless\s+then\b', "less than", "Use 'than' for comparisons."),
@@ -130,9 +279,9 @@ class OfflineGrammarChecker:
         "quite", "somewhat", "rather", "fairly", "virtually"
     ]
 
-    def __init__(self, offline_only: bool = True, language: str = "en-GB"):
+    def __init__(self, offline_only: bool = True, language: str = DEFAULT_ENGLISH_LOCALE):
         self.offline_only: bool = bool(offline_only)
-        self.language: str = language
+        self.language: str = normalize_english_locale(language)
         self._tool = None
         self._tried_lt = False
 
@@ -141,8 +290,8 @@ class OfflineGrammarChecker:
         if self._tool is not None:
             try:
                 self._tool.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_logger, "Failed closing LanguageTool daemon cleanly", exc)
             self._tool = None
 
     def __del__(self):
@@ -160,33 +309,116 @@ class OfflineGrammarChecker:
                     self.language,
                     config={'cacheSize': 1000, 'pipelineCaching': True}
                 )
-            except Exception:
+            except Exception as exc:
+                log_suppressed(_logger, "Optional language_tool_python unavailable; using offline rules", exc)
                 self._tool = None
         return self._tool
 
     @staticmethod
-    def _mask_markup_preserving_offsets(text: str) -> str:
+    def _mask_delim_pairs_linear(text: str, open_tok: str, close_tok: str) -> str:
+        """Strictly O(N) non-overlapping pair masker preserving newlines and character offsets."""
+        if open_tok not in text or close_tok not in text:
+            return text
+        out: List[str] = []
+        pos = 0
+        n = len(text)
+        olen = len(open_tok)
+        clen = len(close_tok)
+        while pos < n:
+            s_idx = text.find(open_tok, pos)
+            if s_idx == -1:
+                out.append(text[pos:])
+                break
+            e_idx = text.find(close_tok, s_idx + olen)
+            if e_idx == -1:
+                out.append(text[pos:])
+                break
+            out.append(text[pos:s_idx])
+            span = text[s_idx : e_idx + clen]
+            if "\n" in span:
+                out.append("".join("\n" if ch == "\n" else " " for ch in span))
+            else:
+                out.append(" " * len(span))
+            pos = e_idx + clen
+        return "".join(out)
+
+    @staticmethod
+    def _mask_inline_char_pairs_linear(text: str, delim: str, *, allow_escape: bool = False) -> str:
+        """Strictly O(N) single-line inline delimiter masker preserving character offsets."""
+        if delim not in text:
+            return text
+        out: List[str] = []
+        n = len(text)
+        pos = 0
+        while pos < n:
+            line_end = text.find("\n", pos)
+            if line_end == -1:
+                line_end = n
+            line = text[pos:line_end]
+            if delim not in line:
+                out.append(line)
+            else:
+                parts: List[str] = []
+                i = 0
+                ln = len(line)
+                while i < ln:
+                    idx = line.find(delim, i)
+                    if idx == -1:
+                        parts.append(line[i:])
+                        break
+                    if allow_escape and idx > 0 and line[idx - 1] == "\\":
+                        parts.append(line[i : idx + 1])
+                        i = idx + 1
+                        continue
+                    nxt = line.find(delim, idx + 1)
+                    while allow_escape and nxt != -1 and nxt > 0 and line[nxt - 1] == "\\":
+                        nxt = line.find(delim, nxt + 1)
+                    if nxt == -1:
+                        parts.append(line[i:])
+                        break
+                    if nxt > idx + 1:
+                        parts.append(line[i:idx])
+                        parts.append(" " * (nxt - idx + 1))
+                        i = nxt + 1
+                    else:
+                        parts.append(line[i : idx + 1])
+                        i = idx + 1
+                out.append("".join(parts))
+            if line_end < n:
+                out.append("\n")
+                pos = line_end + 1
+            else:
+                break
+        return "".join(out)
+
+    @classmethod
+    def _mask_markup_preserving_offsets(cls, text: str) -> str:
         """
         Replaces Markdown fenced code, inline code, LaTeX math, and LaTeX commands
-        with same-length spaces (preserving newlines) so character offsets stay exact.
+        with same-length spaces (preserving newlines) in strictly linear O(N) time
+        so character offsets stay exact.
         """
         def _blank(match: re.Match) -> str:
             # Keep '\n' intact so line breaks and raw character offsets remain unchanged.
             return re.sub(r'[^\n]', ' ', match.group(0))
 
         masked = text
-        # Fenced code blocks
-        masked = re.sub(r'```[\s\S]*?```', _blank, masked)
-        # Display & inline math
-        masked = re.sub(r'\$\$[\s\S]*?\$\$', _blank, masked)
-        masked = re.sub(r'\\\[[\s\S]*?\\\]', _blank, masked)
-        masked = re.sub(r'(?<!\\)\$[^$\n]+\$', _blank, masked)
-        # Inline code
-        masked = re.sub(r'`[^`\n]+`', _blank, masked)
+        # Fenced code blocks & display math (strictly linear O(N))
+        masked = cls._mask_delim_pairs_linear(masked, "```", "```")
+        masked = cls._mask_delim_pairs_linear(masked, "$$", "$$")
+        masked = cls._mask_delim_pairs_linear(masked, r"\[", r"\]")
+        # Inline math & inline code (strictly linear O(N))
+        masked = cls._mask_inline_char_pairs_linear(masked, "$", allow_escape=True)
+        masked = cls._mask_inline_char_pairs_linear(masked, "`", allow_escape=False)
         # LaTeX commands like \cite{...}, \ref{...}, \label{...}, \usepackage{...}, \begin{...}, \end{...}
-        masked = re.sub(r'\\(?:cite[a-z]*|ref|eqref|label|usepackage|documentclass|begin|end|input|include)(?:\[[^\]]*\])?\{[^}]*\}', _blank, masked)
-        # Bare LaTeX control sequences (preserve braced text inside \textbf{...} by masking only the command)
-        masked = re.sub(r'\\[A-Za-z]+\*?', _blank, masked)
+        if "\\" in masked:
+            masked = re.sub(
+                r'\\(?:cite[a-z]*|ref|eqref|label|usepackage|documentclass|begin|end|input|include)(?:\[[^\[\]]*\])?\{[^{}]*\}',
+                _blank,
+                masked,
+            )
+            # Bare LaTeX control sequences (preserve braced text inside \textbf{...} by masking only the command)
+            masked = re.sub(r'\\[A-Za-z]+\*?', _blank, masked)
         return masked
 
     def check(self, text: str) -> List[GrammarIssue]:
@@ -211,15 +443,17 @@ class OfflineGrammarChecker:
                 # LanguageTool focuses on grammar; append local style/pacing passes for full coverage.
                 issues.extend(self._style_lint(text))
                 return issues
-            except Exception:
-                # Fall back silently to pure-Python rules if the Java daemon errors or exits.
-                pass
+            except Exception as exc:
+                # Fall back cleanly to pure-Python rules if the Java daemon errors or exits.
+                log_suppressed(_logger, "LanguageTool check failed; falling back to rule-based checker", exc)
 
         return self._rule_based_check(text)
 
     def _rule_based_check(self, text: str) -> List[GrammarIssue]:
         issues: List[GrammarIssue] = []
         scan_text = self._mask_markup_preserving_offsets(text)
+        if not scan_text.strip():
+            return issues
 
         # 1. Repeated consecutive words (e.g. "the the")
         for match in re.finditer(r'\b([a-zA-Z]+)\s+\1\b', scan_text, re.IGNORECASE):
@@ -247,8 +481,8 @@ class OfflineGrammarChecker:
                 category="Punctuation"
             ))
 
-        # 3. Spacing before punctuation (e.g. "word ,")
-        for match in re.finditer(r'[ \t]+([,.;?!])', scan_text):
+        # 3. Spacing before punctuation (e.g. "word ,") — anchored to prevent O(N^2) backtracking on space runs
+        for match in re.finditer(r'(?<![ \t])[ \t]+([,.;?!])', scan_text):
             # Ignore spaces that came solely from masked markup
             if match.start() > 0 and text[match.start() - 1] != " ":
                 issues.append(GrammarIssue(
@@ -279,18 +513,22 @@ class OfflineGrammarChecker:
                 explanation="Active voice makes prose more direct, engaging, and authoritative."
             ))
 
-        # 5. Weasel / filler words
-        for w in self.WEASEL_WORDS:
-            for match in re.finditer(r'\b' + re.escape(w) + r'\b', scan_text, re.IGNORECASE):
-                issues.append(GrammarIssue(
-                    message=f"Filler word '{w}'. Manuscript is often punchier without it.",
-                    offset=match.start(),
-                    length=match.end() - match.start(),
-                    replacements=[],
-                    rule_id="WEASEL_WORD",
-                    category="Style",
-                    explanation="Words like 'very', 'really', and 'basically' weaken your prose."
-                ))
+        # 5. Weasel / filler words (single combined alternation pass for O(N) performance)
+        weasel_re = re.compile(
+            r'\b(?:' + '|'.join(re.escape(w) for w in self.WEASEL_WORDS) + r')\b',
+            re.IGNORECASE,
+        )
+        for match in weasel_re.finditer(scan_text):
+            w = match.group(0).lower()
+            issues.append(GrammarIssue(
+                message=f"Filler word '{w}'. Manuscript is often punchier without it.",
+                offset=match.start(),
+                length=match.end() - match.start(),
+                replacements=[],
+                rule_id="WEASEL_WORD",
+                category="Style",
+                explanation="Words like 'very', 'really', and 'basically' weaken your prose."
+            ))
 
         # 6. Wordiness and Redundancies
         for pattern, replacement, explanation in self.WORDINESS_RULES:
@@ -318,18 +556,22 @@ class OfflineGrammarChecker:
                     explanation=explanation
                 ))
 
-        # 8. Clichés Detection
-        for cliche in self.CLICHES:
-            for match in re.finditer(r'\b' + re.escape(cliche) + r'\b', scan_text, re.IGNORECASE):
-                issues.append(GrammarIssue(
-                    message=f"Cliché '{cliche}'. Consider rephrasing with fresh imagery.",
-                    offset=match.start(),
-                    length=match.end() - match.start(),
-                    replacements=[],
-                    rule_id="CLICHE",
-                    category="Style",
-                    explanation="Clichés diminish reader engagement. Express the sentiment in original terms."
-                ))
+        # 8. Clichés Detection (single combined alternation pass)
+        cliche_re = re.compile(
+            r'\b(?:' + '|'.join(re.escape(c) for c in self.CLICHES) + r')\b',
+            re.IGNORECASE,
+        )
+        for match in cliche_re.finditer(scan_text):
+            cliche = match.group(0).lower()
+            issues.append(GrammarIssue(
+                message=f"Cliché '{cliche}'. Consider rephrasing with fresh imagery.",
+                offset=match.start(),
+                length=match.end() - match.start(),
+                replacements=[],
+                rule_id="CLICHE",
+                category="Style",
+                explanation="Clichés diminish reader engagement. Express the sentiment in original terms."
+            ))
 
         # 9. Sticky Sentences (>50% glue words in sentences >= 12 words) & 10. Overly Long Sentences
         for sent_match in re.finditer(r'[^.!?\n]+(?:[.!?]|\n|$)', scan_text):
@@ -400,6 +642,7 @@ class OfflineGrammarChecker:
         clarity_score = max(10, int(100 - penalty))
 
         return {
+            "language": self.language,
             "clarity_score": clarity_score,
             "total_issues": len(issues),
             "word_count": total_words,
@@ -410,3 +653,16 @@ class OfflineGrammarChecker:
             "cliche_count": cliche_count,
             "issues": [i.to_dict() for i in issues]
         }
+
+
+__all__ = [
+    "SUPPORTED_ENGLISH_LOCALES",
+    "DEFAULT_ENGLISH_LOCALE",
+    "COMMONWEALTH_ENGLISH_LOCALES",
+    "ENGLISH_LOCALE_LABELS",
+    "REGIONAL_SPELLING_EXEMPTIONS",
+    "REGIONAL_ACCEPTED_VOCABULARY",
+    "normalize_english_locale",
+    "GrammarIssue",
+    "OfflineGrammarChecker",
+]

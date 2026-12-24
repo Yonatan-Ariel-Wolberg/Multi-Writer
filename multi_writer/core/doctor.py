@@ -49,6 +49,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -64,6 +65,87 @@ from .recovery import (
 from .vault_privacy import PrivacyPreflightScanner, ProjectPasswordGate
 
 _logger = get_logger("core.doctor")
+
+MAX_DOCTOR_ZIP_FILES: int = 4_000
+MAX_DOCTOR_ZIP_MEMBER_BYTES: int = 50 * 1024 * 1024    # 50 MiB per member
+MAX_DOCTOR_ZIP_TOTAL_BYTES: int = 100 * 1024 * 1024    # 100 MiB total uncompressed
+MAX_DOCTOR_ZIP_COMPRESSION_RATIO: float = 100.0        # guard for entries > 256 KiB
+
+
+def _verify_zip_archive_bounded(zip_path: str) -> Optional[str]:
+    """
+    Safely verify a ZIP/backup archive's member structure and CRCs under strict Zip-Bomb bounds.
+
+    Pre-checks `zf.infolist()` against `MAX_DOCTOR_ZIP_FILES`, `MAX_DOCTOR_ZIP_MEMBER_BYTES`,
+    `MAX_DOCTOR_ZIP_TOTAL_BYTES`, and `MAX_DOCTOR_ZIP_COMPRESSION_RATIO` BEFORE reading any
+    compressed data, then stream-verifies CRCs in 64 KiB chunks under the cumulative byte budget.
+    Returns `None` when healthy, or a plain-English failure reason string otherwise.
+    """
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_DOCTOR_ZIP_FILES:
+                return (
+                    f"Archive exceeds maximum safe entry count ({len(infos)} > {MAX_DOCTOR_ZIP_FILES})."
+                )
+            declared_total = 0
+            for info in infos:
+                if info.file_size > MAX_DOCTOR_ZIP_MEMBER_BYTES:
+                    return (
+                        f"Archive member `{info.filename}` exceeds safe size limit "
+                        f"({info.file_size} > {MAX_DOCTOR_ZIP_MEMBER_BYTES} bytes; possible Zip-Bomb)."
+                    )
+                declared_total += max(0, info.file_size)
+                if declared_total > MAX_DOCTOR_ZIP_TOTAL_BYTES:
+                    return (
+                        f"Archive uncompressed size exceeds safe total limit "
+                        f"({declared_total} > {MAX_DOCTOR_ZIP_TOTAL_BYTES} bytes; possible Zip-Bomb)."
+                    )
+                if info.file_size > 256 * 1024:
+                    if info.compress_size <= 0:
+                        return f"Archive member `{info.filename}` has invalid compressed size (possible Zip-Bomb)."
+                    ratio = info.file_size / float(info.compress_size)
+                    if ratio > MAX_DOCTOR_ZIP_COMPRESSION_RATIO:
+                        return (
+                            f"Zip-Bomb suspected in archive member `{info.filename}` "
+                            f"(compression ratio {ratio:.1f}x > {MAX_DOCTOR_ZIP_COMPRESSION_RATIO:.0f}x)."
+                        )
+
+            total_read = 0
+            for info in infos:
+                if info.is_dir():
+                    continue
+                member_read = 0
+                crc = 0
+                with zf.open(info, "r") as stream:
+                    while True:
+                        chunk = stream.read(65536)
+                        if not chunk:
+                            break
+                        n_chunk = len(chunk)
+                        member_read += n_chunk
+                        total_read += n_chunk
+                        if member_read > MAX_DOCTOR_ZIP_MEMBER_BYTES:
+                            return (
+                                f"Archive member `{info.filename}` exceeded safe streaming size limit "
+                                f"({MAX_DOCTOR_ZIP_MEMBER_BYTES} bytes; possible Zip-Bomb)."
+                            )
+                        if total_read > MAX_DOCTOR_ZIP_TOTAL_BYTES:
+                            return (
+                                f"Archive exceeded cumulative safe decompression limit "
+                                f"({MAX_DOCTOR_ZIP_TOTAL_BYTES} bytes; possible Zip-Bomb)."
+                            )
+                        if member_read > 256 * 1024 and info.compress_size > 0:
+                            if (member_read / float(info.compress_size)) > MAX_DOCTOR_ZIP_COMPRESSION_RATIO:
+                                return (
+                                    f"Zip-Bomb suspected during streaming verification of member `{info.filename}`."
+                                )
+                        crc = zlib.crc32(chunk, crc)
+                if (crc & 0xFFFFFFFF) != (info.CRC & 0xFFFFFFFF):
+                    return f"Corrupt CRC inside archive (member `{info.filename}`)."
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError) as exc:
+        return f"Corrupt, encrypted, or unreadable ZIP archive: {exc}"
+    return None
 
 
 @dataclass(frozen=True)
@@ -389,10 +471,11 @@ def _scrub_string_privacy(text: str) -> str:
     s = PrivacyPreflightScanner._CREDIT_CARD_RE.sub(_scrub_cc, s)
 
     # 7. Redact emails and phone numbers
-    s = PrivacyPreflightScanner._EMAIL_RE.sub(
-        lambda m: PrivacyPreflightScanner.redact_match(m.group(0), "personal_email"),
-        s,
-    )
+    if "@" in s:
+        s = PrivacyPreflightScanner._EMAIL_RE.sub(
+            lambda m: PrivacyPreflightScanner.redact_match(m.group(0), "personal_email"),
+            s,
+        )
     s = PrivacyPreflightScanner._PHONE_RE.sub(
         lambda m: PrivacyPreflightScanner.redact_match(m.group(0), "personal_phone"),
         s,
@@ -852,20 +935,20 @@ class MultiWriterDoctor:
                         })
                     else:
                         try:
-                            with zipfile.ZipFile(full_p, "r") as zf:
-                                bad_member = zf.testzip()
-                            if bad_member is not None:
+                            zip_issue = _verify_zip_archive_bounded(full_p)
+                            if zip_issue is not None:
                                 err = ERROR_CATALOG["MW-E009"]
                                 issues.append({
                                     "code": err.code,
                                     "severity": "WARN",
                                     "path_rel": rel,
-                                    "description": f"Corrupt CRC inside archive `{rel}` (member `{bad_member}`).",
+                                    "description": f"Unsafe or corrupt archive `{rel}`: {zip_issue}",
                                     "fix_hint": "Run Doctor Repair to quarantine the corrupt archive safely.",
                                     "repairable": True,
                                     "corrupt_archive": True,
                                 })
-                        except Exception:
+                        except Exception as exc:
+                            log_suppressed(_logger, f"Unreadable or corrupt archive {rel!r}", exc)
                             err = ERROR_CATALOG["MW-E009"]
                             issues.append({
                                 "code": err.code,
@@ -1121,12 +1204,14 @@ def enforce_rootless_unprivileged(
     env: Optional[Dict[str, str]] = None,
     platform_name: Optional[str] = None,
     geteuid_fn: Optional[Callable[[], int]] = None,
+    getuid_fn: Optional[Callable[[], int]] = None,
     is_windows_admin_fn: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """
     Verify Multi-Writer is running strictly in unprivileged user-space (zero special access):
-      - Unix (Linux / macOS): rejects effective UID 0 (`os.geteuid() == 0`) or
-        elevation markers (`SUDO_UID`, `SUDO_USER`, `DOAS_USER`).
+      - Unix (Linux / macOS): rejects effective UID 0 (`os.geteuid() == 0`), real UID 0
+        (`os.getuid() == 0`), or elevation markers (`SUDO_UID`, `SUDO_USER`, `SUDO_COMMAND`,
+        `DOAS_USER`, `PKEXEC_UID`).
       - Windows: rejects Administrator tokens (`ctypes.windll.shell32.IsUserAnAdmin()`).
     """
     os_key = _normalize_guide_os(platform_name)
@@ -1141,7 +1226,14 @@ def enforce_rootless_unprivileged(
                     reasons.append("Process is running as root (effective UID == 0).")
             except Exception as exc:
                 log_suppressed(_logger, "geteuid() probe failed", exc)
-        for marker in ("SUDO_UID", "SUDO_USER", "DOAS_USER"):
+        uid_probe = getuid_fn if callable(getuid_fn) else getattr(os, "getuid", None)
+        if callable(uid_probe):
+            try:
+                if int(uid_probe()) == 0:
+                    reasons.append("Process is running as root (real UID == 0).")
+            except Exception as exc:
+                log_suppressed(_logger, "getuid() probe failed", exc)
+        for marker in ("SUDO_UID", "SUDO_USER", "SUDO_COMMAND", "DOAS_USER", "PKEXEC_UID"):
             val = str(environ.get(marker, "") or "").strip()
             if val:
                 reasons.append(f"Elevated privilege marker '{marker}' is active in environment.")

@@ -42,6 +42,9 @@ from multiwriter.parser.latex_ast import _strip_xml_illegal_chars
 
 _OMML_DEPTH_TLS = threading.local()
 _MAX_OMML_DEPTH = 96
+_MAX_OMML_INPUT_CHARS = 32_768
+_MAX_OMML_TOKENS = 4_096
+_MAX_OMML_FALLBACK_CHARS = 4_096
 _CMD_RE = re.compile(r"\\([a-zA-Z]+)")
 _BEGIN_ENV_RE = re.compile(r"\\begin\{([a-zA-Z]+\*?)\}")
 _DELIM_CMD_RE = re.compile(r"\\[a-zA-Z]+")
@@ -1308,10 +1311,16 @@ def parse_latex_omml_nodes(
     bold_ctx: bool = False,
     operators: Optional[Dict[str, Tuple[str, bool]]] = None,
 ):
-    """Recursive-descent LaTeX math -> list of native OOXML OMML XML elements (depth- & O(N)-bounded)."""
+    """Recursive-descent LaTeX math -> list of native OOXML OMML XML elements (depth-, input-, & O(N)-bounded)."""
+    if not s:
+        return []
+    if len(s) > _MAX_OMML_INPUT_CHARS:
+        safe_fb = _strip_xml_illegal_chars(s[:_MAX_OMML_FALLBACK_CHARS]).strip()
+        run_el = _om_run(safe_fb, upright=True, bold=bold_ctx) if safe_fb else None
+        return [run_el] if run_el is not None else []
     cur_depth = getattr(_OMML_DEPTH_TLS, "parse_depth", 0)
     if cur_depth >= _MAX_OMML_DEPTH:
-        safe_fb = _strip_xml_illegal_chars(s).strip()
+        safe_fb = _strip_xml_illegal_chars(s[:_MAX_OMML_FALLBACK_CHARS]).strip()
         run_el = _om_run(safe_fb, upright=True, bold=bold_ctx) if safe_fb else None
         return [run_el] if run_el is not None else []
     _OMML_DEPTH_TLS.parse_depth = cur_depth + 1
@@ -1327,8 +1336,16 @@ def _parse_latex_omml_nodes_impl(
     operators: Optional[Dict[str, Tuple[str, bool]]] = None,
 ):
     s = _strip_xml_illegal_chars(s)
+    if len(s) > _MAX_OMML_INPUT_CHARS:
+        safe_fb = s[:_MAX_OMML_FALLBACK_CHARS].strip()
+        run_el = _om_run(safe_fb, upright=True, bold=bold_ctx) if safe_fb else None
+        return [run_el] if run_el is not None else []
     if operators or r"\DeclareMathOperator" in s:
         s = expand_math_operators(s, operators=operators)
+        if len(s) > _MAX_OMML_INPUT_CHARS:
+            safe_fb = s[:_MAX_OMML_FALLBACK_CHARS].strip()
+            run_el = _om_run(safe_fb, upright=True, bold=bold_ctx) if safe_fb else None
+            return [run_el] if run_el is not None else []
 
     # Handle TeX infix `{n \choose k}` / `n \choose k` at top level of current group
     if r"\choose" in s:
@@ -1343,13 +1360,21 @@ def _parse_latex_omml_nodes_impl(
     lr_pairs = _precompute_left_right_pairs(s)
     floor_pairs = _precompute_cmd_pairs(s, r"\lfloor", r"\rfloor")
     ceil_pairs = _precompute_cmd_pairs(s, r"\lceil", r"\rceil")
+    failed_envs: set = set()
 
     nodes = []
     i = 0
     n = len(s)
     expect_unary = True
+    token_steps = 0
 
     while i < n:
+        token_steps += 1
+        if token_steps > _MAX_OMML_TOKENS:
+            rem = s[i : i + _MAX_OMML_FALLBACK_CHARS].strip()
+            if rem:
+                nodes.append(_om_run(rem, upright=True, bold=bold_ctx))
+            break
         c = s[i]
         if c.isspace():
             i += 1
@@ -1361,7 +1386,12 @@ def _parse_latex_omml_nodes_impl(
             if m_env:
                 env_name = m_env.group(1)
                 body_start = m_env.end()
-                end_pos = _find_matching_env_end(s, env_name, body_start)
+                if env_name in failed_envs:
+                    end_pos = -1
+                else:
+                    end_pos = _find_matching_env_end(s, env_name, body_start)
+                    if end_pos == -1:
+                        failed_envs.add(env_name)
                 if end_pos != -1:
                     raw_body = s[body_start:end_pos].strip()
                     after_end = end_pos + len(f"\\end{{{env_name}}}")
@@ -2302,6 +2332,12 @@ def latex_equation_to_omml_paras(
     eq_str = _strip_xml_illegal_chars(eq_content or "").strip()
     if not eq_str:
         return []
+    if len(eq_str) > _MAX_OMML_INPUT_CHARS:
+        fb_nodes = parse_latex_omml_nodes(eq_str)
+        if not fb_nodes:
+            return []
+        om = _om("oMath", *fb_nodes)
+        return [_om("oMathPara", _om("oMathParaPr", _omval("jc", "center")), om)]
 
     if operators or r"\DeclareMathOperator" in eq_str:
         eq_str = expand_math_operators(eq_str, operators=operators)
@@ -2683,12 +2719,18 @@ def latex_inline_to_omml(
     s = (expr or "").strip()
     if not s:
         return None
+    if len(s) > _MAX_OMML_INPUT_CHARS:
+        nodes = parse_latex_omml_nodes(s)
+        return _om("oMath", *nodes) if nodes else None
     if s.startswith("$") and s.endswith("$") and not s.startswith("$$") and len(s) >= 2:
         s = s[1:-1].strip()
     elif s.startswith(r"\(") and s.endswith(r"\)"):
         s = s[2:-2].strip()
     if not s:
         return None
+    if len(s) > _MAX_OMML_INPUT_CHARS:
+        nodes = parse_latex_omml_nodes(s)
+        return _om("oMath", *nodes) if nodes else None
     if operators or r"\DeclareMathOperator" in s:
         s = expand_math_operators(s, operators=operators)
     s = _normalize_eq_str(s)

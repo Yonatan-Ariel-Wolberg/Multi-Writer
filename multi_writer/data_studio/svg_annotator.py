@@ -104,10 +104,19 @@ _DASHARRAY_RE = re.compile(r"^[0-9.,\s]+$")
 _FONT_WEIGHT_RE = re.compile(r"^(?:normal|bold|bolder|lighter|[1-9]00)$")
 _TEXT_ANCHOR_ALLOWED = frozenset({"start", "middle", "end"})
 _DIM_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*(px|pt|in|mm|cm)?\s*$", re.IGNORECASE)
+_SVG_ALLOWED_NS = "http://www.w3.org/2000/svg"
 _UNSAFE_SVG_TAGS = frozenset({
     "script", "style", "iframe", "object", "embed", "applet", "foreignobject",
     "animate", "set", "animatetransform", "animatemotion", "animatecolor",
-    "mpath", "handler", "listener", "meta", "link", "base",
+    "discard", "mpath", "handler", "listener", "meta", "link", "base",
+    "img", "source", "video", "audio", "track", "form", "input", "button",
+    "textarea", "select", "frame", "frameset", "picture",
+    "body", "html", "head", "table", "thead", "tbody", "tfoot", "tr", "td", "th",
+})
+_SVG_BLOCKED_ATTRS = frozenset({
+    "srcset", "poster", "ping", "codebase", "archive",
+    "longdesc", "usemap", "dynsrc", "lowsrc",
+    "base", "manifest", "profile", "background",
 })
 _UNSAFE_HREF_RE = re.compile(
     r"^(?:javascript|vbscript|file|http|https|ftp|data:text/html|data:image/svg\+xml|data:application)",
@@ -118,8 +127,139 @@ _SAFE_RASTER_DATA_URI_RE = re.compile(
     re.IGNORECASE,
 )
 _DTD_OR_ENTITY_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
-_UNSAFE_CSS_STYLE_RE = re.compile(r"(?:url\s*\(|@import|expression\s*\(|javascript\s*:)", re.IGNORECASE)
+_DTD_OR_ENTITY_BYTES_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_CSS_HEX_ESCAPE_RE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
+_CSS_CHAR_ESCAPE_RE = re.compile(r"\\([^\r\n\f0-9a-fA-F])")
+_CSS_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+_UNSAFE_CSS_STYLE_RE = re.compile(
+    r"(?:@import\b|javascript\s*:|vbscript\s*:|data\s*:\s*text/html|data\s*:\s*image/svg\+xml|"
+    r"expression\s*\(|behavior\s*:|-moz-binding\s*:|"
+    r"(?<![A-Za-z0-9_-])(?:-(?:webkit|moz|o|ms)-)?(?:src|image|image-set|cross-fade|element)\s*\(|"
+    r"url\s*\(\s*(?:['\"]\s*(?![\s#])|(?![\s'\"#])))",
+    re.IGNORECASE,
+)
+_SVG_PRESENTATION_URL_ATTRS = frozenset({
+    "filter", "fill", "stroke", "clip-path", "mask", "mask-image",
+    "marker", "marker-start", "marker-mid", "marker-end",
+    "cursor", "shape-inside", "shape-subtract", "offset-path",
+    "background", "background-image", "list-style", "list-style-image",
+    "border-image", "border-image-source", "content",
+})
+_SVG_ATTR_URL_FUNC_HINT_RE = re.compile(
+    r"(?:url|src|image|image-set|cross-fade|element|expression)\s*\(|"
+    r"(?:javascript|vbscript)\s*:|"
+    r"data\s*:\s*(?:text/html|image/svg\+xml)",
+    re.IGNORECASE,
+)
 _MAX_SVG_INPUT_BYTES = 25 * 1024 * 1024  # 25 MiB cap against DoS/Billion-Laughs
+_MAX_CANVAS_DIM_MM = 1e6
+_MAX_LAYER_COORD = 1e6
+
+
+def _require_bounded_coord(
+    val: Any,
+    name: str,
+    *,
+    min_val: Optional[float] = None,
+    max_abs: float = _MAX_LAYER_COORD,
+) -> float:
+    """Validate finite non-bool numeric coordinate/dimension with ``abs(v) <= 1e6``."""
+    if isinstance(val, bool) or val is None:
+        raise ValueError(f"{name} must be a finite numeric value with |{name}| <= {max_abs:g}, got {val!r}")
+    try:
+        fv = float(val)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a finite numeric value with |{name}| <= {max_abs:g}, got {val!r}") from exc
+    if not math.isfinite(fv) or abs(fv) > max_abs:
+        raise ValueError(f"{name} must be finite with |{name}| <= {max_abs:g}, got {val!r}")
+    if min_val is not None and fv < min_val:
+        fv = min_val
+    return fv
+
+
+def _require_bounded_points(pts: Sequence[Any], name: str) -> List[Tuple[float, float]]:
+    out: List[Tuple[float, float]] = []
+    for idx, pt in enumerate(pts):
+        if not isinstance(pt, (tuple, list)) or len(pt) < 2:
+            raise ValueError(f"{name}[{idx}] must be a (x, y) coordinate pair, got {pt!r}")
+        px = _require_bounded_coord(pt[0], f"{name}[{idx}].x")
+        py = _require_bounded_coord(pt[1], f"{name}[{idx}].y")
+        out.append((px, py))
+    return out
+
+
+def _strip_svg_css_comments_linear(css: str) -> str:
+    """Strictly O(N) CSS ``/* ... */`` comment stripper (truncates trailing unclosed ``/*`` immediately)."""
+    if "/*" not in css:
+        return css
+    out: List[str] = []
+    pos = 0
+    n = len(css)
+    while pos < n:
+        start = css.find("/*", pos)
+        if start == -1:
+            out.append(css[pos:])
+            break
+        out.append(css[pos:start])
+        end = css.find("*/", start + 2)
+        if end == -1:
+            break
+        pos = end + 2
+    return "".join(out)
+
+
+def _assert_no_xml_xxe(xml_bytes: bytes, member_name: str = "SVG") -> None:
+    """Fail-closed guard blocking XML <!DOCTYPE / <!ENTITY (XXE & Billion-Laughs) across all encodings."""
+    if not xml_bytes:
+        return
+    if _DTD_OR_ENTITY_BYTES_RE.search(xml_bytes):
+        raise ValueError(
+            f"Base SVG ({member_name!r}) containing <!DOCTYPE> or <!ENTITY> declarations is rejected for security."
+        )
+    if b"\x00" in xml_bytes and _DTD_OR_ENTITY_BYTES_RE.search(xml_bytes.replace(b"\x00", b"")):
+        raise ValueError(
+            f"Base SVG ({member_name!r}) containing <!DOCTYPE> or <!ENTITY> declarations is rejected for security."
+        )
+    for enc in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+        decoded = xml_bytes.decode(enc, errors="replace")
+        if _DTD_OR_ENTITY_RE.search(decoded):
+            raise ValueError(
+                f"Base SVG ({member_name!r}) containing <!DOCTYPE> or <!ENTITY> declarations is rejected for security."
+            )
+        if enc.startswith("utf-16") and len(xml_bytes) > 1:
+            if _DTD_OR_ENTITY_RE.search(xml_bytes[1:].decode(enc, errors="replace")):
+                raise ValueError(
+                    f"Base SVG ({member_name!r}) containing <!DOCTYPE> or <!ENTITY> declarations is rejected for security."
+                )
+
+
+def _normalize_svg_css(css: str) -> str:
+    s = str(css or "")
+    for _ in range(4):
+        prev = s
+        s = _strip_svg_css_comments_linear(s)
+
+        def _dec_hex(m: re.Match) -> str:
+            cp = int(m.group(1), 16)
+            if cp == 0 or cp > 0x10FFFF or (0xD800 <= cp <= 0xDFFF):
+                return "\ufffd"
+            return chr(cp)
+
+        s = _CSS_HEX_ESCAPE_RE.sub(_dec_hex, s)
+        s = _CSS_CHAR_ESCAPE_RE.sub(r"\1", s)
+        s = _XML_CTRL_RE.sub("", s)
+        if s == prev:
+            break
+    return s
+
+
+def _sanitize_svg_inline_style(style_val: str) -> str:
+    norm = _normalize_svg_css(style_val)
+    if not norm.strip():
+        return ""
+    safe_decls = [d.strip() for d in norm.split(";") if d.strip() and not _UNSAFE_CSS_STYLE_RE.search(d)]
+    joined = "; ".join(safe_decls)
+    return "" if _UNSAFE_CSS_STYLE_RE.search(joined) else joined
 
 
 def mm_to_px(mm: float) -> float:
@@ -224,7 +364,16 @@ def _dim_to_mm(raw_val: Optional[str]) -> Optional[float]:
 
 
 def _strip_ns(tag: str) -> str:
-    return tag.split("}", 1)[-1] if "}" in tag else tag
+    s = tag.rsplit("}", 1)[-1] if "}" in tag else tag
+    return s.rsplit(":", 1)[-1] if ":" in s else s
+
+
+def _xml_ns_uri(tag: str) -> str:
+    if isinstance(tag, str) and tag.startswith("{"):
+        end_b = tag.find("}")
+        if end_b != -1:
+            return tag[1:end_b].strip()
+    return ""
 
 
 # =============================================================================
@@ -504,37 +653,78 @@ def build_inkscape_handoff_cmd(svg_path: str, inkscape_bin: Optional[str] = None
 # Base SVG Sanitization & ViewBox Parsing
 # =============================================================================
 
-def _is_safe_svg_href(val: str) -> bool:
-    """Allows only local fragment refs ('#id') or safe raster base64 data URIs after stripping control chars."""
-    collapsed = re.sub(r"[\x00-\x20]+", "", str(val or ""))
+def _is_safe_svg_href(val: str, *, elem_tag: str = "", attr_local: str = "href") -> bool:
+    """
+    Element-scoped SVG URI allowlist after stripping whitespace/control chars:
+      - ``<a>`` ``href``: ``#fragment``, ``http://``, ``https://``
+      - ``<image>`` / ``<feImage>`` ``href``: ``#fragment`` or verified raster ``data:image/(png|jpeg|gif|webp);base64,...``
+      - ``<use>`` and all other elements: ``#fragment`` ONLY
+      - ``src`` / ``action`` / ``formaction``: always rejected
+    """
+    collapsed = re.sub(r"[\x00-\x20\x7f]+", "", str(val or ""))
     if not collapsed:
-        return True
-    if collapsed.startswith("#"):
-        return True
-    if _SAFE_RASTER_DATA_URI_RE.match(collapsed):
-        return True
-    if _UNSAFE_HREF_RE.match(collapsed):
         return False
-    return False
+    low = collapsed.lower()
+    if attr_local != "href":
+        return False
+    tag = str(elem_tag or "").strip().lower()
+    if tag == "a":
+        return low.startswith("#") or low.startswith("http://") or low.startswith("https://")
+    if tag in ("image", "feimage"):
+        return low.startswith("#") or bool(_SAFE_RASTER_DATA_URI_RE.match(collapsed))
+    # <use> and all other SVG elements allow internal #fragment references only
+    return low.startswith("#")
+
+
+def _scrub_svg_elem_attrs(elem: ET.Element, elem_local: str) -> None:
+    """Sanitize attributes on a single SVG element: on* handlers, href/src, style, and URL-bearing presentation attributes."""
+    for attr_name in list(elem.attrib.keys()):
+        attr_local = _strip_ns(attr_name).lower()
+        attr_val = str(elem.attrib.get(attr_name, ""))
+        if attr_local.startswith("on") or attr_local in _SVG_BLOCKED_ATTRS:
+            del elem.attrib[attr_name]
+        elif attr_local in ("href", "src", "action", "formaction"):
+            if not _is_safe_svg_href(attr_val, elem_tag=elem_local, attr_local=attr_local):
+                del elem.attrib[attr_name]
+        elif attr_local == "style":
+            clean_style = _sanitize_svg_inline_style(attr_val)
+            if clean_style:
+                elem.attrib[attr_name] = clean_style
+            else:
+                del elem.attrib[attr_name]
+        elif (
+            attr_local in _SVG_PRESENTATION_URL_ATTRS
+            or "(" in attr_val
+            or "\\" in attr_val
+            or "/*" in attr_val
+            or ":" in attr_val
+        ):
+            norm_val = _normalize_svg_css(attr_val)
+            if attr_local in _SVG_PRESENTATION_URL_ATTRS:
+                if _UNSAFE_CSS_STYLE_RE.search(norm_val):
+                    del elem.attrib[attr_name]
+            elif (
+                _SVG_ATTR_URL_FUNC_HINT_RE.search(norm_val)
+                and _UNSAFE_CSS_STYLE_RE.search(norm_val)
+            ):
+                del elem.attrib[attr_name]
 
 
 def _scrub_svg_tree(elem: ET.Element) -> None:
-    """Recursively remove dangerous tags (<script>, <style>, <animate>, <set>, <foreignObject>), event handlers, and unsafe URIs."""
+    """Recursively remove foreign-namespace elements, dangerous tags (<script>, <style>, SMIL, <foreignObject>, XHTML tags), event handlers, and unsafe URIs."""
     for child in list(elem):
+        if not isinstance(child.tag, str):
+            elem.remove(child)
+            continue
+        child_ns = _xml_ns_uri(child.tag)
+        if child_ns and child_ns != _SVG_ALLOWED_NS:
+            elem.remove(child)
+            continue
         local = _strip_ns(child.tag).lower()
         if local in _UNSAFE_SVG_TAGS:
             elem.remove(child)
             continue
-        for attr_name in list(child.attrib.keys()):
-            attr_local = _strip_ns(attr_name).lower()
-            attr_val = child.attrib.get(attr_name, "")
-            if attr_local.startswith("on"):
-                del child.attrib[attr_name]
-            elif attr_local in ("href", "xlink:href", "src", "action", "formaction"):
-                if not _is_safe_svg_href(attr_val):
-                    del child.attrib[attr_name]
-            elif attr_local == "style" and _UNSAFE_CSS_STYLE_RE.search(attr_val):
-                del child.attrib[attr_name]
+        _scrub_svg_elem_attrs(child, local)
         _scrub_svg_tree(child)
 
 
@@ -552,20 +742,19 @@ def _parse_and_sanitize_base_svg(
     raw_bytes = cleaned.encode("utf-8")
     if len(raw_bytes) > _MAX_SVG_INPUT_BYTES:
         raise ValueError(f"Base SVG exceeds maximum allowed size ({_MAX_SVG_INPUT_BYTES} bytes).")
+    _assert_no_xml_xxe(raw_bytes, "base_svg")
     if _DTD_OR_ENTITY_RE.search(cleaned):
         raise ValueError("Base SVG containing <!DOCTYPE> or <!ENTITY> declarations is rejected for security.")
-    root = ET.fromstring(raw_bytes)
-    if _strip_ns(root.tag).lower() != "svg":
-        raise ValueError(f"Expected <svg> root element, got <{_strip_ns(root.tag)}>.")
+    try:
+        root = ET.fromstring(raw_bytes)
+    except ET.ParseError as exc:
+        raise ValueError(f"Malformed base SVG XML: {exc}") from exc
+    root_ns = _xml_ns_uri(root.tag)
+    if _strip_ns(root.tag).lower() != "svg" or (root_ns and root_ns != _SVG_ALLOWED_NS):
+        raise ValueError(f"Expected <svg> root element in SVG namespace, got <{root.tag}>.")
 
     # Scrub root attributes & subtree
-    for attr_name in list(root.attrib.keys()):
-        attr_local = _strip_ns(attr_name).lower()
-        attr_val = root.attrib.get(attr_name, "")
-        if attr_local.startswith("on") or (attr_local in ("href", "xlink:href") and not _is_safe_svg_href(attr_val)):
-            del root.attrib[attr_name]
-        elif attr_local == "style" and _UNSAFE_CSS_STYLE_RE.search(attr_val):
-            del root.attrib[attr_name]
+    _scrub_svg_elem_attrs(root, "svg")
     _scrub_svg_tree(root)
 
     vb_attr = root.attrib.get("viewBox") or root.attrib.get("viewbox")
@@ -667,21 +856,33 @@ class AnnotationLayer:
                 self.name = f"Panel {self.text or 'A'}"
             else:
                 self.name = f"{self.kind.replace('_', ' ').title()} ({self.layer_id})"
-        self.x = float(self.x)
-        self.y = float(self.y)
-        self.width = max(1.0, float(self.width))
-        self.height = max(1.0, float(self.height))
+        self.x = _require_bounded_coord(self.x, "x")
+        self.y = _require_bounded_coord(self.y, "y")
+        self.width = _require_bounded_coord(self.width, "width", min_val=1.0)
+        self.height = _require_bounded_coord(self.height, "height", min_val=1.0)
         if self.kind == "arrow":
             if self.x2 is None:
-                self.x2 = self.x + self.width
+                self.x2 = _require_bounded_coord(self.x + self.width, "x2")
+            else:
+                self.x2 = _require_bounded_coord(self.x2, "x2")
             if self.y2 is None:
-                self.y2 = self.y + self.height
-            self.x2 = float(self.x2)
-            self.y2 = float(self.y2)
-        self.control_points = [(float(px), float(py)) for px, py in self.control_points]
-        self.points = [(float(px), float(py)) for px, py in self.points]
-        self.stroke_width = max(0.2, float(self.stroke_width))
-        self.font_size = max(4.0, float(self.font_size))
+                self.y2 = _require_bounded_coord(self.y + self.height, "y2")
+            else:
+                self.y2 = _require_bounded_coord(self.y2, "y2")
+        else:
+            if self.x2 is not None:
+                self.x2 = _require_bounded_coord(self.x2, "x2")
+            if self.y2 is not None:
+                self.y2 = _require_bounded_coord(self.y2, "y2")
+        self.control_points = _require_bounded_points(self.control_points, "control_points")
+        self.points = _require_bounded_points(self.points, "points")
+        self.stroke_width = _require_bounded_coord(self.stroke_width, "stroke_width", min_val=0.2)
+        self.font_size = _require_bounded_coord(self.font_size, "font_size", min_val=4.0)
+        self.rx = _require_bounded_coord(self.rx, "rx")
+        self.pill_padding = _require_bounded_coord(self.pill_padding, "pill_padding")
+        self.arrowhead_size = _require_bounded_coord(self.arrowhead_size, "arrowhead_size")
+        self.rotation = _require_bounded_coord(self.rotation, "rotation")
+        self.tick_count = max(2, int(_require_bounded_coord(self.tick_count, "tick_count", min_val=2.0, max_abs=1000.0)))
         self.fill_opacity = _clamp_opacity(self.fill_opacity, 1.0)
         self.stroke_opacity = _clamp_opacity(self.stroke_opacity, 1.0)
         self.opacity = _clamp_opacity(self.opacity, 1.0)
@@ -711,24 +912,31 @@ class AnnotationLayer:
 
     def translate(self, dx: float, dy: float) -> None:
         """Translate this layer (and all nested children if grouped) by ``(dx, dy)``."""
-        dx_f, dy_f = float(dx), float(dy)
-        self.x += dx_f
-        self.y += dy_f
-        if self.x2 is not None:
-            self.x2 += dx_f
-        if self.y2 is not None:
-            self.y2 += dy_f
-        if self.control_points:
-            self.control_points = [(px + dx_f, py + dy_f) for px, py in self.control_points]
-        if self.points:
-            self.points = [(px + dx_f, py + dy_f) for px, py in self.points]
+        dx_f = _require_bounded_coord(dx, "dx")
+        dy_f = _require_bounded_coord(dy, "dy")
+        nx = _require_bounded_coord(self.x + dx_f, "x")
+        ny = _require_bounded_coord(self.y + dy_f, "y")
+        nx2 = _require_bounded_coord(self.x2 + dx_f, "x2") if self.x2 is not None else None
+        ny2 = _require_bounded_coord(self.y2 + dy_f, "y2") if self.y2 is not None else None
+        new_cps = [
+            (_require_bounded_coord(px + dx_f, "control_points.x"), _require_bounded_coord(py + dy_f, "control_points.y"))
+            for px, py in self.control_points
+        ]
+        new_pts = [
+            (_require_bounded_coord(px + dx_f, "points.x"), _require_bounded_coord(py + dy_f, "points.y"))
+            for px, py in self.points
+        ]
+        self.x, self.y = nx, ny
+        self.x2, self.y2 = nx2, ny2
+        self.control_points = new_cps
+        self.points = new_pts
         for child in self.children:
             child.translate(dx_f, dy_f)
 
     def resize(self, new_width: float, new_height: float) -> None:
         """Resize this layer (and proportionally scale paths/children) to ``(new_width, new_height)``."""
-        nw = max(1.0, float(new_width))
-        nh = max(1.0, float(new_height))
+        nw = _require_bounded_coord(new_width, "new_width", min_val=1.0)
+        nh = _require_bounded_coord(new_height, "new_height", min_val=1.0)
         min_x, min_y, max_x, max_y = self.bounding_box()
         old_w = max(1e-6, max_x - min_x)
         old_h = max(1e-6, max_y - min_y)
@@ -864,11 +1072,18 @@ class AnnotationLayer:
             if isinstance(pts_in, (list, tuple)):
                 for pt in pts_in:
                     if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                        if isinstance(pt[0], bool) or isinstance(pt[1], bool):
+                            continue
                         try:
                             px, py = float(pt[0]), float(pt[1])
-                            if math.isfinite(px) and math.isfinite(py):
+                            if (
+                                math.isfinite(px)
+                                and math.isfinite(py)
+                                and abs(px) <= _MAX_LAYER_COORD
+                                and abs(py) <= _MAX_LAYER_COORD
+                            ):
                                 out_pts.append((px, py))
-                        except (TypeError, ValueError):
+                        except (TypeError, ValueError, OverflowError):
                             log_suppressed(_logger, "Skipping non-numeric annotation point", ValueError(str(pt)))
             return out_pts
 
@@ -885,17 +1100,25 @@ class AnnotationLayer:
         }
         for fname, fdef in float_defaults.items():
             if fname in raw:
+                if fname in ("x2", "y2") and raw[fname] is None:
+                    continue
+                if isinstance(raw[fname], bool):
+                    raw[fname] = fdef
+                    continue
                 try:
                     fv = float(raw[fname])
-                    raw[fname] = fv if math.isfinite(fv) else fdef
-                except (TypeError, ValueError):
+                    raw[fname] = fv if (math.isfinite(fv) and abs(fv) <= _MAX_LAYER_COORD) else fdef
+                except (TypeError, ValueError, OverflowError):
                     raw[fname] = fdef
 
         for iname, idef in (("z_index", 0), ("tick_count", 5)):
             if iname in raw:
+                if isinstance(raw[iname], bool):
+                    raw[iname] = idef
+                    continue
                 try:
                     zf = float(raw[iname])
-                    raw[iname] = int(zf) if math.isfinite(zf) else idef
+                    raw[iname] = int(zf) if (math.isfinite(zf) and abs(zf) <= 1000.0) else idef
                 except (TypeError, ValueError, OverflowError):
                     raw[iname] = idef
         return cls(**raw)
@@ -922,15 +1145,35 @@ class SvgAnnotationCanvas:
         background: str = "#ffffff",
         transparent_background: bool = False,
     ) -> None:
+        def _validate_canvas_dim(raw_val: Any, name: str, max_val: float) -> float:
+            if isinstance(raw_val, bool):
+                raise ValueError(f"{name} must be a positive finite number <= {max_val:g}, got {raw_val!r}")
+            try:
+                fv = float(raw_val)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"{name} must be a positive finite number <= {max_val:g}, got {raw_val!r}") from exc
+            if not math.isfinite(fv) or fv <= 0.0 or fv > max_val:
+                raise ValueError(f"{name} must be finite and in (0, {max_val:g}], got {raw_val!r}")
+            return fv
+
+        if width_mm is not None:
+            _w_mm = _validate_canvas_dim(width_mm, "width_mm", _MAX_CANVAS_DIM_MM)
+        if height_mm is not None:
+            _h_mm = _validate_canvas_dim(height_mm, "height_mm", _MAX_CANVAS_DIM_MM)
+        if width_px is not None:
+            _w_px = _validate_canvas_dim(width_px, "width_px", _MAX_CANVAS_DIM_MM * PX_PER_MM)
+        if height_px is not None:
+            _h_px = _validate_canvas_dim(height_px, "height_px", _MAX_CANVAS_DIM_MM * PX_PER_MM)
+
         if width_mm is not None and height_mm is not None:
-            self.width_mm = max(10.0, float(width_mm))
-            self.height_mm = max(10.0, float(height_mm))
+            self.width_mm = max(10.0, _w_mm)
+            self.height_mm = max(10.0, _h_mm)
             self.width_px = mm_to_px(self.width_mm)
             self.height_px = mm_to_px(self.height_mm)
             self.preset = "custom"
         elif width_px is not None and height_px is not None:
-            self.width_px = max(32.0, float(width_px))
-            self.height_px = max(32.0, float(height_px))
+            self.width_px = max(32.0, _w_px)
+            self.height_px = max(32.0, _h_px)
             self.width_mm = px_to_mm(self.width_px)
             self.height_mm = px_to_mm(self.height_px)
             self.preset = "custom"
@@ -984,25 +1227,55 @@ class SvgAnnotationCanvas:
         adopt_dimensions: bool = True,
     ) -> Dict[str, Any]:
         """Load an existing SVG string or file path as a locked/toggleable base layer."""
-        raw = str(svg_source or "").strip()
-        if not raw:
-            raise ValueError("svg_source must be a non-empty SVG string or file path.")
-
-        load_from_disk = is_path
-        if load_from_disk is None:
-            load_from_disk = (not raw.lstrip().startswith("<")) and os.path.isfile(raw)
-
-        if load_from_disk:
-            if os.path.getsize(raw) > _MAX_SVG_INPUT_BYTES:
+        if isinstance(svg_source, (bytes, bytearray)):
+            raw_bytes = bytes(svg_source)
+            if not raw_bytes.strip():
+                raise ValueError("svg_source must be a non-empty SVG string, bytes, or file path.")
+            if len(raw_bytes) > _MAX_SVG_INPUT_BYTES:
                 raise ValueError(
-                    f"Base SVG file exceeds maximum allowed size of {_MAX_SVG_INPUT_BYTES} bytes."
+                    f"Base SVG exceeds maximum allowed size of {_MAX_SVG_INPUT_BYTES} bytes."
                 )
-            with open(raw, "r", encoding="utf-8") as fh:
-                svg_markup = fh.read(_MAX_SVG_INPUT_BYTES + 1)
-            if name == "Base Figure":
-                name = os.path.basename(raw)
+            _assert_no_xml_xxe(raw_bytes, name)
+            if raw_bytes.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+                svg_markup = raw_bytes.decode("utf-32", errors="replace")
+            elif raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+                svg_markup = raw_bytes.decode("utf-16", errors="replace")
+            else:
+                svg_markup = raw_bytes.decode("utf-8-sig", errors="replace")
         else:
-            svg_markup = raw
+            raw = str(svg_source or "").strip()
+            if not raw:
+                raise ValueError("svg_source must be a non-empty SVG string or file path.")
+
+            load_from_disk = is_path
+            if load_from_disk is None:
+                load_from_disk = (not raw.lstrip().startswith("<")) and os.path.isfile(raw)
+
+            if load_from_disk:
+                if os.path.getsize(raw) > _MAX_SVG_INPUT_BYTES:
+                    raise ValueError(
+                        f"Base SVG file exceeds maximum allowed size of {_MAX_SVG_INPUT_BYTES} bytes."
+                    )
+                with open(raw, "rb") as fh:
+                    raw_bytes = fh.read(_MAX_SVG_INPUT_BYTES + 1)
+                if len(raw_bytes) > _MAX_SVG_INPUT_BYTES:
+                    raise ValueError(
+                        f"Base SVG file exceeds maximum allowed size of {_MAX_SVG_INPUT_BYTES} bytes."
+                    )
+                _assert_no_xml_xxe(raw_bytes, raw)
+                if raw_bytes.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+                    svg_markup = raw_bytes.decode("utf-32", errors="replace")
+                elif raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+                    svg_markup = raw_bytes.decode("utf-16", errors="replace")
+                elif b"\x00" in raw_bytes[:64]:
+                    # Un-BOM'd UTF-16/UTF-32 file
+                    svg_markup = raw_bytes.decode("utf-16-le", errors="replace")
+                else:
+                    svg_markup = raw_bytes.decode("utf-8-sig", errors="replace")
+                if name == "Base Figure":
+                    name = os.path.basename(raw)
+            else:
+                svg_markup = raw
 
         inner_xml, vb, w_mm, h_mm = _parse_and_sanitize_base_svg(svg_markup)
         self._base_svg_inner = inner_xml
@@ -1114,15 +1387,19 @@ class SvgAnnotationCanvas:
         name: str = "",
     ) -> AnnotationLayer:
         """Add a callout arrow (straight, quadratic Bezier with 1 CP, or cubic Bezier with 2 CPs)."""
-        cps = [(float(px), float(py)) for px, py in (control_points or [])]
-        w = max(1.0, abs(float(x2) - float(x1)))
-        h = max(1.0, abs(float(y2) - float(y1)))
+        fx1 = _require_bounded_coord(x1, "x1")
+        fy1 = _require_bounded_coord(y1, "y1")
+        fx2 = _require_bounded_coord(x2, "x2")
+        fy2 = _require_bounded_coord(y2, "y2")
+        cps = _require_bounded_points(control_points or [], "control_points")
+        w = max(1.0, min(_MAX_LAYER_COORD, abs(fx2 - fx1)))
+        h = max(1.0, min(_MAX_LAYER_COORD, abs(fy2 - fy1)))
         return self.add_layer(
             kind="arrow",
-            x=float(x1),
-            y=float(y1),
-            x2=float(x2),
-            y2=float(y2),
+            x=fx1,
+            y=fy1,
+            x2=fx2,
+            y2=fy2,
             width=w,
             height=h,
             control_points=cps,
@@ -1147,10 +1424,10 @@ class SvgAnnotationCanvas:
         name: str = "",
     ) -> AnnotationLayer:
         """Add a smooth/freehand cubic Bezier path (``M ... C ...``)."""
-        pts = [(float(px), float(py)) for px, py in points]
+        pts = _require_bounded_points(points, "points")
         if len(pts) < 2:
             raise ValueError("Bezier layer requires at least 2 anchor points.")
-        cps = [(float(px), float(py)) for px, py in (control_points or [])]
+        cps = _require_bounded_points(control_points or [], "control_points")
         xs = [p[0] for p in pts] + [p[0] for p in cps]
         ys = [p[1] for p in pts] + [p[1] for p in cps]
         min_x, max_x = min(xs), max(xs)
@@ -1159,8 +1436,8 @@ class SvgAnnotationCanvas:
             kind="bezier",
             x=min_x,
             y=min_y,
-            width=max(1.0, max_x - min_x),
-            height=max(1.0, max_y - min_y),
+            width=max(1.0, min(_MAX_LAYER_COORD, max_x - min_x)),
+            height=max(1.0, min(_MAX_LAYER_COORD, max_y - min_y)),
             points=pts,
             control_points=cps,
             stroke=stroke,
@@ -1189,20 +1466,32 @@ class SvgAnnotationCanvas:
         name: str = "",
     ) -> AnnotationLayer:
         """Add an XML-escaped publication text annotation with optional pill background."""
-        est_w = width if width is not None else max(30.0, len(str(text)) * float(font_size) * 0.6 + pill_padding * 2)
-        est_h = height if height is not None else max(16.0, float(font_size) * 1.4 + pill_padding * 2)
+        fx = _require_bounded_coord(x, "x")
+        fy = _require_bounded_coord(y, "y")
+        fs = _require_bounded_coord(font_size, "font_size", min_val=4.0)
+        pp = _require_bounded_coord(pill_padding, "pill_padding")
+        est_w = (
+            _require_bounded_coord(width, "width", min_val=1.0)
+            if width is not None
+            else min(_MAX_LAYER_COORD, max(30.0, len(str(text)) * fs * 0.6 + pp * 2))
+        )
+        est_h = (
+            _require_bounded_coord(height, "height", min_val=1.0)
+            if height is not None
+            else min(_MAX_LAYER_COORD, max(16.0, fs * 1.4 + pp * 2))
+        )
         return self.add_layer(
             kind="text",
-            x=float(x),
-            y=float(y),
+            x=fx,
+            y=fy,
             width=est_w,
             height=est_h,
             text=str(text),
-            font_size=font_size,
+            font_size=fs,
             font_weight=font_weight,
             text_color=color,
             pill_bg=pill_bg,
-            pill_padding=pill_padding,
+            pill_padding=pp,
             text_anchor=text_anchor,
             name=name,
         )
@@ -1222,14 +1511,18 @@ class SvgAnnotationCanvas:
         name: str = "",
     ) -> AnnotationLayer:
         """Add a bold journal panel badge (``A``/``B``/``C``/``D``) with optional white backing box."""
+        fx = _require_bounded_coord(x, "x")
+        fy = _require_bounded_coord(y, "y")
+        fsz = _require_bounded_coord(size, "size", min_val=14.0)
+        ffs = _require_bounded_coord(font_size, "font_size", min_val=4.0)
         return self.add_layer(
             kind="panel_badge",
-            x=float(x),
-            y=float(y),
-            width=max(14.0, float(size)),
-            height=max(14.0, float(size)),
+            x=fx,
+            y=fy,
+            width=fsz,
+            height=fsz,
             text=str(label or "A"),
-            font_size=font_size,
+            font_size=ffs,
             font_weight="bold",
             text_color=color,
             backing_box=backing_box,
@@ -1256,10 +1549,10 @@ class SvgAnnotationCanvas:
         """Add a highlight rectangle callout."""
         return self.add_layer(
             kind="rect",
-            x=float(x),
-            y=float(y),
-            width=float(width),
-            height=float(height),
+            x=_require_bounded_coord(x, "x"),
+            y=_require_bounded_coord(y, "y"),
+            width=_require_bounded_coord(width, "width", min_val=1.0),
+            height=_require_bounded_coord(height, "height", min_val=1.0),
             stroke=stroke,
             stroke_width=stroke_width,
             dasharray=dasharray,
@@ -1286,10 +1579,10 @@ class SvgAnnotationCanvas:
         """Add a highlight circle/ellipse callout."""
         return self.add_layer(
             kind="ellipse",
-            x=float(x),
-            y=float(y),
-            width=float(width),
-            height=float(height),
+            x=_require_bounded_coord(x, "x"),
+            y=_require_bounded_coord(y, "y"),
+            width=_require_bounded_coord(width, "width", min_val=1.0),
+            height=_require_bounded_coord(height, "height", min_val=1.0),
             stroke=stroke,
             stroke_width=stroke_width,
             dasharray=dasharray,
@@ -1315,13 +1608,13 @@ class SvgAnnotationCanvas:
         """Add a calibrated scientific scale bar with ticks and unit label."""
         return self.add_layer(
             kind="scale_bar",
-            x=float(x),
-            y=float(y),
-            width=max(20.0, float(width)),
-            height=max(14.0, float(height)),
+            x=_require_bounded_coord(x, "x"),
+            y=_require_bounded_coord(y, "y"),
+            width=_require_bounded_coord(width, "width", min_val=20.0),
+            height=_require_bounded_coord(height, "height", min_val=14.0),
             text=str(label),
             unit=str(label),
-            tick_count=max(2, int(tick_count)),
+            tick_count=max(2, int(_require_bounded_coord(tick_count, "tick_count", min_val=2.0, max_abs=1000.0))),
             stroke=stroke,
             stroke_width=stroke_width,
             font_size=font_size,
@@ -1351,10 +1644,10 @@ class SvgAnnotationCanvas:
         return self.add_layer(
             kind="stencil",
             stencil_name=key,
-            x=float(x),
-            y=float(y),
-            width=max(8.0, float(width)),
-            height=max(8.0, float(height)),
+            x=_require_bounded_coord(x, "x"),
+            y=_require_bounded_coord(y, "y"),
+            width=_require_bounded_coord(width, "width", min_val=8.0),
+            height=_require_bounded_coord(height, "height", min_val=8.0),
             stroke=stroke,
             fill=fill,
             stroke_width=stroke_width,
@@ -1400,19 +1693,19 @@ class SvgAnnotationCanvas:
             if key in ("fill_opacity", "stroke_opacity", "opacity"):
                 val = _clamp_opacity(val)
             elif key in ("x", "y", "rx", "rotation", "pill_padding", "arrowhead_size"):
-                val = float(val)
+                val = _require_bounded_coord(val, key)
             elif key in ("width", "height"):
-                val = max(1.0, float(val))
+                val = _require_bounded_coord(val, key, min_val=1.0)
             elif key in ("x2", "y2") and val is not None:
-                val = float(val)
+                val = _require_bounded_coord(val, key)
             elif key == "stroke_width":
-                val = max(0.2, float(val))
+                val = _require_bounded_coord(val, key, min_val=0.2)
             elif key == "font_size":
-                val = max(4.0, float(val))
+                val = _require_bounded_coord(val, key, min_val=4.0)
             elif key == "tick_count":
-                val = max(2, int(val))
+                val = max(2, int(_require_bounded_coord(val, key, min_val=2.0, max_abs=1000.0)))
             elif key in ("control_points", "points"):
-                val = [(float(px), float(py)) for px, py in val]
+                val = _require_bounded_points(val, key)
             setattr(lyr, key, val)
         return lyr
 

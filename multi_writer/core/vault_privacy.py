@@ -289,6 +289,10 @@ class ProjectVault:
         if not isinstance(blob, (bytes, bytearray, memoryview)):
             raise VaultError("Vault data must be bytes.")
         raw = bytes(blob)
+        if len(raw) >= 8 and raw[:8] == b"MWVAULT2":
+            from ..security.vault_v2 import VaultV2
+
+            return VaultV2.inspect_header(raw)
         if len(raw) >= 32 and raw[:4] in (b"MWV1", b"MWFB"):
             legacy_magic = raw[:4].decode("ascii")
             return {
@@ -373,6 +377,12 @@ class ProjectVault:
         if not isinstance(blob, (bytes, bytearray, memoryview)):
             raise VaultError("Encrypted vault payload must be bytes.")
         raw = bytes(blob)
+
+        # Seamless forward compatibility with Vault v2 (MWVAULT2) AEAD archives
+        if len(raw) >= 8 and raw[:8] == b"MWVAULT2":
+            from ..security.vault_v2 import VaultV2
+
+            return VaultV2.decrypt_bytes(raw, passphrase)
 
         # Seamless backward compatibility with legacy MWV1 / MWFB vaults from security.VaultEncryption
         if len(raw) >= 32 and raw[:4] in (b"MWV1", b"MWFB"):
@@ -1490,6 +1500,8 @@ class PrivacyPreflightScanner:
         re.IGNORECASE,
     )
     _LOWER_WORD_SEQ_RE = re.compile(r"\b[a-z]{3,8}(?:[\s,]+[a-z]{3,8}){11,23}\b")
+    _LOWER_WORD_TOK_RE = re.compile(r"[a-z]+")
+    _HAS_DIGIT_RE = re.compile(r"\d")
     _SECRET_PATTERNS: Tuple[Tuple[str, re.Pattern, str], ...] = (
         (
             "private_key_block",
@@ -1532,7 +1544,9 @@ class PrivacyPreflightScanner:
             "Slack workspace token detected; rotate and remove before export.",
         ),
     )
-    _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+    _EMAIL_RE = re.compile(
+        r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,253}\.[A-Za-z]{2,24}\b"
+    )
     _PHONE_RE = re.compile(
         r"(?<![A-Za-z0-9_+\-])"
         r"(?:\+\d{1,3}[\s.\-]+(?:\(0?\d{1,3}\)|0?\d{1,3})|\(0\d{2,3}\)|0\d{2})"
@@ -1683,18 +1697,25 @@ class PrivacyPreflightScanner:
 
     @classmethod
     def _find_seed_phrase_matches(cls, line: str) -> List[str]:
-        """Detect 12/15/18/21/24-word BIP-39 cryptographic recovery seed phrases."""
+        """Detect 12/15/18/21/24-word BIP-39 cryptographic recovery seed phrases in O(N) time."""
         matches: List[str] = []
+        has_seed_context: Optional[bool] = None
+        bip_words = cls._BIP39_CORE_WORDS
+        tok_findall = cls._LOWER_WORD_TOK_RE.findall
         for m in cls._LOWER_WORD_SEQ_RE.finditer(line):
             phrase = m.group(0)
-            words = re.findall(r"[a-z]+", phrase)
-            if len(words) not in (12, 15, 18, 21, 24):
+            words = tok_findall(phrase)
+            n_words = len(words)
+            if n_words not in (12, 15, 18, 21, 24):
                 continue
-            bip_hits = sum(1 for w in words if w in cls._BIP39_CORE_WORDS)
-            if bip_hits == len(words):
+            bip_hits = sum(1 for w in words if w in bip_words)
+            if bip_hits == n_words:
                 matches.append(phrase)
-            elif cls._SEED_CONTEXT_RE.search(line) and (bip_hits / len(words)) >= 0.8:
-                matches.append(phrase)
+            elif (bip_hits / n_words) >= 0.8:
+                if has_seed_context is None:
+                    has_seed_context = bool(cls._SEED_CONTEXT_RE.search(line))
+                if has_seed_context:
+                    matches.append(phrase)
         return matches
 
     @staticmethod
@@ -1747,36 +1768,38 @@ class PrivacyPreflightScanner:
                 pem_body_flagged = False
 
             sa_id_spans: List[Tuple[int, int]] = []
+            has_digit = bool(self._HAS_DIGIT_RE.search(line))
             # 1. South African 13-digit Luhn-valid ID numbers (raw or space/hyphen formatted)
-            for m in self._SA_ID_RE.finditer(line):
-                cand_raw = m.group(1)
-                cand_digits = re.sub(r"\D", "", cand_raw)
-                if self.is_valid_sa_id(cand_digits):
-                    sa_id_spans.append((m.start(), m.end()))
-                    findings.append({
-                        "category": "sa_id_number",
-                        "severity": "BLOCKED",
-                        "source": src_label,
-                        "line": line_no,
-                        "redacted_match": self.redact_match(cand_digits, "sa_id_number"),
-                        "message": "Potential South African 13-digit national ID number (valid YYMMDD + Luhn).",
-                    })
+            if has_digit:
+                for m in self._SA_ID_RE.finditer(line):
+                    cand_raw = m.group(1)
+                    cand_digits = re.sub(r"\D", "", cand_raw)
+                    if self.is_valid_sa_id(cand_digits):
+                        sa_id_spans.append((m.start(), m.end()))
+                        findings.append({
+                            "category": "sa_id_number",
+                            "severity": "BLOCKED",
+                            "source": src_label,
+                            "line": line_no,
+                            "redacted_match": self.redact_match(cand_digits, "sa_id_number"),
+                            "message": "Potential South African 13-digit national ID number (valid YYMMDD + Luhn).",
+                        })
 
-            # 1b. Luhn-valid payment / credit card numbers
-            for m in self._CREDIT_CARD_RE.finditer(line):
-                span = (m.start(), m.end())
-                if any(s <= span[0] and span[1] <= e for s, e in sa_id_spans):
-                    continue
-                cc_raw = m.group(0)
-                if self._is_valid_credit_card(cc_raw):
-                    findings.append({
-                        "category": "credit_card",
-                        "severity": "BLOCKED",
-                        "source": src_label,
-                        "line": line_no,
-                        "redacted_match": self.redact_match(cc_raw, "credit_card"),
-                        "message": "Luhn-valid payment/credit card number detected; remove before export.",
-                    })
+                # 1b. Luhn-valid payment / credit card numbers
+                for m in self._CREDIT_CARD_RE.finditer(line):
+                    span = (m.start(), m.end())
+                    if any(s <= span[0] and span[1] <= e for s, e in sa_id_spans):
+                        continue
+                    cc_raw = m.group(0)
+                    if self._is_valid_credit_card(cc_raw):
+                        findings.append({
+                            "category": "credit_card",
+                            "severity": "BLOCKED",
+                            "source": src_label,
+                            "line": line_no,
+                            "redacted_match": self.redact_match(cc_raw, "credit_card"),
+                            "message": "Luhn-valid payment/credit card number detected; remove before export.",
+                        })
 
             # 1c. Cryptocurrency BIP-39 seed phrases (12/15/18/21/24 words)
             for phrase in self._find_seed_phrase_matches(line):
@@ -1790,28 +1813,30 @@ class PrivacyPreflightScanner:
                 })
 
             # 2. Clinical/research sample & participant IDs (case-insensitive)
-            for m in self._CLINICAL_ID_RE.finditer(line):
-                tok = m.group(1)
-                findings.append({
-                    "category": "clinical_id",
-                    "severity": "BLOCKED",
-                    "source": src_label,
-                    "line": line_no,
-                    "redacted_match": self.redact_match(tok, "clinical_id"),
-                    "message": "Clinical/research participant or sample identifier detected; pseudonymise before export.",
-                })
+            if has_digit:
+                for m in self._CLINICAL_ID_RE.finditer(line):
+                    tok = m.group(1)
+                    findings.append({
+                        "category": "clinical_id",
+                        "severity": "BLOCKED",
+                        "source": src_label,
+                        "line": line_no,
+                        "redacted_match": self.redact_match(tok, "clinical_id"),
+                        "message": "Clinical/research participant or sample identifier detected; pseudonymise before export.",
+                    })
 
             # 3. Personal filesystem paths (case-insensitive POSIX, Windows, UNC)
-            for m in self._PERSONAL_PATH_RE.finditer(line):
-                path_tok = m.group(0)
-                findings.append({
-                    "category": "personal_path",
-                    "severity": "BLOCKED",
-                    "source": src_label,
-                    "line": line_no,
-                    "redacted_match": self.redact_match(path_tok, "personal_path"),
-                    "message": "Personal local filesystem path detected; replace with relative or placeholder path.",
-                })
+            if "/" in line or "\\" in line:
+                for m in self._PERSONAL_PATH_RE.finditer(line):
+                    path_tok = m.group(0)
+                    findings.append({
+                        "category": "personal_path",
+                        "severity": "BLOCKED",
+                        "source": src_label,
+                        "line": line_no,
+                        "redacted_match": self.redact_match(path_tok, "personal_path"),
+                        "message": "Personal local filesystem path detected; replace with relative or placeholder path.",
+                    })
 
             # 4. Leaked secrets / API keys / private key blocks & bodies
             seen_secret_spans: List[Tuple[int, int]] = []
@@ -1834,29 +1859,31 @@ class PrivacyPreflightScanner:
                         "message": msg,
                     })
 
-            # 5a. Unredacted personal emails (WARN)
-            for m in self._EMAIL_RE.finditer(line):
-                email_tok = m.group(0)
-                findings.append({
-                    "category": "personal_email",
-                    "severity": "WARN",
-                    "source": src_label,
-                    "line": line_no,
-                    "redacted_match": self.redact_match(email_tok, "personal_email"),
-                    "message": "Unredacted email address detected; confirm publication/consent before export.",
-                })
+            # 5a. Unredacted personal emails (WARN) — short-circuit when '@' is absent
+            if "@" in line:
+                for m in self._EMAIL_RE.finditer(line):
+                    email_tok = m.group(0)
+                    findings.append({
+                        "category": "personal_email",
+                        "severity": "WARN",
+                        "source": src_label,
+                        "line": line_no,
+                        "redacted_match": self.redact_match(email_tok, "personal_email"),
+                        "message": "Unredacted email address detected; confirm publication/consent before export.",
+                    })
 
             # 5b. Unredacted personal phone patterns (WARN)
-            for m in self._PHONE_RE.finditer(line):
-                phone_tok = m.group(0)
-                findings.append({
-                    "category": "personal_phone",
-                    "severity": "WARN",
-                    "source": src_label,
-                    "line": line_no,
-                    "redacted_match": self.redact_match(phone_tok, "personal_phone"),
-                    "message": "Potential unredacted telephone number detected; confirm redaction before export.",
-                })
+            if has_digit:
+                for m in self._PHONE_RE.finditer(line):
+                    phone_tok = m.group(0)
+                    findings.append({
+                        "category": "personal_phone",
+                        "severity": "WARN",
+                        "source": src_label,
+                        "line": line_no,
+                        "redacted_match": self.redact_match(phone_tok, "personal_phone"),
+                        "message": "Potential unredacted telephone number detected; confirm redaction before export.",
+                    })
 
         if include_phishing:
             for ph in scan_phishing_and_scam_links(text):

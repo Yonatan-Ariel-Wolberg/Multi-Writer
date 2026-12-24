@@ -226,7 +226,8 @@ class TestWave5MainWindowAndWebStudioIntegration(unittest.TestCase):
         )
         for token in (
             "Audit UK/US Spelling &amp; Acronyms",
-            "runPreviewOfflineAi('terminology')",
+            'data-lm-legacy="terminology"',
+            'runPreviewOfflineAi("terminology")',
             "min talk",
             "ai-terminology",
         ):

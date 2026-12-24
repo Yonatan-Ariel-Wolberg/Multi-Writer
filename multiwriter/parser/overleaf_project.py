@@ -32,7 +32,9 @@ import logging
 import os
 import re
 import stat
+import struct
 import zipfile
+import zlib
 import tempfile
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Union
@@ -170,129 +172,170 @@ def safe_extract_zip(
     except OSError:
         zip_file_size = 1
 
+    if not os.path.isfile(zip_path):
+        raise FileNotFoundError(f"ZIP archive not found: {zip_path}")
     try:
         zf_ctx = zipfile.ZipFile(zip_path, "r")
-    except zipfile.BadZipFile as bz_exc:
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        zlib.error,
+        UnicodeDecodeError,
+        EOFError,
+        RuntimeError,
+        NotImplementedError,
+        struct.error,
+        OSError,
+    ) as bz_exc:
         raise ValueError(f"Invalid or corrupt ZIP archive: {bz_exc}") from bz_exc
 
-    with zf_ctx as zf:
-        for info in zf.infolist():
-            name = info.filename
-            if not name or name.startswith("__MACOSX/") or name.endswith("/"):
-                continue
-
-            # Block null bytes, backslashes, absolute paths, drive letters, and path traversal (Zip Slip)
-            if (
-                "\x00" in name
-                or "\\" in name
-                or os.path.isabs(name)
-                or re.match(r"^[A-Za-z]:", name)
-                or ".." in name.split("/")
-            ):
-                raise ValueError(f"Unsafe zip member path blocked: {name}")
-
-            # Block symlinks packed inside zip archives
-            mode = (info.external_attr >> 16) & 0o170000
-            if stat.S_ISLNK(mode):
-                raise ValueError(f"Symlink member blocked in zip archive: {name}")
-
-            file_count += 1
-            if file_count > max_files:
-                raise ValueError(
-                    f"Zip archive exceeds maximum file count limit ({max_files} files)."
-                )
-
-            # Pre-flight Zip Bomb header checks (size and compression ratio)
-            if info.file_size > max_member_bytes:
-                raise ValueError(
-                    f"Zip member '{name}' exceeds maximum single-file size limit "
-                    f"({info.file_size} > {max_member_bytes} bytes)."
-                )
-            if total_extracted + info.file_size > max_total_bytes:
-                raise ValueError(
-                    f"Zip archive exceeds maximum total uncompressed size limit "
-                    f"({max_total_bytes} bytes)."
-                )
-            if info.compress_type != zipfile.ZIP_STORED:
-                if info.compress_size == 0 and info.file_size > 0:
-                    raise ValueError(f"Suspicious zero compressed size for non-empty zip member: {name}")
-                if info.file_size >= ratio_min_bytes and info.compress_size > 0:
-                    declared_ratio = info.file_size / float(info.compress_size)
-                    if declared_ratio > max_compression_ratio:
-                        raise ValueError(
-                            f"Zip Bomb suspected in '{name}': compression ratio "
-                            f"{declared_ratio:.1f}x exceeds limit {max_compression_ratio:.1f}x."
-                        )
-
-            dest = os.path.abspath(os.path.join(target_abs, name))
-            if not (dest == target_abs or dest.startswith(target_abs + os.sep)):
-                raise ValueError(f"Unsafe zip member path blocked: {name}")
-
-            # Check every existing ancestor and the destination itself for symlinks BEFORE creating/writing
-            rel_parts = [p for p in os.path.relpath(dest, target_abs).split(os.sep) if p and p != "."]
-            walk_p = target_abs
-            for part in rel_parts:
-                walk_p = os.path.join(walk_p, part)
-                if os.path.islink(walk_p):
-                    raise ValueError(f"Unsafe destination symlink blocked: {name}")
-
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            real_parent = os.path.realpath(os.path.dirname(dest))
-            if not (real_parent == target_abs or real_parent.startswith(target_abs + os.sep)):
-                raise ValueError(f"Unsafe symlink destination blocked: {name}")
-            if os.path.islink(dest):
-                raise ValueError(f"Unsafe destination symlink blocked: {name}")
-            real_dest = os.path.realpath(dest)
-            if not (real_dest == target_abs or real_dest.startswith(target_abs + os.sep)):
-                raise ValueError(f"Unsafe symlink destination blocked: {name}")
-
-            # Stream-extract while enforcing real decompressed byte and ratio limits (O_NOFOLLOW against TOCTOU)
-            member_bytes = 0
-            open_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        with zf_ctx as zf:
             try:
-                fd = os.open(dest, open_flags, 0o644)
-                with zf.open(info, "r") as src, os.fdopen(fd, "wb") as dst:
-                    while True:
-                        chunk = src.read(chunk_size)
-                        if not chunk:
-                            break
-                        member_bytes += len(chunk)
-                        total_extracted += len(chunk)
-                        if member_bytes > max_member_bytes:
+                infos = zf.infolist()
+            except (
+                zipfile.BadZipFile,
+                zipfile.LargeZipFile,
+                zlib.error,
+                UnicodeDecodeError,
+                EOFError,
+                RuntimeError,
+                NotImplementedError,
+                struct.error,
+                OSError,
+            ) as dir_exc:
+                raise ValueError(f"Invalid or corrupt ZIP archive directory: {dir_exc}") from dir_exc
+            for info in infos:
+                name = info.filename
+                if not name or name.startswith("__MACOSX/") or name.endswith("/"):
+                    continue
+
+                # Block null bytes, backslashes, absolute paths, drive letters, and path traversal (Zip Slip)
+                if (
+                    "\x00" in name
+                    or "\\" in name
+                    or os.path.isabs(name)
+                    or re.match(r"^[A-Za-z]:", name)
+                    or ".." in name.split("/")
+                ):
+                    raise ValueError(f"Unsafe zip member path blocked: {name}")
+
+                # Block symlinks packed inside zip archives
+                mode = (info.external_attr >> 16) & 0o170000
+                if stat.S_ISLNK(mode):
+                    raise ValueError(f"Symlink member blocked in zip archive: {name}")
+
+                file_count += 1
+                if file_count > max_files:
+                    raise ValueError(
+                        f"Zip archive exceeds maximum file count limit ({max_files} files)."
+                    )
+
+                # Pre-flight Zip Bomb header checks (size and compression ratio)
+                if info.file_size > max_member_bytes:
+                    raise ValueError(
+                        f"Zip member '{name}' exceeds maximum single-file size limit "
+                        f"({info.file_size} > {max_member_bytes} bytes)."
+                    )
+                if total_extracted + info.file_size > max_total_bytes:
+                    raise ValueError(
+                        f"Zip archive exceeds maximum total uncompressed size limit "
+                        f"({max_total_bytes} bytes)."
+                    )
+                if info.compress_type != zipfile.ZIP_STORED:
+                    if info.compress_size == 0 and info.file_size > 0:
+                        raise ValueError(f"Suspicious zero compressed size for non-empty zip member: {name}")
+                    if info.file_size >= ratio_min_bytes and info.compress_size > 0:
+                        declared_ratio = info.file_size / float(info.compress_size)
+                        if declared_ratio > max_compression_ratio:
                             raise ValueError(
-                                f"Zip member '{name}' decompressed beyond max_member_bytes ({max_member_bytes})."
+                                f"Zip Bomb suspected in '{name}': compression ratio "
+                                f"{declared_ratio:.1f}x exceeds limit {max_compression_ratio:.1f}x."
                             )
-                        if total_extracted > max_total_bytes:
-                            raise ValueError(
-                                f"Zip archive decompressed beyond max_total_bytes ({max_total_bytes})."
-                            )
-                        if (
-                            info.compress_type != zipfile.ZIP_STORED
-                            and member_bytes >= ratio_min_bytes
-                            and info.compress_size > 0
-                        ):
-                            actual_ratio = member_bytes / float(info.compress_size)
-                            if actual_ratio > max_compression_ratio:
+
+                dest = os.path.abspath(os.path.join(target_abs, name))
+                if not (dest == target_abs or dest.startswith(target_abs + os.sep)):
+                    raise ValueError(f"Unsafe zip member path blocked: {name}")
+
+                # Check every existing ancestor and the destination itself for symlinks BEFORE creating/writing
+                rel_parts = [p for p in os.path.relpath(dest, target_abs).split(os.sep) if p and p != "."]
+                walk_p = target_abs
+                for part in rel_parts:
+                    walk_p = os.path.join(walk_p, part)
+                    if os.path.islink(walk_p):
+                        raise ValueError(f"Unsafe destination symlink blocked: {name}")
+
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                real_parent = os.path.realpath(os.path.dirname(dest))
+                if not (real_parent == target_abs or real_parent.startswith(target_abs + os.sep)):
+                    raise ValueError(f"Unsafe symlink destination blocked: {name}")
+                if os.path.islink(dest):
+                    raise ValueError(f"Unsafe destination symlink blocked: {name}")
+                real_dest = os.path.realpath(dest)
+                if not (real_dest == target_abs or real_dest.startswith(target_abs + os.sep)):
+                    raise ValueError(f"Unsafe symlink destination blocked: {name}")
+
+                # Stream-extract while enforcing real decompressed byte and ratio limits (O_NOFOLLOW against TOCTOU)
+                member_bytes = 0
+                open_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+                try:
+                    fd = os.open(dest, open_flags, 0o644)
+                    with zf.open(info, "r") as src, os.fdopen(fd, "wb") as dst:
+                        while True:
+                            chunk = src.read(chunk_size)
+                            if not chunk:
+                                break
+                            member_bytes += len(chunk)
+                            total_extracted += len(chunk)
+                            if member_bytes > max_member_bytes:
                                 raise ValueError(
-                                    f"Zip Bomb suspected while streaming '{name}': ratio "
-                                    f"{actual_ratio:.1f}x exceeds limit {max_compression_ratio:.1f}x."
+                                    f"Zip member '{name}' decompressed beyond max_member_bytes ({max_member_bytes})."
                                 )
-                        if (
-                            info.compress_type != zipfile.ZIP_STORED
-                            and total_extracted >= ratio_min_bytes * 4
-                            and total_extracted / float(zip_file_size) > max_compression_ratio
-                        ):
-                            raise ValueError(
-                                f"Zip Bomb suspected (aggregate archive ratio exceeds {max_compression_ratio:.1f}x)."
-                            )
-                        dst.write(chunk)
-            except Exception:
-                if os.path.exists(dest) and not os.path.islink(dest):
-                    try:
-                        os.remove(dest)
-                    except OSError as rm_exc:
-                        log_suppressed(_logger, f"Failed removing partial zip extract {dest!r}", rm_exc)
-                raise
+                            if total_extracted > max_total_bytes:
+                                raise ValueError(
+                                    f"Zip archive decompressed beyond max_total_bytes ({max_total_bytes})."
+                                )
+                            if (
+                                info.compress_type != zipfile.ZIP_STORED
+                                and member_bytes >= ratio_min_bytes
+                                and info.compress_size > 0
+                            ):
+                                actual_ratio = member_bytes / float(info.compress_size)
+                                if actual_ratio > max_compression_ratio:
+                                    raise ValueError(
+                                        f"Zip Bomb suspected while streaming '{name}': ratio "
+                                        f"{actual_ratio:.1f}x exceeds limit {max_compression_ratio:.1f}x."
+                                    )
+                            if (
+                                info.compress_type != zipfile.ZIP_STORED
+                                and total_extracted >= ratio_min_bytes * 4
+                                and total_extracted / float(zip_file_size) > max_compression_ratio
+                            ):
+                                raise ValueError(
+                                    f"Zip Bomb suspected (aggregate archive ratio exceeds {max_compression_ratio:.1f}x)."
+                                )
+                            dst.write(chunk)
+                except Exception:
+                    if os.path.exists(dest) and not os.path.islink(dest):
+                        try:
+                            os.remove(dest)
+                        except OSError as rm_exc:
+                            log_suppressed(_logger, f"Failed removing partial zip extract {dest!r}", rm_exc)
+                    raise
+    except ValueError:
+        raise
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        zlib.error,
+        UnicodeDecodeError,
+        EOFError,
+        RuntimeError,
+        NotImplementedError,
+        struct.error,
+        OSError,
+    ) as z_exc:
+        raise ValueError(f"Invalid or corrupt ZIP archive: {z_exc}") from z_exc
 
     # If the zip had a single top-level wrapper folder containing main.tex, step into it
     entries = [e for e in os.listdir(target_abs) if not e.startswith(".")]

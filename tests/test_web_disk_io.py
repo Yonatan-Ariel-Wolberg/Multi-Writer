@@ -159,8 +159,16 @@ class TestWebDiskIO(unittest.TestCase):
             self.assertIn(token, self.html, f"Missing light-default/preview token in docs/index.html: {token}")
 
     def test_service_worker_v3_and_network_first_html(self):
-        self.assertIn("multiwriter-v4", self.sw)
+        self.assertIn("multiwriter-v6", self.sw)
+        self.assertNotIn("multiwriter-v5", self.sw)
+        self.assertNotIn("multiwriter-v4", self.sw)
         self.assertNotIn("multiwriter-v3", self.sw)
+        self.assertIn("./fonts/NotoRashiHebrew-Regular.woff", self.sw)
+        self.assertIn("./fonts/NotoRashiHebrew-Regular.ttf", self.sw)
+        self.assertIn("./fonts/GveretLevin-Regular.woff", self.sw)
+        self.assertIn("./fonts/GveretLevin-Regular.ttf", self.sw)
+        self.assertIn("./fonts/Solitreo-Regular.woff", self.sw)
+        self.assertIn("./fonts/Solitreo-Regular.ttf", self.sw)
         self.assertIn("event.request.mode === 'navigate'", self.sw)
         self.assertIn("text/html", self.sw)
         self.assertIn("fetch(event.request)", self.sw)
@@ -294,6 +302,12 @@ class TestWebDiskIO(unittest.TestCase):
                 await installPromise;
                 assert.ok(cacheStore.has('./index.html'));
                 assert.ok(cacheStore.has('./manifest.json'));
+                assert.ok(cacheStore.has('./fonts/NotoRashiHebrew-Regular.woff'));
+                assert.ok(cacheStore.has('./fonts/NotoRashiHebrew-Regular.ttf'));
+                assert.ok(cacheStore.has('./fonts/GveretLevin-Regular.woff'));
+                assert.ok(cacheStore.has('./fonts/GveretLevin-Regular.ttf'));
+                assert.ok(cacheStore.has('./fonts/Solitreo-Regular.woff'));
+                assert.ok(cacheStore.has('./fonts/Solitreo-Regular.ttf'));
 
                 // 2. Fetch for unreachable KaTeX CDN must resolve cleanly (503) without throwing
                 let cdnResponsePromise;
@@ -1102,6 +1116,10 @@ class TestWebDiskIO(unittest.TestCase):
                     document: doc,
                     localStorage,
                     crypto: crypto.webcrypto,
+                    TextEncoder,
+                    TextDecoder,
+                    Uint8Array,
+                    ArrayBuffer,
                     navigator: {
                         userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
                         platform: 'Linux',
@@ -3110,7 +3128,7 @@ class TestWebDiskIO(unittest.TestCase):
             sheet.set_cell(2, 0, "Specificity")
             sheet.set_cell(2, 1, 0.98)
             sheet.set_cell(3, 0, "Total")
-            sheet.set_cell(3, 1, "=SUM(B2:B3)")
+            sheet.set_cell(3, 1, None, formula="=SUM(B2:B3)")
             wb.evaluate_all()
 
             fake_ds = types.SimpleNamespace(workbook=wb, _loaded_datasets={}, dataset=None)
@@ -4778,10 +4796,10 @@ class TestWebDiskIO(unittest.TestCase):
 
             assert.strictEqual(ptConst, 10);
             assert.ok(langs.length >= 34, `Expected >= 34 code languages, got ${langs.length}`);
-            assert.ok(fonts.length >= 22, `Expected >= 22 SIL OFL fonts, got ${fonts.length}`);
+            assert.ok(fonts.length >= 32, `Expected >= 32 SIL OFL fonts, got ${fonts.length}`);
             assert.ok(fonts.every(f => f.license === 'SIL OFL 1.1' && f.commercialSafe === true));
             assert.ok(syms.length >= 500, `Expected >= 500 symbols, got ${syms.length}`);
-            assert.strictEqual(cats.length, 15, `Expected 15 symbol categories, got ${cats.length}`);
+            assert.strictEqual(cats.length, 14, `Expected 14 symbol categories, got ${cats.length}`);
             assert.strictEqual(sizes[0], 8);
             assert.strictEqual(sizes[sizes.length - 1], 72);
 
@@ -6444,6 +6462,296 @@ class TestWebDiskIO(unittest.TestCase):
             self.assertIn("ALL_WAVEM2_WEB_EXPLORER_CHECKS_PASSED", proc.stdout)
         finally:
             for p in (js_path, runner_path):
+                if os.path.exists(p):
+                    os.unlink(p)
+
+    def test_rashi_fontface_and_localmuse_65_skill_router_criticmarkup_in_node(self):
+        """Verify offline Noto Rashi Hebrew @font-face, 65-skill LocalMuse Auto-Router & CriticMarkup Apply/Undo."""
+        from multi_writer.ai.skills import BUILTIN_SKILLS, SKILL_SUITES
+        from scripts.build_web_studio import assemble_web_studio, audit_assembled_html
+
+        assembled_html = assemble_web_studio()
+        self.assertEqual(audit_assembled_html(assembled_html), [])
+
+        # 1. Offline @font-face (all 3 Hebrew scripts) + styling + LocalMuse 65-skill UI + #test-suite rows 82..85
+        for token in (
+            "@font-face",
+            "font-family: 'Noto Rashi Hebrew';",
+            "url('./fonts/NotoRashiHebrew-Regular.woff') format('woff')",
+            "url('./fonts/NotoRashiHebrew-Regular.ttf') format('truetype')",
+            "font-family: 'Gveret Levin';",
+            "url('./fonts/GveretLevin-Regular.woff') format('woff')",
+            "url('./fonts/GveretLevin-Regular.ttf') format('truetype')",
+            "font-family: 'Solitreo';",
+            "url('./fonts/Solitreo-Regular.woff') format('woff')",
+            "url('./fonts/Solitreo-Regular.ttf') format('truetype')",
+            ".rashi-hebrew",
+            ".ktav-hebrew",
+            ".solitreo-hebrew",
+            'id="lm-prompt-input"',
+            'id="lm-suite-filter"',
+            'id="lm-skill-pin-select"',
+            'id="lm-routed-chips"',
+            'id="lm-btn-run-auto"',
+            'id="lm-btn-apply-critic"',
+            'id="lm-btn-undo-critic"',
+            'id="lm-runtime-status"',
+            "mistral.rs",
+            "q8_0",
+            "LOCALMUSE_WEB_SKILLS",
+            "routeLocalMuseWebSkills",
+            "runLocalMuseWebAuto",
+            "applyLocalMuseSuggestionToManuscript",
+            "undoLastLocalMuseApply",
+            "getLocalMuseRashiTestDefs",
+            'id="test-row-82"',
+            'id="test-row-83"',
+            'id="test-row-84"',
+            'id="test-row-85"',
+        ):
+            self.assertIn(token, assembled_html, f"Missing Rashi/LocalMuse token in assembled HTML: {token}")
+
+        self.assertNotIn("fonts.googleapis.com", assembled_html)
+        self.assertNotIn("fonts.gstatic.com", assembled_html)
+
+        # 2. Verify sw.js & docs/sw.js precache all 6 offline Hebrew script fonts on multiwriter-v6
+        for sw_path in (DOCS_SW, ROOT_SW):
+            with open(sw_path, "r", encoding="utf-8") as fh:
+                sw_text = fh.read()
+            self.assertIn("multiwriter-v6", sw_text)
+            self.assertIn("./fonts/NotoRashiHebrew-Regular.woff", sw_text)
+            self.assertIn("./fonts/NotoRashiHebrew-Regular.ttf", sw_text)
+            self.assertIn("./fonts/GveretLevin-Regular.woff", sw_text)
+            self.assertIn("./fonts/GveretLevin-Regular.ttf", sw_text)
+            self.assertIn("./fonts/Solitreo-Regular.woff", sw_text)
+            self.assertIn("./fonts/Solitreo-Regular.ttf", sw_text)
+
+        # 3. Verify bundled font files on disk (root + docs mirrors)
+        for fname, magic in (
+            ("NotoRashiHebrew-Regular.woff", b"wOFF"),
+            ("NotoRashiHebrew-Regular.ttf", b"\x00\x01\x00\x00"),
+            ("GveretLevin-Regular.woff", b"wOFF"),
+            ("GveretLevin-Regular.ttf", b"\x00\x01\x00\x00"),
+            ("Solitreo-Regular.woff", b"wOFF"),
+            ("Solitreo-Regular.ttf", b"\x00\x01\x00\x00"),
+        ):
+            root_f = os.path.join(REPO_ROOT, "fonts", fname)
+            docs_f = os.path.join(REPO_ROOT, "docs", "fonts", fname)
+            self.assertTrue(os.path.isfile(root_f))
+            self.assertTrue(os.path.isfile(docs_f))
+            self.assertEqual(_sha256_file(root_f), _sha256_file(docs_f))
+            with open(root_f, "rb") as fh:
+                self.assertEqual(fh.read(4), magic)
+
+        if not self.node_bin:
+            self.skipTest("node is not installed in PATH")
+
+        # 4. Syntax-check every inline <script> block in freshly assembled HTML
+        scripts = _extract_inline_scripts(assembled_html)
+        self.assertEqual(len(scripts), 2, f"Expected 2 inline <script> blocks, got {len(scripts)}")
+        for idx, body in enumerate(scripts):
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as tf:
+                tf.write(body)
+                tmp_js = tf.name
+            try:
+                chk = subprocess.run([self.node_bin, "--check", tmp_js], capture_output=True, text=True)
+                self.assertEqual(chk.returncode, 0, f"node --check failed on script #{idx}: {chk.stderr}")
+            finally:
+                os.unlink(tmp_js)
+
+        # 5. Live Node VM verification of 65 skills, Python parity, routing, CriticMarkup apply/undo & tests #82..#85
+        py_skill_pairs = [[sk.suite, sk.skill_id] for sk in BUILTIN_SKILLS]
+        py_suite_counts = {code: int(meta["expected_count"]) for code, meta in SKILL_SUITES.items()}
+
+        harness = textwrap.dedent(
+            r"""
+            const assert = require('assert');
+            const fs = require('fs');
+            const vm = require('vm');
+            const crypto = require('crypto');
+
+            const html = fs.readFileSync(process.argv[2], 'utf8');
+            const expectedPairs = JSON.parse(process.argv[3]);
+            const expectedSuiteCounts = JSON.parse(process.argv[4]);
+            const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+            const styles = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => ({ textContent: m[1] }));
+
+            const store = new Map();
+            const elements = {};
+            function makeEl(id, tag = 'div') {
+                if (elements[id]) return elements[id];
+                const el = {
+                    id,
+                    tagName: tag.toUpperCase(),
+                    value: '',
+                    textContent: '',
+                    innerHTML: '',
+                    disabled: false,
+                    checked: false,
+                    style: {},
+                    attrs: {},
+                    children: [],
+                    selectionStart: 0,
+                    selectionEnd: 0,
+                    classList: {
+                        _s: new Set(),
+                        add(...a) { a.forEach((x) => this._s.add(x)); },
+                        remove(...a) { a.forEach((x) => this._s.delete(x)); },
+                        contains(x) { return this._s.has(x); },
+                        toggle(x, f) {
+                            if (f === undefined) { if (this._s.has(x)) { this._s.delete(x); return false; } this._s.add(x); return true; }
+                            if (f) this._s.add(x); else this._s.delete(x);
+                            return !!f;
+                        }
+                    },
+                    setAttribute(k, v) { this.attrs[k] = String(v); },
+                    getAttribute(k) { return this.attrs[k] !== undefined ? this.attrs[k] : null; },
+                    appendChild(c) { this.children.push(c); return c; },
+                    removeChild(c) { return c; },
+                    querySelector() { return null; },
+                    querySelectorAll() { return []; },
+                    addEventListener() {},
+                    focus() {},
+                    click() {}
+                };
+                elements[id] = el;
+                return el;
+            }
+
+            const doc = {
+                documentElement: { dir: 'ltr', lang: 'en', style: { setProperty() {} }, setAttribute() {}, getAttribute() { return 'light'; } },
+                body: makeEl('body', 'body'),
+                getElementById: (id) => makeEl(id),
+                createElement: (tag) => makeEl('__tmp_' + tag + '_' + Math.random(), tag),
+                querySelector: (sel) => {
+                    if (sel === '.studio-tab-content.active') return elements['tab-editor'] || null;
+                    return null;
+                },
+                querySelectorAll: (sel) => {
+                    if (sel === 'style') return styles;
+                    return [];
+                },
+                addEventListener() {}
+            };
+
+            const ctx = {
+                console,
+                document: doc,
+                navigator: { userAgent: 'Linux', platform: 'Linux', language: 'en-US', clipboard: { writeText: async () => {} } },
+                location: { protocol: 'https:', hostname: 'example.github.io', href: 'https://example.github.io/Multi-Writer/', origin: 'https://example.github.io' },
+                localStorage: {
+                    getItem: (k) => (store.has(k) ? store.get(k) : null),
+                    setItem: (k, v) => store.set(k, String(v)),
+                    removeItem: (k) => store.delete(k)
+                },
+                crypto: crypto.webcrypto,
+                TextEncoder, TextDecoder, URL, Blob, Uint8Array, Uint32Array, DataView, ArrayBuffer,
+                btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+                atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+                setTimeout: (fn) => { fn(); return 1; },
+                clearTimeout: () => {},
+                performance: { now: () => 1 },
+                showStudioToast: () => {}
+            };
+            ctx.window = ctx;
+            ctx.self = ctx;
+            ctx.globalThis = ctx;
+            ctx.window.addEventListener = () => {};
+            vm.createContext(ctx);
+            for (let i = 0; i < scripts.length; i++) {
+                vm.runInContext(scripts[i], ctx, { filename: `assembled_${i}.js` });
+            }
+
+            // Initialize panel & verify 1-to-1 parity across all 67 skills & 11 suites
+            ctx.initLocalMuseWebPanel();
+            const skills = vm.runInContext('LOCALMUSE_WEB_SKILLS', ctx);
+            const suites = vm.runInContext('LOCALMUSE_WEB_SUITES', ctx);
+            assert.strictEqual(skills.length, 67);
+            assert.strictEqual(Object.keys(suites).length, 11);
+            const jsPairs = Array.from(skills, (s) => [s.suite, s.id]);
+            assert.strictEqual(JSON.stringify(jsPairs), JSON.stringify(expectedPairs), 'Web Studio 67-skill catalog must match multi_writer/ai/skills.py 1-to-1');
+            const counts = {};
+            skills.forEach((s) => { counts[s.suite] = (counts[s.suite] || 0) + 1; });
+            assert.deepStrictEqual(counts, expectedSuiteCounts);
+            assert.strictEqual(counts.J, 14);
+            assert.strictEqual(counts.K, 5);
+            assert.ok(elements['lm-skill-pin-select'].innerHTML.includes('technical_docs_sop_and_rfc_auditor'));
+            assert.ok(elements['lm-skill-pin-select'].innerHTML.includes('scenescript_screenplay_formatter_coach'));
+
+            // Verify Auto-Skill Router across academic, fiction, screenplay, RFC, grant & privacy prompts
+            assert.strictEqual(ctx.routeLocalMuseWebSkills('Audit p-value errors, confidence interval, and statistical rigour', '', 3)[0].id, 'statistical_rigour_and_fallacy_hunter');
+            assert.strictEqual(ctx.routeLocalMuseWebSkills('Check show dont tell filter words and sensory immersion', '', 3)[0].id, 'show_dont_tell_and_sensory_immersion');
+            assert.strictEqual(ctx.routeLocalMuseWebSkills('Format Fountain screenplay sluglines INT./EXT. and >4-line action blocks', '', 3)[0].id, 'scenescript_screenplay_formatter_coach');
+            assert.strictEqual(ctx.routeLocalMuseWebSkills('Audit RFC/ADR prerequisites, error codes, and architecture trade-offs', '', 3)[0].id, 'technical_docs_sop_and_rfc_auditor');
+            assert.strictEqual(ctx.routeLocalMuseWebSkills('Review NIH R01 Specific Aims and grant budget justification', '', 3)[0].id, 'grant_proposal_and_specific_aims_coach');
+            assert.strictEqual(ctx.routeLocalMuseWebSkills('Scan draft for POPIA privacy IDs and secret leaks', '', 3)[0].id, 'privacy_phi_popia_deid_reviewer');
+
+            // Verify runtime status & interactive pre-check + CriticMarkup Apply + Undo across MD & Word
+            const rt = ctx.getLocalMuseWebRuntimeStatus();
+            assert.strictEqual(rt.activeBackend, 'zero_llm_offline');
+            assert.strictEqual(rt.turboEco.kvCacheType, 'q8_0');
+            assert.strictEqual(rt.turboEco.ramCapGb, 16);
+            assert.ok(rt.desktopCascade.join(' ').includes('mistral.rs'));
+            assert.ok(rt.desktopCascade.join(' ').includes('Ollama'));
+            assert.ok(rt.desktopCascade.join(' ').includes('Zero-LLM'));
+
+            const mdEl = elements['live-markdown-input'];
+            mdEl.value = 'In order to delve into genomic precision, we utilize clear checks.';
+            const autoRun = ctx.runLocalMuseWebAuto('De-AI humanize and trim bloat', '', { targetMode: 'markdown' });
+            assert.strictEqual(autoRun.ok, true);
+            assert.ok(elements['lm-ai-output'].innerHTML.includes('CriticMarkup') || elements['lm-ai-output'].innerHTML.includes('data-critic-preview'));
+            const appRes = ctx.applyLocalMuseSuggestionToManuscript({ targetMode: 'markdown' });
+            assert.strictEqual(appRes.ok, true);
+            assert.ok(mdEl.value.includes('{--') && mdEl.value.includes('{++'));
+            assert.ok(ctx.parseCriticMarkupChanges(mdEl.value).changes.length >= 2);
+            const undoRes = ctx.undoLastLocalMuseApply();
+            assert.strictEqual(undoRes.ok, true);
+            assert.strictEqual(mdEl.value, 'In order to delve into genomic precision, we utilize clear checks.');
+
+            // Verify all 5 live #test-suite self-tests (#82..#86) PASS
+            const defs = ctx.getLocalMuseRashiTestDefs();
+            assert.strictEqual(defs.length, 5);
+            const passMap = {};
+            for (const t of defs) {
+                const ok = Boolean(t.run());
+                assert.strictEqual(ok, true, `Self-test #${t.id} (${t.name}) FAILED`);
+                passMap[t.id] = ok;
+            }
+            assert.deepStrictEqual(passMap, { 82: true, 83: true, 84: true, 85: true, 86: true });
+            console.log('ALL_RASHI_LOCALMUSE_WEB_CHECKS_PASSED');
+            """
+        )
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".html", encoding="utf-8", delete=False) as h_tmp, \
+             tempfile.NamedTemporaryFile(mode="w", suffix=".js", encoding="utf-8", delete=False) as r_tmp:
+            h_tmp.write(assembled_html)
+            html_path = h_tmp.name
+            r_tmp.write(harness)
+            runner_path = r_tmp.name
+
+        try:
+            proc = subprocess.run(
+                [
+                    self.node_bin,
+                    runner_path,
+                    html_path,
+                    json.dumps(py_skill_pairs),
+                    json.dumps(py_suite_counts),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Rashi/LocalMuse Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+            self.assertIn("ALL_RASHI_LOCALMUSE_WEB_CHECKS_PASSED", proc.stdout)
+        finally:
+            for p in (html_path, runner_path):
                 if os.path.exists(p):
                     os.unlink(p)
 

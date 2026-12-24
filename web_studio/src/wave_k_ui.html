@@ -1,17 +1,19 @@
 <!-- @PART:WAVE_K_MD_TOOLBAR -->
+                        <select id="web-md-font-family-select" class="word-select" aria-label="InkFlow SIL OFL Font Family" title="SIL OFL 1.1 Commercial-Safe Font Picker (incl. Noto Rashi Hebrew, Gveret Levin Ktav &amp; Solitreo)" onchange="applyWebDocumentFont(this.value, true)" style="max-width:165px; font-size:0.76rem;"></select>
                         <button type="button" id="btn-md-inline-code" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="insertWebInlineCode('markdown')" title="Wrap selection as Inline Code (`code`)">&lt;/&gt; Inline Code</button>
                         <button type="button" id="btn-md-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('markdown')" title="Insert 10 pt Code Block (searchable 38-language picker)">{ } Code Block</button>
-                        <button type="button" id="btn-md-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('markdown')" title="Open Unified 350+ 12-Category Symbol Picker (inserts Unicode in Markdown)">Ω Symbols (350+)</button>
+                        <button type="button" id="btn-md-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('markdown')" title="Open Unified 509-Symbol 14-Category Symbol Picker (inserts Unicode in Markdown)">Ω Symbols (500+)</button>
                         <button type="button" id="btn-md-smart-diagrams" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSmartDiagramModal('markdown')" title="Pure-MIT Smart Diagrams SVG Generator (7 diagram families)">⬡ Smart Diagrams</button>
-                        <button type="button" id="btn-md-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('markdown')" title="Pure-MIT Offline Grammar &amp; en_GB/en_US Dialect Checker">✓ Grammar</button>
+                        <button type="button" id="btn-md-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('markdown')" title="StyleGuard Offline Grammar, 5 Regional English Variants (en-GB Default) &amp; AI Watermark Humaniser">✓ StyleGuard</button>
 <!-- @END:WAVE_K_MD_TOOLBAR -->
 
 <!-- @PART:WAVE_K_LATEX_TOOLBAR -->
+                        <select id="web-latex-font-family-select" class="word-select" aria-label="Typeset Studio SIL OFL Font Family" title="SIL OFL 1.1 Commercial-Safe Font Picker (incl. Noto Rashi Hebrew, Gveret Levin Ktav &amp; Solitreo)" onchange="applyWebDocumentFont(this.value, true)" style="max-width:165px; font-size:0.76rem;"></select>
                         <button type="button" id="btn-latex-inline-code" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="insertWebInlineCode('latex')" title="Insert LaTeX Inline Code (\texttt{...})">&lt;/&gt; Inline Code</button>
                         <button type="button" id="btn-latex-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('latex')" title="Insert LaTeX 10 pt lstlisting Code Block (\fontsize{10}{12}\selectfont)">{ } Code Block</button>
-                        <button type="button" id="btn-latex-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('latex')" title="Open Unified 350+ 12-Category Symbol Picker (inserts \latex commands)">Ω Symbols (350+)</button>
+                        <button type="button" id="btn-latex-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('latex')" title="Open Unified 509-Symbol 14-Category Symbol Picker (inserts \latex commands)">Ω Symbols (500+)</button>
                         <button type="button" id="btn-latex-smart-diagrams" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSmartDiagramModal('latex')" title="Pure-MIT Smart Diagrams SVG Generator (7 diagram families)">⬡ Smart Diagrams</button>
-                        <button type="button" id="btn-latex-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('latex')" title="Pure-MIT Offline Grammar &amp; Delimiter Checker">✓ Grammar</button>
+                        <button type="button" id="btn-latex-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('latex')" title="StyleGuard Offline Grammar, Delimiters, 5 English Variants &amp; Watermark Audit">✓ StyleGuard</button>
 <!-- @END:WAVE_K_LATEX_TOOLBAR -->
 
 <!-- @PART:WAVE_K_DOCX_TOOLBAR -->
@@ -25,7 +27,7 @@
                         <button type="button" id="btn-docx-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('docx')" title="Insert 10 pt Code Block (w:sz w:val=20 in .docx)">{ } Code Block</button>
                         <button type="button" id="btn-docx-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('docx')" title="Open Unified 350+ 12-Category Symbol Picker (inserts Unicode in Word)">Ω Symbols (350+)</button>
                         <button type="button" id="btn-docx-smart-diagrams" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSmartDiagramModal('docx')" title="Pure-MIT Smart Diagrams SVG Generator">⬡ Smart Diagrams</button>
-                        <button type="button" id="btn-docx-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('docx')" title="Pure-MIT Offline Grammar &amp; en_GB/en_US Dialect Checker">✓ Grammar</button>
+                        <button type="button" id="btn-docx-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('docx')" title="StyleGuard Offline Grammar, 5 Regional English Variants (en-GB Default) &amp; AI Watermark Humaniser">✓ StyleGuard</button>
 <!-- @END:WAVE_K_DOCX_TOOLBAR -->
 
 <!-- @PART:WAVE_K_DATASTUDIO_CAPTIONS -->
@@ -108,13 +110,13 @@
         </div>
     </div>
 
-    <!-- Wave K/N2: Unified 500+ 15-Category Cross-Editor Symbol Picker Modal (incl. Hebrew, Niqqud & Rashi) -->
+    <!-- Wave K/N2: Unified 509-Symbol 14-Category Cross-Editor Symbol Picker Modal (incl. Hebrew & Niqqud) -->
     <div class="web-mm-backdrop" id="web-symbol-picker-backdrop" role="dialog" aria-modal="true" aria-label="Unified Cross-Editor Symbol Picker" onclick="if (event.target === this) closeSymbolPickerModal();">
         <div class="web-mm-modal" style="max-width:960px;">
             <div class="web-mm-header">
                 <div>
-                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">Ω Unified Cross-Editor Symbol Picker (<span id="wk-symbol-total-count">506</span> Symbols · 15 Categories)</h3>
-                    <div style="font-size:0.78rem; color:var(--text-muted);">Search by name, LaTeX macro, Hebrew/Niqqud/Rashi, or category. Automatically inserts <code>\latex</code> in Typeset Studio and Unicode/Rashi glyphs in InkFlow &amp; Folio Canvas!</div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">Ω Unified Cross-Editor Symbol Picker (<span id="wk-symbol-total-count">509</span> Symbols · 14 Categories)</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Search by name, LaTeX macro, Hebrew/Niqqud, or category. Automatically inserts <code>\latex</code> in Typeset Studio and Unicode glyphs in InkFlow &amp; Folio Canvas!</div>
                 </div>
                 <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeSymbolPickerModal()">✕ Close</button>
             </div>
@@ -128,7 +130,7 @@
                     </select>
                     <span id="wk-symbol-match-count" style="font-size:0.76rem; color:var(--emerald); font-weight:700;">Showing all</span>
                 </div>
-                <div id="wk-symbol-cat-tabs" class="wk-symbol-cats" role="tablist" aria-label="12 Symbol Categories"></div>
+                <div id="wk-symbol-cat-tabs" class="wk-symbol-cats" role="tablist" aria-label="14 Symbol Categories"></div>
                 <div id="wk-symbol-grid" class="wk-symbol-grid"></div>
             </div>
             <div class="web-mm-footer">
@@ -195,34 +197,100 @@ Clinical Sign-Out</textarea>
         </div>
     </div>
 
-    <!-- Wave K: Pure-MIT Offline Grammar & Dialect Checker Modal -->
-    <div class="web-mm-backdrop" id="web-grammar-checker-backdrop" role="dialog" aria-modal="true" aria-label="Pure-MIT Offline Grammar Checker" onclick="if (event.target === this) closeGrammarCheckerModal();">
-        <div class="web-mm-modal" style="max-width:900px;">
+    <!-- Wave K: StyleGuard Offline Grammar, 5 Regional English Variants & AI Signature/Watermark Humaniser Modal -->
+    <div class="web-mm-backdrop" id="web-grammar-checker-backdrop" role="dialog" aria-modal="true" aria-label="StyleGuard Offline Grammar, Dialect and AI Watermark Humaniser" onclick="if (event.target === this) closeGrammarCheckerModal();">
+        <div class="web-mm-modal" style="max-width:960px;">
             <div class="web-mm-header">
                 <div>
-                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">✓ Pure-MIT Offline Grammar &amp; Spelling Dialect Checker</h3>
-                    <div style="font-size:0.78rem; color:var(--text-muted);">100% client-side rules for <code>a</code>/<code>an</code> phonetics, homophones (<code>affect/effect</code>, <code>their/there/they&#39;re</code>, <code>its/it&#39;s</code>), balanced delimiters, and <code>en_GB</code> vs <code>en_US</code> consistency.</div>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">✓ StyleGuard — Offline Grammar, 5 Regional English Variants &amp; AI Watermark Humaniser</h3>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">100% client-side rules for <code>a</code>/<code>an</code> phonetics, homophones, balanced delimiters, <code>en-GB</code> (UK default) / <code>en-US</code> / <code>en-IN</code> / <code>en-AU</code> / <code>en-ZA</code> spelling locks, invisible Unicode watermarks, and UK-English Humaniser CriticMarkup.</div>
                 </div>
                 <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeGrammarCheckerModal()">✕ Close</button>
             </div>
             <div class="web-mm-body">
                 <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
                     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-                        <label style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">Dialect:
+                        <label style="font-size:0.78rem; font-weight:600; color:var(--text-muted);">English Variant:
                             <select id="wk-grammar-dialect-select" class="word-select" onchange="runGrammarCheckerModalUi()">
-                                <option value="en_GB">British English (en_GB)</option>
-                                <option value="en_US">American English (en_US)</option>
+                                <option value="en-GB" selected>en-GB (UK — Default)</option>
+                                <option value="en-US">en-US (US)</option>
+                                <option value="en-IN">en-IN (India)</option>
+                                <option value="en-AU">en-AU (Australia)</option>
+                                <option value="en-ZA">en-ZA (South Africa)</option>
                                 <option value="auto">Auto (Detect Mixed UK/US)</option>
                             </select>
                         </label>
                         <button type="button" id="btn-wk-grammar-rescan" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="runGrammarCheckerModalUi()">🔍 Check Active Editor</button>
+                        <button type="button" id="btn-wk-watermark-scan" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:var(--primary-soft); border-color:var(--primary-border); color:var(--primary); font-weight:700;" data-wm-action="scan">🛡 Scan Watermarks &amp; Humaniser</button>
                     </div>
-                    <span id="wk-grammar-summary-pill" class="priv-summary-pill clean">✓ 0 Grammar Findings</span>
+                    <span id="wk-grammar-summary-pill" class="priv-summary-pill clean">✓ 0 Grammar Findings (en-GB)</span>
                 </div>
                 <div id="wk-grammar-findings-list" class="wk-grammar-findings"></div>
+
+                <!-- Pure-JS Zero-LLM 4-Layer AI Forensics, C2PA v2.5 Provenance, Unicode Hygiene & UK-English Humaniser Panel -->
+                <div id="mw-ai-watermark-panel" class="mw-wm-panel" role="region" aria-label="4-Layer AI Forensics, C2PA v2.5 Provenance and UK-English Humaniser Panel">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <div>
+                            <strong style="color:var(--text-strong); font-size:0.88rem;">🛡 4-Layer AI Forensics, C2PA v2.5 Provenance &amp; UK-English Humaniser (Zero-LLM)</strong>
+                            <div style="font-size:0.73rem; color:var(--text-muted);">Layer 1 offline C2PA v2.5 byte probe · Layer 2 <code>unicode_obfuscation_hygiene</code> (7 invisible chars + Cyrillic/Greek homoglyphs — NOT SynthID-Text/Claude/textGrain) · Layer 3 epistemic cruft, RLHF clusters (≥2 lemmas), compression, rhetorical templates &amp; historical em-dash demotion (weight=0) · Layer 4 fairness bounds.</div>
+                        </div>
+                        <span id="mw-wm-score-pill" class="priv-summary-pill clean">Hygiene: 100/100 · 0 Unicode</span>
+                    </div>
+                    <div id="mw-wm-temporal-badge" class="mw-wm-temporal-badge">
+                        <strong>Temporal Baseline (2026-12-24):</strong> Forensic baseline valid as of 24 December 2026 — AI generation, watermarking, and detection evolve rapidly; recalibrate thresholds locally and verify emerging standards.
+                    </div>
+                    <div id="mw-wm-abstention-banner" class="mw-wm-abstention" hidden></div>
+                    <div class="mw-wm-disclaimer" id="mw-wm-disclaimer-banner">
+                        <strong>Honest Framing &amp; Clarity-Only Scope:</strong> 4-Layer AI Forensics &amp; Unicode obfuscation hygiene audit only — stylometric signals <em>never</em> constitute a definitive AI authorship detector, and Humaniser rewrites improve human clarity only (NEVER claiming to defeat key-gated statistical watermarks like SynthID-Text, Claude global watermark, or OpenAI textGrain).
+                    </div>
+                    <div id="mw-wm-asymmetries-box" class="mw-wm-asymmetries">
+                        <strong>3 Core Provenance Asymmetries:</strong>
+                        <ol style="margin:4px 0 0 18px; padding:0;">
+                            <li>Absence of an active mark <strong>NEVER</strong> proves human origin.</li>
+                            <li>Presence of a text watermark indicates model processing (e.g., proofreading/translation), <strong>NOT</strong> sole AI authorship.</li>
+                            <li>Production text watermarks (Google Gemini SynthID-Text, Anthropic Claude global watermark, OpenAI textGrain KL-OT) are key-gated statistical token-sampling signals — they do <strong>NOT</strong> insert invisible Unicode characters and cannot be verified without the provider's private key.</li>
+                        </ol>
+                    </div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                        <label style="font-size:0.76rem; font-weight:600; color:var(--text-muted);">Humaniser Locale:
+                            <select id="mw-wm-locale-select" class="word-select" data-wm-control="locale">
+                                <option value="en-GB" selected>en-GB (UK — Default)</option>
+                                <option value="en-US">en-US (US)</option>
+                                <option value="en-IN">en-IN (India)</option>
+                                <option value="en-AU">en-AU (Australia)</option>
+                                <option value="en-ZA">en-ZA (South Africa)</option>
+                            </select>
+                        </label>
+                        <button type="button" id="btn-mw-wm-rescan" class="copy-btn" style="padding:4px 10px; font-size:0.76rem;" data-wm-action="scan">🔍 Analyse Draft</button>
+                        <button type="button" id="btn-mw-wm-strip" class="copy-btn" style="padding:4px 10px; font-size:0.76rem; background:var(--emerald); color:#ffffff; border-color:var(--emerald); font-weight:700;" data-wm-action="strip_watermarks">🧹 Strip Layer 2 Unicode</button>
+                        <button type="button" id="btn-mw-wm-humanise" class="copy-btn" style="padding:4px 10px; font-size:0.76rem; background:var(--primary); color:#ffffff; border-color:var(--primary); font-weight:700;" data-wm-action="apply_humaniser_critic">✨ Apply UK-English Humaniser CriticMarkup</button>
+                        <button type="button" id="btn-mw-wm-undo" class="copy-btn" style="padding:4px 10px; font-size:0.76rem;" data-wm-action="undo_humaniser">↩ Undo</button>
+                    </div>
+                    <div id="mw-wm-watermarks-summary" style="font-size:0.76rem; color:var(--text-main);"></div>
+                    <div id="mw-wm-axes-grid" class="mw-wm-axes-grid"></div>
+                    <div id="mw-wm-rewrites-list" class="wn-list-box" style="max-height:170px;"></div>
+                    <div id="mw-wm-fairness-box" class="mw-wm-disclaimer" style="font-size:0.72rem;"></div>
+
+                    <!-- Quick Drawer: Layer 1 C2PA v2.5 Content Credentials Probe, 5-Step Verification Playbook & Open-Source Tool Directory -->
+                    <details id="mw-c2pa-playbook-drawer" class="mw-c2pa-drawer">
+                        <summary style="cursor:pointer; font-weight:700; font-size:0.8rem; color:var(--text-strong);">🔐 Layer 1 C2PA v2.5 Provenance Probe, 5-Step Playbook &amp; Open-Source Directory</summary>
+                        <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
+                            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                                <label style="font-size:0.74rem; font-weight:600; color:var(--text-muted);">Inspect Local File (PNG/JPEG/MP4/PDF/HTML/MD/YAML/.c2pa — 100% Offline):
+                                    <input type="file" id="mw-c2pa-file-input" data-wm-control="c2pa_file" style="font-size:0.72rem; margin-left:4px;">
+                                </label>
+                                <button type="button" id="btn-mw-c2pa-probe-draft" class="copy-btn" style="padding:3px 9px; font-size:0.73rem;" data-wm-action="probe_c2pa_draft">🔎 Probe Active Draft for Embedded C2PA</button>
+                            </div>
+                            <div id="mw-c2pa-probe-result" class="wn-result-row" style="font-size:0.74rem;">Select a local file or click <strong>Probe Active Draft</strong> to run the offline C2PA v2.5 JUMBF byte probe (<code>caBX</code>, JPEG <code>APP11</code>, ISO BMFF <code>uuid</code>/<code>jumb</code>, PDF/HTML/MD/YAML, <code>c2pa.actions</code>, <code>c2pa.hash.data</code>, <code>c2pa.soft-binding</code>, <code>digitalSourceType</code>, <code>ML-DSA</code>/COSE/X.509).</div>
+                            <div id="mw-c2pa-playbook-steps" style="font-size:0.73rem;"></div>
+                            <div id="mw-c2pa-multimodal-triage" style="font-size:0.73rem;"></div>
+                            <div id="mw-c2pa-tools-directory" style="font-size:0.72rem; max-height:160px; overflow-y:auto;"></div>
+                        </div>
+                    </details>
+                </div>
             </div>
             <div class="web-mm-footer">
-                <span style="font-size:0.75rem; color:var(--text-muted);">Pure-MIT Deterministic Rules · 0 Network Calls · 0 External Dictionaries</span>
+                <span style="font-size:0.75rem; color:var(--text-muted);">Pure-MIT Deterministic Rules · 0 Network Calls · 100% Verified Number &amp; Citation Preservation</span>
                 <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeGrammarCheckerModal()">Close</button>
             </div>
         </div>
@@ -239,11 +307,11 @@ Clinical Sign-Out</textarea>
                     <span class="test-status-badge status-pending" id="badge-50">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-51">
-                    <span>test_waveK_sil_ofl_font_catalog_and_8_72pt_scale (26 SIL OFL 1.1 fonts, Office alias mapping, 8–72 pt presets &amp; custom numeric size)</span>
+                    <span>test_waveK_sil_ofl_font_catalog_and_8_72pt_scale (32 SIL OFL 1.1 fonts incl. Noto Rashi Hebrew, Gveret Levin Ktav &amp; Solitreo, Office alias mapping, 8–72 pt presets &amp; custom numeric size)</span>
                     <span class="test-status-badge status-pending" id="badge-51">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-52">
-                    <span>test_waveK_unified_350_symbols_12_categories_cross_editor (382 symbols across 12 categories, live search, \latex vs Unicode mode insertion)</span>
+                    <span>test_waveK_unified_350_symbols_12_categories_cross_editor (509 symbols across 14 categories incl. Hebrew &amp; Niqqud, live search, \latex vs Unicode mode insertion)</span>
                     <span class="test-status-badge status-pending" id="badge-52">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-53">

@@ -31,6 +31,13 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from .grammar import (
+    COMMONWEALTH_ENGLISH_LOCALES,
+    DEFAULT_ENGLISH_LOCALE,
+    REGIONAL_SPELLING_EXEMPTIONS,
+    SUPPORTED_ENGLISH_LOCALES,
+    normalize_english_locale,
+)
 from .stats import compute_text_statistics
 from ..core.recovery import atomic_write
 
@@ -253,6 +260,8 @@ US_TO_UK_SPELLING: Dict[str, str] = {
     "skeptical": "sceptical",
     "sulfur": "sulphur",
     "aluminum": "aluminium",
+    "program": "programme",
+    "programs": "programmes",
 }
 
 # Derive reverse mapping automatically so en-GB <-> en-US spelling tables never drift apart.
@@ -457,12 +466,7 @@ def _normalize_spelling_standard(standard: Optional[str]) -> Optional[str]:
     low = str(standard).strip().lower().replace("_", "-")
     if low in ("none", "off", "disabled"):
         return None
-    # South African academic English (en-ZA) follows British orthographic conventions.
-    if low in ("en-gb", "gb", "uk", "en-uk", "british", "en-za"):
-        return "en-GB"
-    if low in ("en-us", "us", "american"):
-        return "en-US"
-    return "en-GB"
+    return normalize_english_locale(standard, default=DEFAULT_ENGLISH_LOCALE)
 
 
 @dataclass
@@ -499,10 +503,10 @@ class ReadabilityStyleLinter:
     def __init__(
         self,
         project_root: Optional[str] = None,
-        default_spelling: str = "en-GB",
+        default_spelling: str = DEFAULT_ENGLISH_LOCALE,
     ):
         self.project_root = os.path.abspath(project_root) if project_root else None
-        self.default_spelling = _normalize_spelling_standard(default_spelling) or "en-GB"
+        self.default_spelling = _normalize_spelling_standard(default_spelling) or DEFAULT_ENGLISH_LOCALE
 
     @classmethod
     def load_project_rules(cls, project_root: Optional[str]) -> Dict[str, Any]:
@@ -544,10 +548,87 @@ class ReadabilityStyleLinter:
         return bisect_right(line_starts, max(0, offset))
 
     @staticmethod
-    def _mask_non_prose_preserving_offsets(text: str) -> str:
+    def _mask_delim_pairs_linear(text: str, open_tok: str, close_tok: str) -> str:
+        """Strictly O(N) non-overlapping pair masker preserving newlines and character offsets."""
+        if open_tok not in text or close_tok not in text:
+            return text
+        out: List[str] = []
+        pos = 0
+        n = len(text)
+        olen = len(open_tok)
+        clen = len(close_tok)
+        while pos < n:
+            s_idx = text.find(open_tok, pos)
+            if s_idx == -1:
+                out.append(text[pos:])
+                break
+            e_idx = text.find(close_tok, s_idx + olen)
+            if e_idx == -1:
+                out.append(text[pos:])
+                break
+            out.append(text[pos:s_idx])
+            span = text[s_idx : e_idx + clen]
+            if "\n" in span:
+                out.append("".join("\n" if ch == "\n" else " " for ch in span))
+            else:
+                out.append(" " * len(span))
+            pos = e_idx + clen
+        return "".join(out)
+
+    @staticmethod
+    def _mask_inline_char_pairs_linear(text: str, delim: str, *, allow_escape: bool = False) -> str:
+        """Strictly O(N) single-line inline delimiter masker preserving character offsets."""
+        if delim not in text:
+            return text
+        out: List[str] = []
+        n = len(text)
+        pos = 0
+        while pos < n:
+            line_end = text.find("\n", pos)
+            if line_end == -1:
+                line_end = n
+            line = text[pos:line_end]
+            if delim not in line:
+                out.append(line)
+            else:
+                parts: List[str] = []
+                i = 0
+                ln = len(line)
+                while i < ln:
+                    idx = line.find(delim, i)
+                    if idx == -1:
+                        parts.append(line[i:])
+                        break
+                    if allow_escape and idx > 0 and line[idx - 1] == "\\":
+                        parts.append(line[i : idx + 1])
+                        i = idx + 1
+                        continue
+                    nxt = line.find(delim, idx + 1)
+                    while allow_escape and nxt != -1 and nxt > 0 and line[nxt - 1] == "\\":
+                        nxt = line.find(delim, nxt + 1)
+                    if nxt == -1:
+                        parts.append(line[i:])
+                        break
+                    if nxt > idx + 1:
+                        parts.append(line[i:idx])
+                        parts.append(" " * (nxt - idx + 1))
+                        i = nxt + 1
+                    else:
+                        parts.append(line[i : idx + 1])
+                        i = idx + 1
+                out.append("".join(parts))
+            if line_end < n:
+                out.append("\n")
+                pos = line_end + 1
+            else:
+                break
+        return "".join(out)
+
+    @classmethod
+    def _mask_non_prose_preserving_offsets(cls, text: str) -> str:
         """
         Replace code blocks, math, URLs, citations, and non-prose LaTeX commands with spaces
-        while keeping exact character lengths and newlines intact.
+        in strictly linear O(N) time while keeping exact character lengths and newlines intact.
         """
         if not text:
             return ""
@@ -557,41 +638,53 @@ class ReadabilityStyleLinter:
             return re.sub(r"[^\n]", " ", match.group(0))
 
         masked = text
-        # 1. Fenced code blocks & inline code
-        masked = re.sub(r"```[\s\S]*?```", _blank, masked)
-        masked = re.sub(r"`[^`\n]+`", _blank, masked)
-        # 2. HTML comments
-        masked = re.sub(r"<!--[\s\S]*?-->", _blank, masked)
+        # 1. Fenced code blocks & inline code (strictly linear O(N))
+        masked = cls._mask_delim_pairs_linear(masked, "```", "```")
+        masked = cls._mask_inline_char_pairs_linear(masked, "`", allow_escape=False)
+        # 2. HTML comments (strictly linear O(N))
+        masked = cls._mask_delim_pairs_linear(masked, "<!--", "-->")
         # 3. LaTeX comments (unescaped %)
-        masked = re.sub(r"(?<!\\)%[^\n]*", _blank, masked)
-        # 4. LaTeX math environments & delimiters
-        masked = re.sub(
-            r"\\begin\{(?:equation|align|gather|multline|eqnarray|math|displaymath|lstlisting|verbatim|tikzpicture)\*?\}[\s\S]*?"
-            r"\\end\{(?:equation|align|gather|multline|eqnarray|math|displaymath|lstlisting|verbatim|tikzpicture)\*?\}",
-            _blank,
-            masked,
-        )
-        masked = re.sub(r"\$\$[\s\S]*?\$\$", _blank, masked)
-        masked = re.sub(r"\\\[[\s\S]*?\\\]", _blank, masked)
-        masked = re.sub(r"(?<!\\)\$[^$\n]+\$", _blank, masked)
+        if "%" in masked:
+            masked = re.sub(r"(?<!\\)%[^\n]*", _blank, masked)
+        # 4. LaTeX math environments & delimiters (linear fail-fast when \end{ absent)
+        if "\\begin{" in masked and "\\end{" in masked:
+            masked = re.sub(
+                r"\\begin\{(?:equation|align|gather|multline|eqnarray|math|displaymath|lstlisting|verbatim|tikzpicture)\*?\}[\s\S]*?"
+                r"\\end\{(?:equation|align|gather|multline|eqnarray|math|displaymath|lstlisting|verbatim|tikzpicture)\*?\}",
+                _blank,
+                masked,
+            )
+        masked = cls._mask_delim_pairs_linear(masked, "$$", "$$")
+        masked = cls._mask_delim_pairs_linear(masked, r"\[", r"\]")
+        masked = cls._mask_inline_char_pairs_linear(masked, "$", allow_escape=True)
         # 5. Non-prose LaTeX structural / meta commands with arguments
-        masked = re.sub(
-            r"\\(?:documentclass|usepackage|bibliography|bibliographystyle|addbibresource|"
-            r"label|ref|eqref|pageref|autoref|cref|Cref|cite[a-z]*|parencites?|textcites?|autocites?|"
-            r"input|include|subfile|graphicspath|includegraphics|hspace|vspace|setlength|"
-            r"newcommand|renewcommand|begin|end)\*?(?:\s*\[[^\]]*\]){0,2}(?:\s*\{[^}]*\})+",
-            _blank,
-            masked,
-        )
-        # 6. Mask bare LaTeX macro names (\textbf -> spaces) while keeping their braced prose
-        masked = re.sub(r"\\[A-Za-z]+\*?", _blank, masked)
-        # 7. Pandoc citations [@key] & Markdown image/link URLs
-        masked = re.sub(r"\[@[^\]]+\]", _blank, masked)
-        masked = re.sub(r"!\[[^\]]*\]\([^)]*\)", _blank, masked)
-        masked = re.sub(r"(?<=\])\([^)]*\)", _blank, masked)
-        # 8. Bare URLs & email addresses
-        masked = re.sub(r"https?://[^\s)\]>]+", _blank, masked)
-        masked = re.sub(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b", _blank, masked)
+        if "\\" in masked:
+            masked = re.sub(
+                r"\\(?:documentclass|usepackage|bibliography|bibliographystyle|addbibresource|"
+                r"label|ref|eqref|pageref|autoref|cref|Cref|cite[a-z]*|parencites?|textcites?|autocites?|"
+                r"input|include|subfile|graphicspath|includegraphics|hspace|vspace|setlength|"
+                r"newcommand|renewcommand|begin|end)\*?(?:\s*\[[^\[\]]*\]){0,2}(?:\s*\{[^{}]*\})+",
+                _blank,
+                masked,
+            )
+            # 6. Mask bare LaTeX macro names (\textbf -> spaces) while keeping their braced prose
+            masked = re.sub(r"\\[A-Za-z]+\*?", _blank, masked)
+        # 7. Pandoc citations [@key] & Markdown image/link URLs (disjoint char classes defeat O(N^2) on '[' / '[[')
+        if "[@" in masked and "]" in masked:
+            masked = re.sub(r"\[@[^\[\]]+\]", _blank, masked)
+        if "![" in masked and "](" in masked and ")" in masked:
+            masked = re.sub(r"!\[[^\[\]]*\]\([^()]*\)", _blank, masked)
+        if "](" in masked and ")" in masked:
+            masked = re.sub(r"(?<=\])\([^()]*\)", _blank, masked)
+        # 8. Bare URLs & bounded linear email addresses
+        if "://" in masked:
+            masked = re.sub(r"https?://[^\s)\]>]+", _blank, masked)
+        if "@" in masked:
+            masked = re.sub(
+                r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,253}\.[A-Za-z]{2,24}\b",
+                _blank,
+                masked,
+            )
         return masked
 
     @staticmethod
@@ -706,33 +799,36 @@ class ReadabilityStyleLinter:
         if not source_text:
             return defs, paren_spans
 
-        # Pattern 1: Full Term (ACR)
-        for m in re.finditer(
-            r"([A-Za-z][A-Za-z0-9'\- ]{2,110})\s*\(\s*([A-Z][A-Z0-9]{1,8})\s*\)",
-            source_text,
-        ):
-            phrase = m.group(1)
-            acr = m.group(2)
-            if cls._is_plausible_expansion(phrase, acr):
-                defs[acr] = min(defs.get(acr, m.start()), m.start())
-                paren_spans.append((m.start(2), m.end(2)))
+        # Pattern 1: Full Term (ACR) — anchor on parenthesized (ACR) to guarantee O(N) on long runs without '('
+        if "(" in source_text and ")" in source_text:
+            for m in re.finditer(r"\(\s*([A-Z][A-Z0-9]{1,8})\s*\)", source_text):
+                acr = m.group(1)
+                prefix = source_text[max(0, m.start() - 115) : m.start()].rstrip()
+                m_pre = re.search(r"([A-Za-z][A-Za-z0-9'\- ]{2,110})$", prefix)
+                if m_pre:
+                    phrase = m_pre.group(1)
+                    if cls._is_plausible_expansion(phrase, acr):
+                        def_start = max(0, m.start() - 115) + m_pre.start(1)
+                        defs[acr] = min(defs.get(acr, def_start), def_start)
+                        paren_spans.append((m.start(1), m.end(1)))
 
-        # Pattern 2: Reverse form `ACR (Full Term Name)`
-        for m in re.finditer(
-            r"\b([A-Z][A-Z0-9]{1,8})\s*\(\s*([A-Za-z][A-Za-z0-9'\- ]{2,110})\s*\)",
-            source_text,
-        ):
-            acr = m.group(1)
-            phrase = m.group(2)
-            if cls._is_plausible_expansion(phrase, acr):
-                defs[acr] = min(defs.get(acr, m.start()), m.start())
-                paren_spans.append((m.start(1), m.end(1)))
+            # Pattern 2: Reverse form `ACR (Full Term Name)`
+            for m in re.finditer(
+                r"\b([A-Z][A-Z0-9]{1,8})\s*\(\s*([A-Za-z][A-Za-z0-9'\- ]{2,110})\s*\)",
+                source_text,
+            ):
+                acr = m.group(1)
+                phrase = m.group(2)
+                if cls._is_plausible_expansion(phrase, acr):
+                    defs[acr] = min(defs.get(acr, m.start()), m.start())
+                    paren_spans.append((m.start(1), m.end(1)))
 
         # Pattern 3: LaTeX glossaries/acronym commands
-        for m in re.finditer(r"\\(?:newacronym\{[^}]*\}|acro|acrodef)\s*\{([A-Z][A-Z0-9]{1,8})\}", source_text):
-            acr = m.group(1)
-            defs[acr] = min(defs.get(acr, m.start()), m.start())
-            paren_spans.append((m.start(1), m.end(1)))
+        if "\\" in source_text:
+            for m in re.finditer(r"\\(?:newacronym\{[^{}]*\}|acro|acrodef)\s*\{([A-Z][A-Z0-9]{1,8})\}", source_text):
+                acr = m.group(1)
+                defs[acr] = min(defs.get(acr, m.start()), m.start())
+                paren_spans.append((m.start(1), m.end(1)))
 
         return defs, paren_spans
 
@@ -784,8 +880,15 @@ class ReadabilityStyleLinter:
             if isinstance(val, list):
                 custom_banned.extend(str(item).strip() for item in val if str(item).strip())
 
-        stats = compute_text_statistics(raw_text)
         masked = self._mask_non_prose_preserving_offsets(raw_text)
+        # Strip residual bracket/tag metacharacters linearly before compute_text_statistics
+        # so pathological `[` / `[[` / `<` inputs never hit quadratic regex scans downstream.
+        stats_input = masked
+        if "[" in stats_input or "]" in stats_input:
+            stats_input = stats_input.replace("[", " ").replace("]", " ")
+        if "<" in stats_input and ">" not in stats_input:
+            stats_input = stats_input.replace("<", " ")
+        stats = compute_text_statistics(stats_input)
         line_starts = self._build_line_starts(raw_text)
         highlights: List[StyleHighlight] = []
 
@@ -883,12 +986,17 @@ class ReadabilityStyleLinter:
                         f"Disallowed term '{raw_text[m.start():m.end()]}' per project style_rules.json.",
                     )
 
-        # 6. Spelling-standard lock (en-GB vs en-US)
-        if active_spelling in ("en-GB", "en-US"):
-            lookup = US_TO_UK_SPELLING if active_spelling == "en-GB" else UK_TO_US_SPELLING
+        # 6. Spelling-standard lock across all 5 regional English variants (en-GB, en-US, en-IN, en-AU, en-ZA)
+        if active_spelling in SUPPORTED_ENGLISH_LOCALES:
+            is_us = active_spelling == "en-US"
+            lookup = UK_TO_US_SPELLING if is_us else US_TO_UK_SPELLING
+            exempt = frozenset() if is_us else REGIONAL_SPELLING_EXEMPTIONS.get(active_spelling, frozenset())
             for m in re.finditer(r"\b([A-Za-z]+)\b", masked):
                 tok = m.group(1)
-                target = lookup.get(tok.lower())
+                low_tok = tok.lower()
+                if low_tok in exempt:
+                    continue
+                target = lookup.get(low_tok)
                 if target:
                     suggested = _match_case(tok, target)
                     _add(

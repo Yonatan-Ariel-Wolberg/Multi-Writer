@@ -81,16 +81,51 @@ def _safe_coalesce(*args: Any) -> Any:
 
 
 def _safe_num_call(fn, x: Any) -> float:
-    val = float(x)
+    if isinstance(x, bool) or x is None:
+        raise ValueError(f"Non-numeric argument {x!r} in ETL expression")
+    try:
+        val = float(x)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(f"Cannot convert {x!r} to float in ETL expression") from exc
+    if not math.isfinite(val):
+        raise ValueError("Non-finite input to mathematical function")
     res = float(fn(val))
     if not math.isfinite(res):
         raise ValueError("Non-finite mathematical result")
     return res
 
 
+def _safe_etl_int(x: Any) -> int:
+    if isinstance(x, bool) or x is None:
+        raise ValueError(f"Cannot convert {x!r} to int in ETL expression")
+    try:
+        fv = float(x)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(f"Cannot convert {x!r} to int in ETL expression") from exc
+    if not math.isfinite(fv):
+        raise ValueError(f"Non-finite value {x!r} cannot be converted to int")
+    return int(fv)
+
+
+def _safe_etl_float(x: Any) -> float:
+    if isinstance(x, bool) or x is None:
+        raise ValueError(f"Cannot convert {x!r} to float in ETL expression")
+    try:
+        fv = float(x)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(f"Cannot convert {x!r} to float in ETL expression") from exc
+    if not math.isfinite(fv):
+        raise ValueError(f"Non-finite value {x!r} disallowed in ETL expression")
+    return fv
+
+
+def _safe_etl_round(x: Any, n: Any = 0) -> Any:
+    return round(_safe_etl_float(x), _safe_etl_int(n))
+
+
 _SAFE_ETL_FUNCS: Dict[str, Any] = {
     "abs": abs,
-    "round": lambda x, n=0: round(float(x), int(n)),
+    "round": _safe_etl_round,
     "min": min,
     "max": max,
     "len": lambda x: len(x) if x is not None else 0,
@@ -101,8 +136,8 @@ _SAFE_ETL_FUNCS: Dict[str, Any] = {
     "sqrt": lambda x: _safe_num_call(math.sqrt, x),
     "log": lambda x: _safe_num_call(math.log, x),
     "log10": lambda x: _safe_num_call(math.log10, x),
-    "int": lambda x: int(float(x)),
-    "float": lambda x: float(x),
+    "int": _safe_etl_int,
+    "float": _safe_etl_float,
     "str": lambda x: "" if x is None else str(x),
     "startswith": lambda s, p: str(s or "").startswith(str(p)),
     "endswith": lambda s, p: str(s or "").endswith(str(p)),
@@ -1726,18 +1761,25 @@ class TypeCastNode(PipelineNode):
                 raw = new_r[c_idx]
                 casted: Any = default_val
                 if target in ("int", "integer"):
-                    try:
-                        casted = int(float(str(raw).replace(",", "").strip()))
-                    except (ValueError, TypeError) as exc:
-                        log_suppressed(_logger, f"TypeCastNode int conversion failed for {raw!r}", exc)
+                    if isinstance(raw, bool) or raw is None:
                         casted = default_val
+                    else:
+                        try:
+                            fv = float(str(raw).replace(",", "").strip())
+                            casted = int(fv) if math.isfinite(fv) else default_val
+                        except (ValueError, TypeError, OverflowError) as exc:
+                            log_suppressed(_logger, f"TypeCastNode int conversion failed for {raw!r}", exc)
+                            casted = default_val
                 elif target in ("float", "numeric", "double"):
-                    try:
-                        fv = float(str(raw).replace(",", "").strip())
-                        casted = fv if math.isfinite(fv) else default_val
-                    except (ValueError, TypeError) as exc:
-                        log_suppressed(_logger, f"TypeCastNode float conversion failed for {raw!r}", exc)
+                    if isinstance(raw, bool) or raw is None:
                         casted = default_val
+                    else:
+                        try:
+                            fv = float(str(raw).replace(",", "").strip())
+                            casted = fv if math.isfinite(fv) else default_val
+                        except (ValueError, TypeError, OverflowError) as exc:
+                            log_suppressed(_logger, f"TypeCastNode float conversion failed for {raw!r}", exc)
+                            casted = default_val
                 elif target in ("bool", "boolean"):
                     if isinstance(raw, bool):
                         casted = raw

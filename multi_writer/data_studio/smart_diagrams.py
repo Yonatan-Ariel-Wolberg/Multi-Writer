@@ -1184,7 +1184,12 @@ class SmartDiagramEngine:
         """Rasterize a Smart Diagram SVG into a crisp 600-DPI PNG guaranteed to contain a `pHYs` chunk."""
         svg_str = cls.render_spec(svg_or_spec) if isinstance(svg_or_spec, SmartDiagramSpec) else str(svg_or_spec)
         root = ET.fromstring(svg_str.encode("utf-8"))
-        target_dpi = max(72, int(dpi))
+        try:
+            dpi_f = float(dpi) if not isinstance(dpi, bool) else 600.0
+            target_dpi = max(72, min(1200, int(dpi_f))) if math.isfinite(dpi_f) else 600
+        except (ValueError, TypeError, OverflowError) as exc:
+            log_suppressed(_logger, f"Invalid Smart Diagram DPI {dpi!r}; defaulting to 600", exc)
+            target_dpi = 600
         abs_out = os.path.abspath(output_path)
 
         png_bytes: Optional[bytes] = None
@@ -1216,11 +1221,21 @@ class SmartDiagramEngine:
                     log_suppressed(_logger, "Failed cleaning Smart Diagram temp dir", exc)
 
         if png_bytes is None:
-            try:
-                w = int(float(root.attrib.get("width", "840")))
-                h = int(float(root.attrib.get("height", "480")))
-            except ValueError:
-                w, h = 840, 480
+            def _safe_svg_px(raw_attr: Any, default_px: int) -> int:
+                try:
+                    cleaned = re.sub(
+                        r"(?:px|pt|mm|cm|in)$", "", str(raw_attr or "").strip(), flags=re.IGNORECASE
+                    ).strip()
+                    fv = float(cleaned)
+                    if not math.isfinite(fv) or fv <= 0.0:
+                        return default_px
+                    return max(1, min(16384, int(fv)))
+                except (ValueError, TypeError, OverflowError) as exc:
+                    log_suppressed(_logger, f"Invalid fallback SVG dimension {raw_attr!r}", exc)
+                    return default_px
+
+            w = _safe_svg_px(root.attrib.get("width", "840"), 840)
+            h = _safe_svg_px(root.attrib.get("height", "480"), 480)
             png_bytes = _fallback_pure_png(w, h, dpi=target_dpi)
 
         # Guarantee PNG `pHYs` metadata chunk matches exact target DPI (e.g. 600 DPI -> 23622 ppm)

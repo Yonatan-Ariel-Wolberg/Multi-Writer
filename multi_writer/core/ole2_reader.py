@@ -490,7 +490,7 @@ def _extract_fib_piece_table_text(
     Returns `(text_or_None, fib_metadata)`.
     """
     meta: Dict[str, Any] = {}
-    if len(word_doc_bytes) < 0x009C:
+    if len(word_doc_bytes) < 0x000C:
         return None, meta
 
     w_ident, n_fib = struct.unpack_from("<HH", word_doc_bytes, 0)
@@ -498,7 +498,7 @@ def _extract_fib_piece_table_text(
         return None, meta
 
     # [MS-DOC] FIB bitflags at offset 0x000A:
-    #   bit 8 (0x0100) = fEncrypted (fail-closed rejection)
+    #   bit 8 (0x0100) = fEncrypted (fail-closed rejection BEFORE full FIB length check)
     #   bit 9 (0x0200) = fWhichTblStm (1 -> read Clx from '1Table', 0 -> '0Table')
     flags = struct.unpack_from("<H", word_doc_bytes, 0x000A)[0]
     f_encrypted = bool(flags & 0x0100)
@@ -512,6 +512,9 @@ def _extract_fib_piece_table_text(
             "Password-protected legacy Word document (FIB fEncrypted=1) cannot be decrypted offline.",
             error_code="MW-E009",
         )
+
+    if len(word_doc_bytes) < 0x009C:
+        return None, meta
 
     # Locate FibRgLw97 (ccpText) and FibRgFcLcb97 (fcClx / lcbClx) dynamically from csw / cslw
     csw = struct.unpack_from("<H", word_doc_bytes, 0x0020)[0]

@@ -1508,6 +1508,19 @@ def list_smartart_palettes() -> List[str]:
     return list(SMARTART_PALETTES.keys())
 
 
+def _validate_finite_dimension(val: Any, name: str, lo: int, hi: int) -> int:
+    """Validate finite strictly positive canvas dimension (rejecting bool, NaN, Inf, <= 0)."""
+    if isinstance(val, bool) or val is None:
+        raise ValueError(f"{name} must be a positive finite number, got {val!r}")
+    try:
+        fv = float(val)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be a positive finite number, got {val!r}") from exc
+    if not math.isfinite(fv) or fv <= 0.0:
+        raise ValueError(f"{name} must be finite and > 0, got {val!r}")
+    return max(lo, min(hi, int(round(fv))))
+
+
 def render_smartart_svg(
     layout: str,
     outline_or_items: Union[str, Sequence[Any]],
@@ -1543,8 +1556,8 @@ def render_smartart_svg(
             f"Unsupported SmartArt palette {palette!r}. Valid palettes: {', '.join(SMARTART_PALETTES.keys())}"
         )
 
-    safe_w = max(480, min(2400, int(width)))
-    safe_h = max(200, min(2400, int(height))) if height is not None else None
+    safe_w = _validate_finite_dimension(width, "width", 480, 2400)
+    safe_h = _validate_finite_dimension(height, "height", 200, 2400) if height is not None else None
     items = _coerce_items(outline_or_items)
     renderer = _LAYOUT_DISPATCH[layout_key]
     return renderer(items, SMARTART_PALETTES[pal_key], _strip_xml_ctrl(title), safe_w, safe_h)

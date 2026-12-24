@@ -46,6 +46,7 @@ Key Exports:
 
 from __future__ import annotations
 
+import bisect
 import datetime
 import difflib
 import hashlib
@@ -53,10 +54,12 @@ import hmac
 import io
 import json
 import os
+import posixpath
 import re
 import secrets
 import time
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -72,8 +75,13 @@ MAX_REVIEW_BUNDLE_BYTES: int = 50 * 1024 * 1024   # 50 MiB defensive cap
 MAX_REVIEW_MEMBER_BYTES: int = 32 * 1024 * 1024   # 32 MiB per member
 DEFAULT_PIN_KDF_ITERATIONS: int = 100_000
 MIN_PIN_KDF_ITERATIONS: int = 10_000
+MAX_PIN_KDF_ITERATIONS: int = 2_000_000
 DEFAULT_MAX_SKEW_SECONDS: float = 300.0
 MAX_SEEN_NONCES: int = 4_096
+
+_DIFF_DIRECT_THRESHOLD: int = 512
+_DIFF_CHUNK_SIZE: int = 256
+_DIFF_LOOKAHEAD_WINDOW: int = 64
 
 
 class ReviewBundleError(ValueError):
@@ -153,28 +161,224 @@ def _split_paragraphs(text: str) -> List[str]:
     return [p.strip() for p in re.split(r"\n[ \t]*\n+", norm) if p.strip()]
 
 
+def _emit_replace_or_split(
+    b_lo: int,
+    b_hi: int,
+    side_slice: List[str],
+    hunks: List[Tuple[int, int, List[str]]],
+) -> None:
+    """Emit a hunk, decomposing equal-cardinality multi-paragraph replacements 1-to-1."""
+    b_len = b_hi - b_lo
+    s_len = len(side_slice)
+    if b_len == 0 and s_len == 0:
+        return
+    if b_len == s_len and b_len > 1:
+        for offset in range(b_len):
+            hunks.append((b_lo + offset, b_lo + offset + 1, [side_slice[offset]]))
+    else:
+        hunks.append((b_lo, b_hi, side_slice))
+
+
+def _diff_small_slice(
+    base_paras: List[str],
+    b_lo: int,
+    b_hi: int,
+    side_paras: List[str],
+    s_lo: int,
+    s_hi: int,
+    hunks: List[Tuple[int, int, List[str]]],
+) -> None:
+    """Run exact `SequenceMatcher(..., autojunk=False)` on a bounded slice `[b_lo:b_hi]` vs `[s_lo:s_hi]`."""
+    matcher = difflib.SequenceMatcher(
+        None, base_paras[b_lo:b_hi], side_paras[s_lo:s_hi], autojunk=False
+    )
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        _emit_replace_or_split(b_lo + i1, b_lo + i2, side_paras[s_lo + j1 : s_lo + j2], hunks)
+
+
+def _patience_unique_anchors(
+    base_paras: List[str],
+    b_lo: int,
+    b_hi: int,
+    side_paras: List[str],
+    s_lo: int,
+    s_hi: int,
+) -> List[Tuple[int, int]]:
+    """Find Longest Increasing Subsequence of paragraphs unique to both slices in O(N log N)."""
+    b_pos: Dict[str, int] = {}
+    for bi in range(b_lo, b_hi):
+        p = base_paras[bi]
+        b_pos[p] = -1 if p in b_pos else bi
+
+    s_pos: Dict[str, int] = {}
+    for si in range(s_lo, s_hi):
+        p = side_paras[si]
+        if p in b_pos and b_pos[p] >= 0:
+            s_pos[p] = -1 if p in s_pos else si
+
+    pairs: List[Tuple[int, int]] = []
+    for bi in range(b_lo, b_hi):
+        p = base_paras[bi]
+        if b_pos.get(p, -1) == bi:
+            si = s_pos.get(p, -1)
+            if si >= 0:
+                pairs.append((bi, si))
+
+    if not pairs:
+        return []
+
+    # Standard O(K log K) patience LIS over `si`
+    tails_si: List[int] = []
+    tails_idx: List[int] = []
+    prev_idx: List[int] = [-1] * len(pairs)
+    for idx, (_bi, si) in enumerate(pairs):
+        pos = bisect.bisect_left(tails_si, si)
+        if pos == len(tails_si):
+            tails_si.append(si)
+            tails_idx.append(idx)
+        else:
+            tails_si[pos] = si
+            tails_idx[pos] = idx
+        if pos > 0:
+            prev_idx[idx] = tails_idx[pos - 1]
+
+    anchors: List[Tuple[int, int]] = []
+    cur = tails_idx[-1]
+    while cur >= 0:
+        anchors.append(pairs[cur])
+        cur = prev_idx[cur]
+    anchors.reverse()
+    return anchors
+
+
+def _diff_large_gap_bounded(
+    base_paras: List[str],
+    b_lo: int,
+    b_hi: int,
+    side_paras: List[str],
+    s_lo: int,
+    s_hi: int,
+    hunks: List[Tuple[int, int, List[str]]],
+) -> None:
+    """Resolve a large (> _DIFF_DIRECT_THRESHOLD) gap without unique anchors in O(N) time."""
+    # Trim common prefix/suffix on this gap first
+    while b_lo < b_hi and s_lo < s_hi and base_paras[b_lo] == side_paras[s_lo]:
+        b_lo += 1
+        s_lo += 1
+    while b_lo < b_hi and s_lo < s_hi and base_paras[b_hi - 1] == side_paras[s_hi - 1]:
+        b_hi -= 1
+        s_hi -= 1
+
+    b_len = b_hi - b_lo
+    s_len = s_hi - s_lo
+    if b_len == 0 and s_len == 0:
+        return
+    if b_len == 0 or s_len == 0 or (b_len == 1 and s_len == 1):
+        _emit_replace_or_split(b_lo, b_hi, side_paras[s_lo:s_hi], hunks)
+        return
+    if max(b_len, s_len) <= _DIFF_DIRECT_THRESHOLD:
+        _diff_small_slice(base_paras, b_lo, b_hi, side_paras, s_lo, s_hi, hunks)
+        return
+
+    # Fast disjoint check: zero common paragraphs -> emit immediately in O(N)
+    if set(base_paras[b_lo:b_hi]).isdisjoint(side_paras[s_lo:s_hi]):
+        _emit_replace_or_split(b_lo, b_hi, side_paras[s_lo:s_hi], hunks)
+        return
+
+    # Linear sliding-window resync (handles repeated/duplicate alternating paragraphs in O(N))
+    bi = b_lo
+    si = s_lo
+    while bi < b_hi or si < s_hi:
+        if bi < b_hi and si < s_hi and base_paras[bi] == side_paras[si]:
+            bi += 1
+            si += 1
+            continue
+        # Search for nearest local resynchronization point within _DIFF_LOOKAHEAD_WINDOW
+        found_b = -1
+        found_s = -1
+        max_d = min(_DIFF_LOOKAHEAD_WINDOW, max(b_hi - bi, s_hi - si))
+        for d in range(1, max_d + 1):
+            if bi + d < b_hi and si + d < s_hi and base_paras[bi + d] == side_paras[si + d]:
+                found_b, found_s = bi + d, si + d
+                break
+            if bi + d < b_hi and si < s_hi and base_paras[bi + d] == side_paras[si]:
+                found_b, found_s = bi + d, si
+                break
+            if bi < b_hi and si + d < s_hi and base_paras[bi] == side_paras[si + d]:
+                found_b, found_s = bi, si + d
+                break
+        if found_b >= 0:
+            _emit_replace_or_split(bi, found_b, side_paras[si:found_s], hunks)
+            bi = found_b
+            si = found_s
+        else:
+            # Advance by a bounded chunk and run exact SequenceMatcher on that bounded window
+            nb = min(b_hi, bi + _DIFF_CHUNK_SIZE)
+            ns = min(s_hi, si + _DIFF_CHUNK_SIZE)
+            _diff_small_slice(base_paras, bi, nb, side_paras, si, ns, hunks)
+            bi = nb
+            si = ns
+
+
 def _extract_edit_hunks(
     base_paras: List[str], side_paras: List[str]
 ) -> List[Tuple[int, int, List[str]]]:
     """Extract sorted non-equal diff hunks `(base_i1, base_i2, replacement_paras)`.
 
-    Equal-cardinality multi-paragraph `replace` blocks are split per paragraph so
-    an edit to paragraph k does not falsely conflict with a separate edit to paragraph k+1.
+    Uses O(N) prefix/suffix stripping and O(N log N) Patience unique-anchor splitting
+    for large manuscripts (>512 paragraphs) so 5,000+ alternating paragraph edits
+    merge accurately without quadratic SequenceMatcher degradation.
     """
-    # autojunk=False prevents SequenceMatcher from ignoring repeated Markdown
-    # headings or blank-block separators when aligning long manuscripts.
-    matcher = difflib.SequenceMatcher(None, base_paras, side_paras, autojunk=False)
+    n_b = len(base_paras)
+    n_s = len(side_paras)
+
+    # 1. Strip exact common prefix and suffix in O(N)
+    prefix = 0
+    min_len = min(n_b, n_s)
+    while prefix < min_len and base_paras[prefix] == side_paras[prefix]:
+        prefix += 1
+    if prefix == n_b and prefix == n_s:
+        return []
+
+    suffix = 0
+    max_suffix = min_len - prefix
+    while suffix < max_suffix and base_paras[n_b - 1 - suffix] == side_paras[n_s - 1 - suffix]:
+        suffix += 1
+
+    b_lo = prefix
+    b_hi = n_b - suffix
+    s_lo = prefix
+    s_hi = n_s - suffix
+
     hunks: List[Tuple[int, int, List[str]]] = []
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag == "equal":
-            continue
-        # Decompose equal-cardinality multi-paragraph replacements into 1-to-1
-        # paragraph hunks so adjacent non-overlapping edits auto-merge cleanly.
-        if tag == "replace" and (i2 - i1) == (j2 - j1) and (i2 - i1) > 1:
-            for offset in range(i2 - i1):
-                hunks.append((i1 + offset, i1 + offset + 1, [side_paras[j1 + offset]]))
-        else:
-            hunks.append((i1, i2, side_paras[j1:j2]))
+    if b_lo == b_hi or s_lo == s_hi or (b_hi - b_lo == 1 and s_hi - s_lo == 1):
+        _emit_replace_or_split(b_lo, b_hi, side_paras[s_lo:s_hi], hunks)
+        return hunks
+
+    # 2. Small/medium slice: exact SequenceMatcher(..., autojunk=False)
+    if max(b_hi - b_lo, s_hi - s_lo) <= _DIFF_DIRECT_THRESHOLD:
+        _diff_small_slice(base_paras, b_lo, b_hi, side_paras, s_lo, s_hi, hunks)
+        return hunks
+
+    # 3. Large slice: Patience unique-anchor LIS splitting in O(N log N)
+    anchors = _patience_unique_anchors(base_paras, b_lo, b_hi, side_paras, s_lo, s_hi)
+    if not anchors:
+        _diff_large_gap_bounded(base_paras, b_lo, b_hi, side_paras, s_lo, s_hi, hunks)
+        return hunks
+
+    cur_b = b_lo
+    cur_s = s_lo
+    for anc_b, anc_s in anchors:
+        if cur_b < anc_b or cur_s < anc_s:
+            _diff_large_gap_bounded(base_paras, cur_b, anc_b, side_paras, cur_s, anc_s, hunks)
+        cur_b = anc_b + 1
+        cur_s = anc_s + 1
+
+    if cur_b < b_hi or cur_s < s_hi:
+        _diff_large_gap_bounded(base_paras, cur_b, b_hi, side_paras, cur_s, s_hi, hunks)
+
     return hunks
 
 
@@ -456,8 +660,22 @@ def _read_safe_review_zip_bytes(zip_bytes: bytes) -> Dict[str, bytes]:
     total_read = 0
     seen_lower: Set[str] = set()
 
-    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
-        infos = zf.infolist()
+    try:
+        zf_ctx = zipfile.ZipFile(io.BytesIO(zip_bytes), "r")
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+        raise ReviewBundleError(
+            f"Corrupt or unreadable `.mwreview` ZIP archive: {exc}",
+            error_code="MW-E009",
+        ) from exc
+
+    with zf_ctx as zf:
+        try:
+            infos = zf.infolist()
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+            raise ReviewBundleError(
+                f"Corrupt `.mwreview` ZIP directory: {exc}",
+                error_code="MW-E009",
+            ) from exc
         if len(infos) > 64:
             raise ReviewBundleError(
                 f"Review bundle contains too many archive entries ({len(infos)} > 64).",
@@ -481,8 +699,8 @@ def _read_safe_review_zip_bytes(zip_bytes: bytes) -> Dict[str, bytes]:
                 raise ReviewBundleError(f"Unsafe archive entry path {raw_name!r} rejected.", error_code="MW-E008")
             if info.is_dir():
                 continue
-            # Reject case-insensitive duplicate names to prevent manifest-vs-payload ambiguity on Windows/macOS.
-            low = norm.lower()
+            # Reject normalized case-insensitive duplicate names (e.g. manifest.json vs ./manifest.json)
+            low = posixpath.normpath(norm).lstrip("/").lower()
             if low in seen_lower:
                 raise ReviewBundleError(f"Duplicate archive entry {raw_name!r} rejected.", error_code="MW-E008")
             seen_lower.add(low)
@@ -490,19 +708,27 @@ def _read_safe_review_zip_bytes(zip_bytes: bytes) -> Dict[str, bytes]:
             # Stream in 64 KiB chunks so a Zip-Bomb aborts mid-stream before exhausting RAM.
             chunks: List[bytes] = []
             member_read = 0
-            with zf.open(info, "r") as src:
-                while True:
-                    chunk = src.read(65536)
-                    if not chunk:
-                        break
-                    member_read += len(chunk)
-                    total_read += len(chunk)
-                    if member_read > MAX_REVIEW_MEMBER_BYTES or total_read > MAX_REVIEW_BUNDLE_BYTES:
-                        raise ReviewBundleError(
-                            "Review bundle exceeds safe uncompressed memory budget.",
-                            error_code="MW-E008",
-                        )
-                    chunks.append(chunk)
+            try:
+                with zf.open(info, "r") as src:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        member_read += len(chunk)
+                        total_read += len(chunk)
+                        if member_read > MAX_REVIEW_MEMBER_BYTES or total_read > MAX_REVIEW_BUNDLE_BYTES:
+                            raise ReviewBundleError(
+                                "Review bundle exceeds safe uncompressed memory budget.",
+                                error_code="MW-E008",
+                            )
+                        chunks.append(chunk)
+            except ReviewBundleError:
+                raise
+            except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+                raise ReviewBundleError(
+                    f"Corrupt or unreadable `.mwreview` member {raw_name!r}: {exc}",
+                    error_code="MW-E009",
+                ) from exc
             members[norm] = b"".join(chunks)
 
     return members
@@ -768,8 +994,12 @@ class LanPairingSession:
         session_id: Optional[str] = None,
         iterations: int = DEFAULT_PIN_KDF_ITERATIONS,
     ) -> None:
-        if iterations < MIN_PIN_KDF_ITERATIONS:
-            raise ValueError(f"PBKDF2 iterations must be >= {MIN_PIN_KDF_ITERATIONS}.")
+        if isinstance(iterations, bool) or not isinstance(iterations, int):
+            raise ValueError("PBKDF2 iterations must be an integer.")
+        if iterations < MIN_PIN_KDF_ITERATIONS or iterations > MAX_PIN_KDF_ITERATIONS:
+            raise ValueError(
+                f"PBKDF2 iterations must be between {MIN_PIN_KDF_ITERATIONS} and {MAX_PIN_KDF_ITERATIONS}."
+            )
         self.peer_id: str = _sanitize_label(peer_id, "Author")
         if pin is None:
             self.pin: str = f"{secrets.randbelow(1_000_000):06d}"
@@ -898,6 +1128,9 @@ class LanPairingSession:
         if not (peer_id and session_id and salt_hex and nonce_hex and len(proof_hex) == 64):
             return False
 
+        if isinstance(iters_raw, bool):
+            return False
+
         try:
             ts = float(handshake.get("timestamp", 0.0))
             iters = int(iters_raw)
@@ -906,7 +1139,7 @@ class LanPairingSession:
             log_suppressed(_logger, "Malformed LAN handshake fields", exc)
             return False
 
-        if len(peer_salt) < 16 or not (MIN_PIN_KDF_ITERATIONS <= iters <= 2_000_000):
+        if len(peer_salt) < 16 or not (MIN_PIN_KDF_ITERATIONS <= iters <= MAX_PIN_KDF_ITERATIONS):
             return False
 
         now_ts = float(now if now is not None else time.time())

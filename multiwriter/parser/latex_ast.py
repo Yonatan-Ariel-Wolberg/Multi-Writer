@@ -1410,6 +1410,24 @@ def parse_latex_to_runs(
     _rec_depth = 0
     _MAX_INLINE_DEPTH = 64
 
+    # Precompute matching '{' -> '}' indices once in O(N) so deep/unclosed braces never cause O(D*N) scans
+    _root_brace_map: Dict[int, int] = {}
+    if "{" in raw:
+        _bstack: List[int] = []
+        _bi = 0
+        _bn = len(raw)
+        while _bi < _bn:
+            _bch = raw[_bi]
+            if _bch == "\\" and _bi + 1 < _bn:
+                _bi += 2
+                continue
+            if _bch == "{":
+                _bstack.append(_bi)
+            elif _bch == "}":
+                if _bstack:
+                    _root_brace_map[_bstack.pop()] = _bi
+            _bi += 1
+
     def _parse(
         s: str,
         bold: bool = False,
@@ -1421,6 +1439,8 @@ def parse_latex_to_runs(
         uppercase: bool = False,
         anchor: Optional[str] = None,
         url: Optional[str] = None,
+        _bmap: Optional[Dict[int, int]] = None,
+        _boff: int = 0,
     ) -> None:
         nonlocal _rec_depth
         if _rec_depth >= _MAX_INLINE_DEPTH:
@@ -1452,6 +1472,8 @@ def parse_latex_to_runs(
                 uppercase=uppercase,
                 anchor=anchor,
                 url=url,
+                _bmap=_bmap,
+                _boff=_boff,
             )
         finally:
             _rec_depth -= 1
@@ -1467,10 +1489,23 @@ def parse_latex_to_runs(
         uppercase: bool = False,
         anchor: Optional[str] = None,
         url: Optional[str] = None,
+        _bmap: Optional[Dict[int, int]] = None,
+        _boff: int = 0,
     ) -> None:
         i = 0
         n = len(s)
         plain_buf: List[str] = []
+
+        def _extract_brace(pos_idx: int) -> Tuple[Optional[str], int]:
+            if _bmap is not None:
+                if pos_idx >= n or s[pos_idx] != "{":
+                    return None, pos_idx
+                abs_cl = _bmap.get(_boff + pos_idx)
+                if abs_cl is None or abs_cl >= _boff + n:
+                    return None, pos_idx
+                rel_cl = abs_cl - _boff
+                return s[pos_idx + 1 : rel_cl], rel_cl + 1
+            return extract_balanced_arg(s, pos_idx)
 
         def _flush_plain() -> None:
             if plain_buf:
@@ -1545,22 +1580,47 @@ def parse_latex_to_runs(
                 i += 1
                 continue
 
-            # Scoped group { ... }
+            # Scoped group { ... } (O(1) lookup via precomputed brace map + iterative redundant-brace peeling)
             if ch == "{":
-                inner, end_pos = extract_balanced_arg(s, i)
+                if _bmap is not None:
+                    abs_open = _boff + i
+                    abs_close = _bmap.get(abs_open)
+                    if abs_close is None or abs_close >= _boff + n:
+                        i += 1
+                        continue
+                    end_pos = (abs_close - _boff) + 1
+                    cur_open = abs_open
+                    cur_close = abs_close
+                    while cur_open + 1 < cur_close - 1:
+                        nxt_open = cur_open + 1
+                        nxt_close = cur_close - 1
+                        if raw[nxt_open] == "{" and _bmap.get(nxt_open) == nxt_close:
+                            cur_open = nxt_open
+                            cur_close = nxt_close
+                        else:
+                            break
+                    inner = raw[cur_open + 1 : cur_close]
+                    inner_boff = cur_open + 1
+                else:
+                    inner, end_pos = extract_balanced_arg(s, i)
+                    inner_boff = 0
                 if inner is not None:
                     _flush_plain()
                     grp_bold = bold
                     grp_italic = italic
                     grp_mono = mono
                     inner_s = inner.lstrip()
+                    lstrip_delta = len(inner) - len(inner_s)
+                    sw_delta = 0
                     while True:
                         col_m = re.match(r"^\\(?:page)?color(?:\[[^\]]*\])?\{[^}]*\}\s*", inner_s)
                         if col_m:
+                            sw_delta += col_m.end()
                             inner_s = inner_s[col_m.end() :]
                             continue
                         fs_m = re.match(r"^\\fontsize\{[^}]*\}\{[^}]*\}\s*", inner_s)
                         if fs_m:
+                            sw_delta += fs_m.end()
                             inner_s = inner_s[fs_m.end() :]
                             continue
                         sw_m = re.match(
@@ -1579,19 +1639,23 @@ def parse_latex_to_runs(
                             grp_italic = True
                         elif sw in ("ttfamily", "UrlFont"):
                             grp_mono = True
+                        sw_delta += sw_m.end()
                         inner_s = inner_s[sw_m.end() :]
-                    _parse(
-                        inner_s,
-                        bold=grp_bold,
-                        italic=grp_italic,
-                        mono=grp_mono,
-                        sub=sub,
-                        sup=sup,
-                        underline=underline,
-                        uppercase=uppercase,
-                        anchor=anchor,
-                        url=url,
-                    )
+                    if inner_s:
+                        _parse(
+                            inner_s,
+                            bold=grp_bold,
+                            italic=grp_italic,
+                            mono=grp_mono,
+                            sub=sub,
+                            sup=sup,
+                            underline=underline,
+                            uppercase=uppercase,
+                            anchor=anchor,
+                            url=url,
+                            _bmap=_bmap,
+                            _boff=(inner_boff + lstrip_delta + sw_delta) if _bmap is not None else 0,
+                        )
                     i = end_pos
                     continue
                 i += 1
@@ -1874,7 +1938,7 @@ def parse_latex_to_runs(
                     cur = after_cmd
                     while cur < n and s[cur].isspace():
                         cur += 1
-                    arg, end_p = extract_balanced_arg(s, cur)
+                    arg, end_p = _extract_brace(cur)
                     if arg is not None:
                         _flush_plain()
                         _parse(
@@ -1888,6 +1952,8 @@ def parse_latex_to_runs(
                             uppercase=uppercase or (cmd == "MakeUppercase"),
                             anchor=anchor,
                             url=url,
+                            _bmap=_bmap,
+                            _boff=(_boff + cur + 1) if _bmap is not None else 0,
                         )
                         i = end_p
                         continue
@@ -2460,7 +2526,7 @@ def parse_latex_to_runs(
 
         _flush_plain()
 
-    _parse(raw)
+    _parse(raw, _bmap=_root_brace_map, _boff=0)
 
     cleaned_runs: List[Dict[str, Any]] = []
     for r in runs:

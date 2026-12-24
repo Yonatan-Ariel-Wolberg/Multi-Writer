@@ -530,6 +530,14 @@ class VaultEncryption:
         if len(encrypted_data) < 32:
             raise SecurityError("Corrupt vault payload: too short.")
 
+        if encrypted_data[:8] == b"MWVAULT2":
+            from ..security.vault_v2 import VaultV2
+            from .vault_privacy import VaultError
+            try:
+                return VaultV2.decrypt_bytes(encrypted_data, password)
+            except VaultError as exc:
+                raise SecurityError(str(exc)) from exc
+
         if encrypted_data[:8] == b"MWVAULT1":
             from .vault_privacy import ProjectVault, VaultError
             try:

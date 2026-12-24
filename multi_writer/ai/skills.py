@@ -1,20 +1,23 @@
 """
-Multi-Writer — LocalMuse: 65-Skill Offline AI Engine & Auto-Skill Router
+Multi-Writer — LocalMuse: 67-Skill Offline AI Engine & Auto-Skill Router
 ==============================================================================
 Module:       multi_writer.ai.skills
 Layer:        AI Engine — LocalMuse
 License:      MIT — Commercial-Safe, Rootless Open Source
-Dependencies: Python stdlib only (ast, hashlib, math, os, re, time, uuid,
-              collections, dataclasses); `multi_writer.core.{logging_utils,
-              recovery,security}`
+Dependencies: Python stdlib only (ast, bisect, hashlib, math, os, re, struct,
+              time, uuid, collections, dataclasses); `multi_writer.core.{logging_utils,
+              recovery,security}`, `multi_writer.analysis.grammar`
 
 Purpose:
-    Defines LocalMuse's complete 65-Skill Unified Catalogue (`BUILTIN_SKILLS`
-    across 11 suites A–K), deterministic pure-Python pre-check analyzers
-    (`precheck_fn`), zero-RAM Auto-Skill Router (`route_relevant_skills`,
-    `run_auto_routed_skills`), project-jailed manuscript editing with
-    CriticMarkup tracked changes & snapshot undo (`ManuscriptInteraction`),
-    and the custom Markdown skill loader (`<project>/ai_skills/*.md`).
+    Defines LocalMuse's complete 67-Skill Unified Catalogue (`BUILTIN_SKILLS`
+    across 11 suites A–K), deterministic pure-Python pre-check analysers
+    (`precheck_fn`), offline Layer 1 C2PA v2.5 Content Credentials probe
+    (`probe_c2pa_provenance`), 4-layer AI signature, Unicode obfuscation
+    hygiene & stylometric forensics scanner (`scan_ai_signatures_and_watermarks`),
+    zero-RAM Auto-Skill Router (`route_relevant_skills`, `run_auto_routed_skills`),
+    project-jailed manuscript editing with CriticMarkup tracked changes &
+    snapshot undo (`ManuscriptInteraction`), and the custom Markdown skill loader
+    (`<project>/ai_skills/*.md`).
 
 Security & Rootless Invariants:
     - Prompt token economy: every built-in `system_prompt` stays under 220
@@ -38,16 +41,23 @@ Key Exports:
 from __future__ import annotations
 
 import ast
+from bisect import bisect_right
 import hashlib
 import math
 import os
 import re
+import struct
 import time
 import uuid
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
+from ..analysis.grammar import (
+    DEFAULT_ENGLISH_LOCALE,
+    SUPPORTED_ENGLISH_LOCALES,
+    normalize_english_locale,
+)
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write
 from ..core.security import PathSecurity, SecurityError
@@ -265,9 +275,9 @@ SKILL_SUITES: Dict[str, Dict[str, Any]] = {
     },
     "C": {
         "code": "C",
-        "title": "Suite C — Academic Prose, Clarity, Style & Humanization",
-        "category": "Academic Prose, Clarity, Style & Humanization",
-        "expected_count": 6,
+        "title": "Suite C — Academic Prose, Clarity, Style & Humanisation",
+        "category": "Academic Prose, Clarity, Style & Humanisation",
+        "expected_count": 8,
     },
     "D": {
         "code": "D",
@@ -2731,99 +2741,2295 @@ def _precheck_acronym_and_nomenclature_auditor(bundle: Dict[str, Any]) -> Dict[s
 
 
 # ------------------------------------------------------------------------------
-# Suite C — Academic Prose, Clarity, Style & Humanization (New Pre-Checks)
+# Suite C — 24 December 2026 AI Watermarks, C2PA v2.5 Provenance & Forensics
 # ------------------------------------------------------------------------------
 
-_AI_SLOP_LEXICON: Tuple[str, ...] = (
-    "delve", "delves", "delving", "tapestry", "testament to", "pivotal",
-    "ever-evolving", "realm", "multifaceted", "foster", "underscores",
-    "leveraging", "comprehensive overview", "it is worth noting",
-    "navigating the complexities", "a myriad of", "game-changer", "seamless",
-    "robust framework", "holistic approach", "shed light on", "paramount",
-    "meticulous", "intricate", "in conclusion, it is clear",
+FORENSICS_KNOWLEDGE_BASELINE_DATE: str = "2026-12-24"
+FORENSICS_TEMPORAL_VALIDITY_NOTICE: str = (
+    "Forensic baseline valid as of 24 December 2026 — AI generation, watermarking, "
+    "and detection evolve rapidly; recalibrate thresholds locally and verify emerging standards."
 )
+
+PROVENANCE_ASYMMETRIES: Tuple[str, ...] = (
+    (
+        "Absence of an active mark NEVER proves human origin "
+        "(unwatermarked models, local open-weight generators, pre-adoption releases, "
+        "or social-platform metadata stripping routinely leave no readable signal)."
+    ),
+    (
+        "Presence of a text watermark indicates model processing "
+        "(e.g., proofreading, translation, or summarisation), NOT sole AI authorship."
+    ),
+    (
+        "Production text watermarks (Google Gemini SynthID-Text, Anthropic Claude global "
+        "watermark, OpenAI textGrain KL-OT) are key-gated statistical token-sampling signals — "
+        "they do NOT insert invisible Unicode characters and cannot be verified without the "
+        "provider's private key."
+    ),
+)
+
+HUMANISER_NON_EVASION_DISCLAIMER: str = (
+    "Editorial clarity and human readability rewrite only — improves natural voice, "
+    "conciseness, and regional spelling while preserving verified facts, and NEVER claims "
+    "to defeat or remove key-gated statistical text watermarks (SynthID-Text, Claude global "
+    "watermark, or OpenAI textGrain)."
+)
+
+FAIRNESS_AND_BOUNDS_METADATA: Dict[str, Any] = {
+    "knowledge_baseline_date": FORENSICS_KNOWLEDGE_BASELINE_DATE,
+    "temporal_validity_notice": FORENSICS_TEMPORAL_VALIDITY_NOTICE,
+    "demographic_writer_disparity": {
+        "citation": "Liang et al. (2023, Patterns)",
+        "affected_groups": [
+            "EFL/ESL (non-native English) writers",
+            "neurodivergent writers",
+            "formal, technical, legal, and canonical-register human authors",
+        ],
+        "summary": (
+            "Predictable lexical and syntactic patterns overlap with LLM distributions, "
+            "yielding structurally elevated false-positive rates for EFL/ESL, neurodivergent, "
+            "and formal/technical human writers."
+        ),
+    },
+    "heterogeneous_writer_bound": {
+        "citation": "Garland (March 2026, arXiv:2603.20254)",
+        "formula": "beta(phi) <= alpha_0 + delta*",
+        "subgroup_fpr_floor": "FPR_G(phi) >= beta(phi) - TV(P_G, Q)",
+        "worked_example": (
+            "With nearest human writer at delta* = 0.05 and per-writer FPR cap alpha_0 = 0.01, "
+            "no text-only detector can exceed 6% true-positive power."
+        ),
+    },
+    "total_variation_bound": {
+        "citation": "Sadasivan et al. (TMLR 2025); Chakraborty et al. (ICML 2024)",
+        "single_sample_bound": "AUROC(D) <= 0.5 + TV(M, H) - 0.5 * TV(M, H)^2",
+        "short_passage_instability": (
+            "When TV(M, H) < 0.2 on short passages, single-sample AUROC collapses below 0.7; "
+            "reliable separation scales quadratically in sample length (Chakraborty et al., ICML 2024; "
+            "UChicago BFI, Aug 2025)."
+        ),
+    },
+    "base_rate_fallacy": {
+        "citation": "Jisc (2025); December 2026 repeat-flag clustering simulation",
+        "institutional_scale": (
+            "At 1% FPR across 480,000 annual submissions (20,000 students x 8 modules x 3 assessments), "
+            "4,800 honest human submissions are falsely flagged every year."
+        ),
+        "repeat_flag_clustering": (
+            "If 12% of predictable honest writers face a 7% individual FPR, they incur a 69.5% chance "
+            "of false flags across 20 essays and absorb 97.8% of all repeat false flags."
+        ),
+    },
+}
+
+FIVE_STEP_VERIFICATION_PLAYBOOK: Tuple[Dict[str, Any], ...] = (
+    {
+        "step": 1,
+        "title": "Acquire Earliest Original File & Run Active Provenance Checks First",
+        "guidance": (
+            "Request the original upload rather than screenshots or re-encoded social copies. "
+            "Probe C2PA v2.5 Content Credentials via c2patool/c2pa-python (checking Trust List "
+            "validation, digitalSourceType, and full ingredient chains) and check public media "
+            "verifiers (e.g., synthid.com). Record missing marks strictly as 'no provenance signal "
+            "found', NEVER as 'verified human'."
+        ),
+    },
+    {
+        "step": 2,
+        "title": "Isolate Provenance Rails from Passive Forensic Classifiers",
+        "guidance": (
+            "Compute cryptographic/watermark checks and passive neural inference on separate rails "
+            "before combining decisions to prevent watermark-shortcut overfitting (RobustSora "
+            "audits showed 11–14 pp accuracy drops when vendor watermarks were stripped)."
+        ),
+    },
+    {
+        "step": 3,
+        "title": "Calibrate Passive Thresholds Locally & Abstain on Short or High-Risk Text",
+        "guidance": (
+            "Measure empirical FPR on local in-domain human samples explicitly including EFL/ESL, "
+            "neurodivergent, technical, and formulaic authors before freezing thresholds. Enforce "
+            "abstention below 60 words (50–100 tokens) and combine diverse detectors (e.g., "
+            "calibrated DeBERTa/ModernBERT + zero-shot curvature; DeMamba + PwTF-DVD for video)."
+        ),
+    },
+    {
+        "step": 4,
+        "title": "Anchor Human Review in Verifiable External Evidence & Drafting Histories",
+        "guidance": (
+            "Prioritise hard epistemic verification (CrossRef/OpenAlex DOI & author-title checks "
+            "per Zhao et al., May 2026: 146,932 hallucinated references in 2025; leaked workflow "
+            "artifacts) and timestamped creation histories (ChronoDiff snapshots, Git commit logs, "
+            "Overleaf/Word 365 history). Where prose review is required, use small panels of "
+            "frequent LLM users (92.7% individual / 99.7% 5-expert panel vs 52–57% untrained) and "
+            "discount isolated em-dashes and single buzzwords."
+        ),
+    },
+    {
+        "step": 5,
+        "title": "Pair Transparent AI Governance with Realistic Detection Limits",
+        "guidance": (
+            "With EU AI Act Article 50 marking active since 2 August 2026 and widespread AI-assisted "
+            "polishing across literature, passive detectors cannot reliably police light human-AI "
+            "editing. Require explicit disclosure, preserved drafting records, and human accountability "
+            "rather than treating probabilistic scores as verdicts."
+        ),
+    },
+)
+
+MULTIMODAL_HUMAN_AI_TRIAGE: Dict[str, Dict[str, Any]] = {
+    "text": {
+        "high_signal_cues": [
+            "Fabricated or malformed DOIs/citations (Zhao et al., May 2026: 146,932 hallucinated refs in 2025)",
+            "Leaked agent/workflow cruft (ppl-ai-file-upload, assistant preambles, orphaned raw markers)",
+            "Co-occurring RLHF excess-word clusters (>=2 lemmas) + negative parallelism + flat register",
+            "ChronoDiff / Git / Overleaf / Word 365 timestamped drafting-history continuity",
+        ],
+        "noisy_false_positive_cues": [
+            "Isolated em-dashes (historical 2022–Sep 2026 indicator; Nov 2026 audit: 13.5% human vs 1.3% LLM)",
+            "Single isolated buzzwords like 'delve' or 'crucial' (31% of expert human false positives, Russell et al. ACL 2025)",
+            "Formal/technical tone or clean EFL/ESL academic grammar (Liang et al. 2023)",
+        ],
+        "human_accuracy": "52%–57% untrained (near chance); 92.7% individual / 99.7% 5-expert panel for frequent LLM writers (Russell et al. ACL 2025)",
+    },
+    "image": {
+        "high_signal_cues": [
+            "C2PA v2.5 Content Credentials (caBX / APP11 / JUMBF) and SynthID-Image verification",
+            "Optical/shadow physics breaks, garbled background text/signage, anatomical continuity errors",
+            "High-frequency upsampling spectra & multi-generator ViT screening (Community Forensics, UnivFD, SAFE)",
+        ],
+        "noisy_false_positive_cues": [
+            "AI hyperrealism trap (Miller et al. Psych Sci 2023; Nightingale & Farid PNAS 2022): hyper-average synthetic faces are judged MORE real and 7.7% more trustworthy than genuine photos, with Dunning-Kruger overconfidence",
+        ],
+        "human_accuracy": "48.2% untrained on StyleGAN2 faces (59.0% trained); 58.0%–58.4% meta-analytic across GAN+diffusion",
+    },
+    "video": {
+        "high_signal_cues": [
+            "C2PA v2.5 ISO BMFF uuid/jumb manifests & isolated provenance rails (avoiding RobustSora 11–14 pp watermark shortcut)",
+            "Multi-second (>10 s) object permanence failures, gravity/balance violations, impossible reflections, lip-sync drift",
+            "Spatio-temporal encoders (DeMamba) paired with per-pixel temporal-frequency heatmaps (PwTF-DVD)",
+        ],
+        "noisy_false_positive_cues": [
+            "Smooth camera motion or clean studio lighting in short (<10 s) Sora 2 / Veo 3 / Runway Gen-4 clips",
+        ],
+        "human_accuracy": "51% unprimed on DFDC; 57.3% meta-analytic fake recall (63.3% total); 74%–86% aggregated crowd wisdom (Groh et al. PNAS 2022)",
+    },
+    "audio": {
+        "high_signal_cues": [
+            "Active Meta AudioSeal localized waveform watermark (1/16,000 s sample-level localisation, 16-bit payload)",
+            "Passive SSL + graph-attention anti-spoofing (W2V2-AASIST / XLS-R + AASIST on ASVspoof 5 codecs)",
+            "Flat emotional prosody under high-stakes context, unnatural breath cadence, neural vocoder aliasing",
+        ],
+        "noisy_false_positive_cues": [
+            "Liar's dividend (2026 1,768-listener study, arXiv:2605.26136): genuine human audio accuracy fell from 72.7% (2021) to 64.1% (2026) as skepticism leads listeners to mislabel authentic recordings as fake",
+        ],
+        "human_accuracy": "71.2%–73% overall deepfake speech, dropping to 61.3%–65.9% on modern AR-LM/commercial TTS",
+    },
+}
+
+OPENSOURCE_FORENSICS_DIRECTORY: Tuple[Dict[str, Any], ...] = (
+    # Active Provenance & Watermarking Toolkits
+    {"name": "c2pa-rs", "repo": "contentauth/c2pa-rs (c2pa-python, c2patool)", "modality": "multimodal", "layer": "active_provenance", "license": "MIT OR Apache-2.0", "commercial_safe": True, "notes": "Production C2PA v2.5 Content Credentials signing, JUMBF parsing, and Trust List validation."},
+    {"name": "SynthID-Text", "repo": "google-deepmind/synthid-text", "modality": "text", "layer": "active_watermark", "license": "Apache-2.0", "commercial_safe": True, "notes": "Tournament sampling reference code (production Gemini/Claude keys remain private); prefer Bayesian detector over Mean Score (Omidi et al., Mar 2026)."},
+    {"name": "textGrain", "repo": "openai/textgrain", "modality": "text", "layer": "active_watermark", "license": "Apache-2.0", "commercial_safe": True, "notes": "KL-regularized Optimal Transport reference Python implementation (8 Dec 2026); does NOT include OpenAI's private ChatGPT 32-byte key."},
+    {"name": "MarkLLM", "repo": "THU-BPM/MarkLLM", "modality": "text", "layer": "active_watermark", "license": "Apache-2.0", "commercial_safe": True, "notes": "Unified LLM watermarking evaluation & attack suite (KGW, SWEET, SIR, EXP-Edit, SynthID-Text, SemStamp)."},
+    {"name": "AudioSeal", "repo": "facebookresearch/audioseal", "modality": "audio", "layer": "active_watermark", "license": "MIT", "commercial_safe": True, "notes": "Localized 1/16,000 s speech watermarking + 16-bit attribution + streaming v0.2 (MIT code & weights)."},
+    {"name": "VideoSeal / PixelSeal", "repo": "facebookresearch/videoseal", "modality": "image_video", "layer": "active_watermark", "license": "MIT", "commercial_safe": True, "notes": "256-bit (VideoSeal v1.0, PixelSeal) & 1,024-bit (ChunkySeal) invisible image/video watermarking (MIT code & weights)."},
+    # Passive Text Detectors
+    {"name": "Desklib DeBERTa-v3-large", "repo": "desklib/ai-text-detector-v1.01", "modality": "text", "layer": "passive_detector", "license": "MIT", "commercial_safe": True, "notes": "435M DeBERTa-v3-large trained on RAID; CPU/entry-GPU friendly; English-only; calibrate locally."},
+    {"name": "Tylo", "repo": "TyloTechnology/ai-text-detector", "modality": "text", "layer": "passive_detector", "license": "Apache-2.0 (code; verify upstream weights)", "commercial_safe": True, "notes": "Offline CPU CLI Platt-calibrated ensemble (Desklib DeBERTa-v3-large + ModernBERT-large, zero telemetry)."},
+    {"name": "Binoculars", "repo": "ahans30/Binoculars", "modality": "text", "layer": "passive_detector", "license": "BSD-3-Clause (README notes academic use — verify commercial terms)", "commercial_safe": False, "notes": "Zero-shot Falcon-7B observer/performer cross-perplexity ratio; degrades under paraphrasing, homoglyphs, and non-English text."},
+    {"name": "Fast-DetectGPT", "repo": "baoguangsheng/fast-detect-gpt", "modality": "text", "layer": "passive_detector", "license": "MIT (code)", "commercial_safe": True, "notes": "Single-pass conditional probability curvature (340x faster than DetectGPT; Jan 2026 Llama3-8B pair); vulnerable to adversarial paraphrasing."},
+    {"name": "RADAR", "repo": "IBM/RADAR", "modality": "text", "layer": "passive_detector", "license": "Apache-2.0 (code)", "commercial_safe": True, "notes": "Adversarially co-trained RoBERTa detector hardened against paraphrasing; lightweight encoder inference."},
+    {"name": "DeTeCtive / DETree", "repo": "heyongxin233/DeTeCtive & DETree", "modality": "text", "layer": "passive_detector", "license": "MIT (DETree; verify DeTeCtive upstream)", "commercial_safe": True, "notes": "Contrastive author-style FAISS kNN retrieval with Training-Free Incremental Adaptation; DETree targets mixed human-AI text."},
+    {"name": "ModernBERT", "repo": "rasbt/ai-text-detector-modernbert", "modality": "text", "layer": "passive_detector", "license": "Apache-2.0", "commercial_safe": True, "notes": "Native 8,192-token temperature-calibrated ModernBERT detector; requires local domain threshold calibration."},
+    {"name": "GigaCheck", "repo": "ai-forever/gigacheck", "modality": "text", "layer": "passive_detector", "license": "Apache-2.0", "commercial_safe": True, "notes": "Span-level DN-DAB-DETR detector localising character-level AI intervals inside mixed human-AI drafts."},
+    # Passive Image / Video / Audio Detectors
+    {"name": "Community Forensics", "repo": "OwensLab/commfor-model-384", "modality": "image", "layer": "passive_detector", "license": "MIT", "commercial_safe": True, "notes": "ViT-S/16-384 trained across ~4,800 generative models (87.3 MB); top open zero-shot image baseline (Feb 2026)."},
+    {"name": "UnivFD", "repo": "WisconsinAIVision/UniversalFakeDetect", "modality": "image", "layer": "passive_detector", "license": "MIT", "commercial_safe": True, "notes": "Frozen CLIP ViT-L/14 linear/kNN probe; fast cross-family baseline (weaker on Flux Dev / Midjourney v7)."},
+    {"name": "DeMamba", "repo": "chenhaoxing/DeMamba", "modality": "video", "layer": "passive_detector", "license": "Apache-2.0", "commercial_safe": True, "notes": "Bidirectional spatio-temporal Mamba trained on 1M-video GenVideo (AUC 0.989 VidProM, 0.992 DeCoF_T2V)."},
+    {"name": "W2V2-AASIST", "repo": "TakHemlata/SSL_Anti-spoofing", "modality": "audio", "layer": "passive_detector", "license": "MIT", "commercial_safe": True, "notes": "317.8M self-supervised XLS-R (Wav2Vec 2.0) + AASIST + RawBoost; leads ASVspoof 5 open-condition anti-spoofing."},
+    # Explicit Non-Commercial Licence Warnings
+    {"name": "TruFor", "repo": "grip-unina/TruFor", "modality": "image", "layer": "passive_detector", "license": "Non-profit / informational only (GRIP-UNINA) — NON-COMMERCIAL WARNING", "commercial_safe": False, "notes": "RGB + Noiseprint++ forgery localisation; strictly prohibited for commercial deployment."},
+    {"name": "Stable Signature", "repo": "facebookresearch/stable_signature", "modality": "image", "layer": "active_watermark", "license": "CC-BY-NC — NON-COMMERCIAL WARNING", "commercial_safe": False, "notes": "48-bit LDM VAE decoder watermarking; non-commercial licence restricts commercial redistribution."},
+    {"name": "DeepfakeBench", "repo": "SCLBD/DeepfakeBench", "modality": "video", "layer": "passive_detector", "license": "CC BY-NC 4.0 (weights) — NON-COMMERCIAL WARNING", "commercial_safe": False, "notes": "36-model facial manipulation benchmark harness; non-commercial weights restricted to research."},
+)
+
+# C2PA JUMBF Superbox UUID (ISO/IEC 19566-5: d8fec3d6-1b0e-483c-9297-5828877ec481)
+_C2PA_JUMBF_UUID = bytes.fromhex("d8fec3d61b0e483c92975828877ec481")
+_C2PA_MAX_SCAN_BYTES_DEFAULT = 8 * 1024 * 1024  # 8 MiB strict read-only cap
+
+
+def probe_c2pa_provenance(
+    path_or_bytes: Union[str, os.PathLike, bytes, bytearray, memoryview],
+    *,
+    filename: Optional[str] = None,
+    max_bytes: int = _C2PA_MAX_SCAN_BYTES_DEFAULT,
+) -> Dict[str, Any]:
+    """
+    Pure-stdlib, zero-dependency, read-only offline Layer 1 C2PA v2.5 Content
+    Credentials byte probe (bounded scan, zero ReDoS).
+
+    Inspects PNG (`caBX`), JPEG (`APP11` 0xFF 0xEB + `JP`/`c2pa`), ISO BMFF
+    (`uuid`/`jumb` boxes), PDF (`/C2PA` / embedded JUMBF), HTML/Markdown/YAML
+    embedded C2PA markers (C2PA v2.4+), and `<file>.c2pa` sidecar files for
+    `c2pa.actions`, `c2pa.ingredient`, `c2pa.hash.data`, `c2pa.soft-binding`,
+    `digitalSourceType` (`trainedAlgorithmicMedia`,
+    `compositeWithTrainedAlgorithmicMedia`, `digitalCapture`), and
+    `ML-DSA`/COSE/X.509/RFC3161 cryptographic indicators.
+    """
+    cap = max(1024, min(int(max_bytes), 32 * 1024 * 1024))
+    source_label = filename or "<bytes>"
+    sidecar_checked = False
+    sidecar_path: Optional[str] = None
+    sidecar_found = False
+    sidecar_bytes = b""
+    truncated = False
+    ext = ""
+
+    if isinstance(path_or_bytes, (bytes, bytearray, memoryview)):
+        if len(path_or_bytes) > cap:
+            truncated = True
+            data = bytes(path_or_bytes[:cap])
+        else:
+            data = bytes(path_or_bytes)
+        if filename:
+            ext = os.path.splitext(str(filename))[1].lower()
+    else:
+        path_str = os.fspath(path_or_bytes)
+        source_label = str(path_str)
+        if "\x00" in source_label:
+            raise ValueError("Null byte blocked in asset path for C2PA probe.")
+        ext = os.path.splitext(source_label)[1].lower()
+        if os.path.islink(path_str):
+            raise ValueError(f"Refused symlink asset path for C2PA probe: {path_str}")
+        if not os.path.isfile(path_str):
+            raise FileNotFoundError(f"Asset file not found for C2PA probe: {path_str}")
+        with open(path_str, "rb") as fh:
+            chunk = fh.read(cap + 1)
+        if len(chunk) > cap:
+            truncated = True
+            data = chunk[:cap]
+        else:
+            data = chunk
+        sidecar_checked = True
+        if ext != ".c2pa":
+            candidate_sidecar = path_str + ".c2pa"
+            if os.path.isfile(candidate_sidecar) and not os.path.islink(candidate_sidecar):
+                real_asset_dir = os.path.dirname(os.path.realpath(path_str))
+                real_sidecar_dir = os.path.dirname(os.path.realpath(candidate_sidecar))
+                if real_asset_dir == real_sidecar_dir:
+                    sidecar_found = True
+                    sidecar_path = candidate_sidecar
+                    with open(candidate_sidecar, "rb") as sfh:
+                        s_chunk = sfh.read(cap + 1)
+                    if len(s_chunk) > cap:
+                        truncated = True
+                        sidecar_bytes = s_chunk[:cap]
+                    else:
+                        sidecar_bytes = s_chunk
+
+    markers: List[str] = []
+    candidate_blobs: List[bytes] = []
+    container_format = "unknown"
+    n = len(data)
+
+    def _add_marker(tag: str) -> None:
+        if tag not in markers:
+            markers.append(tag)
+
+    # 1. PNG (`caBX` chunk + textual C2PA chunks)
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        container_format = "png"
+        pos = 8
+        steps = 0
+        iend_reached = False
+        while pos + 12 <= n and steps < 50_000:
+            steps += 1
+            chunk_len = struct.unpack(">I", data[pos : pos + 4])[0]
+            chunk_type = data[pos + 4 : pos + 8]
+            payload_start = pos + 8
+            payload_end = min(n, payload_start + chunk_len)
+            payload = data[payload_start:payload_end]
+            if chunk_type == b"caBX":
+                _add_marker("png:caBX")
+                candidate_blobs.append(payload)
+            elif chunk_type in (b"iTXt", b"tEXt", b"zTXt"):
+                low_p = payload.lower()
+                if b"c2pa" in low_p or b"jumb" in low_p:
+                    _add_marker("png:text_c2pa")
+                    candidate_blobs.append(payload)
+            if chunk_type == b"IEND":
+                iend_reached = True
+                break
+            next_pos = payload_start + chunk_len + 4
+            if next_pos <= pos or next_pos > n:
+                break
+            pos = next_pos
+        if not markers and not iend_reached and b"caBX" in data:
+            _add_marker("png:caBX")
+            candidate_blobs.append(data)
+
+    # 2. JPEG (`APP11` 0xFF 0xEB + `JP` / `c2pa` / `jumb`)
+    elif data.startswith(b"\xff\xd8"):
+        container_format = "jpeg"
+        pos = 2
+        steps = 0
+        eoi_or_sos_reached = False
+        while pos + 2 <= n and steps < 50_000:
+            steps += 1
+            if data[pos] != 0xFF:
+                pos += 1
+                continue
+            while pos < n and data[pos] == 0xFF:
+                pos += 1
+            if pos >= n:
+                break
+            marker = data[pos]
+            pos += 1
+            if marker in (0xD9, 0xDA):  # EOI / SOS
+                eoi_or_sos_reached = True
+                break
+            if marker == 0x01 or (0xD0 <= marker <= 0xD8):
+                continue
+            if pos + 2 > n:
+                break
+            seg_len = struct.unpack(">H", data[pos : pos + 2])[0]
+            pos += 2
+            if seg_len < 2:
+                break
+            seg_end = min(n, pos + seg_len - 2)
+            seg_data = data[pos:seg_end]
+            if marker == 0xEB:  # APP11
+                low_s = seg_data.lower()
+                if seg_data.startswith(b"JP"):
+                    _add_marker("jpeg:APP11_JP")
+                    candidate_blobs.append(seg_data)
+                if b"c2pa" in low_s or b"jumb" in low_s or _C2PA_JUMBF_UUID in seg_data:
+                    _add_marker("jpeg:APP11_c2pa")
+                    if seg_data not in candidate_blobs:
+                        candidate_blobs.append(seg_data)
+            pos = seg_end
+        if not markers and not eoi_or_sos_reached:
+            idx_eb = data.find(b"\xff\xeb")
+            if idx_eb != -1:
+                tail = data[idx_eb : min(n, idx_eb + 65536)]
+                low_t = tail.lower()
+                if b"jp" in low_t[:16] and (b"c2pa" in low_t or b"jumb" in low_t):
+                    _add_marker("jpeg:APP11_JP")
+                    _add_marker("jpeg:APP11_c2pa")
+                    candidate_blobs.append(tail)
+
+    # 3. ISO BMFF (MP4/MOV/HEIF/AVIF/JXL/M4A) `uuid` / `jumb` boxes
+    elif (n >= 12 and data[4:8] in (b"ftyp", b"jP  ", b"uuid", b"jumb", b"moov", b"meta")) or ext in (
+        ".mp4", ".mov", ".m4a", ".heif", ".heic", ".avif", ".jxl", ".webp",
+    ):
+        container_format = "isobmff"
+        total_box_steps = [0]
+        overflow_box_seen = [False]
+
+        def _scan_bmff_range(start_off: int, end_off: int, depth: int) -> None:
+            if depth > 3:
+                return
+            p = start_off
+            while p + 8 <= end_off and total_box_steps[0] < 10_000:
+                total_box_steps[0] += 1
+                sz = struct.unpack(">I", data[p : p + 4])[0]
+                btype = data[p + 4 : p + 8]
+                hdr = 8
+                if sz == 1:
+                    if p + 16 > end_off:
+                        break
+                    sz = struct.unpack(">Q", data[p + 8 : p + 16])[0]
+                    hdr = 16
+                    if p + sz > end_off:
+                        overflow_box_seen[0] = True
+                elif sz == 0:
+                    sz = end_off - p
+                if sz < hdr:
+                    break
+                b_end = min(end_off, p + sz)
+                body = data[p + hdr : b_end]
+                if btype == b"uuid":
+                    low_b = body.lower()
+                    if body.startswith(_C2PA_JUMBF_UUID) or b"c2pa" in low_b or b"jumb" in low_b:
+                        _add_marker("isobmff:uuid_jumb")
+                        candidate_blobs.append(body)
+                elif btype == b"jumb":
+                    _add_marker("isobmff:jumb")
+                    candidate_blobs.append(body)
+                elif btype in (b"moov", b"udta", b"meta", b"ilst"):
+                    inner_start = p + hdr + (4 if btype == b"meta" else 0)
+                    if inner_start < b_end:
+                        _scan_bmff_range(inner_start, b_end, depth + 1)
+                if b_end <= p:
+                    break
+                p = b_end
+
+        _scan_bmff_range(0, n, 0)
+        if not markers and not overflow_box_seen[0]:
+            low_d = data.lower()
+            if _C2PA_JUMBF_UUID in data or (b"jumb" in low_d and b"c2pa" in low_d):
+                _add_marker("isobmff:jumb")
+                candidate_blobs.append(data)
+
+    # 4. PDF embedded C2PA / JUMBF markers
+    elif data.startswith(b"%PDF-") or ext == ".pdf":
+        container_format = "pdf"
+        low_d = data.lower()
+        if any(tok in low_d for tok in (b"/c2pa", b"c2pa.manifest", b"c2pa.actions", b"c2pa.claim", b"application/c2pa", b"c2pa_manifest")) or (b"jumb" in low_d and b"c2pa" in low_d):
+            _add_marker("pdf:c2pa_marker")
+            candidate_blobs.append(data)
+
+    # 5. Direct `.c2pa` sidecar file
+    elif ext == ".c2pa":
+        container_format = "c2pa_sidecar"
+        low_d = data.lower()
+        if b"jumb" in low_d or b"c2pa" in low_d or _C2PA_JUMBF_UUID in data:
+            _add_marker("sidecar:.c2pa")
+            candidate_blobs.append(data)
+
+    # 6. HTML / Markdown / YAML / JSON / Source Code (C2PA v2.4+)
+    else:
+        if ext in (".html", ".htm"):
+            container_format = "html"
+        elif ext in (".md", ".markdown"):
+            container_format = "markdown"
+        elif ext in (".yaml", ".yml"):
+            container_format = "yaml"
+        elif ext in (".json", ".txt", ".tex", ".py", ".js", ".ts"):
+            container_format = "text_markup"
+        else:
+            sample_head = data[:512].lstrip()
+            if sample_head.lower().startswith((b"<!doctype html", b"<html")):
+                container_format = "html"
+            elif sample_head.startswith(b"---") or b"c2pa_manifest:" in sample_head.lower():
+                container_format = "yaml"
+            elif all(b < 128 or b >= 0xC2 for b in sample_head[:64]):
+                container_format = "text_markup"
+        low_d = data.lower()
+        structural_text_tokens = (
+            b"<!-- c2pa:",
+            b"c2pa-manifest",
+            b"c2pa_manifest",
+            b"c2pa.manifest",
+            b"c2pa.actions",
+            b"c2pa.ingredient",
+            b"c2pa.hash.data",
+            b"c2pa.soft-binding",
+            b"c2pa.claim",
+            b'name="c2pa"',
+            b"name='c2pa'",
+            b"urn:c2pa:",
+        )
+        if any(tok in low_d for tok in structural_text_tokens) or (b"jumb" in low_d and b"c2pa" in low_d):
+            _add_marker(f"{container_format}:c2pa_marker")
+            candidate_blobs.append(data)
+
+    # 7. Sidecar `<file>.c2pa` companion inspection
+    if sidecar_found and sidecar_bytes:
+        low_s = sidecar_bytes.lower()
+        if b"jumb" in low_s or b"c2pa" in low_s or _C2PA_JUMBF_UUID in sidecar_bytes:
+            _add_marker("sidecar:.c2pa")
+            candidate_blobs.append(sidecar_bytes)
+
+    scan_blob = b"\n".join(candidate_blobs) if candidate_blobs else b""
+    scan_low = scan_blob.lower()
+
+    if scan_blob and (b"jumb" in scan_low or _C2PA_JUMBF_UUID in scan_blob):
+        _add_marker("jumbf:jumb")
+
+    # Bounded O(N) literal search for assertions, digitalSourceType, and crypto indicators
+    assertions: List[str] = []
+    for label, probes in (
+        ("c2pa.actions", (b"c2pa.actions.v2", b"c2pa.actions")),
+        ("c2pa.ingredient", (b"c2pa.ingredient.v3", b"c2pa.ingredient.v2", b"c2pa.ingredient")),
+        ("c2pa.hash.data", (b"c2pa.hash.data", b"c2pa.hash.bmff")),
+        ("c2pa.soft-binding", (b"c2pa.soft-binding", b"c2pa.soft_binding")),
+        ("c2pa.claim", (b"c2pa.claim.v2", b"c2pa.claim")),
+        ("c2pa.signature", (b"c2pa.signature",)),
+    ):
+        if any(p in scan_low for p in probes):
+            assertions.append(label)
+
+    digital_source_types: List[str] = []
+    for dst_label in (
+        "trainedAlgorithmicMedia",
+        "compositeWithTrainedAlgorithmicMedia",
+        "digitalCapture",
+        "algorithmicMedia",
+        "compositeSynthetic",
+    ):
+        if dst_label.lower().encode("ascii") in scan_low:
+            digital_source_types.append(dst_label)
+    has_digital_source_type_field = (b"digitalsourcetype" in scan_low) or bool(digital_source_types)
+
+    crypto_indicators: List[str] = []
+    for clabel, cprobes in (
+        ("ML-DSA", (b"ml-dsa-44", b"ml-dsa-65", b"ml-dsa-87", b"ml-dsa", b"ml_dsa", b"mldsa", b"fips 204", b"fips204")),
+        ("COSE", (b"cose_sign1", b"cose", b"es256", b"es384", b"es512", b"ps256", b"ed25519")),
+        ("X.509", (b"x5chain", b"x5c", b"x.509", b"x509", b"begin certificate", b"\x06\x03\x55\x04\x03")),
+        ("RFC3161", (b"sigtst", b"tsttokens", b"rfc3161", b"rfc 3161")),
+    ):
+        if any(p in scan_low for p in cprobes):
+            crypto_indicators.append(clabel)
+
+    c2pa_detected = bool(markers or assertions)
+    status = "c2pa_manifest_markers_found" if c2pa_detected else "no_provenance_signal_found"
+    status_note = (
+        "C2PA v2.5 / JUMBF structural markers detected offline. Run full cryptographic "
+        "COSE/X.509/ML-DSA trust-chain validation against the C2PA Trust List using "
+        "`c2patool` or `c2pa-python`."
+        if c2pa_detected
+        else (
+            "No provenance signal found. Per Provenance Asymmetry #1, absence of an active "
+            "C2PA manifest NEVER proves human origin."
+        )
+    )
+
+    return {
+        "ok": True,
+        "knowledge_baseline_date": FORENSICS_KNOWLEDGE_BASELINE_DATE,
+        "temporal_validity_notice": FORENSICS_TEMPORAL_VALIDITY_NOTICE,
+        "c2pa_spec_baseline": "C2PA v2.5 (October 2026)",
+        "source": source_label,
+        "container_format": container_format,
+        "bytes_inspected": n + len(sidecar_bytes),
+        "truncated": truncated,
+        "c2pa_detected": c2pa_detected,
+        "status": status,
+        "status_note": status_note,
+        "markers": markers,
+        "sidecar_checked": sidecar_checked,
+        "sidecar_path": sidecar_path,
+        "sidecar_found": sidecar_found,
+        "assertions": assertions,
+        "has_digital_source_type_field": has_digital_source_type_field,
+        "digital_source_types": digital_source_types,
+        "crypto_indicators": crypto_indicators,
+        "cryptographic_signature_verified": False,
+        "recommended_full_validators": ["c2patool", "c2pa-python", "c2pa-rs"],
+        "provenance_asymmetries": list(PROVENANCE_ASYMMETRIES),
+    }
+
+
+# Layer 2 Unicode obfuscation hygiene codepoints (NOT SynthID-Text / Claude / textGrain!)
+_INVISIBLE_WATERMARK_CHARS: Dict[str, Tuple[str, str]] = {
+    "\u200b": ("ZERO WIDTH SPACE (ZWSP)", ""),
+    "\u200c": ("ZERO WIDTH NON-JOINER (ZWNJ)", ""),
+    "\u200d": ("ZERO WIDTH JOINER (ZWJ)", ""),
+    "\u2060": ("WORD JOINER", ""),
+    "\u00ad": ("SOFT HYPHEN", ""),
+    "\u202f": ("NARROW NO-BREAK SPACE", " "),
+    "\ufeff": ("ZERO WIDTH NO-BREAK SPACE (STRAY BOM)", ""),
+}
+
+# Cyrillic & Greek confusable lookalikes frequently smuggled inside Latin words
+_HOMOGLYPH_TO_LATIN: Dict[str, Tuple[str, str]] = {
+    # Cyrillic
+    "\u0430": ("a", "CYRILLIC SMALL LETTER A"),
+    "\u0410": ("A", "CYRILLIC CAPITAL LETTER A"),
+    "\u0435": ("e", "CYRILLIC SMALL LETTER IE"),
+    "\u0415": ("E", "CYRILLIC CAPITAL LETTER IE"),
+    "\u043e": ("o", "CYRILLIC SMALL LETTER O"),
+    "\u041e": ("O", "CYRILLIC CAPITAL LETTER O"),
+    "\u0440": ("p", "CYRILLIC SMALL LETTER ER"),
+    "\u0420": ("P", "CYRILLIC CAPITAL LETTER ER"),
+    "\u0441": ("c", "CYRILLIC SMALL LETTER ES"),
+    "\u0421": ("C", "CYRILLIC CAPITAL LETTER ES"),
+    "\u0445": ("x", "CYRILLIC SMALL LETTER HA"),
+    "\u0425": ("X", "CYRILLIC CAPITAL LETTER HA"),
+    "\u0443": ("y", "CYRILLIC SMALL LETTER U"),
+    "\u0422": ("T", "CYRILLIC CAPITAL LETTER TE"),
+    "\u041c": ("M", "CYRILLIC CAPITAL LETTER EM"),
+    "\u041d": ("H", "CYRILLIC CAPITAL LETTER EN"),
+    "\u041a": ("K", "CYRILLIC CAPITAL LETTER KA"),
+    "\u0412": ("B", "CYRILLIC CAPITAL LETTER VE"),
+    "\u0456": ("i", "CYRILLIC SMALL LETTER BYELORUSSIAN-UKRAINIAN I"),
+    "\u0455": ("s", "CYRILLIC SMALL LETTER DZE"),
+    "\u0458": ("j", "CYRILLIC SMALL LETTER JE"),
+    # Greek
+    "\u03bf": ("o", "GREEK SMALL LETTER OMICRON"),
+    "\u039f": ("O", "GREEK CAPITAL LETTER OMICRON"),
+    "\u0391": ("A", "GREEK CAPITAL LETTER ALPHA"),
+    "\u0392": ("B", "GREEK CAPITAL LETTER BETA"),
+    "\u0395": ("E", "GREEK CAPITAL LETTER EPSILON"),
+    "\u0397": ("H", "GREEK CAPITAL LETTER ETA"),
+    "\u0399": ("I", "GREEK CAPITAL LETTER IOTA"),
+    "\u039a": ("K", "GREEK CAPITAL LETTER KAPPA"),
+    "\u039c": ("M", "GREEK CAPITAL LETTER MU"),
+    "\u039d": ("N", "GREEK CAPITAL LETTER NU"),
+    "\u03a1": ("P", "GREEK CAPITAL LETTER RHO"),
+    "\u03a4": ("T", "GREEK CAPITAL LETTER TAU"),
+    "\u03a7": ("X", "GREEK CAPITAL LETTER CHI"),
+    "\u03b1": ("a", "GREEK SMALL LETTER ALPHA"),
+    "\u03b5": ("e", "GREEK SMALL LETTER EPSILON"),
+    "\u03b9": ("i", "GREEK SMALL LETTER IOTA"),
+    "\u03bd": ("v", "GREEK SMALL LETTER NU"),
+    "\u03c1": ("p", "GREEK SMALL LETTER RHO"),
+}
+
+# RLHF Excess-Word Cluster Lemma Map (Kobak et al. Science Advances 2025; Juzek & Ward COLING 2025)
+# NEVER flags a single isolated word (Russell et al. ACL 2025: 31% of expert human FPs).
+_RLHF_TERM_TO_LEMMA: Dict[str, str] = {
+    "delve": "delve", "delves": "delve", "delving": "delve", "delved": "delve",
+    "underscore": "underscore", "underscores": "underscore", "underscoring": "underscore", "underscored": "underscore",
+    "showcase": "showcase", "showcases": "showcase", "showcasing": "showcase", "showcased": "showcase",
+    "meticulous": "meticulous", "meticulously": "meticulous",
+    "intricate": "intricate", "intricately": "intricate",
+    "commendable": "commendable", "commendably": "commendable",
+    "tapestry": "tapestry", "tapestries": "tapestry",
+    "pivotal": "pivotal",
+    "testament": "testament",
+    "multifaceted": "multifaceted",
+    "nuance": "nuance", "nuanced": "nuance", "nuances": "nuance",
+    "realm": "realm", "realms": "realm",
+    "foster": "foster", "fosters": "foster", "fostering": "foster", "fostered": "foster",
+    "leverage": "leverage", "leverages": "leverage", "leveraging": "leverage", "leveraged": "leverage",
+    "holistic": "holistic", "holistically": "holistic",
+    "embark": "embark", "embarks": "embark", "embarking": "embark", "embarked": "embark",
+    "paramount": "paramount",
+    "myriad": "myriad",
+    "ever-evolving": "ever-evolving",
+    "seamless": "seamless", "seamlessly": "seamless",
+}
+
+_AI_SLOP_LEXICON: Tuple[str, ...] = (
+    "delve", "delves", "delving", "tapestry", "testament to", "testament",
+    "pivotal", "ever-evolving", "realm", "multifaceted", "foster", "fosters",
+    "fostering", "underscore", "underscores", "underscoring", "showcase",
+    "showcases", "showcasing", "landscape", "meticulous", "meticulously",
+    "embark", "embarks", "embarking", "leverage", "leverages", "leveraging",
+    "commendable", "nuance", "nuanced", "holistic", "holistically",
+    "comprehensive overview", "it is worth noting", "navigating the complexities",
+    "a myriad of", "myriad", "game-changer", "seamless", "seamlessly",
+    "robust framework", "holistic approach", "shed light on", "paramount",
+    "intricate", "in conclusion, it is clear",
+)
+
+# Plain-English humaniser replacements (ordered longest-first for deterministic single-pass O(N) substitution)
+_AI_CLICHE_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
+    ("in conclusion, it is clear", "these findings show"),
+    ("navigating the complexities", "handling the details"),
+    ("beacon of hope and inspiration", "practical model"),
+    ("stands as a testament to", "provides evidence of"),
+    ("comprehensive overview", "overview"),
+    ("it is worth noting", "notably"),
+    ("robust framework", "reliable framework"),
+    ("holistic approach", "integrated approach"),
+    ("a myriad of", "many"),
+    ("shed light on", "clarify"),
+    ("testament to", "evidence of"),
+    ("delve into", "examine"),
+    ("delves into", "examines"),
+    ("delving into", "examining"),
+    ("delved into", "examined"),
+    ("embark on", "begin"),
+    ("embarks on", "begins"),
+    ("embarking on", "beginning"),
+    ("embarked on", "begun"),
+    ("ever-evolving", "changing"),
+    ("game-changer", "major advance"),
+    ("multifaceted", "complex"),
+    ("meticulously", "carefully"),
+    ("commendably", "clearly"),
+    ("commendable", "notable"),
+    ("holistically", "broadly"),
+    ("underscoring", "showing"),
+    ("underscores", "shows"),
+    ("underscored", "showed"),
+    ("underscore", "show"),
+    ("showcasing", "showing"),
+    ("showcases", "shows"),
+    ("showcased", "showed"),
+    ("showcase", "show"),
+    ("fostering", "supporting"),
+    ("fosters", "supports"),
+    ("fostered", "supported"),
+    ("foster", "support"),
+    ("leveraging", "using"),
+    ("leverages", "uses"),
+    ("leveraged", "used"),
+    ("leverage", "use"),
+    ("meticulous", "careful"),
+    ("seamlessly", "smoothly"),
+    ("seamless", "smooth"),
+    ("embarking", "beginning"),
+    ("embarks", "begins"),
+    ("embarked", "began"),
+    ("embark", "begin"),
+    ("delving", "examining"),
+    ("delves", "examines"),
+    ("delved", "examined"),
+    ("delve", "examine"),
+    ("tapestries", "mixes"),
+    ("tapestry", "mix"),
+    ("testament", "evidence"),
+    ("pivotal", "central"),
+    ("holistic", "integrated"),
+    ("nuanced", "subtle"),
+    ("nuances", "details"),
+    ("nuance", "detail"),
+    ("landscape", "field"),
+    ("paramount", "essential"),
+    ("intricately", "closely"),
+    ("intricate", "detailed"),
+    ("myriad", "many"),
+    ("realms", "areas"),
+    ("realm", "area"),
+)
+
+# Nominalisation bloat humaniser rewrites (locale-aware -ising vs -izing)
+_NOMINALISATION_REWRITES: Tuple[Tuple[str, str], ...] = (
+    ("utilisation of", "using"),
+    ("utilization of", "using"),
+    ("implementation of", "implementing"),
+    ("facilitation of", "supporting"),
+    ("optimisation of", "optimising"),
+    ("optimization of", "optimising"),
+    ("demonstration of", "showing"),
+    ("evaluation of", "evaluating"),
+    ("identification of", "identifying"),
+    ("characterisation of", "characterising"),
+    ("characterization of", "characterising"),
+    ("prioritisation of", "prioritising"),
+    ("prioritization of", "prioritising"),
+    ("establishment of", "establishing"),
+    ("examination of", "examining"),
+    ("investigation of", "investigating"),
+)
+
+def _compile_prefix_grouped_word_re(terms: Sequence[str]) -> re.Pattern:
+    """Compile a case-insensitive whole-word regex grouped by first letter for O(1) prefix rejection."""
+    buckets: Dict[str, List[str]] = {}
+    for term in sorted(terms, key=len, reverse=True):
+        if not term:
+            continue
+        low = term.lower()
+        ch0 = low[0]
+        buckets.setdefault(ch0, []).append(re.escape(low[1:]))
+    branches: List[str] = []
+    for ch0 in sorted(buckets):
+        tails = buckets[ch0]
+        if len(tails) == 1:
+            branches.append(re.escape(ch0) + tails[0])
+        else:
+            branches.append(re.escape(ch0) + "(?:" + "|".join(tails) + ")")
+    return re.compile(r"\b(?:" + "|".join(branches) + r")\b", re.IGNORECASE)
+
+
+# Single-pass O(N) prefix-grouped compiled regexes (strictly bounded character classes, zero ReDoS)
+_RLHF_CLUSTER_RE = _compile_prefix_grouped_word_re(tuple(_RLHF_TERM_TO_LEMMA.keys()))
+_AI_CLICHE_SCAN_RE = _compile_prefix_grouped_word_re(tuple(k for k, _ in _AI_CLICHE_REPLACEMENTS))
+_AI_CLICHE_MAP_LOW: Dict[str, str] = {k.lower(): v for k, v in _AI_CLICHE_REPLACEMENTS}
+_NOMINALISATION_REWRITE_RE = _compile_prefix_grouped_word_re(tuple(k for k, _ in _NOMINALISATION_REWRITES))
+_NOMINALISATION_REWRITE_MAP: Dict[str, str] = {k.lower(): v for k, v in _NOMINALISATION_REWRITES}
+
+# Layer 3 High-Signal Epistemic & Workflow Cruft regexes (strictly bounded, O(N))
+_LEAKED_AGENT_CRUFT_RE = re.compile(
+    r"(?:"
+    r"ppl-ai-file-upload(?:\.s3\.amazonaws\.com)?[^\s)\]]{0,120}"
+    r"|\bAs\s+an\s+AI(?:\s+language)?\s+model\b"
+    r"|\bAs\s+a\s+large\s+language\s+model\b"
+    r"|\bI(?:'m|\s+am)\s+an\s+AI(?:\s+(?:assistant|language\s+model))?\b"
+    r"|(?:^|\n)\s*(?:Certainly|Sure|Of\s+course|Absolutely)!\s+Here(?:'s|\s+is)\b"
+    r"|\bI\s+hope\s+this\s+helps!"
+    r"|\bLet\s+me\s+know\s+if\s+you(?:'d|\s+would)\s+like(?:\s+me\s+to)?\b"
+    r"|\bFeel\s+free\s+to\s+ask\s+if\s+you\s+(?:have\s+any|need)\b"
+    r"|\bMy\s+knowledge\s+cutoff\b"
+    r"|:?contentReference\[oaicite:[^\]]{1,40}\]"
+    r"|【\d+†[^】]{1,40}】"
+    r"|\bturn\d+search\d+\b"
+    r"|\[\d+\]\(\s*\)"
+    r"|<<SYS>>"
+    r")",
+    re.IGNORECASE,
+)
+_DOI_CANDIDATE_RE = re.compile(
+    r"(?:https?://(?:dx\.)?doi\.org/|(?:\bdoi\s*:\s*))([^\s,;)\]\">]{1,120})|\b(10\.\d{1,9}/[^\s,;)\]\">]{1,120})",
+    re.IGNORECASE,
+)
+_VALID_DOI_RE = re.compile(r"^10\.\d{4,9}/[A-Za-z0-9._;()/:+\-]{2,}$")
+_SUSPICIOUS_DOI_PLACEHOLDER_RE = re.compile(
+    r"(?:xxxx|00000|12345|placeholder|tbd|fake|example|dummy)",
+    re.IGNORECASE,
+)
+_UNVERIFIED_CITE_PLACEHOLDER_RE = re.compile(
+    r"(?:\[(?:INSERT\s+CITATION|CITATION\s+NEEDED|REF(?:_MISSING)?|TBD)\]"
+    r"|\([A-Z][A-Za-z\-]{1,24}(?:\s+et\s+al\.)?,\s*(?:20XX|19XX|XXXX|TBD)\))",
+    re.IGNORECASE,
+)
+_SCHOLARLY_REF_SIGNAL_RE = re.compile(
+    r"(?:\\(?:paren|text|auto|foot)?cites?\{[^{}]+\}|\[@[^\[\]]+\]|\bdoi\s*:\s*10\.|\b10\.\d{4,9}/)",
+    re.IGNORECASE,
+)
+
+# Dentella et al. (Aug 2025): Grammatical compression & register flattening
+_NOMINALISATION_TOKEN_RE = re.compile(
+    r"\b[a-z]{4,32}(?:tion|tions|sion|sions|ment|ments|ity|ities|ance|ances|ence|ences)\b",
+    re.IGNORECASE,
+)
+_NOMINALISATION_EXCLUSIONS = frozenset({
+    "station", "nation", "nations", "section", "sections", "question", "questions",
+    "mention", "patient", "patients", "moment", "moments", "element", "elements",
+    "document", "documents", "comment", "comments", "science", "evidence", "presence",
+    "absence", "sentence", "sentences", "sequence", "sequences", "reference", "references",
+    "university", "community", "majority", "minority", "quality", "quantity", "density",
+})
+_PRENOMINAL_CHAIN_RE = re.compile(
+    r"\b(?:[a-z]{4,24}(?:al|ic|ive|ous|ary|ory|ing|ed|ble|ful|ent|ant)\s+){3}[a-z]{4,24}\b",
+    re.IGNORECASE,
+)
+_ABSTRACT_AGENTIFICATION_RE = re.compile(
+    r"\b(?:the|this|such)\s+(?:[a-z]{3,20}\s+)?"
+    r"(?:framework|methodology|paradigm|narrative|architecture|analysis|approach|verb|metric|model|pipeline)\s+"
+    r"(?:navigates|unlocks|champions|orchestrates|bridges|empowers|elevates|carries\s+no|transcends|illuminates)\b",
+    re.IGNORECASE,
+)
+
+# Rhetorical templates & sycophancy (Wikipedia Nov 2026; Sharma et al. ICLR 2024)
 _NOT_X_BUT_Y_RE = re.compile(
-    r"\bnot\s+(?:only|merely|just)\s+[^.!?;]{3,60}[,;]\s*(?:but(?:\s+also)?|rather)\b",
+    r"\bnot\s+(?:only|merely|just)\s+([^.!?;,\n]{2,80})[,;]\s*(?:(?:but(?:\s+(?:also|rather))?|rather)|it(?:'s|\s+is))\s+([^.!?;,\n]{2,80})"
+    r"|\bnot\s+about\s+([^.!?;,\n]{2,80})[,;]\s*(?:it(?:'s|\s+is)\s+about|but\s+about)\s+([^.!?;,\n]{2,80})",
+    re.IGNORECASE,
+)
+_RULE_OF_THREE_RE = re.compile(
+    r"\b([a-z]{4,24}(?:al|ic|ive|ous|ary|ory|ing|ed|ble|ful|ent|ant|less|ty)),\s+"
+    r"([a-z]{4,24}(?:al|ic|ive|ous|ary|ory|ing|ed|ble|ful|ent|ant|less|ty)),?\s+and\s+"
+    r"([a-z]{4,24}(?:al|ic|ive|ous|ary|ory|ing|ed|ble|ful|ent|ant|less|ty))\b",
+    re.IGNORECASE,
+)
+_SYCOPHANCY_RE = re.compile(
+    r"(?:^|[.!?]\s+)(?:Great\s+question!|Excellent\s+point!|You(?:'re|\s+are)\s+absolutely\s+right|"
+    r"That(?:'s|\s+is)\s+a\s+(?:great|fantastic|brilliant|excellent)\s+(?:question|point|observation)|"
+    r"I\s+apologi[sz]e\s+for\s+the\s+confusion)",
+    re.IGNORECASE,
+)
+_ATTRIBUTION_CYCLING_RE = re.compile(
+    r"\b(notes|explains|emphasises|emphasizes|highlights|underscores|remarks|contends|asserts|observes)\b",
+    re.IGNORECASE,
+)
+_WORTH_NOTING_RE = re.compile(
+    r"\b(?:it\s+is\s+(?:worth\s+noting|important\s+to\s+note)|it\s+should\s+be\s+noted)\s+(?:that\s+)?",
+    re.IGNORECASE,
+)
+_PARTICIPIAL_TAIL_RE = re.compile(
+    r",\s*(highlighting|underscoring|demonstrating|showcasing|reflecting|emphasising|emphasizing|illustrating|ensuring)\s+(the|a|an|how|that|its|their)\b",
     re.IGNORECASE,
 )
 _STOCK_OPENER_RE = re.compile(
-    r"(?:^|[.!?]\s+)(?:Moreover|Furthermore|Additionally|Notably|Importantly|Ultimately|Consequently),",
+    r"(?:^|[.!?]\s+)(Moreover|Furthermore|Additionally|Notably|Importantly|Ultimately|Consequently),",
 )
+_PARA_STACKED_OPENER_RE = re.compile(
+    r"^\s*(Moreover|Furthermore|Additionally|Notably|Importantly|Consequently),\s*",
+)
+_BOLD_LEADIN_LINE_RE = re.compile(
+    r"^(\s*(?:[-*+]\s+|\d+[.)]\s+)?)\*\*([^*\n]{2,60}?)(?::)?\*\*(\s*[:—-]?\s*)",
+)
+_GENERIC_WRAPUP_RE = re.compile(
+    r"(?:^\s*(?:"
+    r"Ultimately,\s+(?:this|these|such|the)\s+(?:underscores?|highlights?|demonstrates?|reflects?|shows?|confirms?|proves?|paves?|represents?)"
+    r"|In\s+(?:conclusion|summary),\s+(?:this|these|it\s+is\s+clear|the\s+findings)"
+    r"|Taken\s+together,\s+(?:these\s+findings|this)\s+(?:underscores?|highlights?|demonstrates?|paves?|serves?)"
+    r"|Overall,\s+(?:this|these\s+findings)\s+(?:underscores?|highlights?|paves?|serves?\s+as\s+a\s+testament)"
+    r")\b|\b(?:stands?\s+as\s+a\s+testament\s+to|beacon\s+of\s+hope(?:\s+and\s+inspiration)?|paves?\s+the\s+way\s+for\s+a\s+brighter\s+future)\b)",
+    re.IGNORECASE,
+)
+_EM_DASH_TOKEN_RE = re.compile(r"—|\s--\s")
+_INVISIBLE_WM_RE = re.compile(r"[\u200b\u200c\u200d\u2060\u00ad\u202f\ufeff]")
+_HOMOGLYPH_RE = re.compile("[" + "".join(_HOMOGLYPH_TO_LATIN.keys()) + "]")
+_HOMOGLYPH_WORD_SPAN_RE = re.compile(
+    r"[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF\u200b\u200c\u200d\u2060\u00ad\u202f\ufeff]+"
+)
+_ASCII_LATIN_RE = re.compile(r"[A-Za-z]")
+_LEXICAL_WORD_RE = re.compile(r"(?:^|\s)[^\sA-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]*[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]")
+_CLEAN_WM_TRANS = str.maketrans({
+    "\u200b": "",
+    "\u200c": "",
+    "\u200d": "",
+    "\u2060": "",
+    "\u00ad": "",
+    "\u202f": " ",
+    "\ufeff": "",
+})
+_SENT_BREAK_RE = re.compile(r"[.!?]+(?=\s|$|[\"'”’)\]])|\n[ \t]*\n")
+_ABBREV_ENDINGS = (
+    "dr.", "mr.", "ms.", "mrs.", "prof.", "fig.", "eq.", "vs.", "etc.", "e.g.", "i.e.", "al.",
+)
+_INVARIANT_TOKEN_RE = re.compile(
+    r"\\(?:paren|text|auto|foot)?cites?(?:\[[^\[\]]*\])*\{[^{}]+\}"
+    r"|\\(?:ref|eqref|label)\{[^{}]+\}"
+    r"|\[@[^\[\]]+\]"
+    r"|\$[^$\n]{1,120}\$"
+    r"|\b10\.\d{4,9}/[^\s,;)\]\">]+"
+    r"|\b\d+(?:[.,]\d+)*%?"
+)
+
+
+_REGIONAL_WORD_TOKEN_RE = re.compile(r"\b[A-Za-z]{4,32}\b")
+_REGIONAL_SWAP_CACHE: Dict[str, Dict[str, str]] = {}
+
+
+def _get_regional_swap_map(norm_loc: str) -> Dict[str, str]:
+    cached = _REGIONAL_SWAP_CACHE.get(norm_loc)
+    if cached is not None:
+        return cached
+    is_commonwealth = norm_loc != "en-US"
+    exempt_us = {"program"} if norm_loc in ("en-AU", "en-IN") else set()
+    swap_map: Dict[str, str] = {}
+    for uk, us in _UK_US_PAIRS + (
+        ("programme", "program"),
+        ("catalogue", "catalog"),
+        ("normalise", "normalize"),
+        ("standardise", "standardize"),
+        ("visualise", "visualize"),
+        ("generalise", "generalize"),
+        ("prioritise", "prioritize"),
+        ("optimising", "optimizing"),
+        ("characterising", "characterizing"),
+        ("prioritising", "prioritizing"),
+    ):
+        if is_commonwealth:
+            if us not in exempt_us:
+                swap_map[us] = uk
+        else:
+            swap_map[uk] = us
+    _REGIONAL_SWAP_CACHE[norm_loc] = swap_map
+    return swap_map
+
+
+def _apply_regional_spelling_to_sentence(sentence: str, locale: str) -> str:
+    """Normalise regional English spelling in a sentence while preserving en-AU/en-IN `program`."""
+    swap_map = _get_regional_swap_map(normalize_english_locale(locale))
+
+    def _swap(m: re.Match) -> str:
+        tok = m.group(0)
+        low = tok.lower()
+        rep = swap_map.get(low)
+        return _match_replacement_case(tok, rep) if rep is not None else tok
+
+    return _REGIONAL_WORD_TOKEN_RE.sub(_swap, sentence)
+
+
+def _build_line_starts_fast(text: str) -> List[int]:
+    """C-speed O(N) newline index table for O(log L) offset->(line, col) lookups."""
+    starts = [0]
+    pos = text.find("\n")
+    while pos != -1:
+        starts.append(pos + 1)
+        pos = text.find("\n", pos + 1)
+    return starts
+
+
+def _match_replacement_case(matched: str, replacement: str) -> str:
+    if not matched or not replacement:
+        return replacement
+    if matched.isupper() and len(matched) > 1:
+        return replacement.upper()
+    if matched[0].isupper():
+        return replacement[0].upper() + replacement[1:]
+    return replacement
+
+
+def _extract_invariant_tokens(text: str) -> Counter:
+    """Extract numbers, citations, DOIs, and inline math that MUST survive every Humaniser rewrite 100% intact."""
+    return Counter(_INVARIANT_TOKEN_RE.findall(text))
+
+
+def _preserves_verified_invariants(original: str, suggested: str) -> bool:
+    orig_inv = _extract_invariant_tokens(original)
+    if not orig_inv:
+        return True
+    sugg_inv = _extract_invariant_tokens(suggested)
+    return all(sugg_inv[k] >= cnt for k, cnt in orig_inv.items())
+
+
+def _split_sentences_with_lines_linear(text: str) -> List[Tuple[int, str]]:
+    """C-speed O(N) linear sentence splitter returning ``(1-based line_no, sentence)`` tuples."""
+    if not text or not text.strip():
+        return []
+    line_starts = _build_line_starts_fast(text)
+    out: List[Tuple[int, str]] = []
+    n = len(text)
+    sent_start = 0
+
+    for m in _SENT_BREAK_RE.finditer(text):
+        tok = m.group(0)
+        m_start = m.start()
+        if tok == ".":
+            if m_start > 0 and text[m_start - 1].isdigit() and m_start + 1 < n and text[m_start + 1].isdigit():
+                continue
+            prev_slice = text[max(sent_start, m_start - 7) : m_start + 1].lower()
+            if prev_slice.endswith(_ABBREV_ENDINGS):
+                continue
+        end_pos = m_start if tok.startswith("\n") else m.end()
+        if not tok.startswith("\n"):
+            while end_pos < n and text[end_pos] in "\"'”’)]":
+                end_pos += 1
+        raw_chunk = text[sent_start:end_pos]
+        stripped = raw_chunk.strip()
+        if stripped:
+            lead = len(raw_chunk) - len(raw_chunk.lstrip())
+            first_pos = sent_start + lead
+            line_no = bisect_right(line_starts, first_pos)
+            out.append((line_no, stripped))
+        sent_start = m.end()
+
+    if sent_start < n:
+        raw_chunk = text[sent_start:n]
+        stripped = raw_chunk.strip()
+        if stripped:
+            lead = len(raw_chunk) - len(raw_chunk.lstrip())
+            line_no = bisect_right(line_starts, sent_start + lead)
+            out.append((line_no, stripped))
+    return out
+
+
+def _humanise_sentence_deterministic(sentence: str, signature: str, locale: str) -> str:
+    """
+    Produce a concrete, fact-preserving plain-English rewrite for a flagged sentence.
+    Improves readability and regional English clarity ONLY — never alters verified
+    numbers, citations, equations, or isolated human em-dashes, and NEVER claims to
+    defeat key-gated statistical text watermarks.
+    """
+    norm_loc = normalize_english_locale(locale)
+    cand = sentence
+
+    def _replace_cliches(s: str) -> str:
+        def _repl(m: re.Match) -> str:
+            low = m.group(0).lower()
+            rep = _AI_CLICHE_MAP_LOW.get(low, m.group(0))
+            if norm_loc == "en-US" and rep == "analyse":
+                rep = "analyze"
+            return _match_replacement_case(m.group(0), rep)
+        return _AI_CLICHE_SCAN_RE.sub(_repl, s)
+
+    def _replace_nominalisations(s: str) -> str:
+        def _repl_nom(m: re.Match) -> str:
+            rep = _NOMINALISATION_REWRITE_MAP.get(m.group(0).lower(), m.group(0))
+            if norm_loc == "en-US" and rep.endswith("ising"):
+                rep = rep[:-5] + "izing"
+            return _match_replacement_case(m.group(0), rep)
+        return _NOMINALISATION_REWRITE_RE.sub(_repl_nom, s)
+
+    if signature in ("rlhf_excess_word_clusters", "ai_cliche_puffery"):
+        cand = _replace_cliches(cand)
+
+    elif signature == "epistemic_and_workflow_cruft":
+        cand = re.sub(
+            r"^\s*(?:Certainly|Sure|Of\s+course|Absolutely)!\s+Here(?:'s|\s+is)\s+(?:a|an|the)?\s*",
+            "",
+            cand,
+            flags=re.IGNORECASE,
+        )
+        cand = re.sub(
+            r"\bAs\s+an\s+AI(?:\s+language)?\s+model,?\s*",
+            "",
+            cand,
+            flags=re.IGNORECASE,
+        )
+        cand = re.sub(r"\s*\bI\s+hope\s+this\s+helps!\s*", " ", cand, flags=re.IGNORECASE)
+        cand = re.sub(r"https?://[^\s)\]]*ppl-ai-file-upload[^\s)\]]*", "[remove leaked upload link]", cand, flags=re.IGNORECASE)
+        cand = re.sub(r"\bppl-ai-file-upload[^\s)\]]*", "[remove leaked upload link]", cand, flags=re.IGNORECASE)
+        cand = cand.strip()
+        if cand and cand[0].islower():
+            cand = cand[0].upper() + cand[1:]
+
+    elif signature in ("rhetorical_templates_and_sycophancy", "syntactic_ai_templates"):
+        def _repl_not_x(m: re.Match) -> str:
+            if m.group(1) is not None and m.group(2) is not None:
+                x_part = m.group(1).strip()
+                y_part = m.group(2).strip()
+                prefix = "Both " if m.group(0)[0].isupper() else "both "
+                return f"{prefix}{x_part} and {y_part}"
+            y_about = (m.group(4) or "").strip()
+            prefix = "Centred on " if m.group(0)[0].isupper() else "centred on "
+            if norm_loc == "en-US":
+                prefix = "Centered on " if m.group(0)[0].isupper() else "centered on "
+            return f"{prefix}{y_about}"
+
+        cand = _NOT_X_BUT_Y_RE.sub(_repl_not_x, cand)
+        cand = _RULE_OF_THREE_RE.sub(lambda m: f"{m.group(1)} and {m.group(3)}", cand, count=1)
+
+        if _WORTH_NOTING_RE.search(cand):
+            cand = _WORTH_NOTING_RE.sub("", cand).lstrip(" ,;:-")
+            if cand and cand[0].islower():
+                cand = cand[0].upper() + cand[1:]
+
+        cand = _PARTICIPIAL_TAIL_RE.sub(lambda m: f". This shows {m.group(2)}", cand)
+        cand = _SYCOPHANCY_RE.sub("", cand).lstrip(" ,;:-")
+        if _PARA_STACKED_OPENER_RE.match(cand):
+            cand = _PARA_STACKED_OPENER_RE.sub("", cand).lstrip()
+        if _GENERIC_WRAPUP_RE.search(cand):
+            cand = re.sub(
+                r"^\s*(?:Ultimately,\s+this\s+(?:underscores?|highlights?|demonstrates?|reflects?)\s+"
+                r"|In\s+(?:conclusion|summary),\s+(?:it\s+is\s+clear\s+that\s+)?"
+                r"|Taken\s+together,\s+(?:these\s+findings|this)\s+(?:underscores?|highlights?|demonstrates?)\s+"
+                r"|Overall,\s+(?:this|these\s+findings)\s+(?:underscores?|highlights?)\s+)",
+                "These results show ",
+                cand,
+                flags=re.IGNORECASE,
+            )
+            cand = _replace_cliches(cand)
+        m_bl = _BOLD_LEADIN_LINE_RE.match(cand)
+        if m_bl:
+            cand = f"{m_bl.group(1)}{m_bl.group(2).rstrip(':')}: {cand[m_bl.end():]}"
+        if cand and cand[0].islower():
+            cand = cand[0].upper() + cand[1:]
+
+    elif signature == "stacked_transition_openers":
+        cand = _PARA_STACKED_OPENER_RE.sub("", cand).lstrip()
+        if cand and cand[0].islower():
+            cand = cand[0].upper() + cand[1:]
+
+    elif signature == "generic_wrapup_closer":
+        cand = re.sub(
+            r"^\s*(?:Ultimately,\s+this\s+(?:underscores?|highlights?|demonstrates?|reflects?)\s+"
+            r"|In\s+(?:conclusion|summary),\s+(?:it\s+is\s+clear\s+that\s+)?"
+            r"|Taken\s+together,\s+(?:these\s+findings|this)\s+(?:underscores?|highlights?|demonstrates?)\s+"
+            r"|Overall,\s+(?:this|these\s+findings)\s+(?:underscores?|highlights?)\s+)",
+            "These results show ",
+            cand,
+            flags=re.IGNORECASE,
+        )
+        cand = _replace_cliches(cand)
+
+    elif signature in ("grammatical_compression_and_register", "low_burstiness"):
+        cand = _replace_nominalisations(cand)
+        if cand == sentence:
+            for conj in (", and ", ", while ", ", whereas ", "; "):
+                idx = cand.find(conj)
+                if idx >= 20 and (len(cand) - idx) >= 20:
+                    left = cand[:idx].rstrip()
+                    right = cand[idx + len(conj) :].lstrip()
+                    if right and right[0].islower():
+                        right = right[0].upper() + right[1:]
+                    cand = f"{left}. {right}"
+                    break
+        if cand == sentence:
+            cand = _replace_cliches(cand)
+
+    cand = _apply_regional_spelling_to_sentence(cand, norm_loc)
+    cand = re.sub(r"[ \t]{2,}", " ", cand).strip()
+    if not cand or cand == sentence or not _preserves_verified_invariants(sentence, cand):
+        safe_cand = _apply_regional_spelling_to_sentence(_replace_nominalisations(_replace_cliches(sentence)), norm_loc)
+        safe_cand = re.sub(r"[ \t]{2,}", " ", safe_cand).strip()
+        if safe_cand and safe_cand != sentence and _preserves_verified_invariants(sentence, safe_cand):
+            return safe_cand
+        return sentence
+    return cand
+
+
+def scan_ai_signatures_and_watermarks(
+    text: str,
+    locale: str = DEFAULT_ENGLISH_LOCALE,
+    *,
+    min_words: int = 60,
+    asset_path: Optional[Union[str, os.PathLike]] = None,
+    asset_bytes: Optional[bytes] = None,
+) -> Dict[str, Any]:
+    """
+    24-December-2026 4-Layer AI Forensics, Unicode Obfuscation Hygiene &
+    Calibrated Stylometric Auditor (strictly O(N) linear-time, zero ReDoS).
+
+    Layers:
+      - Layer 1 (Optional): Offline C2PA v2.5 Content Credentials byte probe
+        when `asset_path` or `asset_bytes` is supplied.
+      - Layer 2 (Always Runs): Unicode obfuscation hygiene (`U+200B`, `U+200C`,
+        `U+200D`, `U+2060`, `U+00AD`, `U+202F`, `U+FEFF` + Cyrillic/Greek
+        homoglyphs inside Latin words) — explicitly labelled
+        `unicode_obfuscation_hygiene` and NEVER confused with key-gated
+        statistical watermarks (SynthID-Text, Claude global watermark, OpenAI
+        textGrain).
+      - Layer 3 High-Signal (Always Runs, Highest Weight): Leaked workflow/agent
+        cruft (`ppl-ai-file-upload`, assistant preambles, orphaned citation
+        markers) and malformed/suspicious DOIs with CrossRef/OpenAlex reminder
+        (Zhao et al., May 2026).
+      - Layer 3 Calibrated Stylometrics (Gated by Mandatory Short-Text Abstention
+        Gate when `word_count < min_words`, default 60 words):
+        * RLHF excess-word CLUSTERS (>= 2 distinct lemmas ONLY; NEVER flags 1
+          isolated word per Russell et al., ACL 2025).
+        * Grammatical compression & register flattening (Dentella et al., Aug
+          2025: nominalisation density, pre-nominal chains, abstract-noun
+          agentification, flat burstiness CV < 0.25).
+        * Rhetorical templates & sycophancy (Wikipedia Nov 2026; Sharma et al.
+          ICLR 2024: negative parallelism, rule-of-three triplets, grandiose
+          closers, strained attribution cycling, stacked openers).
+        * Isolated em-dashes explicitly demoted to `historical_indicator_2022_sep2026`
+          with `weight = 0.0` / advisory-only (Nov 2026 audit: 13.5% human vs
+          1.3% LLM hit rate — never penalised).
+      - Layer 4: Structured `fairness_and_bounds` metadata (Liang et al. 2023,
+        Garland Mar 2026, Sadasivan TMLR 2025, Chakraborty ICML 2024, Base Rate
+        Fallacy).
+    """
+    raw = str(text or "")
+    norm_locale = normalize_english_locale(locale)
+    # Mandatory 60-word empirical floor (Sadasivan TMLR 2025 / Chakraborty ICML 2024 / UChicago BFI Aug 2025)
+    eff_min_words = max(60, int(min_words))
+    max_detail_watermarks = 500
+    max_rewrites = 80
+
+    # Optional Layer 1 C2PA v2.5 probe
+    c2pa_probe: Optional[Dict[str, Any]] = None
+    if asset_bytes is not None:
+        c2pa_probe = probe_c2pa_provenance(asset_bytes, filename=str(asset_path) if asset_path else None)
+    elif asset_path is not None:
+        c2pa_probe = probe_c2pa_provenance(asset_path)
+
+    # ------------------------------------------------------------------
+    # Layer 2: Unicode Obfuscation Hygiene (ALWAYS runs, even on <60 words)
+    # ------------------------------------------------------------------
+    watermarks: List[Dict[str, Any]] = []
+    codepoint_counts: Dict[str, int] = {}
+    invisible_count = 0
+    homoglyph_count = 0
+    dirty_line_nums: List[int] = []
+    dirty_line_set: set = set()
+    cleaned_text = raw
+
+    if raw and not raw.isascii():
+        for wm_ch in _INVISIBLE_WATERMARK_CHARS:
+            cnt = raw.count(wm_ch)
+            if cnt > 0:
+                invisible_count += cnt
+                codepoint_counts[f"U+{ord(wm_ch):04X}"] = cnt
+
+        has_homoglyph_match = _HOMOGLYPH_RE.search(raw) is not None
+        if invisible_count > 0 or has_homoglyph_match:
+            line_starts = _build_line_starts_fast(raw)
+
+            if invisible_count > 0:
+                for m in _INVISIBLE_WM_RE.finditer(raw):
+                    pos = m.start()
+                    ch = m.group(0)
+                    ch_name, repl = _INVISIBLE_WATERMARK_CHARS[ch]
+                    ln_num = bisect_right(line_starts, pos)
+                    col_num = (pos - line_starts[ln_num - 1]) + 1
+                    if ln_num not in dirty_line_set and len(dirty_line_nums) < 40:
+                        dirty_line_set.add(ln_num)
+                        dirty_line_nums.append(ln_num)
+                    if len(watermarks) < max_detail_watermarks:
+                        watermarks.append({
+                            "kind": "invisible_char",
+                            "category": "unicode_obfuscation_hygiene",
+                            "line": ln_num,
+                            "column": col_num,
+                            "offset": pos,
+                            "codepoint": f"U+{ord(ch):04X}",
+                            "name": ch_name,
+                            "replacement": repl,
+                            "word": "",
+                        })
+                    else:
+                        break
+
+            homoglyph_repls: List[Tuple[int, str]] = []
+            if has_homoglyph_match:
+                # Strictly single-pass C-speed O(N) word-span scanner (defeats 50 KB homoglyph-flood DoS)
+                for span_m in _HOMOGLYPH_WORD_SPAN_RE.finditer(raw):
+                    span_txt = span_m.group(0)
+                    if not (_ASCII_LATIN_RE.search(span_txt) and _HOMOGLYPH_RE.search(span_txt)):
+                        continue
+                    ws = span_m.start()
+                    word_preview = span_txt[:128]
+                    for hm in _HOMOGLYPH_RE.finditer(span_txt):
+                        pos = ws + hm.start()
+                        ch = hm.group(0)
+                        lat_repl, hg_name = _HOMOGLYPH_TO_LATIN[ch]
+                        cp = f"U+{ord(ch):04X}"
+                        homoglyph_count += 1
+                        codepoint_counts[cp] = codepoint_counts.get(cp, 0) + 1
+                        homoglyph_repls.append((pos, lat_repl))
+                        if len(watermarks) < max_detail_watermarks or len(dirty_line_nums) < 40:
+                            ln_num = bisect_right(line_starts, pos)
+                            col_num = (pos - line_starts[ln_num - 1]) + 1
+                            if ln_num not in dirty_line_set and len(dirty_line_nums) < 40:
+                                dirty_line_set.add(ln_num)
+                                dirty_line_nums.append(ln_num)
+                            if len(watermarks) < max_detail_watermarks:
+                                watermarks.append({
+                                    "kind": "homoglyph",
+                                    "category": "unicode_obfuscation_hygiene",
+                                    "line": ln_num,
+                                    "column": col_num,
+                                    "offset": pos,
+                                    "codepoint": cp,
+                                    "name": hg_name,
+                                    "replacement": lat_repl,
+                                    "word": word_preview,
+                                })
+
+                if watermarks and homoglyph_count > 0 and invisible_count > 0:
+                    watermarks.sort(key=lambda item: item["offset"])
+
+            if homoglyph_repls:
+                chunks: List[str] = []
+                cursor = 0
+                for h_pos, lat_repl in homoglyph_repls:
+                    if h_pos > cursor:
+                        chunks.append(raw[cursor:h_pos])
+                    chunks.append(lat_repl)
+                    cursor = h_pos + 1
+                if cursor < len(raw):
+                    chunks.append(raw[cursor:])
+                cleaned_text = "".join(chunks).translate(_CLEAN_WM_TRANS)
+            elif invisible_count > 0:
+                cleaned_text = raw.translate(_CLEAN_WM_TRANS)
+
+    total_watermarks = invisible_count + homoglyph_count
+    dirty_lines: Dict[int, Tuple[str, str]] = {}
+    if dirty_line_nums:
+        orig_lines_split = raw.splitlines()
+        clean_lines_split = cleaned_text.splitlines()
+        for ln_num in sorted(dirty_line_nums):
+            if 1 <= ln_num <= len(orig_lines_split) and ln_num <= len(clean_lines_split):
+                dirty_lines[ln_num] = (orig_lines_split[ln_num - 1], clean_lines_split[ln_num - 1])
+
+    # Count lexical words in C-speed O(N) so punctuation/digit padding cannot bypass <60-word abstention
+    word_count = len(_LEXICAL_WORD_RE.findall(cleaned_text))
+    abstained = word_count < eff_min_words
+    abstention_reason: Optional[str] = (
+        f"Abstained from stylometric AI-likelihood scoring: passage has {word_count} word(s) "
+        f"(< {eff_min_words}-word minimum). Short passages show severe instability under passive "
+        "stylometric checks (Sadasivan et al., TMLR 2025; Chakraborty et al., ICML 2024; "
+        "UChicago BFI, Aug 2025). Layer 2 Unicode obfuscation hygiene and Layer 3 high-signal "
+        "epistemic/workflow cruft checks still ran."
+        if abstained
+        else None
+    )
+
+    sent_tuples = _split_sentences_with_lines_linear(cleaned_text)
+    rewrites: List[Dict[str, Any]] = []
+    seen_rewrite_keys: set = set()
+    seen_rewrite_originals: set = set()
+
+    def _add_rewrite(line_num: int, sig: str, orig: str, sugg: str) -> None:
+        if len(rewrites) >= max_rewrites:
+            return
+        if not orig or not sugg or orig == sugg:
+            return
+        key = (line_num, sig, orig[:80])
+        if key in seen_rewrite_keys:
+            return
+        seen_rewrite_keys.add(key)
+        rewrites.append({
+            "line": int(line_num),
+            "signature": sig,
+            "original": orig,
+            "suggested": sugg,
+            "critic_markup": f"{{--{orig}--}}{{++{sugg}++}}",
+        })
+
+    def _maybe_humanise_and_add(line_num: int, sig: str, sent: str) -> None:
+        if len(rewrites) >= max_rewrites:
+            return
+        dedup_sig_orig = (sig, sent[:120])
+        if dedup_sig_orig in seen_rewrite_originals:
+            return
+        seen_rewrite_originals.add(dedup_sig_orig)
+        sugg = _humanise_sentence_deterministic(sent, sig, norm_locale)
+        _add_rewrite(line_num, sig, sent, sugg)
+
+    # Layer 2 Unicode obfuscation hygiene rewrites
+    for wm_line, (raw_ln, clean_ln) in sorted(dirty_lines.items()):
+        _add_rewrite(wm_line, "unicode_obfuscation_hygiene", raw_ln, clean_ln)
+
+    # ------------------------------------------------------------------
+    # Layer 3 High-Signal Epistemic & Workflow Cruft (ALWAYS runs; highest weight!)
+    # ------------------------------------------------------------------
+    leaked_cruft_hits: List[Dict[str, Any]] = []
+    malformed_doi_hits: List[Dict[str, Any]] = []
+    suspicious_cite_hits: List[Dict[str, Any]] = []
+    valid_doi_count = 0
+
+    clean_lines_split_all = cleaned_text.splitlines()
+    if _LEAKED_AGENT_CRUFT_RE.search(cleaned_text):
+        clean_line_starts = _build_line_starts_fast(cleaned_text)
+        cruft_lines_seen: set = set()
+        for m in _LEAKED_AGENT_CRUFT_RE.finditer(cleaned_text):
+            ln = bisect_right(clean_line_starts, m.start())
+            ln_text = clean_lines_split_all[ln - 1].strip() if 1 <= ln <= len(clean_lines_split_all) else m.group(0)
+            if len(leaked_cruft_hits) < 100:
+                leaked_cruft_hits.append({"line": ln, "artifact": m.group(0).strip()[:100], "sentence": ln_text[:220]})
+            if ln not in cruft_lines_seen:
+                cruft_lines_seen.add(ln)
+                _maybe_humanise_and_add(ln, "epistemic_and_workflow_cruft", ln_text)
+
+    if ("10." in cleaned_text) or ("doi" in cleaned_text.lower()) or ("[" in cleaned_text) or ("(" in cleaned_text):
+        for ln, sent in sent_tuples:
+            if "10." in sent or "doi" in sent.lower():
+                for dm in _DOI_CANDIDATE_RE.finditer(sent):
+                    raw_doi = (dm.group(1) or dm.group(2) or "").rstrip(".,;:)]}>'\"")
+                    if not raw_doi:
+                        continue
+                    is_valid = bool(_VALID_DOI_RE.match(raw_doi)) and not _SUSPICIOUS_DOI_PLACEHOLDER_RE.search(raw_doi)
+                    if not is_valid:
+                        if len(malformed_doi_hits) < 100:
+                            malformed_doi_hits.append({"line": ln, "doi": raw_doi[:120], "sentence": sent[:220]})
+                    else:
+                        valid_doi_count += 1
+            if "[" in sent or "(" in sent:
+                for cm in _UNVERIFIED_CITE_PLACEHOLDER_RE.finditer(sent):
+                    if len(suspicious_cite_hits) < 100:
+                        suspicious_cite_hits.append({"line": ln, "marker": cm.group(0), "sentence": sent[:220]})
+
+    has_scholarly_refs = valid_doi_count > 0 or bool(_SCHOLARLY_REF_SIGNAL_RE.search(cleaned_text))
+    citation_verification_advisory: Optional[str] = (
+        "Verify all DOIs and author-title pairs against CrossRef/OpenAlex before publication "
+        "(Zhao et al., May 2026, arXiv:2605.07723 documented 146,932 hallucinated citations in 2025)."
+        if (has_scholarly_refs or malformed_doi_hits or suspicious_cite_hits)
+        else None
+    )
+    epistemic_cruft_total = len(leaked_cruft_hits) + len(malformed_doi_hits) + len(suspicious_cite_hits)
+    epistemic_cruft_flagged = epistemic_cruft_total > 0
+
+    # ------------------------------------------------------------------
+    # Layer 3 Calibrated Linguistic & Stylometric Forensics
+    # ------------------------------------------------------------------
+    # 3A. RLHF Excess-Word Clusters (Kobak et al. 2025; Juzek & Ward 2025)
+    # STRICT RULE: Flag ONLY co-occurring clusters (>= 2 distinct RLHF lemmas);
+    # NEVER flag a single isolated word (Russell et al. ACL 2025: 31% of expert FPs).
+    rlhf_hits: List[Dict[str, Any]] = []
+    rlhf_term_counts: Dict[str, int] = {}
+    rlhf_lemma_counts: Dict[str, int] = {}
+    if _RLHF_CLUSTER_RE.search(cleaned_text):
+        for ln, sent in sent_tuples:
+            hit_here = False
+            for m in _RLHF_CLUSTER_RE.finditer(sent):
+                hit_here = True
+                term_low = m.group(0).lower()
+                lemma = _RLHF_TERM_TO_LEMMA.get(term_low, term_low)
+                rlhf_term_counts[term_low] = rlhf_term_counts.get(term_low, 0) + 1
+                rlhf_lemma_counts[lemma] = rlhf_lemma_counts.get(lemma, 0) + 1
+                if len(rlhf_hits) < 200:
+                    rlhf_hits.append({"line": ln, "term": m.group(0), "lemma": lemma, "sentence": sent[:220]})
+            if hit_here:
+                _maybe_humanise_and_add(ln, "rlhf_excess_word_clusters", sent)
+
+    # Also capture multi-word cliché phrases for humaniser rewrites (fast C-speed single-pass)
+    cliche_term_counts: Dict[str, int] = dict(rlhf_term_counts)
+    if _AI_CLICHE_SCAN_RE.search(cleaned_text):
+        for ln, sent in sent_tuples[:150]:
+            hit_c = False
+            for m in _AI_CLICHE_SCAN_RE.finditer(sent):
+                tlow = m.group(0).lower()
+                if tlow not in _RLHF_TERM_TO_LEMMA:
+                    cliche_term_counts[tlow] = cliche_term_counts.get(tlow, 0) + 1
+                    hit_c = True
+            if hit_c:
+                _maybe_humanise_and_add(ln, "rlhf_excess_word_clusters", sent)
+
+    distinct_rlhf_lemmas = sorted(rlhf_lemma_counts.keys())
+    rlhf_cluster_flagged = (not abstained) and (len(distinct_rlhf_lemmas) >= 2)
+    single_word_suppressed = len(distinct_rlhf_lemmas) == 1
+
+    # 3B. Grammatical Compression & Register Flattening (Dentella et al. Aug 2025)
+    prose_sents = []
+    for ln, s in sent_tuples:
+        if not s.lstrip().startswith(("-", "*", "+")):
+            wc = len(s.split())
+            if wc >= 5:
+                prose_sents.append((ln, s, wc))
+
+    burstiness_flagged = False
+    burstiness_cv: Optional[float] = None
+    burstiness_mean = 0.0
+    if len(prose_sents) >= 4:
+        lens = [wc for _, _, wc in prose_sents]
+        burstiness_mean = sum(lens) / float(len(lens))
+        variance = sum((x - burstiness_mean) ** 2 for x in lens) / float(len(lens))
+        burstiness_cv = round((variance ** 0.5) / max(1.0, burstiness_mean), 4)
+        if burstiness_cv < 0.25:
+            burstiness_flagged = True
+            if not abstained:
+                longest_ln, longest_sent, _ = max(prose_sents, key=lambda t: t[2])
+                sugg_b = _humanise_sentence_deterministic(longest_sent, "grammatical_compression_and_register", norm_locale)
+                if sugg_b == longest_sent:
+                    toks_b = longest_sent.split()
+                    if len(toks_b) >= 10:
+                        mid = len(toks_b) // 2
+                        left_b = " ".join(toks_b[:mid]).rstrip(",;:")
+                        right_b = " ".join(toks_b[mid:])
+                        if right_b and right_b[0].islower():
+                            right_b = right_b[0].upper() + right_b[1:]
+                        cand_split = f"{left_b}. {right_b}"
+                        if _preserves_verified_invariants(longest_sent, cand_split):
+                            sugg_b = cand_split
+                _add_rewrite(longest_ln, "grammatical_compression_and_register", longest_sent, sugg_b)
+
+    nominalisation_hits: List[str] = []
+    for nm in _NOMINALISATION_TOKEN_RE.finditer(cleaned_text):
+        tok_low = nm.group(0).lower()
+        if tok_low not in _NOMINALISATION_EXCLUSIONS:
+            nominalisation_hits.append(tok_low)
+    nominalisation_count = len(nominalisation_hits)
+    nominalisation_per_100w = round((nominalisation_count / max(1.0, word_count / 100.0)), 2) if word_count else 0.0
+    nominalisation_dense = nominalisation_count >= 5 and nominalisation_per_100w >= 6.0
+
+    # Propose nominalisation humaniser rewrites when heavy patterns appear
+    if _NOMINALISATION_REWRITE_RE.search(cleaned_text):
+        for ln, sent in sent_tuples:
+            if _NOMINALISATION_REWRITE_RE.search(sent):
+                _maybe_humanise_and_add(ln, "grammatical_compression_and_register", sent)
+
+    attributive_chains: List[Dict[str, Any]] = []
+    if _PRENOMINAL_CHAIN_RE.search(cleaned_text):
+        for ln, sent in sent_tuples:
+            for cm in _PRENOMINAL_CHAIN_RE.finditer(sent):
+                if len(attributive_chains) < 60:
+                    attributive_chains.append({"line": ln, "phrase": cm.group(0)})
+
+    agentification_hits: List[Dict[str, Any]] = []
+    if _ABSTRACT_AGENTIFICATION_RE.search(cleaned_text):
+        for ln, sent in sent_tuples:
+            for am in _ABSTRACT_AGENTIFICATION_RE.finditer(sent):
+                if len(agentification_hits) < 60:
+                    agentification_hits.append({"line": ln, "phrase": am.group(0), "sentence": sent[:220]})
+
+    compression_flagged = (not abstained) and (
+        burstiness_flagged or nominalisation_dense or len(attributive_chains) >= 2 or len(agentification_hits) >= 1
+    )
+
+    # 3C. Rhetorical Templates & Sycophancy (Wikipedia Nov 2026; Sharma et al. ICLR 2024)
+    template_hits: List[Dict[str, Any]] = []
+    not_x_count = 0
+    rule_of_three_count = 0
+    worth_noting_count = 0
+    participial_tail_count = 0
+    sycophancy_count = 0
+    wrapup_hits: List[Dict[str, Any]] = []
+    attribution_verbs_seen: Counter = Counter()
+
+    has_not_x = _NOT_X_BUT_Y_RE.search(cleaned_text) is not None
+    has_triplets = _RULE_OF_THREE_RE.search(cleaned_text) is not None
+    has_worth = _WORTH_NOTING_RE.search(cleaned_text) is not None
+    has_part = _PARTICIPIAL_TAIL_RE.search(cleaned_text) is not None
+    has_syco = _SYCOPHANCY_RE.search(cleaned_text) is not None
+    has_wrapup = _GENERIC_WRAPUP_RE.search(cleaned_text) is not None
+    has_attr = _ATTRIBUTION_CYCLING_RE.search(cleaned_text) is not None
+
+    if has_not_x or has_triplets or has_worth or has_part or has_syco or has_wrapup or has_attr:
+        for ln, sent in sent_tuples:
+            matched_t = False
+            if has_not_x:
+                for m in _NOT_X_BUT_Y_RE.finditer(sent):
+                    not_x_count += 1
+                    matched_t = True
+                    if len(template_hits) < 150:
+                        template_hits.append({"line": ln, "subtype": "negative_parallelism", "match": m.group(0), "sentence": sent[:220]})
+            if has_triplets:
+                for m in _RULE_OF_THREE_RE.finditer(sent):
+                    rule_of_three_count += 1
+                    matched_t = True
+                    if len(template_hits) < 150:
+                        template_hits.append({"line": ln, "subtype": "rule_of_three", "match": m.group(0), "sentence": sent[:220]})
+            if has_worth:
+                for m in _WORTH_NOTING_RE.finditer(sent):
+                    worth_noting_count += 1
+                    matched_t = True
+                    if len(template_hits) < 150:
+                        template_hits.append({"line": ln, "subtype": "worth_noting", "match": m.group(0), "sentence": sent[:220]})
+            if has_part:
+                for m in _PARTICIPIAL_TAIL_RE.finditer(sent):
+                    participial_tail_count += 1
+                    matched_t = True
+                    if len(template_hits) < 150:
+                        template_hits.append({"line": ln, "subtype": "participial_tail", "match": m.group(0), "sentence": sent[:220]})
+            if has_syco:
+                for m in _SYCOPHANCY_RE.finditer(sent):
+                    sycophancy_count += 1
+                    matched_t = True
+                    if len(template_hits) < 150:
+                        template_hits.append({"line": ln, "subtype": "sycophancy", "match": m.group(0), "sentence": sent[:220]})
+            if has_wrapup and _GENERIC_WRAPUP_RE.search(sent):
+                wrapup_hits.append({"line": ln, "sentence": sent[:240]})
+                matched_t = True
+            if has_attr:
+                for am in _ATTRIBUTION_CYCLING_RE.finditer(sent):
+                    attribution_verbs_seen[am.group(1).lower()] += 1
+            if matched_t:
+                _maybe_humanise_and_add(ln, "rhetorical_templates_and_sycophancy", sent)
+
+    strained_attribution_cycling = len(attribution_verbs_seen) >= 3 and sum(attribution_verbs_seen.values()) >= 4
+
+    # Stacked transition openers & bold-lead-in lists
+    opener_hits: List[Dict[str, Any]] = []
+    raw_lines = cleaned_text.splitlines()
+    prev_blank = True
+    para_opener_count = 0
+    bold_leadin_hits: List[Dict[str, Any]] = []
+    has_bold_star = "**" in cleaned_text
+    for l_idx, l_txt in enumerate(raw_lines, start=1):
+        is_blank = not l_txt.strip()
+        if not is_blank and prev_blank:
+            m_op = _PARA_STACKED_OPENER_RE.match(l_txt)
+            if m_op:
+                para_opener_count += 1
+                if len(opener_hits) < 100:
+                    opener_hits.append({"line": l_idx, "opener": m_op.group(1), "scope": "paragraph", "text": l_txt.strip()[:220]})
+        if has_bold_star and "**" in l_txt and _BOLD_LEADIN_LINE_RE.match(l_txt):
+            if len(bold_leadin_hits) < 100:
+                bold_leadin_hits.append({"line": l_idx, "text": l_txt.strip()[:220]})
+        prev_blank = is_blank
+
+    sent_opener_matches: List[Tuple[int, str, str]] = []
+    for ln, sent in sent_tuples:
+        m_so = _PARA_STACKED_OPENER_RE.match(sent)
+        if m_so:
+            sent_opener_matches.append((ln, m_so.group(1), sent))
+
+    stacked_openers_flagged = para_opener_count >= 2 or len(sent_opener_matches) >= 3
+    if stacked_openers_flagged:
+        for ln, _op_tok, sent in sent_opener_matches[:25]:
+            _maybe_humanise_and_add(ln, "rhetorical_templates_and_sycophancy", sent)
+    bold_leadin_overuse = len(bold_leadin_hits) >= 3
+    if bold_leadin_overuse:
+        for hit in bold_leadin_hits[:10]:
+            _maybe_humanise_and_add(hit["line"], "rhetorical_templates_and_sycophancy", hit["text"])
+
+    rhetorical_total = (
+        not_x_count
+        + rule_of_three_count
+        + worth_noting_count
+        + participial_tail_count
+        + sycophancy_count
+        + len(wrapup_hits)
+        + (para_opener_count if stacked_openers_flagged else 0)
+        + (len(bold_leadin_hits) if bold_leadin_overuse else 0)
+        + (1 if strained_attribution_cycling else 0)
+    )
+    rhetorical_flagged = (not abstained) and (rhetorical_total > 0)
+
+    # 3D. Explicit 2026 Historical Demotion of Isolated Em-Dashes (weight = 0.0, advisory-only!)
+    em_dash_hits: List[Dict[str, Any]] = []
+    em_dash_count = 0
+    if ("—" in cleaned_text) or (" -- " in cleaned_text):
+        for l_idx, l_txt in enumerate(raw_lines, start=1):
+            if "—" in l_txt or " -- " in l_txt:
+                ed_in_line = l_txt.count("—") + l_txt.count(" -- ")
+                if ed_in_line > 0:
+                    em_dash_count += ed_in_line
+                    if len(em_dash_hits) < 100:
+                        em_dash_hits.append({"line": l_idx, "count": ed_in_line, "text": l_txt.strip()[:220]})
+    em_dash_density_per_100w = round((em_dash_count / max(1.0, word_count / 100.0)), 2) if word_count else 0.0
+
+    # Also propose regional spelling humaniser rewrites when text has mixed US/UK spellings
+    if len(rewrites) < max_rewrites:
+        for ln, sent in sent_tuples[:120]:
+            if len(rewrites) >= max_rewrites:
+                break
+            spelled = _apply_regional_spelling_to_sentence(sent, norm_locale)
+            if spelled != sent and _preserves_verified_invariants(sent, spelled):
+                _add_rewrite(ln, "regional_spelling", sent, spelled)
+
+    # Aggregate 4-Layer axes dictionary
+    axes: Dict[str, Dict[str, Any]] = {
+        "unicode_obfuscation_hygiene": {
+            "layer": 2,
+            "label": "unicode_obfuscation_hygiene",
+            "is_statistical_watermark": False,
+            "note": (
+                "Layer 2 Unicode obfuscation hygiene only (invisible chars & mixed-script "
+                "homoglyphs) — NOT Google SynthID-Text, Anthropic Claude global watermark, "
+                "or OpenAI textGrain statistical token-sampling watermarks."
+            ),
+            "flagged": total_watermarks > 0,
+            "count": total_watermarks,
+            "invisible_char_count": invisible_count,
+            "homoglyph_count": homoglyph_count,
+            "codepoint_counts": codepoint_counts,
+            "hits": watermarks,
+        },
+        "epistemic_and_workflow_cruft": {
+            "layer": 3,
+            "weight_tier": "highest",
+            "flagged": epistemic_cruft_flagged,
+            "count": epistemic_cruft_total,
+            "leaked_cruft_count": len(leaked_cruft_hits),
+            "malformed_doi_count": len(malformed_doi_hits),
+            "suspicious_citation_count": len(suspicious_cite_hits),
+            "valid_doi_count": valid_doi_count,
+            "leaked_cruft_hits": leaked_cruft_hits,
+            "malformed_doi_hits": malformed_doi_hits,
+            "suspicious_citation_hits": suspicious_cite_hits,
+            "citation_verification_advisory": citation_verification_advisory,
+        },
+        "rlhf_excess_word_clusters": {
+            "layer": 3,
+            "abstained": abstained,
+            "flagged": rlhf_cluster_flagged,
+            "min_distinct_lemmas_to_flag": 2,
+            "distinct_lemma_count": len(distinct_rlhf_lemmas),
+            "distinct_lemmas": distinct_rlhf_lemmas,
+            "single_word_suppressed": single_word_suppressed,
+            "suppression_note": (
+                "Single isolated RLHF excess word NOT flagged (Russell et al., ACL 2025: "
+                "31% of expert human false positives stemmed from single words like 'delve' or 'crucial')."
+                if single_word_suppressed
+                else None
+            ),
+            "count": sum(rlhf_term_counts.values()),
+            "term_counts": rlhf_term_counts,
+            "all_cliche_term_counts": cliche_term_counts,
+            "hits": rlhf_hits,
+        },
+        "grammatical_compression_and_register": {
+            "layer": 3,
+            "abstained": abstained,
+            "flagged": compression_flagged,
+            "citation": "Dentella et al. (Aug 2025, arXiv:2508.16385)",
+            "nominalisation_count": nominalisation_count,
+            "nominalisation_per_100_words": nominalisation_per_100w,
+            "nominalisation_dense": nominalisation_dense,
+            "attributive_chain_count": len(attributive_chains),
+            "attributive_chains": attributive_chains,
+            "agentification_count": len(agentification_hits),
+            "agentification_hits": agentification_hits,
+            "burstiness_flagged": burstiness_flagged,
+            "burstiness_cv": burstiness_cv,
+            "mean_sentence_words": round(burstiness_mean, 2),
+            "sentence_count": len(prose_sents),
+            "burstiness_threshold": 0.25,
+        },
+        "rhetorical_templates_and_sycophancy": {
+            "layer": 3,
+            "abstained": abstained,
+            "flagged": rhetorical_flagged,
+            "citation": "Wikipedia:Signs of AI writing (Nov 2026); Sharma et al. (ICLR 2024)",
+            "count": rhetorical_total,
+            "negative_parallelism_count": not_x_count,
+            "rule_of_three_count": rule_of_three_count,
+            "grandiose_closer_count": len(wrapup_hits),
+            "worth_noting_count": worth_noting_count,
+            "participial_tail_count": participial_tail_count,
+            "sycophancy_count": sycophancy_count,
+            "strained_attribution_cycling": strained_attribution_cycling,
+            "attribution_verbs": dict(attribution_verbs_seen),
+            "stacked_openers_flagged": stacked_openers_flagged,
+            "paragraph_opener_count": para_opener_count,
+            "sentence_opener_count": len(sent_opener_matches),
+            "bold_leadin_count": len(bold_leadin_hits),
+            "hits": template_hits,
+            "wrapup_hits": wrapup_hits,
+            "opener_hits": opener_hits,
+        },
+        "historical_indicator_em_dash": {
+            "layer": 3,
+            "classification": "historical_indicator_2022_sep2026",
+            "weight": 0.0,
+            "advisory_only": True,
+            "flagged": False,
+            "em_dash_count": em_dash_count,
+            "em_dash_per_100_words": em_dash_density_per_100w,
+            "hits": em_dash_hits,
+            "rationale": (
+                "Demoted to historical_indicator_2022_sep2026 (weight = 0.0, advisory-only): "
+                "Nov 2026 audit measured 13.5% human vs 1.3% LLM hit rate — never penalise human em-dash use."
+            ),
+        },
+    }
+
+    flagged_axes = [k for k, v in axes.items() if v["flagged"]]
+
+    # Mandatory Short-Text Abstention Gate: DO NOT emit a stylometric AI-likelihood score when abstained!
+    if abstained:
+        stylometric_ai_likelihood_score: Optional[float] = None
+        clarity_hygiene_score: Optional[float] = None
+    else:
+        # Weighting: Layer 3 epistemic/workflow cruft carries highest weight; isolated em-dash weight = 0.0!
+        cruft_weight = min(45.0, len(leaked_cruft_hits) * 25.0 + len(malformed_doi_hits) * 18.0 + len(suspicious_cite_hits) * 12.0)
+        rlhf_weight = min(22.0, max(0, len(distinct_rlhf_lemmas) - 1) * 7.0) if rlhf_cluster_flagged else 0.0
+        comp_weight = (
+            (10.0 if burstiness_flagged else 0.0)
+            + (8.0 if nominalisation_dense else 0.0)
+            + min(8.0, len(attributive_chains) * 3.0)
+            + min(8.0, len(agentification_hits) * 5.0)
+        )
+        rhet_weight = min(24.0, (not_x_count * 5.0) + (rule_of_three_count * 4.0) + (len(wrapup_hits) * 6.0) + (sycophancy_count * 6.0) + (4.0 if stacked_openers_flagged else 0.0) + (4.0 if strained_attribution_cycling else 0.0))
+        # Em-dash weight is strictly 0.0 (historical_indicator_2022_sep2026)
+        em_dash_weight = 0.0
+        stylometric_ai_likelihood_score = round(min(100.0, cruft_weight + rlhf_weight + comp_weight + rhet_weight + em_dash_weight), 1)
+        hygiene_penalty = min(30.0, total_watermarks * 6.0) + stylometric_ai_likelihood_score * 0.7
+        clarity_hygiene_score = round(max(0.0, 100.0 - hygiene_penalty), 1)
+
+    return {
+        "knowledge_baseline_date": FORENSICS_KNOWLEDGE_BASELINE_DATE,
+        "temporal_validity_notice": FORENSICS_TEMPORAL_VALIDITY_NOTICE,
+        "locale": norm_locale,
+        "word_count": word_count,
+        "min_words": eff_min_words,
+        "abstained": abstained,
+        "abstention_reason": abstention_reason,
+        "sentence_count": len(sent_tuples),
+        "c2pa_probe": c2pa_probe,
+        "provenance_asymmetries": list(PROVENANCE_ASYMMETRIES),
+        "watermarks": watermarks,
+        "watermark_count": total_watermarks,
+        "invisible_char_count": invisible_count,
+        "homoglyph_count": homoglyph_count,
+        "watermark_codepoints": codepoint_counts,
+        "cleaned_text": cleaned_text,
+        "axes": axes,
+        "flagged_axes": flagged_axes,
+        "rewrites": rewrites,
+        "stylometric_ai_likelihood_score": stylometric_ai_likelihood_score,
+        "clarity_hygiene_score": clarity_hygiene_score,
+        "fairness_and_bounds": FAIRNESS_AND_BOUNDS_METADATA,
+        "disclaimer": (
+            "4-Layer AI Forensics & Unicode obfuscation hygiene audit only: stylometric signals "
+            "highlight editorial patterns for human revision and do not constitute a definitive "
+            "AI authorship detector. " + FORENSICS_TEMPORAL_VALIDITY_NOTICE
+        ),
+    }
+
+
+def _precheck_ai_signature_watermark_auditor(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
+    locale = normalize_english_locale(bundle.get("locale") or DEFAULT_ENGLISH_LOCALE)
+    min_words = int(bundle.get("min_words", 60) or 60)
+    asset_path = bundle.get("asset_path")
+    asset_bytes = bundle.get("asset_bytes")
+    scan = scan_ai_signatures_and_watermarks(
+        text,
+        locale=locale,
+        min_words=min_words,
+        asset_path=asset_path,
+        asset_bytes=asset_bytes,
+    )
+    axes = scan["axes"]
+    findings: List[Dict[str, Any]] = []
+
+    if scan["abstained"]:
+        findings.append({
+            "severity": "info",
+            "category": "short_text_abstention_gate",
+            "message": str(scan["abstention_reason"]),
+        })
+
+    if scan["watermark_count"] > 0:
+        cp_str = ", ".join(f"`{cp}` ({cnt}x)" for cp, cnt in list(scan["watermark_codepoints"].items())[:8])
+        first_wm = scan["watermarks"][0]
+        findings.append({
+            "severity": "error",
+            "category": "unicode_obfuscation_hygiene",
+            "message": (
+                f"Layer 2 unicode_obfuscation_hygiene (NOT SynthID-Text/Claude/textGrain): "
+                f"detected {scan['watermark_count']} hidden Unicode/homoglyph character(s) "
+                f"({cp_str}; first at L{first_wm['line']}:C{first_wm['column']}); stripped cleanly in `cleaned_text`."
+            ),
+        })
+
+    ec = axes["epistemic_and_workflow_cruft"]
+    if ec["flagged"]:
+        findings.append({
+            "severity": "error",
+            "category": "epistemic_and_workflow_cruft",
+            "message": (
+                f"Layer 3 High-Signal Epistemic/Workflow Cruft: {ec['leaked_cruft_count']} leaked agent/workflow "
+                f"artifact(s), {ec['malformed_doi_count']} malformed DOI(s), {ec['suspicious_citation_count']} "
+                "unverified placeholder citation(s)."
+            ),
+        })
+    if ec["citation_verification_advisory"]:
+        findings.append({
+            "severity": "info",
+            "category": "citation_verification_advisory",
+            "message": str(ec["citation_verification_advisory"]),
+        })
+
+    rlhf = axes["rlhf_excess_word_clusters"]
+    if rlhf["flagged"]:
+        top_lemmas = ", ".join(f"`{lem}`" for lem in rlhf["distinct_lemmas"][:8])
+        findings.append({
+            "severity": "warn",
+            "category": "rlhf_excess_word_clusters",
+            "message": (
+                f"RLHF excess-word cluster detected ({rlhf['distinct_lemma_count']} distinct lemmas >= 2; "
+                f"Kobak et al. 2025 / Juzek & Ward 2025): {top_lemmas}."
+            ),
+        })
+    elif rlhf["single_word_suppressed"]:
+        findings.append({
+            "severity": "info",
+            "category": "rlhf_single_word_suppressed",
+            "message": str(rlhf["suppression_note"]),
+        })
+
+    comp = axes["grammatical_compression_and_register"]
+    if comp["flagged"]:
+        findings.append({
+            "severity": "info",
+            "category": "grammatical_compression_and_register",
+            "message": (
+                f"Grammatical compression & register flattening (Dentella et al., Aug 2025): "
+                f"nominalisations={comp['nominalisation_count']} ({comp['nominalisation_per_100_words']}/100w), "
+                f"pre-nominal chains={comp['attributive_chain_count']}, "
+                f"abstract-noun agentification={comp['agentification_count']}, "
+                f"burstiness CV={comp['burstiness_cv']}."
+            ),
+        })
+
+    rhet = axes["rhetorical_templates_and_sycophancy"]
+    if rhet["flagged"]:
+        findings.append({
+            "severity": "warn",
+            "category": "rhetorical_templates_and_sycophancy",
+            "message": (
+                f"Rhetorical templates & sycophancy ({rhet['count']} hit(s)): "
+                f"negative parallelism={rhet['negative_parallelism_count']}, "
+                f"rule-of-three={rhet['rule_of_three_count']}, "
+                f"grandiose closers={rhet['grandiose_closer_count']}, "
+                f"sycophancy={rhet['sycophancy_count']}, "
+                f"stacked openers={rhet['paragraph_opener_count']}p/{rhet['sentence_opener_count']}s."
+            ),
+        })
+
+    em_hist = axes["historical_indicator_em_dash"]
+    if em_hist["em_dash_count"] > 0:
+        findings.append({
+            "severity": "info",
+            "category": "historical_indicator_2022_sep2026",
+            "message": (
+                f"Advisory only (weight=0.0, NOT penalised): {em_hist['em_dash_count']} em-dash(es) "
+                f"({em_hist['em_dash_per_100_words']}/100w). {em_hist['rationale']}"
+            ),
+        })
+
+    metrics = {
+        "knowledge_baseline_date": FORENSICS_KNOWLEDGE_BASELINE_DATE,
+        "temporal_validity_notice": FORENSICS_TEMPORAL_VALIDITY_NOTICE,
+        "target": target_label,
+        "locale": scan["locale"],
+        "word_count": scan["word_count"],
+        "min_words": scan["min_words"],
+        "abstained": scan["abstained"],
+        "abstention_reason": scan["abstention_reason"],
+        "c2pa_probe": scan["c2pa_probe"],
+        "provenance_asymmetries": scan["provenance_asymmetries"],
+        "watermark_count": scan["watermark_count"],
+        "invisible_char_count": scan["invisible_char_count"],
+        "homoglyph_count": scan["homoglyph_count"],
+        "watermark_codepoints": scan["watermark_codepoints"],
+        "flagged_axes": scan["flagged_axes"],
+        "rewrite_count": len(scan["rewrites"]),
+        "rewrites": scan["rewrites"][:20],
+        "stylometric_ai_likelihood_score": scan["stylometric_ai_likelihood_score"],
+        "clarity_hygiene_score": scan["clarity_hygiene_score"],
+        "fairness_and_bounds": scan["fairness_and_bounds"],
+        "cleaned_text_available": True,
+        "disclaimer": scan["disclaimer"],
+    }
+    score_txt = (
+        "ABSTAINED (<60 words)"
+        if scan["abstained"]
+        else f"Hygiene: **{scan['clarity_hygiene_score']}/100** | Stylometric Index: **{scan['stylometric_ai_likelihood_score']}/100**"
+    )
+    stats = [
+        f"Scope: **{target_label}** (`{scan['locale']}`, {scan['word_count']}w) | {score_txt} | "
+        f"Layer 2 Unicode Hygiene: **{scan['watermark_count']}** | Flagged axes: **{len(scan['flagged_axes'])}** | "
+        f"Paired CriticMarkup rewrites: **{len(scan['rewrites'])}**",
+        f"*{FORENSICS_TEMPORAL_VALIDITY_NOTICE}*",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown("AI Signature & Watermark Auditor", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
 
 
 def _precheck_anti_slop_de_ai_humanizer(bundle: Dict[str, Any]) -> Dict[str, Any]:
     target_label, text, _chapters = _select_target_prose(bundle, prefer_active=True)
-    words = _WORD_RE.findall(text)
-    sentences = _split_sentences(text)
-    low = text.lower()
+    locale = normalize_english_locale(bundle.get("locale") or DEFAULT_ENGLISH_LOCALE)
+    scan = scan_ai_signatures_and_watermarks(text, locale=locale)
+    axes = scan["axes"]
     findings: List[Dict[str, Any]] = []
 
-    slop_hits: Dict[str, int] = {}
-    for phrase in _AI_SLOP_LEXICON:
-        cnt = len(re.findall(r"\b" + re.escape(phrase) + r"\b", low))
-        if cnt > 0:
-            slop_hits[phrase] = cnt
-    not_x_hits = _NOT_X_BUT_Y_RE.findall(text)
-    em_dashes = len(re.findall(r"—|--", text))
-    stock_openers = _STOCK_OPENER_RE.findall(text)
+    slop_hits: Dict[str, int] = dict(axes["rlhf_excess_word_clusters"]["all_cliche_term_counts"])
+    rhet = axes["rhetorical_templates_and_sycophancy"]
+    comp = axes["grammatical_compression_and_register"]
+    ec = axes["epistemic_and_workflow_cruft"]
+    em_hist = axes["historical_indicator_em_dash"]
 
-    sent_lens = [_word_count(s) for s in sentences]
-    if len(sent_lens) >= 5:
-        mean_l = sum(sent_lens) / len(sent_lens)
-        std_l = (sum((x - mean_l) ** 2 for x in sent_lens) / len(sent_lens)) ** 0.5
-        cv = round(std_l / max(1.0, mean_l), 3)
-    else:
-        cv = 0.5
+    not_x_count = int(rhet["negative_parallelism_count"])
+    rule_of_three_count = int(rhet["rule_of_three_count"])
+    em_dashes = int(em_hist["em_dash_count"])
+    stock_openers = int(rhet["sentence_opener_count"])
+    cv = comp["burstiness_cv"] if comp["burstiness_cv"] is not None else 0.5
+    word_count = scan["word_count"]
 
-    if slop_hits:
+    if scan["watermark_count"] > 0:
         findings.append({
             "severity": "warn",
-            "category": "ai_slop_lexicon",
-            "message": "Stock AI clichés detected: "
-            + ", ".join(f"`{k}` ({v}x)" for k, v in list(slop_hits.items())[:7]),
+            "category": "unicode_obfuscation_hygiene",
+            "message": (
+                f"Found {scan['watermark_count']} invisible Unicode/homoglyph character(s) "
+                "(Layer 2 unicode_obfuscation_hygiene, NOT SynthID-Text/textGrain); strip via `cleaned_text`."
+            ),
         })
-    if not_x_hits:
+    if ec["leaked_cruft_count"] > 0:
+        findings.append({
+            "severity": "error",
+            "category": "leaked_workflow_cruft",
+            "message": f"Found {ec['leaked_cruft_count']} leaked assistant/workflow artifact(s) to strip before sharing.",
+        })
+    if slop_hits:
+        distinct_n = axes["rlhf_excess_word_clusters"]["distinct_lemma_count"]
+        findings.append({
+            "severity": "warn" if distinct_n >= 2 else "info",
+            "category": "ai_slop_lexicon",
+            "message": (
+                f"RLHF cliché terms ({distinct_n} distinct lemma(s)): "
+                + ", ".join(f"`{k}` ({v}x)" for k, v in list(slop_hits.items())[:7])
+                + (" (isolated word — polish only if unnatural)." if distinct_n < 2 else ".")
+            ),
+        })
+    if not_x_count > 0:
         findings.append({
             "severity": "warn",
             "category": "formulaic_antithesis",
-            "message": f"Found {len(not_x_hits)} formulaic `not merely X, but Y` contrast construction(s).",
+            "message": f"Found {not_x_count} negative-parallelism construction(s) (`not just/only/about X, ... Y`).",
         })
-    if len(words) >= 50 and em_dashes > max(3, len(words) // 65):
+    if rule_of_three_count > 0:
         findings.append({
             "severity": "info",
-            "category": "em_dash_overuse",
-            "message": f"High em-dash frequency ({em_dashes} in {len(words)} words); vary punctuation.",
+            "category": "rule_of_three_triplets",
+            "message": f"Found {rule_of_three_count} compulsive rule-of-three modifier triplet(s); tighten to concrete prose.",
         })
-    if len(stock_openers) >= 3:
+    if comp["nominalisation_dense"]:
+        findings.append({
+            "severity": "info",
+            "category": "nominalisation_bloat",
+            "message": (
+                f"Heavy nominalisation density ({comp['nominalisation_count']} hits, "
+                f"{comp['nominalisation_per_100_words']}/100w); convert abstract nouns to active verbs."
+            ),
+        })
+    if stock_openers >= 3:
         findings.append({
             "severity": "info",
             "category": "staged_openers",
-            "message": f"Detected {len(stock_openers)} formulaic transition openers (`Moreover,`, `Furthermore,`, `Additionally,`).",
+            "message": f"Detected {stock_openers} formulaic transition openers (`Moreover,`, `Furthermore,`, `Additionally,`).",
         })
-    if len(sent_lens) >= 6 and cv < 0.25:
+    if comp["burstiness_flagged"]:
         findings.append({
             "severity": "info",
             "category": "robotic_uniform_cadence",
             "message": f"Low sentence-length burstiness (CV={cv} < 0.25); mix crisp short sentences with analytical ones.",
         })
+    if rhet["grandiose_closer_count"] > 0:
+        findings.append({
+            "severity": "warn",
+            "category": "generic_wrapup_closer",
+            "message": f"Detected {rhet['grandiose_closer_count']} grandiose/vague wrap-up closer(s).",
+        })
 
+    # Isolated em-dashes are NEVER penalised (historical_indicator_2022_sep2026, weight = 0.0)
     total_slop = sum(slop_hits.values())
-    cadence_score = max(0.0, round(100.0 - min(60, total_slop * 8) - len(not_x_hits) * 7 - max(0, len(stock_openers) - 2) * 5, 1))
+    cadence_score = max(
+        0.0,
+        round(
+            100.0
+            - min(50, total_slop * 7)
+            - not_x_count * 7
+            - rule_of_three_count * 4
+            - ec["leaked_cruft_count"] * 12
+            - max(0, stock_openers - 2) * 5
+            - min(20, scan["watermark_count"] * 4),
+            1,
+        ),
+    )
     metrics = {
+        "knowledge_baseline_date": FORENSICS_KNOWLEDGE_BASELINE_DATE,
+        "temporal_validity_notice": FORENSICS_TEMPORAL_VALIDITY_NOTICE,
+        "watermark_non_evasion_disclaimer": HUMANISER_NON_EVASION_DISCLAIMER,
         "target": target_label,
-        "word_count": len(words),
+        "locale": scan["locale"],
+        "word_count": word_count,
+        "abstained": scan["abstained"],
         "slop_lexicon_hits": slop_hits,
-        "not_x_but_y_hits": len(not_x_hits),
+        "not_x_but_y_hits": not_x_count,
+        "rule_of_three_count": rule_of_three_count,
+        "nominalisation_count": comp["nominalisation_count"],
+        "leaked_cruft_count": ec["leaked_cruft_count"],
         "em_dash_count": em_dashes,
-        "stock_opener_count": len(stock_openers),
+        "em_dash_weight": 0.0,
+        "stock_opener_count": stock_openers,
         "sentence_length_cv": cv,
         "human_cadence_score": cadence_score,
+        "watermark_count": scan["watermark_count"],
+        "flagged_axes": scan["flagged_axes"],
+        "rewrite_count": len(scan["rewrites"]),
+        "rewrites": scan["rewrites"][:20],
+        "provenance_asymmetries": scan["provenance_asymmetries"],
+        "fairness_and_bounds": scan["fairness_and_bounds"],
     }
     stats = [
-        f"Scope: **{target_label}** | Human Cadence Score: **{cadence_score}/100** | Cliché hits: **{total_slop}** | `not-X-but-Y`: **{len(not_x_hits)}** | Burstiness CV: **{cv}**",
+        f"Scope: **{target_label}** (`{scan['locale']}`) | Human Cadence Score: **{cadence_score}/100** | "
+        f"RLHF hits: **{total_slop}** | Negative parallelism: **{not_x_count}** | Rule-of-three: **{rule_of_three_count}** | "
+        f"Layer 2 Unicode: **{scan['watermark_count']}** | CriticMarkup rewrites: **{len(scan['rewrites'])}**",
+        f"*{HUMANISER_NON_EVASION_DISCLAIMER}*",
+        f"*{FORENSICS_TEMPORAL_VALIDITY_NOTICE}*",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("Anti-Slop & De-AI Humanizer", findings, stats),
+        "summary_markdown": _format_precheck_markdown("Anti-Slop & De-AI Humaniser", findings, stats),
+        "findings": findings,
+        "metrics": metrics,
+    }
+
+
+def _precheck_ai_provenance_c2pa_and_forensics_playbook(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Deterministic offline pre-check for the 67th built-in skill:
+    `ai_provenance_c2pa_and_forensics_playbook`.
+    Operationalises the 24 December 2026 5-Step Practical Verification Playbook,
+    Layer 1 C2PA v2.5 probe, Multimodal Human-AI Triage, Commercial-Safe vs
+    Non-Commercial Open-Source Tool Directory, and ChronoDiff/Git drafting-history
+    verification.
+    """
+    target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
+    locale = normalize_english_locale(bundle.get("locale") or DEFAULT_ENGLISH_LOCALE)
+    low = text.lower()
+    findings: List[Dict[str, Any]] = []
+
+    # Step 1: Run Layer 1 C2PA v2.5 probe on optional asset or embedded text markers
+    asset_path = bundle.get("asset_path")
+    asset_bytes = bundle.get("asset_bytes")
+    if asset_bytes is not None:
+        c2pa_probe = probe_c2pa_provenance(asset_bytes, filename=str(asset_path) if asset_path else None)
+    elif asset_path is not None and os.path.isfile(str(asset_path)):
+        c2pa_probe = probe_c2pa_provenance(asset_path)
+    else:
+        c2pa_probe = probe_c2pa_provenance(text.encode("utf-8"), filename=f"{target_label}.md")
+
+    if c2pa_probe["c2pa_detected"]:
+        findings.append({
+            "severity": "info",
+            "category": "c2pa_v25_markers_found",
+            "message": (
+                f"Layer 1 C2PA v2.5 markers detected ({', '.join(c2pa_probe['markers'])}; "
+                f"assertions={c2pa_probe['assertions'] or ['none']}, "
+                f"digitalSourceType={c2pa_probe['digital_source_types'] or ['unspecified']}, "
+                f"crypto={c2pa_probe['crypto_indicators'] or ['unspecified']}). "
+                "Verify signature chain against the C2PA Trust List via `c2patool`/`c2pa-python`."
+            ),
+        })
+    else:
+        findings.append({
+            "severity": "info",
+            "category": "c2pa_no_provenance_signal",
+            "message": (
+                "Layer 1 C2PA v2.5 probe: no provenance signal found. "
+                "Provenance Asymmetry #1: absence of an active mark NEVER proves human origin."
+            ),
+        })
+
+    # Step 3 & 4: Check text scan for abstention / epistemic cruft / citation verification
+    scan = scan_ai_signatures_and_watermarks(text, locale=locale)
+    if scan["abstained"]:
+        findings.append({
+            "severity": "info",
+            "category": "short_text_abstention_gate",
+            "message": str(scan["abstention_reason"]),
+        })
+    ec = scan["axes"]["epistemic_and_workflow_cruft"]
+    if ec["flagged"]:
+        findings.append({
+            "severity": "error",
+            "category": "epistemic_and_workflow_cruft",
+            "message": (
+                f"Step 4 Hard Evidence Alert: {ec['leaked_cruft_count']} leaked workflow artifact(s), "
+                f"{ec['malformed_doi_count']} malformed DOI(s), {ec['suspicious_citation_count']} "
+                "placeholder citation(s) — verify every DOI and author-title pair against CrossRef/OpenAlex."
+            ),
+        })
+
+    # Check non-commercial tool licence traps mentioned in manuscript/pipeline plans
+    non_comm_mentions = [
+        tool["name"]
+        for tool in OPENSOURCE_FORENSICS_DIRECTORY
+        if not tool["commercial_safe"] and tool["name"].lower().split()[0] in low
+    ]
+    if non_comm_mentions:
+        findings.append({
+            "severity": "warn",
+            "category": "non_commercial_detector_licence_warning",
+            "message": (
+                f"Non-commercial / restricted forensic tool(s) referenced ({', '.join(non_comm_mentions)}): "
+                "TruFor (non-profit only), Stable Signature (CC-BY-NC), DeepfakeBench (CC BY-NC 4.0), and "
+                "Binoculars (BSD-3-Clause, README notes academic use). Prefer MIT/Apache-2.0 tools "
+                "(c2pa-rs, Desklib, Tylo, RADAR, ModernBERT, GigaCheck, Community Forensics, UnivFD, "
+                "DeMamba, W2V2-AASIST, AudioSeal, VideoSeal/PixelSeal) for commercial pipelines."
+            ),
+        })
+
+    # Check ChronoDiff / Git timestamped drafting-history evidence
+    has_git_or_chronodiff = bool(
+        bundle.get("git_history")
+        or bundle.get("chronodiff_snapshots")
+        or bundle.get("revisions")
+        or re.search(r"\b(?:chronodiff|git\s+log|git\s+commit|version\s+history|drafting\s+history|overleaf\s+history)\b", low)
+    )
+    if not has_git_or_chronodiff:
+        findings.append({
+            "severity": "info",
+            "category": "chronodiff_git_history_check",
+            "message": (
+                "Step 4 Creation-Process Record: no ChronoDiff snapshot or Git commit-history metadata "
+                "attached; preserve timestamped incremental revisions for defensible authorship corroboration."
+            ),
+        })
+
+    # Check multimodal media references in project
+    media_mentioned: List[str] = []
+    if re.search(r"\.(?:png|jpe?g|webp|avif|heic)\b|\b(?:face|photo|portrait|image)\b", low):
+        media_mentioned.append("image")
+    if re.search(r"\.(?:mp4|mov|mkv|webm)\b|\b(?:video|deepfake|sora|veo|runway)\b", low):
+        media_mentioned.append("video")
+    if re.search(r"\.(?:wav|mp3|m4a|flac|opus)\b|\b(?:audio|voice\s+clon|tts|speech|vocoder)\b", low):
+        media_mentioned.append("audio")
+    if media_mentioned:
+        findings.append({
+            "severity": "info",
+            "category": "multimodal_human_ai_triage",
+            "message": (
+                f"Multimodal asset cues detected ({', '.join(media_mentioned)}): isolate active provenance "
+                "rails from passive classifiers (Step 2) and guard against AI hyperrealism (images) and "
+                "the liar's dividend (audio genuine accuracy fell 72.7% -> 64.1% by 2026)."
+            ),
+        })
+
+    commercial_safe_tools = [t["name"] for t in OPENSOURCE_FORENSICS_DIRECTORY if t["commercial_safe"]]
+    non_commercial_tools = [t["name"] for t in OPENSOURCE_FORENSICS_DIRECTORY if not t["commercial_safe"]]
+
+    metrics = {
+        "knowledge_baseline_date": FORENSICS_KNOWLEDGE_BASELINE_DATE,
+        "temporal_validity_notice": FORENSICS_TEMPORAL_VALIDITY_NOTICE,
+        "target": target_label,
+        "locale": locale,
+        "c2pa_probe": c2pa_probe,
+        "provenance_asymmetries": list(PROVENANCE_ASYMMETRIES),
+        "five_step_playbook": list(FIVE_STEP_VERIFICATION_PLAYBOOK),
+        "multimodal_triage": MULTIMODAL_HUMAN_AI_TRIAGE,
+        "opensource_directory": list(OPENSOURCE_FORENSICS_DIRECTORY),
+        "commercial_safe_tool_count": len(commercial_safe_tools),
+        "non_commercial_warning_tools": non_commercial_tools,
+        "non_commercial_mentions_in_text": non_comm_mentions,
+        "has_chronodiff_or_git_history": has_git_or_chronodiff,
+        "media_modalities_mentioned": media_mentioned,
+        "abstained": scan["abstained"],
+        "fairness_and_bounds": FAIRNESS_AND_BOUNDS_METADATA,
+    }
+    stats = [
+        f"Scope: **{target_label}** | C2PA v2.5 Status: **{c2pa_probe['status']}** | "
+        f"Directory: **{len(commercial_safe_tools)} commercial-safe (MIT/Apache-2.0)** + "
+        f"**{len(non_commercial_tools)} restricted/non-commercial warnings** | "
+        f"ChronoDiff/Git history: **{'present' if has_git_or_chronodiff else 'not attached'}**",
+        f"*{FORENSICS_TEMPORAL_VALIDITY_NOTICE}*",
+    ]
+    return {
+        "summary_markdown": _format_precheck_markdown(
+            "AI Provenance, C2PA v2.5 & Forensics Playbook", findings, stats
+        ),
         "findings": findings,
         "metrics": metrics,
     }
@@ -6183,7 +8389,7 @@ def _precheck_stageplay_poetry_and_prose_rhythm_coach(bundle: Dict[str, Any]) ->
 
 
 # ==============================================================================
-# Built-In 65-Skill Unified Catalogue (Suites A–K, each prompt < 220 tokens)
+# Built-In 67-Skill Unified Catalogue (Suites A–K, each prompt < 220 tokens)
 # ==============================================================================
 
 _CAT_A = SKILL_SUITES["A"]["category"]
@@ -6495,7 +8701,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         category=_CAT_B,
     ),
     # --------------------------------------------------------------------------
-    # Suite C — Academic Prose, Clarity, Style & Humanization (6)
+    # Suite C — Academic Prose, Clarity, Style & Humanisation (7)
     # --------------------------------------------------------------------------
     OfflineAISkill(
         skill_id="academic_rigor_style",
@@ -6524,17 +8730,22 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="anti_slop_de_ai_humanizer",
-        name="Anti-Slop & De-AI Humanizer",
+        name="Anti-Slop & De-AI Humaniser",
         description=(
-            "Hunts stock AI clichés, 'not X, but Y' antitheses, em-dash overuse, "
-            "staged transition openers, and robotic uniform sentence cadence."
+            "Rewrites flagged RLHF clusters, negative parallelism, rule-of-three triplets, "
+            "nominalisation bloat, leaked workflow cruft, and grandiose closers into clear "
+            "UK/regional English CriticMarkup while preserving numbers, citations, equations, "
+            "and domain terms (clarity only — never defeats statistical watermarks)."
         ),
         system_prompt=(
-            "You are an offline prose humanizer stripping synthetic AI tells while keeping "
-            "100% of verified facts, citations, and voice intact. Rely strictly on the "
-            "verified pre-check hits and excerpt below; never fabricate claims. Output "
-            "concise Markdown showing direct, natural human rewrites removing flagged "
-            "clichés, formulaic contrasts, staged openers, and monotonous cadence."
+            "You are an offline prose humaniser ("
+            + FORENSICS_TEMPORAL_VALIDITY_NOTICE
+            + ") Rewrite RLHF clusters, negative parallelism, rule-of-three triplets, "
+            "nominalisation bloat, leaked workflow cruft, and grandiose closers into clear "
+            "UK/regional English CriticMarkup preserving 100% of verified numbers, citations, "
+            "equations, and domain terms. Never penalise isolated em-dashes. State explicitly "
+            "that edits improve human clarity only and NEVER claim to defeat key-gated "
+            "statistical watermarks (SynthID-Text, Claude, textGrain)."
         ),
         scope="active_chapter",
         modules=("overview", "prose"),
@@ -6542,6 +8753,60 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         max_predict=440,
         builtin=True,
         precheck_fn=_precheck_anti_slop_de_ai_humanizer,
+        suite="C",
+        category=_CAT_C,
+    ),
+    OfflineAISkill(
+        skill_id="ai_signature_watermark_auditor",
+        name="AI Signature & Watermark Auditor",
+        description=(
+            "4-layer offline auditor (24 Dec 2026): enforces the 60-word short-text abstention "
+            "gate, Layer 2 unicode_obfuscation_hygiene (NOT SynthID-Text/textGrain), Layer 3 "
+            "leaked cruft/malformed DOIs, RLHF clusters (>=2 lemmas), grammatical compression, "
+            "rhetorical templates, historical em-dash demotion (weight=0), and Layer 4 bounds."
+        ),
+        system_prompt=(
+            "You are an offline 4-layer AI forensics and Unicode hygiene auditor ("
+            + FORENSICS_TEMPORAL_VALIDITY_NOTICE
+            + ") Enforce the 60-word short-text abstention gate, separate Layer 2 "
+            "unicode_obfuscation_hygiene from key-gated watermarks (SynthID-Text/Claude/textGrain), "
+            "prioritise leaked cruft and malformed DOIs, flag only RLHF clusters (>=2 lemmas, "
+            "never single words), keep isolated em-dashes advisory (weight=0), and cite Layer 4 "
+            "fairness bounds. NEVER claim definitive AI authorship detection."
+        ),
+        scope="active_chapter",
+        modules=("overview", "prose"),
+        temperature=0.2,
+        max_predict=440,
+        builtin=True,
+        precheck_fn=_precheck_ai_signature_watermark_auditor,
+        suite="C",
+        category=_CAT_C,
+    ),
+    OfflineAISkill(
+        skill_id="ai_provenance_c2pa_and_forensics_playbook",
+        name="AI Provenance, C2PA v2.5 & Forensics Playbook",
+        description=(
+            "Operationalises the 24 Dec 2026 5-Step Verification Playbook, Layer 1 C2PA v2.5 "
+            "Content Credentials probe, Multimodal Human-AI Triage (Text/Image/Video/Audio), "
+            "commercial-safe MIT/Apache-2.0 vs CC-BY-NC/TruFor tool directory, and "
+            "ChronoDiff/Git drafting-history verification."
+        ),
+        system_prompt=(
+            "You are an offline AI provenance, C2PA v2.5, and multimodal forensics advisor ("
+            + FORENSICS_TEMPORAL_VALIDITY_NOTICE
+            + ") Apply the 5-Step Verification Playbook, 3 Core Provenance Asymmetries "
+            "(missing marks never prove human origin), multimodal triage (AI hyperrealism, "
+            "liar's dividend), commercial-safe MIT/Apache-2.0 vs non-commercial CC-BY-NC/TruFor "
+            "licences, and ChronoDiff/Git drafting-history checks. Never treat passive scores or "
+            "missing watermarks as sole proof of authorship."
+        ),
+        scope="entire_project",
+        modules=("overview", "prose"),
+        temperature=0.2,
+        max_predict=450,
+        builtin=True,
+        precheck_fn=_precheck_ai_provenance_c2pa_and_forensics_playbook,
         suite="C",
         category=_CAT_C,
     ),
@@ -7779,7 +10044,16 @@ SKILL_ALIASES: Dict[str, str] = {
     "summarizer": "executive_summarizer",
     "academic_style": "academic_rigor_style",
     "humanizer": "anti_slop_de_ai_humanizer",
+    "humaniser": "anti_slop_de_ai_humanizer",
     "de_ai_humanizer": "anti_slop_de_ai_humanizer",
+    "de_ai_humaniser": "anti_slop_de_ai_humanizer",
+    "watermark_auditor": "ai_signature_watermark_auditor",
+    "ai_watermark_auditor": "ai_signature_watermark_auditor",
+    "ai_signature_auditor": "ai_signature_watermark_auditor",
+    "c2pa_playbook": "ai_provenance_c2pa_and_forensics_playbook",
+    "c2pa_forensics": "ai_provenance_c2pa_and_forensics_playbook",
+    "ai_forensics_playbook": "ai_provenance_c2pa_and_forensics_playbook",
+    "ai_provenance_playbook": "ai_provenance_c2pa_and_forensics_playbook",
     "bloat_trimmer": "conciseness_bloat_trimmer",
     "dialect_auditor": "dialect_and_grammar_consistency_auditor",
     "readability_coach": "readability_and_cognitive_load_coach",
@@ -7873,9 +10147,29 @@ _SKILL_ROUTING_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "executive_summarizer": ("executive summary", "corkboard", "summarize", "summarise", "progress snapshot", "brief"),
     # Suite C
     "academic_rigor_style": ("academic rigor", "academic rigour", "passive voice", "hedging", "plain english", "scholarly prose"),
-    "anti_slop_de_ai_humanizer": ("humanize", "humanise", "ai slop", "de-ai", "delve", "cliche", "cliché", "robotic", "em dash", "sounds like ai"),
+    "anti_slop_de_ai_humanizer": (
+        "humanize", "humanise", "humanizer", "humaniser", "ai slop", "de-ai",
+        "delve", "cliche", "cliché", "robotic", "em dash", "sounds like ai",
+        "ai watermark", "ai watermarks",
+    ),
+    "ai_signature_watermark_auditor": (
+        "watermark", "watermarks", "ai watermark", "ai watermarks",
+        "ai signature", "ai signatures", "invisible unicode", "zero-width",
+        "zero width", "zwsp", "homoglyph", "homoglyphs", "hidden character",
+        "hidden characters", "burstiness", "ai tell", "ai tells", "stylometric",
+        "unicode obfuscation", "rlhf cluster", "malformed doi",
+    ),
+    "ai_provenance_c2pa_and_forensics_playbook": (
+        "c2pa", "content credentials", "jumbf", "synthid", "textgrain",
+        "audioseal", "videoseal", "pixelseal", "markllm", "desklib", "tylo",
+        "binoculars", "fast-detectgpt", "radar", "detective", "detree",
+        "modernbert", "gigacheck", "community forensics", "univfd", "demamba",
+        "w2v2-aasist", "trufor", "deepfake", "liar's dividend", "hyperrealism",
+        "verification playbook", "forensics playbook", "ai provenance",
+        "provenance", "drafting history", "ml-dsa", "digitalSourceType",
+    ),
     "conciseness_bloat_trimmer": ("concise", "bloat", "wordy", "trim", "cut words", "nominalisation", "nominalization", "long sentence"),
-    "dialect_and_grammar_consistency_auditor": ("british", "american", "uk spelling", "us spelling", "en-gb", "en-za", "grammar", "styleguard", "dialect"),
+    "dialect_and_grammar_consistency_auditor": ("british", "american", "indian english", "australian english", "south african english", "uk spelling", "us spelling", "en-gb", "en-in", "en-au", "en-za", "en-us", "grammar", "styleguard", "dialect"),
     "readability_and_cognitive_load_coach": ("readability", "flesch", "gunning fog", "cognitive load", "prosepulse", "grade level", "sentence wall"),
     "tone_and_audience_calibrator": ("tone", "register", "audience", "contractions", "formal", "informal", "hyperbole"),
     # Suite D
@@ -8075,6 +10369,20 @@ _DOC_CONTEXT_DETECTORS: Tuple[Tuple[str, re.Pattern, Tuple[Tuple[str, float], ..
         (("career_cv_and_executive_comms_coach", 4.8),),
     ),
     (
+        "invisible_unicode_watermarks",
+        re.compile(r"[\u200b\u200c\u200d\u2060\u00ad\u202f\ufeff]"),
+        (("ai_signature_watermark_auditor", 5.5), ("anti_slop_de_ai_humanizer", 2.5)),
+    ),
+    (
+        "c2pa_and_provenance_forensics",
+        re.compile(
+            r"\b(?:c2pa|jumbf|caBX|SynthID|textGrain|AudioSeal|VideoSeal|PixelSeal|"
+            r"DeMamba|W2V2-AASIST|trainedAlgorithmicMedia|digitalSourceType|ML-DSA)\b",
+            re.IGNORECASE,
+        ),
+        (("ai_provenance_c2pa_and_forensics_playbook", 5.2), ("ai_signature_watermark_auditor", 2.0)),
+    ),
+    (
         "stageplay_or_poetry",
         re.compile(
             r"(?:^\s*(?:ACT\s+[IVX0-9]+|SCENE\s+[IVX0-9]+|AT RISE:|LIGHTS UP|BLACKOUT|CURTAIN)\b|"
@@ -8111,7 +10419,7 @@ def route_relevant_skills(
     """
     Deterministic, zero-RAM (<5 ms) Always-On Auto-Skill Router.
 
-    Scores all 65 built-in skills plus any custom per-project `.md` skills against
+    Scores all 67 built-in skills plus any custom per-project `.md` skills against
     BOTH the user's prompt intent and active document-context signals, returning
     the top `top_k` ranked skill matches with transparent match reasons.
     """
@@ -8716,11 +11024,23 @@ def build_full_project_context(
 # ==============================================================================
 
 _SNAPSHOTS_SUBDIR = ".multi_writer_snapshots"
-_EDITABLE_TEXT_EXTS = frozenset({
+_PROTECTED_PROJECT_SEGMENTS = frozenset({
+    ".git",
+    _SNAPSHOTS_SUBDIR.lower(),
+    ".hg",
+    ".svn",
+    ".ssh",
+    ".gnupg",
+})
+_SAFE_PROSE_DOCUMENT_EXTS = frozenset({
     ".md", ".tex", ".txt", ".rst", ".qmd", ".fountain", ".bib", ".ris",
     ".json", ".yaml", ".yml", ".toml", ".csv", ".tsv", ".sql", ".mmd",
-    ".mwreview", ".hhreview", ".html", ".xml", ".css", ".py", ".r",
+    ".mwreview", ".hhreview", ".html", ".xml", ".css",
 })
+_CODE_SCRIPT_EXTS = frozenset({
+    ".py", ".r", ".sh", ".bat", ".ps1", ".js",
+})
+_EDITABLE_TEXT_EXTS = _SAFE_PROSE_DOCUMENT_EXTS
 
 
 def accept_criticmarkup_changes(text: str) -> str:
@@ -8830,27 +11150,56 @@ class ManuscriptEditAction:
 ProjectEditAction = ManuscriptEditAction
 
 
-def _resolve_jailed_project_file(project_root: str, rel_path: str) -> Tuple[str, str]:
+def _safe_finite_int(value: Any, name: str) -> int:
+    """Strictly validates that `value` is a finite integer (rejects bool, NaN, Inf, floats, non-ints)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be a finite integer, got {value!r}.")
+    return int(value)
+
+
+def _resolve_jailed_project_file(
+    project_root: str,
+    rel_path: str,
+    *,
+    allow_code_writes: bool = False,
+) -> Tuple[str, str]:
     """
     Strictly jails `rel_path` inside `project_root` via `PathSecurity.safe_join`,
     blocking `..` traversal, absolute escapes, NUL bytes, symlinks at any level,
-    and writes into `.git` or `.multi_writer_snapshots`.
+    protected internal directories (`.git`, `.multi_writer_snapshots`, `.hg`,
+    `.svn`, `.ssh`, `.gnupg`) at any depth, dotfiles and extensionless files,
+    and executable script writes unless `allow_code_writes=True`.
     """
     if not project_root or not os.path.isdir(str(project_root)):
         raise SecurityError("Invalid or missing project_root for manuscript interaction.")
-    raw_rel = str(rel_path or "").strip()
-    if not raw_rel or "\x00" in raw_rel:
-        raise SecurityError("Empty or NUL-containing path rejected.")
+    raw_input = str(rel_path or "")
+    # Reject ALL ASCII control characters (0x00..0x1F and 0x7F) BEFORE .strip()!
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_input):
+        raise SecurityError(f"Control character rejected in project path: '{raw_input!r}'")
+    raw_rel = raw_input.strip()
+    if not raw_rel:
+        raise SecurityError("Empty path rejected.")
     if os.path.isabs(raw_rel) or raw_rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", raw_rel):
         raise SecurityError(f"Absolute path outside project jail rejected: '{raw_rel}'")
 
     real_root = os.path.realpath(os.path.abspath(str(project_root)))
+    raw_parts = [p for p in raw_input.replace("\\", "/").split("/") if p]
+    if any(p.rstrip(". ") != p for p in raw_parts):
+        raise SecurityError(f"Trailing dot or space path segment rejected inside project jail: '{raw_input}'")
     norm_rel = raw_rel.replace("\\", "/")
     parts = [p for p in norm_rel.split("/") if p]
     if not parts or any(p in (".", "..") for p in parts):
         raise SecurityError(f"Path traversal segment rejected: '{raw_rel}'")
-    if parts[0] in (".git", _SNAPSHOTS_SUBDIR):
+    if any(p.startswith(".") for p in parts):
+        raise SecurityError(f"Hidden/dot-prefixed path segment rejected inside project jail: '{raw_rel}'")
+    if any(p.rstrip(". ") != p for p in parts):
+        raise SecurityError(f"Trailing dot or space path segment rejected inside project jail: '{raw_rel}'")
+    if any(p.rstrip(". ").lower() in _PROTECTED_PROJECT_SEGMENTS for p in parts):
         raise SecurityError(f"Protected internal project directory rejected: '{raw_rel}'")
+
+    basename = parts[-1]
+    if basename.startswith("."):
+        raise SecurityError(f"Dotfile target rejected inside project jail: '{raw_rel}'")
 
     # Walk each path segment to refuse any symlink component before resolving
     cur = real_root
@@ -8862,8 +11211,17 @@ def _resolve_jailed_project_file(project_root: str, rel_path: str) -> Tuple[str,
     safe_target = PathSecurity.safe_join(real_root, norm_rel)
     if os.path.islink(safe_target):
         raise SecurityError(f"Target symlink blocked: '{raw_rel}'")
-    ext = os.path.splitext(safe_target)[1].lower()
-    if ext and ext not in _EDITABLE_TEXT_EXTS:
+    ext = os.path.splitext(basename)[1].lower()
+    if not ext:
+        raise SecurityError(
+            f"Extensionless file '{basename}' blocked; LocalMuse requires an explicit safe document extension."
+        )
+    if ext in _CODE_SCRIPT_EXTS and not allow_code_writes:
+        raise SecurityError(
+            f"Executable script extension '{ext}' blocked by default (pass allow_code_writes=True to opt in)."
+        )
+    allowed_exts = _SAFE_PROSE_DOCUMENT_EXTS | (_CODE_SCRIPT_EXTS if allow_code_writes else frozenset())
+    if ext not in allowed_exts:
         raise SecurityError(f"Non-text artifact extension '{ext}' blocked for LocalMuse text edits.")
     return safe_target, norm_rel
 
@@ -8893,8 +11251,9 @@ class ManuscriptInteraction:
     Direct Apply with automatic pre-edit snapshot undo.
     """
 
-    def __init__(self, project_root: Optional[str] = None) -> None:
+    def __init__(self, project_root: Optional[str] = None, *, allow_code_writes: bool = False) -> None:
         self.project_root: Optional[str] = os.path.realpath(os.path.abspath(project_root)) if project_root else None
+        self.allow_code_writes: bool = bool(allow_code_writes)
         self._undo_stack: List[Dict[str, Any]] = []
 
     @staticmethod
@@ -8915,8 +11274,10 @@ class ManuscriptInteraction:
         cmt_tag = cls._format_comment_tag(action.comment, action.author)
 
         if action.action_type == "replace_range":
-            s = 0 if action.start is None else max(0, min(len(src), int(action.start)))
-            e = len(src) if action.end is None else max(s, min(len(src), int(action.end)))
+            s_raw = 0 if action.start is None else _safe_finite_int(action.start, "start")
+            e_raw = len(src) if action.end is None else _safe_finite_int(action.end, "end")
+            s = max(0, min(len(src), s_raw))
+            e = max(s, min(len(src), e_raw))
             old_seg = src[s:e]
             rep = str(action.new_text or "")
             if mode == "tracked":
@@ -8927,7 +11288,7 @@ class ManuscriptInteraction:
 
         if action.action_type == "rewrite_paragraph":
             spans = _locate_paragraph_spans(src)
-            idx = 0 if action.paragraph_index is None else int(action.paragraph_index)
+            idx = 0 if action.paragraph_index is None else _safe_finite_int(action.paragraph_index, "paragraph_index")
             if idx < 0:
                 idx = len(spans) + idx
             if not spans or idx < 0 or idx >= len(spans):
@@ -8948,7 +11309,7 @@ class ManuscriptInteraction:
             if pos_kind == "start":
                 updated = rendered + ("\n\n" + src if src else "")
             elif pos_kind == "at_offset" and action.start is not None:
-                off = max(0, min(len(src), int(action.start)))
+                off = max(0, min(len(src), _safe_finite_int(action.start, "offset")))
                 updated = src[:off] + rendered + src[off:]
             elif pos_kind == "after_heading" and action.heading:
                 target_h = str(action.heading).strip().lower()
@@ -8977,7 +11338,7 @@ class ManuscriptInteraction:
                 idx = src.find(anc) + len(anc)
                 updated = src[:idx] + tag + src[idx:]
             elif action.start is not None:
-                off = max(0, min(len(src), int(action.start)))
+                off = max(0, min(len(src), _safe_finite_int(action.start, "offset")))
                 updated = src[:off] + tag + src[off:]
             else:
                 updated = (src.rstrip() + " " + tag) if src else tag
@@ -9077,6 +11438,7 @@ class ManuscriptInteraction:
         *,
         project_root: Optional[str] = None,
         rel_path: Optional[str] = None,
+        allow_code_writes: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Applies an edit as reviewable CriticMarkup (`{--old--}{++new++}` / `{>>note<<}`), with snapshot undo."""
         return self._apply_with_snapshot(
@@ -9085,6 +11447,7 @@ class ManuscriptInteraction:
             force_mode="tracked",
             project_root=project_root,
             rel_path=rel_path or action.rel_path,
+            allow_code_writes=allow_code_writes,
         )
 
     def apply_direct_with_snapshot_undo(
@@ -9094,6 +11457,7 @@ class ManuscriptInteraction:
         *,
         project_root: Optional[str] = None,
         rel_path: Optional[str] = None,
+        allow_code_writes: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Applies an edit directly AFTER creating an automatic pre-edit backup snapshot for 1-click undo."""
         return self._apply_with_snapshot(
@@ -9102,6 +11466,7 @@ class ManuscriptInteraction:
             force_mode="direct",
             project_root=project_root,
             rel_path=rel_path or action.rel_path,
+            allow_code_writes=allow_code_writes,
         )
 
     def _apply_with_snapshot(
@@ -9112,8 +11477,10 @@ class ManuscriptInteraction:
         force_mode: str,
         project_root: Optional[str],
         rel_path: Optional[str],
+        allow_code_writes: Optional[bool] = None,
     ) -> Dict[str, Any]:
         eff_root = project_root or self.project_root
+        eff_allow_code = self.allow_code_writes if allow_code_writes is None else bool(allow_code_writes)
         target_path: Optional[str] = None
         norm_rel: Optional[str] = None
         snapshot_path: Optional[str] = None
@@ -9121,10 +11488,15 @@ class ManuscriptInteraction:
         if rel_path is not None:
             if not eff_root:
                 raise SecurityError("project_root is required when targeting a project file path.")
-            target_path, norm_rel = _resolve_jailed_project_file(eff_root, rel_path)
+            target_path, norm_rel = _resolve_jailed_project_file(
+                eff_root, rel_path, allow_code_writes=eff_allow_code
+            )
             if os.path.isfile(target_path):
-                with open(target_path, "r", encoding="utf-8") as fh:
-                    orig_text = fh.read()
+                try:
+                    with open(target_path, "r", encoding="utf-8") as fh:
+                        orig_text = fh.read()
+                except UnicodeDecodeError as exc:
+                    raise ValueError("Target file is not valid UTF-8 text") from exc
             else:
                 orig_text = "" if text is None else str(text)
         else:
@@ -9150,6 +11522,7 @@ class ManuscriptInteraction:
             "rel_path": norm_rel,
             "target_path": target_path,
             "snapshot_path": snapshot_path,
+            "allow_code_writes": eff_allow_code,
             "original_text": orig_text,
             "original_sha256": orig_sha,
             "new_sha256": new_sha,
@@ -9192,7 +11565,11 @@ class ManuscriptInteraction:
             raise SecurityError("Snapshot integrity checksum mismatch during undo.")
 
         if rec.get("target_path") and rec.get("project_root") and rec.get("rel_path"):
-            jailed_target, _ = _resolve_jailed_project_file(rec["project_root"], rec["rel_path"])
+            jailed_target, _ = _resolve_jailed_project_file(
+                rec["project_root"],
+                rec["rel_path"],
+                allow_code_writes=bool(rec.get("allow_code_writes", False)),
+            )
             atomic_write(jailed_target, restored_text)
 
         return {
@@ -9245,10 +11622,16 @@ def parse_custom_skill_markdown(raw_text: str, skill_id: str, source_path: Optio
     """
     Parses a custom `<project>/ai_skills/<id>.md` file with YAML-like frontmatter
     (`name`, `description`, `suite`, `category`, `scope`, `temperature`, `max_predict`, `modules`)
-    + Markdown body.
+    + Markdown body. Enforces the 64 KiB (`_MAX_CUSTOM_SKILL_BYTES`) UTF-8 size cap.
     """
+    raw_str = "" if raw_text is None else str(raw_text)
+    raw_size = len(raw_str.encode("utf-8", errors="replace"))
+    if raw_size > _MAX_CUSTOM_SKILL_BYTES:
+        raise ValueError(
+            f"Custom skill markdown exceeds maximum allowed size ({raw_size} > {_MAX_CUSTOM_SKILL_BYTES} bytes UTF-8)."
+        )
     # Strip UTF-8 BOM if saved by external editors before checking for leading '---' frontmatter.
-    text = (raw_text or "").lstrip("\ufeff")
+    text = raw_str.lstrip("\ufeff")
     meta: Dict[str, str] = {}
     body = text.strip()
 
@@ -9315,7 +11698,7 @@ def parse_custom_skill_markdown(raw_text: str, skill_id: str, source_path: Optio
 
 
 class SkillRegistry:
-    """Registry managing all 65 built-in LocalMuse skills, Auto-Router, and custom `<project>/ai_skills/*.md`."""
+    """Registry managing all 67 built-in LocalMuse skills, Auto-Router, and custom `<project>/ai_skills/*.md`."""
 
     @staticmethod
     def get_builtin_skills() -> List[OfflineAISkill]:
@@ -9396,7 +11779,7 @@ class SkillRegistry:
                     continue
                 with open(fpath, "r", encoding="utf-8", errors="replace") as fh:
                     raw = fh.read(_MAX_CUSTOM_SKILL_BYTES + 1)
-                if len(raw) > _MAX_CUSTOM_SKILL_BYTES:
+                if len(raw.encode("utf-8", errors="replace")) > _MAX_CUSTOM_SKILL_BYTES:
                     continue
                 stem = os.path.splitext(fname)[0]
                 skill = parse_custom_skill_markdown(raw, skill_id=stem, source_path=fpath)
@@ -9412,7 +11795,7 @@ class SkillRegistry:
 
     @classmethod
     def list_skills(cls, project_root: Optional[str] = None) -> List[OfflineAISkill]:
-        """Lists all 65 built-in skills followed by custom per-project skills (if any)."""
+        """Lists all 67 built-in skills followed by custom per-project skills (if any)."""
         return list(BUILTIN_SKILLS) + cls.load_custom_skills(project_root)
 
     @classmethod
@@ -9489,7 +11872,6 @@ class SkillRegistry:
             raise ValueError(f"Cannot overwrite built-in skill ID '{safe_id}'. Choose a distinct custom ID.")
 
         skills_dir = cls._skills_dir(project_root)
-        os.makedirs(skills_dir, exist_ok=True)
         safe_fname = PathSecurity.sanitize_filename(f"{safe_id}.md")
         target_path = PathSecurity.safe_join(skills_dir, safe_fname)
 
@@ -9508,7 +11890,15 @@ class SkillRegistry:
             suite=skill.suite or "Custom",
             category=skill.category or "Custom Project Skill",
         )
-        atomic_write(target_path, normalized.to_markdown())
+        markdown_payload = normalized.to_markdown()
+        payload_bytes = len(markdown_payload.encode("utf-8", errors="replace"))
+        if payload_bytes > _MAX_CUSTOM_SKILL_BYTES:
+            raise ValueError(
+                f"Custom skill '{safe_id}' exceeds maximum allowed size "
+                f"({payload_bytes} > {_MAX_CUSTOM_SKILL_BYTES} bytes UTF-8)."
+            )
+        os.makedirs(skills_dir, exist_ok=True)
+        atomic_write(target_path, markdown_payload)
         return target_path
 
     @classmethod
@@ -9596,6 +11986,9 @@ def get_skill(skill_id: str, project_root: Optional[str] = None) -> Optional[Off
 
 
 __all__ = [
+    "SUPPORTED_ENGLISH_LOCALES",
+    "DEFAULT_ENGLISH_LOCALE",
+    "normalize_english_locale",
     "OfflineAISkill",
     "SkillRegistry",
     "BUILTIN_SKILLS",
@@ -9608,6 +12001,16 @@ __all__ = [
     "ManuscriptEditAction",
     "ProjectEditAction",
     "ManuscriptInteraction",
+    "FORENSICS_KNOWLEDGE_BASELINE_DATE",
+    "FORENSICS_TEMPORAL_VALIDITY_NOTICE",
+    "PROVENANCE_ASYMMETRIES",
+    "HUMANISER_NON_EVASION_DISCLAIMER",
+    "FAIRNESS_AND_BOUNDS_METADATA",
+    "FIVE_STEP_VERIFICATION_PLAYBOOK",
+    "MULTIMODAL_HUMAN_AI_TRIAGE",
+    "OPENSOURCE_FORENSICS_DIRECTORY",
+    "probe_c2pa_provenance",
+    "scan_ai_signatures_and_watermarks",
     "parse_custom_skill_markdown",
     "estimate_token_count",
     "route_relevant_skills",

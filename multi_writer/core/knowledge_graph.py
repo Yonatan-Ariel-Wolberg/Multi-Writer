@@ -35,6 +35,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from .logging_utils import log_suppressed
 from .recovery import atomic_write
 
 logger = logging.getLogger(__name__)
@@ -54,21 +55,114 @@ _PANDOC_CITE_KEY_RE = re.compile(r"@([A-Za-z0-9_][A-Za-z0-9_:\-.]*)")
 _PANDOC_BRACKET_CITE_RE = re.compile(r"\[([^\[\]\r\n]*@[A-Za-z0-9_][^\[\]\r\n]*)\]")
 
 
+def _mask_fenced_code_linear(text: str) -> str:
+    """Strictly O(N) line-by-line fenced code block masker preserving newlines and exact offsets."""
+    if "```" not in text and "~~~" not in text:
+        return text
+    lines = text.splitlines(keepends=True)
+    out: List[str] = []
+    fence_char = ""
+    fence_len = 0
+    buf: List[str] = []
+    for ln in lines:
+        stripped = ln.lstrip(" \t")
+        if not fence_char:
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                ch = stripped[0]
+                cnt = 0
+                while cnt < len(stripped) and stripped[cnt] == ch:
+                    cnt += 1
+                if cnt >= 3:
+                    fence_char = ch
+                    fence_len = cnt
+                    buf = [ln]
+                    continue
+            out.append(ln)
+        else:
+            buf.append(ln)
+            s_end = stripped.rstrip(" \t\r\n")
+            if len(s_end) >= fence_len and set(s_end) == {fence_char}:
+                for b_ln in buf:
+                    out.append("".join("\n" if c == "\n" else " " for c in b_ln))
+                fence_char = ""
+                fence_len = 0
+                buf = []
+    if buf:
+        out.extend(buf)
+    return "".join(out)
+
+
+def _mask_inline_backticks_linear(text: str) -> str:
+    """Strictly O(N) backtick-run masker preserving exact character offsets without catastrophic backtracking."""
+    if "`" not in text:
+        return text
+    out: List[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        line_end = text.find("\n", i)
+        if line_end == -1:
+            line_end = n
+        line = text[i:line_end]
+        if "`" not in line:
+            out.append(line)
+        else:
+            runs: List[Tuple[int, int]] = []
+            p = 0
+            ln = len(line)
+            while p < ln:
+                idx = line.find("`", p)
+                if idx == -1:
+                    break
+                end = idx + 1
+                while end < ln and line[end] == "`":
+                    end += 1
+                runs.append((idx, end - idx))
+                p = end
+            next_same: Dict[int, int] = {}
+            last_seen: Dict[int, int] = {}
+            for r_idx in range(len(runs) - 1, -1, -1):
+                r_len = runs[r_idx][1]
+                if r_len in last_seen:
+                    next_same[r_idx] = last_seen[r_len]
+                last_seen[r_len] = r_idx
+            cur_pos = 0
+            r_idx = 0
+            line_parts: List[str] = []
+            while r_idx < len(runs):
+                r_start, r_len = runs[r_idx]
+                if r_start < cur_pos:
+                    r_idx += 1
+                    continue
+                match_idx = next_same.get(r_idx)
+                if match_idx is not None:
+                    m_start, m_len = runs[match_idx]
+                    if m_start > r_start + r_len:
+                        line_parts.append(line[cur_pos:r_start])
+                        line_parts.append(" " * ((m_start + m_len) - r_start))
+                        cur_pos = m_start + m_len
+                        r_idx = match_idx + 1
+                        continue
+                r_idx += 1
+            line_parts.append(line[cur_pos:])
+            out.append("".join(line_parts))
+        if line_end < n:
+            out.append("\n")
+            i = line_end + 1
+        else:
+            break
+    return "".join(out)
+
+
 def _mask_code_regions(text: str) -> str:
     """
     Replaces fenced code blocks and inline code spans with equal-length spaces
-    (preserving newlines and character offsets) so regex parsers ignore code.
+    in strictly linear O(N) time (preserving newlines and character offsets) so regex parsers ignore code.
     """
     if not text:
         return ""
-
-    def _blank(match: re.Match) -> str:
-        s = match.group(0)
-        # Preserve newlines byte-for-byte so downstream line numbers and character slices stay aligned
-        return "".join("\n" if ch == "\n" else " " for ch in s)
-
-    masked = _FENCED_CODE_RE.sub(_blank, text)
-    masked = _INLINE_CODE_RE.sub(_blank, masked)
+    masked = _mask_fenced_code_linear(text)
+    masked = _mask_inline_backticks_linear(masked)
     return masked
 
 
@@ -79,8 +173,11 @@ def _mask_wikilinks_and_code(text: str) -> str:
     def _blank(match: re.Match) -> str:
         return " " * (match.end() - match.start())
 
-    masked = _WIKILINK_RE.sub(_blank, masked)
-    return _PANDOC_BRACKET_CITE_RE.sub(_blank, masked)
+    if "[[" in masked and "]]" in masked:
+        masked = _WIKILINK_RE.sub(_blank, masked)
+    if "@" in masked and "]" in masked:
+        masked = _PANDOC_BRACKET_CITE_RE.sub(_blank, masked)
+    return masked
 
 
 @dataclass
@@ -376,8 +473,8 @@ class KnowledgeGraphEngine:
             try:
                 if self.project.is_in_trash(item_id):
                     return True
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(logger, f"project.is_in_trash({item_id!r}) failed; falling back to parent walk", exc)
         # Fallback traversal when using lightweight mock project objects
         items_map = getattr(self.project, "items", {}) or {}
         curr = item

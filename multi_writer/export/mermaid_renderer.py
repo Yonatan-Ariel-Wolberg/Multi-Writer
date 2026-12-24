@@ -182,8 +182,7 @@ THEMES: Dict[str, Dict[str, Any]] = {
 _XML_CTRL_RE = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
 )
-_SVG_DOCTYPE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b[^>]*>", re.IGNORECASE | re.DOTALL)
-_SVG_STYLE_EXT_URL_RE = re.compile(r"url\s*\(\s*['\"]?\s*(?!#)", re.IGNORECASE)
+_MAX_MERMAID_SVG_BYTES = 50 * 1024 * 1024
 _BR_TAG_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _SAFE_COLOR_RE = re.compile(
     r"^(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]{2,24}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)|none|transparent)$"
@@ -207,48 +206,68 @@ def _xml_safe(text: Any) -> str:
     return html.escape(cleaned, quote=True)
 
 
-def _sanitize_svg_markup(svg_text: str) -> str:
-    """Sanitize externally rendered SVG (e.g., from mmdc): strip DTD, script, foreignObject, on*, external href/url()."""
-    cleaned = _XML_CTRL_RE.sub("", str(svg_text or ""))
-    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", cleaned, re.IGNORECASE):
-        cleaned = _SVG_DOCTYPE_RE.sub("", cleaned)
-    root = ET.fromstring(cleaned)
+def _sanitize_svg_markup(svg_text: Any) -> str:
+    """
+    Fail-closed multi-encoding XXE + unified hardened SVG sanitizer for Mermaid/external SVGs.
+    Rejects DTD/ENTITY across UTF-8/16/32 & NUL-stripped payloads and malformed XML with ValueError
+    (never unhandled ET.ParseError), unconditionally strips <style>, SMIL, <script>, <foreignObject>,
+    <handler>/<listener>, on*, CSS escapes/comments, src()/image()/image-set()/cross-fade()/element(),
+    and external url(...)/href across all presentation attributes.
+    """
+    if isinstance(svg_text, (bytes, bytearray, memoryview)):
+        raw_bytes = bytes(svg_text)
+    elif isinstance(svg_text, str):
+        try:
+            raw_bytes = svg_text.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise ValueError(f"Invalid UTF-8 in SVG markup: {exc}") from exc
+    else:
+        raise ValueError("SVG markup must be str or bytes.")
 
-    def _local(tag: str) -> str:
-        return tag.split("}", 1)[-1].lower() if "}" in tag else tag.lower()
+    if not raw_bytes or not raw_bytes.strip():
+        raise ValueError("SVG markup is empty.")
+    if len(raw_bytes) > _MAX_MERMAID_SVG_BYTES:
+        raise ValueError(f"SVG markup exceeds maximum safety limit ({_MAX_MERMAID_SVG_BYTES} bytes).")
 
-    if _local(root.tag) != "svg":
-        raise ValueError("Sanitized SVG root is not <svg>")
+    from .odt_export import _assert_no_xml_xxe, _sanitize_odt_svg_bytes
 
-    blocked_tags = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video"}
+    _assert_no_xml_xxe(raw_bytes, "mermaid_svg")
+    cleaned = _sanitize_odt_svg_bytes(raw_bytes)
+    if not cleaned:
+        raise ValueError("Malformed or unsafe SVG markup rejected.")
 
-    def _walk(elem: ET.Element) -> None:
-        for child in list(elem):
-            if _local(child.tag) in blocked_tags:
-                elem.remove(child)
+    try:
+        root = ET.fromstring(cleaned)
+    except ET.ParseError as exc:
+        raise ValueError(f"Malformed SVG XML rejected: {exc}") from exc
+
+    root_ns = root.tag[1 : root.tag.find("}")] if root.tag.startswith("{") and "}" in root.tag else ""
+    local_root = root.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
+    if local_root != "svg" or (root_ns and root_ns != SVG_NS):
+        raise ValueError("Sanitized SVG root is not <svg> in SVG namespace")
+
+    _mermaid_blocked_attrs = frozenset({"base", "manifest", "profile", "background"})
+
+    def _strip_style_and_foreign(el: ET.Element) -> None:
+        for ak in list(el.attrib.keys()):
+            alk = ak.rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
+            if alk in _mermaid_blocked_attrs:
+                del el.attrib[ak]
+        for ch in list(el):
+            if not isinstance(ch.tag, str):
+                el.remove(ch)
+                continue
+            ch_ns = ch.tag[1 : ch.tag.find("}")] if ch.tag.startswith("{") and "}" in ch.tag else ""
+            if ch_ns and ch_ns != SVG_NS:
+                el.remove(ch)
+                continue
+            ltag = ch.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
+            if ltag == "style":
+                el.remove(ch)
             else:
-                _walk(child)
-        for attr in list(elem.attrib):
-            lname = _local(attr)
-            val = _XML_CTRL_RE.sub("", elem.attrib[attr])
-            if lname.startswith("on"):
-                del elem.attrib[attr]
-                continue
-            if lname in ("href", "src"):
-                compact = re.sub(r"[\x00-\x20\x7f]+", "", val).lower()
-                if compact.startswith("#"):
-                    elem.attrib[attr] = val
-                elif re.match(r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,", compact):
-                    elem.attrib[attr] = val
-                else:
-                    del elem.attrib[attr]
-                continue
-            if lname == "style" and _SVG_STYLE_EXT_URL_RE.search(val):
-                elem.attrib[attr] = _SVG_STYLE_EXT_URL_RE.sub("url(#blocked-", val)
-                continue
-            elem.attrib[attr] = val
+                _strip_style_and_foreign(ch)
 
-    _walk(root)
+    _strip_style_and_foreign(root)
     ET.register_namespace("", SVG_NS)
     ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
     return ET.tostring(root, encoding="unicode")
@@ -365,12 +384,27 @@ def _parse_css_style_props(prop_str: str) -> Dict[str, str]:
 
 
 def _strip_frontmatter_and_init(code: str) -> str:
-    """Remove optional YAML frontmatter (`--- ... ---`) and `%%{init: ...}%%` directives."""
+    """Remove optional YAML frontmatter (`--- ... ---`) and `%%{init: ...}%%` directives in O(N) time."""
     text = (code or "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
     m_fm = re.match(r"^\s*---\s*\n.*?\n---\s*\n?", text, flags=re.DOTALL)
     if m_fm:
         text = text[m_fm.end():]
-    text = re.sub(r"%%\{.*?\}%%", "", text, flags=re.DOTALL)
+    if "%%{" in text:
+        out_parts: List[str] = []
+        pos = 0
+        n = len(text)
+        while pos < n:
+            start = text.find("%%{", pos)
+            if start == -1:
+                out_parts.append(text[pos:])
+                break
+            end = text.find("}%%", start + 3)
+            if end == -1:
+                out_parts.append(text[pos:])
+                break
+            out_parts.append(text[pos:start])
+            pos = end + 3
+        text = "".join(out_parts)
     return text.strip()
 
 
@@ -3177,8 +3211,10 @@ def _parse_svg_color_rgba(val: Optional[str], opacity: float = 1.0) -> Optional[
         a = alpha
         if m_rgb.group(4) is not None:
             try:
-                a = max(0, min(255, int(round(float(m_rgb.group(4)) * 255))))
-            except ValueError as exc:
+                a_f = float(m_rgb.group(4))
+                if math.isfinite(a_f):
+                    a = max(0, min(255, int(round(a_f * 255))))
+            except (ValueError, TypeError, OverflowError) as exc:
                 log_suppressed(_logger, f"Invalid alpha channel in SVG color {s!r}", exc)
         return (int(m_rgb.group(1)), int(m_rgb.group(2)), int(m_rgb.group(3)), a)
     named = {
@@ -3206,6 +3242,20 @@ def _sample_svg_path_points(d_str: str) -> Tuple[List[Tuple[float, float]], bool
     cx, cy = 0.0, 0.0
     idx = 0
     cmd = ""
+
+    def _safe_float(tok: str) -> Optional[float]:
+        try:
+            v = float(tok)
+            return v if math.isfinite(v) else None
+        except (ValueError, TypeError, OverflowError):
+            return None
+
+    def _safe_flag(tok: str) -> Optional[int]:
+        v = _safe_float(tok)
+        if v is None:
+            return None
+        return 1 if int(v) != 0 else 0
+
     while idx < len(tokens):
         t = tokens[idx]
         if t.isalpha():
@@ -3215,16 +3265,21 @@ def _sample_svg_path_points(d_str: str) -> Tuple[List[Tuple[float, float]], bool
                 closed = True
             continue
         if cmd in ("M", "L") and idx + 1 < len(tokens):
-            nx, ny = float(tokens[idx]), float(tokens[idx + 1])
-            pts.append((nx, ny))
-            cx, cy = nx, ny
+            nx = _safe_float(tokens[idx])
+            ny = _safe_float(tokens[idx + 1])
             idx += 2
             if cmd == "M":
                 cmd = "L"
+            if nx is None or ny is None:
+                continue
+            pts.append((nx, ny))
+            cx, cy = nx, ny
         elif cmd == "C" and idx + 5 < len(tokens):
-            x1, y1 = float(tokens[idx]), float(tokens[idx + 1])
-            x2, y2 = float(tokens[idx + 2]), float(tokens[idx + 3])
-            x3, y3 = float(tokens[idx + 4]), float(tokens[idx + 5])
+            vals = [_safe_float(tokens[idx + k]) for k in range(6)]
+            idx += 6
+            if any(v is None for v in vals):
+                continue
+            x1, y1, x2, y2, x3, y3 = (v for v in vals if v is not None)
             for step in range(1, 13):
                 u = step / 12.0
                 mt = 1.0 - u
@@ -3232,12 +3287,24 @@ def _sample_svg_path_points(d_str: str) -> Tuple[List[Tuple[float, float]], bool
                 by = (mt**3) * cy + 3 * (mt**2) * u * y1 + 3 * mt * (u**2) * y2 + (u**3) * y3
                 pts.append((bx, by))
             cx, cy = x3, y3
-            idx += 6
         elif cmd == "A" and idx + 6 < len(tokens):
-            rx, ry = abs(float(tokens[idx])), abs(float(tokens[idx + 1]))
-            large_arc = int(float(tokens[idx + 3]))
-            sweep = int(float(tokens[idx + 4]))
-            ex, ey = float(tokens[idx + 5]), float(tokens[idx + 6])
+            rx_raw = _safe_float(tokens[idx])
+            ry_raw = _safe_float(tokens[idx + 1])
+            large_arc = _safe_flag(tokens[idx + 3])
+            sweep = _safe_flag(tokens[idx + 4])
+            ex = _safe_float(tokens[idx + 5])
+            ey = _safe_float(tokens[idx + 6])
+            idx += 7
+            if (
+                rx_raw is None
+                or ry_raw is None
+                or large_arc is None
+                or sweep is None
+                or ex is None
+                or ey is None
+            ):
+                continue
+            rx, ry = abs(rx_raw), abs(ry_raw)
             # Approximate circular/elliptical arc with 24 segments
             if rx > 1e-3 and ry > 1e-3:
                 dx2, dy2 = (cx - ex) / 2.0, (cy - ey) / 2.0
@@ -3267,7 +3334,6 @@ def _sample_svg_path_points(d_str: str) -> Tuple[List[Tuple[float, float]], bool
             else:
                 pts.append((ex, ey))
             cx, cy = ex, ey
-            idx += 7
         else:
             idx += 1
     return pts, closed
@@ -3491,10 +3557,10 @@ class MermaidRenderer:
                     proc.communicate()
                     return None
                 if proc.returncode == 0 and os.path.isfile(out_svg):
-                    with open(out_svg, "r", encoding="utf-8", errors="replace") as fh:
-                        svg_text = fh.read().strip()
-                    if "<svg" in svg_text:
-                        sanitized = _sanitize_svg_markup(svg_text)
+                    with open(out_svg, "rb") as fh:
+                        svg_bytes = fh.read(_MAX_MERMAID_SVG_BYTES + 1)
+                    if len(svg_bytes) <= _MAX_MERMAID_SVG_BYTES and b"<svg" in svg_bytes.replace(b"\x00", b"").lower():
+                        sanitized = _sanitize_svg_markup(svg_bytes)
                         ET.fromstring(sanitized)
                         return sanitized
         except Exception as exc:
@@ -3654,9 +3720,9 @@ class MermaidRenderer:
             return True
 
         try:
-            with open(abs_svg, "r", encoding="utf-8", errors="replace") as fh:
-                raw_svg_xml = fh.read()
-            sanitized_svg_xml = _sanitize_svg_markup(raw_svg_xml)
+            with open(abs_svg, "rb") as fh:
+                raw_svg_bytes = fh.read(_MAX_MERMAID_SVG_BYTES + 1)
+            sanitized_svg_xml = _sanitize_svg_markup(raw_svg_bytes)
         except Exception as exc:
             log_suppressed(_logger, f"Could not sanitize SVG {abs_svg} for PNG rasterization", exc)
             return None

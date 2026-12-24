@@ -42,21 +42,29 @@ from multiwriter.parser.math_extractor import (
     parse_math_to_runs,
 )
 from multi_writer.core.typography_symbols import (
+    BUNDLED_HEBREW_FONT_FILES,
     DOTTED_CIRCLE,
     FONT_SIZE_LABELS,
     FONT_SIZE_SCALE_PT,
+    KTAV_FONT_STACK,
     RASHI_FONT_STACK,
     SIL_OFL_FONT_CATALOG,
+    SOLITREO_FONT_STACK,
     SYMBOL_CATALOG,
     SYMBOL_CATEGORIES,
     CodeBlockDialog,
     SymbolEntry,
     SymbolPickerDialog,
+    format_hebrew_script_docx_run_xml,
+    format_hebrew_script_html_span,
     format_rashi_docx_run_xml,
     format_rashi_html_span,
     format_symbol_for_editor,
+    get_bundled_hebrew_font_paths,
+    get_bundled_rashi_font_path,
     get_font_entry,
     get_font_families,
+    load_bundled_hebrew_fonts,
     parse_custom_font_size,
     search_symbols,
 )
@@ -360,28 +368,28 @@ class TestDocxOmmlRoundTripAnd10PtCodeTopology(unittest.TestCase):
         found_indented_preserve = False
         for tbl in root.findall(".//w:tbl", NS):
             for r in tbl.findall(".//w:r", NS):
-                t_el = r.find("w:t", NS)
-                if t_el is None or not t_el.text:
-                    continue
-                if "score_cnv" in t_el.text or "fn" == t_el.text:
-                    rpr = r.find("w:rPr", NS)
-                    self.assertIsNotNone(rpr)
-                    sz = rpr.find("w:sz", NS)
-                    sz_cs = rpr.find("w:szCs", NS)
-                    self.assertIsNotNone(sz)
-                    self.assertIsNotNone(sz_cs)
-                    self.assertEqual(sz.get(f"{W}val"), "20", "Code block run must be 10 pt (w:val='20')")
-                    self.assertEqual(sz_cs.get(f"{W}val"), "20", "Code block szCs must be 10 pt (w:val='20')")
-                    rfonts = rpr.find("w:rFonts", NS)
-                    self.assertIsNotNone(rfonts)
-                    self.assertEqual(rfonts.get(f"{W}ascii"), "Consolas")
-                    found_code_10pt = True
-                if t_el.text.startswith("    "):
-                    self.assertEqual(
-                        t_el.get("{http://www.w3.org/XML/1998/namespace}space"),
-                        "preserve",
-                    )
-                    found_indented_preserve = True
+                for t_el in r.findall("w:t", NS):
+                    if not t_el.text:
+                        continue
+                    if "score_cnv" in t_el.text or "fn" == t_el.text:
+                        rpr = r.find("w:rPr", NS)
+                        self.assertIsNotNone(rpr)
+                        sz = rpr.find("w:sz", NS)
+                        sz_cs = rpr.find("w:szCs", NS)
+                        self.assertIsNotNone(sz)
+                        self.assertIsNotNone(sz_cs)
+                        self.assertEqual(sz.get(f"{W}val"), "20", "Code block run must be 10 pt (w:val='20')")
+                        self.assertEqual(sz_cs.get(f"{W}val"), "20", "Code block szCs must be 10 pt (w:val='20')")
+                        rfonts = rpr.find("w:rFonts", NS)
+                        self.assertIsNotNone(rfonts)
+                        self.assertEqual(rfonts.get(f"{W}ascii"), "Consolas")
+                        found_code_10pt = True
+                    if t_el.text.startswith("    "):
+                        self.assertEqual(
+                            t_el.get("{http://www.w3.org/XML/1998/namespace}space"),
+                            "preserve",
+                        )
+                        found_indented_preserve = True
         self.assertTrue(found_code_10pt, "Did not locate 10 pt monospace code block run")
         self.assertTrue(found_indented_preserve, "Did not locate xml:space='preserve' indented code run")
 
@@ -494,7 +502,7 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
         self.assertEqual(format_markdown_inline_code("a`b"), "``a`b``")
 
     def test_sil_ofl_fonts_and_8_to_72_scale(self):
-        self.assertGreaterEqual(len(SIL_OFL_FONT_CATALOG), 31)
+        self.assertGreaterEqual(len(SIL_OFL_FONT_CATALOG), 33)
         families = get_font_families(include_aliases=True)
         for req in (
             "Carlito", "Caladea", "Liberation Serif", "Liberation Sans", "Liberation Mono",
@@ -502,25 +510,37 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
             "Source Serif 4", "Source Sans 3", "Source Code Pro", "EB Garamond",
             "Libertinus Serif", "Latin Modern Roman", "STIX Two Text", "STIX Two Math",
             "JetBrains Mono", "Fira Code", "Noto Sans", "Noto Serif", "Merriweather",
-            "Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL",
+            "Noto Rashi Hebrew", "Gveret Levin", "Solitreo",
+            "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL",
             "Calibri", "Times New Roman", "Arial", "Georgia", "Consolas",
         ):
             self.assertIn(req, families)
             entry = get_font_entry(req)
             self.assertIsNotNone(entry)
-            self.assertIn(entry.category, ("Serif", "Sans", "Monospace", "Math"))
+            self.assertIn(entry.category, ("Serif", "Sans", "Monospace", "Math", "Cursive"))
             self.assertIn(entry.license, ("SIL OFL 1.1", "Apache-2.0", "System Metric Reference"))
             self.assertTrue(entry.metric_equivalent)
             self.assertTrue(entry.latex_package)
             self.assertTrue(entry.css_stack)
 
-        # Verify all 4 Hebrew & Rashi fonts are SIL OFL 1.1
-        for heb_font in ("Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL"):
+        # Verify all 6 Hebrew, Rashi & Cursive (Ktav / Solitreo) fonts are SIL OFL 1.1
+        for heb_font, expected_cat in (
+            ("Noto Rashi Hebrew", "Serif"),
+            ("Gveret Levin", "Cursive"),
+            ("Solitreo", "Cursive"),
+            ("Noto Serif Hebrew", "Serif"),
+            ("Frank Ruhl Libre", "Serif"),
+            ("Ezra SIL", "Serif"),
+        ):
             entry = get_font_entry(heb_font)
             self.assertIsNotNone(entry)
             self.assertEqual(entry.license, "SIL OFL 1.1")
-            self.assertEqual(entry.category, "Serif")
+            self.assertEqual(entry.category, expected_cat)
         self.assertIn("Noto Rashi Hebrew", get_font_entry("Noto Rashi Hebrew").css_stack)
+        self.assertIn("Gveret Levin", get_font_entry("Gveret Levin").css_stack)
+        self.assertEqual(get_font_entry("Gveret Levin").metric_equivalent, "Cursive Hebrew (Ktav Yad)")
+        self.assertIn("Solitreo", get_font_entry("Solitreo").css_stack)
+        self.assertEqual(get_font_entry("Solitreo").metric_equivalent, "Sephardic Cursive Hebrew (Solitreo)")
 
         self.assertEqual(
             FONT_SIZE_SCALE_PT,
@@ -534,10 +554,11 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_custom_font_size("not-a-size")
 
-    def test_536_15_category_symbol_catalog_including_hebrew_niqqud_rashi(self):
-        self.assertEqual(len(SYMBOL_CATEGORIES), 15)
-        self.assertEqual(len(SYMBOL_CATALOG), 536)
-        self.assertGreaterEqual(len(SYMBOL_CATALOG), 534)
+    def test_509_14_category_symbol_catalog_including_hebrew_niqqud_and_script_helpers(self):
+        self.assertEqual(len(SYMBOL_CATEGORIES), 14)
+        self.assertNotIn("Hebrew Rashi Script (27 Letters)", SYMBOL_CATEGORIES)
+        self.assertEqual(len(SYMBOL_CATALOG), 509)
+        self.assertGreaterEqual(len(SYMBOL_CATALOG), 500)
 
         # Zero duplicate (symbol, category) pairs AND every category populated
         pairs = [(e.symbol, e.category) for e in SYMBOL_CATALOG]
@@ -606,38 +627,43 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
         ):
             self.assertIn(req_voc, prevocalised_glyphs)
 
-        # 15. Hebrew Rashi Script (27 Letters): all 27 letters + cross-editor formatting
-        rashi_entries = search_symbols("", category="Hebrew Rashi Script (27 Letters)")
-        self.assertEqual(len(rashi_entries), 27)
-        self.assertEqual({e.symbol for e in rashi_entries}, expected_27_hebrew)
-        for r_entry in rashi_entries:
-            self.assertTrue(r_entry.is_rashi)
-            self.assertEqual(r_entry.script, "rashi")
-            self.assertEqual(r_entry.font_stack, RASHI_FONT_STACK)
-            self.assertEqual(format_symbol_for_editor(r_entry, "latex"), f"\\rashi{{{r_entry.symbol}}}")
-            expected_html = (
-                '<span class="rashi-hebrew" '
-                "style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" "
-                f'dir="rtl">{r_entry.symbol}</span>'
-            )
-            self.assertEqual(format_rashi_html_span(r_entry.symbol), expected_html)
-            self.assertEqual(format_symbol_for_editor(r_entry, "markdown"), expected_html)
-            self.assertEqual(format_symbol_for_editor(r_entry, "docx"), expected_html)
-            self.assertEqual(format_symbol_for_editor(r_entry, "html"), expected_html)
-            self.assertEqual(format_symbol_for_editor(r_entry, "unicode"), r_entry.symbol)
-            ooxml_run = format_symbol_for_editor(r_entry, "docx_ooxml")
-            self.assertEqual(ooxml_run, format_rashi_docx_run_xml(r_entry.symbol))
-            self.assertIn('w:cs="Noto Rashi Hebrew"', ooxml_run)
-            self.assertIn("<w:rtl/>", ooxml_run)
-            self.assertIn(f">{r_entry.symbol}</w:t>", ooxml_run)
+        # Multi-script Hebrew span & WordprocessingML helpers (Rashi, Ktav Yad / Gveret Levin, Solitreo)
+        self.assertIn("Noto Rashi Hebrew", RASHI_FONT_STACK)
+        self.assertIn("Gveret Levin", KTAV_FONT_STACK)
+        self.assertIn("Solitreo", SOLITREO_FONT_STACK)
+        for alias, expected_cls, expected_family in (
+            ("rashi", "rashi-hebrew", "Noto Rashi Hebrew"),
+            ("Noto Rashi Hebrew", "rashi-hebrew", "Noto Rashi Hebrew"),
+            ("ktav", "ktav-hebrew", "Gveret Levin"),
+            ("Gveret Levin", "ktav-hebrew", "Gveret Levin"),
+            ("solitreo", "solitreo-hebrew", "Solitreo"),
+            ("Solitreo", "solitreo-hebrew", "Solitreo"),
+        ):
+            span = format_hebrew_script_html_span("\u05E9\u05DC\u05D5\u05DD", alias)
+            self.assertIn(f'class="{expected_cls}"', span)
+            self.assertIn(expected_family, span)
+            self.assertIn('dir="rtl"', span)
+            self.assertIn("\u05E9\u05DC\u05D5\u05DD", span)
+            ooxml = format_hebrew_script_docx_run_xml("\u05E9\u05DC\u05D5\u05DD", alias)
+            self.assertIn(f'w:cs="{expected_family}"', ooxml)
+            self.assertIn("<w:rtl/>", ooxml)
+            self.assertIn(">\u05E9\u05DC\u05D5\u05DD</w:t>", ooxml)
+
+        # Backwards compatibility for format_rashi_* + fail-closed unknown script rejection
+        self.assertEqual(format_rashi_html_span("\u05D0"), format_hebrew_script_html_span("\u05D0", "rashi"))
+        self.assertEqual(format_rashi_docx_run_xml("\u05D0"), format_hebrew_script_docx_run_xml("\u05D0", "rashi"))
+        with self.assertRaises(ValueError):
+            format_hebrew_script_html_span("\u05D0", "unknown_script")
+        with self.assertRaises(ValueError):
+            format_hebrew_script_docx_run_xml("\u05D0", "unknown_script")
 
         # Headless SymbolPickerDialog & CodeBlockDialog
         ensure_qapplication()
         sym_dlg = SymbolPickerDialog(mode="latex")
         try:
-            self.assertEqual(sym_dlg.cb_category.count(), 16)  # All Categories + 15 categories
+            self.assertEqual(sym_dlg.cb_category.count(), 15)  # All Categories + 14 categories
             if hasattr(sym_dlg, "windowTitle"):
-                self.assertIn("15 Categories", sym_dlg.windowTitle())
+                self.assertIn("14 Categories", sym_dlg.windowTitle())
             filtered = sym_dlg.filter_symbols("infinity", "Calculus & Linear Algebra")
             self.assertTrue(any(e.symbol == "∞" for e in filtered))
             emitted = []
@@ -645,16 +671,14 @@ class TestLanguagesFontsAndSymbolCatalog(unittest.TestCase):
             sym_dlg.select_entry(filtered[0])
             self.assertEqual(emitted, [r"\infty"])
 
-            rashi_filtered = sym_dlg.filter_symbols("alef", "Hebrew Rashi Script (27 Letters)")
-            self.assertEqual(len(rashi_filtered), 1)
-            self.assertEqual(sym_dlg.select_entry(rashi_filtered[0]), r"\rashi{א}")
+            heb_filtered = sym_dlg.filter_symbols("alef", "Hebrew Letters & Punctuation")
+            self.assertEqual(len(heb_filtered), 1)
+            self.assertEqual(sym_dlg.select_entry(heb_filtered[0]), r"\texthebrew{א}")
         finally:
             cleanup_widget(sym_dlg)
 
         sym_dlg_md = SymbolPickerDialog(mode="markdown")
         try:
-            rashi_alef = sym_dlg_md.filter_symbols("alef", "Hebrew Rashi Script (27 Letters)")[0]
-            self.assertIn('class="rashi-hebrew"', sym_dlg_md.select_entry(rashi_alef))
             kamatz_hits = sym_dlg_md.filter_symbols("Niqqud Kamatz", "Hebrew Vowelisation (Niqqud & Vocalised)")
             self.assertEqual(len(kamatz_hits), 1)
             self.assertEqual(kamatz_hits[0].display_symbol, "\u25CC\u05B8")
@@ -716,8 +740,8 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 vm.runInContext(catSrc + '\n' + featBody, sandbox);
-sandbox.selectSymbolCategory('Hebrew Rashi Script (27 Letters)');
-const rashiGridHtml = mockGrid.innerHTML;
+sandbox.selectSymbolCategory('Hebrew Letters & Punctuation');
+const hebrewGridHtml = mockGrid.innerHTML;
 sandbox.selectSymbolCategory('Hebrew Vowelisation (Niqqud & Vocalised)');
 const niqqudGridHtml = mockGrid.innerHTML;
 const fonts = vm.runInContext('SIL_OFL_FONT_CATALOG', sandbox);
@@ -725,8 +749,7 @@ const cats = vm.runInContext('CROSS_EDITOR_SYMBOL_CATEGORIES', sandbox);
 const syms = vm.runInContext('CROSS_EDITOR_SYMBOL_CATALOG', sandbox);
 const hebrewCats = [
     'Hebrew Letters & Punctuation',
-    'Hebrew Vowelisation (Niqqud & Vocalised)',
-    'Hebrew Rashi Script (27 Letters)'
+    'Hebrew Vowelisation (Niqqud & Vocalised)'
 ];
 const hebrewDump = {};
 for (const c of hebrewCats) {
@@ -736,28 +759,34 @@ for (const c of hebrewCats) {
         name: s.name,
         displayChar: s.displayChar || '',
         script: s.script || '',
-        rashi: Boolean(s.rashi),
-        fontStack: s.fontStack || '',
         dir: s.dir || ''
     }));
 }
-const rashiAlef = syms.find((s) => s.category === 'Hebrew Rashi Script (27 Letters)' && s.char === '\u05D0');
 const kamatzMark = syms.find((s) => s.category === 'Hebrew Vowelisation (Niqqud & Vocalised)' && s.char === '\u05B8');
+const stashedTokens = [];
+const stashedText = sandbox.stashSafeRashiSpansHtml(
+    '<span class="rashi-hebrew" onclick="void(0)">\u05D0</span> ' +
+    '<span class="ktav-hebrew" onerror="void(0)">\u05E9</span> ' +
+    '<span class="solitreo-hebrew" style="color:red">\u05EA</span> ' +
+    '<span data-class="ktav-hebrew">\u05D1</span>',
+    stashedTokens,
+    'MWTEST'
+);
 const out = {
     fontCount: fonts.length,
     allOfl: fonts.every((f) => f.license === 'SIL OFL 1.1' && f.commercialSafe === true),
-    hebrewFonts: fonts.filter((f) => ['Noto Rashi Hebrew', 'Noto Serif Hebrew', 'Frank Ruhl Libre', 'Ezra SIL'].includes(f.name)).map((f) => f.name),
+    hebrewFonts: fonts.filter((f) => ['Noto Rashi Hebrew', 'Gveret Levin', 'Solitreo', 'Noto Serif Hebrew', 'Frank Ruhl Libre', 'Ezra SIL'].includes(f.name)).map((f) => f.name),
     catCount: cats.length,
+    hasRemovedRashiCat: cats.includes('Hebrew Rashi Script (27 Letters)'),
     totalSyms: syms.length,
     hebrewDump,
-    rashiLatex: sandbox.formatSymbolForEditor(rashiAlef, 'latex'),
-    rashiMarkdown: sandbox.formatSymbolForEditor(rashiAlef, 'markdown'),
-    rashiDocx: sandbox.formatSymbolForEditor(rashiAlef, 'docx'),
-    rashiUnicode: sandbox.formatSymbolForEditor(rashiAlef, 'unicode'),
+    rashiSpan: sandbox.formatHebrewScriptSpanHtml('\u05D0', 'rashi'),
+    ktavSpan: sandbox.formatHebrewScriptSpanHtml('\u05D0', 'ktav'),
+    solitreoSpan: sandbox.formatHebrewScriptSpanHtml('\u05D0', 'solitreo'),
+    stashedTokens,
+    stashedText,
     kamatzMarkdown: sandbox.formatSymbolForEditor(kamatzMark, 'markdown'),
-    rashiGridHasFont: rashiGridHtml.includes('Noto Rashi Hebrew'),
-    rashiGridHasRtl: rashiGridHtml.includes('dir="rtl"'),
-    rashiGridHasBadge: rashiGridHtml.includes('RASHI'),
+    hebrewGridHasRtl: hebrewGridHtml.includes('dir="rtl"'),
     niqqudGridHasDottedKamatz: niqqudGridHtml.includes('\u25CC\u05B8')
 };
 process.stdout.write(JSON.stringify(out));
@@ -769,20 +798,21 @@ process.stdout.write(JSON.stringify(out));
             check=True,
         )
         js_data = json.loads(proc.stdout)
-        self.assertEqual(js_data["fontCount"], 30)
+        self.assertEqual(js_data["fontCount"], 32)
         self.assertTrue(js_data["allOfl"])
         self.assertEqual(
             set(js_data["hebrewFonts"]),
-            {"Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL"},
+            {"Noto Rashi Hebrew", "Gveret Levin", "Solitreo", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL"},
         )
-        self.assertEqual(js_data["catCount"], 15)
-        self.assertEqual(js_data["totalSyms"], 506)
+        self.assertEqual(js_data["catCount"], 14)
+        self.assertFalse(js_data["hasRemovedRashiCat"])
+        self.assertEqual(js_data["totalSyms"], 509)
+        self.assertGreaterEqual(js_data["totalSyms"], 500)
 
-        # Bit-for-bit parity between Python and JS for all 3 Hebrew categories (123 symbols)
+        # Bit-for-bit parity between Python and JS for both Hebrew categories (96 symbols)
         for cat in (
             "Hebrew Letters & Punctuation",
             "Hebrew Vowelisation (Niqqud & Vocalised)",
-            "Hebrew Rashi Script (27 Letters)",
         ):
             py_items = [
                 (e.symbol, e.latex, e.name, e.display_symbol, e.script)
@@ -795,20 +825,123 @@ process.stdout.write(JSON.stringify(out));
             ]
             self.assertEqual(py_items, js_items, f"Python/JS mismatch in category {cat}")
 
-        expected_rashi_span = (
-            '<span class="rashi-hebrew" '
-            "style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" "
-            'dir="rtl">\u05D0</span>'
-        )
-        self.assertEqual(js_data["rashiLatex"], "\\rashi{\u05D0}")
-        self.assertEqual(js_data["rashiMarkdown"], expected_rashi_span)
-        self.assertEqual(js_data["rashiDocx"], expected_rashi_span)
-        self.assertEqual(js_data["rashiUnicode"], "\u05D0")
+        self.assertEqual(js_data["rashiSpan"], format_hebrew_script_html_span("\u05D0", "rashi"))
+        self.assertEqual(js_data["ktavSpan"], format_hebrew_script_html_span("\u05D0", "ktav"))
+        self.assertEqual(js_data["solitreoSpan"], format_hebrew_script_html_span("\u05D0", "solitreo"))
+        self.assertEqual(len(js_data["stashedTokens"]), 3)
+        self.assertIn('class="rashi-hebrew"', js_data["stashedTokens"][0])
+        self.assertIn('class="ktav-hebrew"', js_data["stashedTokens"][1])
+        self.assertIn('class="solitreo-hebrew"', js_data["stashedTokens"][2])
+        for tok in js_data["stashedTokens"]:
+            self.assertNotIn("onclick", tok)
+            self.assertNotIn("onerror", tok)
+            self.assertNotIn("color:red", tok)
+        # data-class="ktav-hebrew" must NOT be stashed
+        self.assertIn('data-class="ktav-hebrew"', js_data["stashedText"])
         self.assertEqual(js_data["kamatzMarkdown"], "\u05B8")
-        self.assertTrue(js_data["rashiGridHasFont"])
-        self.assertTrue(js_data["rashiGridHasRtl"])
-        self.assertTrue(js_data["rashiGridHasBadge"])
+        self.assertTrue(js_data["hebrewGridHasRtl"])
         self.assertTrue(js_data["niqqudGridHasDottedKamatz"])
+
+    def test_bundled_offline_hebrew_script_fonts_desktop_and_mirrors(self):
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        valid_sfnt_magics = (b"\x00\x01\x00\x00", b"OTTO", b"true", b"typ1", b"ttcf")
+
+        # 1. All 3 desktop bundled TTF paths exist & begin with valid TTF/OTF headers + SIL OFL 1.1 licenses
+        rashi_path = get_bundled_rashi_font_path()
+        self.assertIsNotNone(rashi_path, "Bundled NotoRashiHebrew-Regular.ttf must exist")
+        self.assertTrue(rashi_path.endswith("NotoRashiHebrew-Regular.ttf"))
+
+        bundled_paths = get_bundled_hebrew_font_paths()
+        self.assertEqual(len(BUNDLED_HEBREW_FONT_FILES), 3)
+        self.assertEqual(set(bundled_paths.keys()), {"Noto Rashi Hebrew", "Gveret Levin", "Solitreo"})
+        for family, ttf_name, ofl_name in BUNDLED_HEBREW_FONT_FILES:
+            fpath = bundled_paths[family]
+            self.assertTrue(os.path.isfile(fpath), f"Missing bundled font file: {fpath}")
+            self.assertTrue(fpath.endswith(ttf_name))
+            with open(fpath, "rb") as fh:
+                ttf_header = fh.read(4)
+            self.assertIn(ttf_header, valid_sfnt_magics, f"Invalid TTF/OTF magic header for {ttf_name}: {ttf_header!r}")
+
+            ofl_path = os.path.join(os.path.dirname(fpath), ofl_name)
+            self.assertTrue(os.path.isfile(ofl_path), f"Missing SIL OFL 1.1 license alongside {ttf_name}: {ofl_path}")
+            with open(ofl_path, "r", encoding="utf-8") as fh:
+                self.assertIn("SIL OPEN FONT LICENSE", fh.read().upper())
+
+        # 2. Root fonts/ and docs/fonts/ WOFF & TTF mirrors for all 3 fonts match byte-for-byte with valid magics
+        for fname, expected_magics in (
+            ("NotoRashiHebrew-Regular.woff", (b"wOFF",)),
+            ("NotoRashiHebrew-Regular.ttf", valid_sfnt_magics),
+            ("GveretLevin-Regular.woff", (b"wOFF",)),
+            ("GveretLevin-Regular.ttf", valid_sfnt_magics),
+            ("Solitreo-Regular.woff", (b"wOFF",)),
+            ("Solitreo-Regular.ttf", valid_sfnt_magics),
+        ):
+            root_font = os.path.join(repo_root, "fonts", fname)
+            docs_font = os.path.join(repo_root, "docs", "fonts", fname)
+            self.assertTrue(os.path.isfile(root_font), f"Missing {root_font}")
+            self.assertTrue(os.path.isfile(docs_font), f"Missing {docs_font}")
+            with open(root_font, "rb") as rf, open(docs_font, "rb") as df:
+                r_bytes = rf.read()
+                d_bytes = df.read()
+            self.assertEqual(r_bytes, d_bytes, f"Mirror drift between {root_font} and {docs_font}")
+            self.assertIn(r_bytes[:4], expected_magics, f"Unexpected header for {fname}: {r_bytes[:4]!r}")
+
+        # 3. sw.js and docs/sw.js are byte-identical on multiwriter-v6 and precache all 6 offline Hebrew font files
+        root_sw_path = os.path.join(repo_root, "sw.js")
+        docs_sw_path = os.path.join(repo_root, "docs", "sw.js")
+        with open(root_sw_path, "r", encoding="utf-8") as rsf, open(docs_sw_path, "r", encoding="utf-8") as dsf:
+            root_sw = rsf.read()
+            docs_sw = dsf.read()
+        self.assertEqual(root_sw, docs_sw, "sw.js and docs/sw.js must remain byte-identical")
+        self.assertIn("multiwriter-v6", root_sw)
+        for asset in (
+            "./fonts/NotoRashiHebrew-Regular.woff",
+            "./fonts/NotoRashiHebrew-Regular.ttf",
+            "./fonts/GveretLevin-Regular.woff",
+            "./fonts/GveretLevin-Regular.ttf",
+            "./fonts/Solitreo-Regular.woff",
+            "./fonts/Solitreo-Regular.ttf",
+        ):
+            self.assertIn(asset, root_sw)
+
+        # 4. PySide6 desktop QFontDatabase loader runs cleanly and idempotently (0 GPL Qt bindings)
+        ensure_qapplication()
+        families_first = load_bundled_hebrew_fonts()
+        families_second = load_bundled_hebrew_fonts()
+        self.assertIsInstance(families_first, list)
+        self.assertEqual(families_first, families_second)
+        from multi_writer.ui.qt_compat import QT_AVAILABLE
+
+        if QT_AVAILABLE:
+            for expected_fam in ("Noto Rashi Hebrew", "Gveret Levin", "Solitreo"):
+                self.assertIn(expected_fam, families_first)
+
+        # 5. Assembled offline Web Studio declares @font-face & classes for all 3 fonts with zero external CDNs
+        from scripts.build_web_studio import assemble_web_studio, audit_assembled_html
+
+        assembled = assemble_web_studio()
+        self.assertEqual(audit_assembled_html(assembled), [])
+        for token in (
+            "@font-face",
+            "font-family: 'Noto Rashi Hebrew';",
+            "url('./fonts/NotoRashiHebrew-Regular.woff') format('woff')",
+            "url('./fonts/NotoRashiHebrew-Regular.ttf') format('truetype')",
+            "font-family: 'Gveret Levin';",
+            "url('./fonts/GveretLevin-Regular.woff') format('woff')",
+            "url('./fonts/GveretLevin-Regular.ttf') format('truetype')",
+            "font-family: 'Solitreo';",
+            "url('./fonts/Solitreo-Regular.woff') format('woff')",
+            "url('./fonts/Solitreo-Regular.ttf') format('truetype')",
+            ".rashi-hebrew",
+            ".ktav-hebrew",
+            ".solitreo-hebrew",
+            'id="web-font-family-select"',
+            'id="web-md-font-family-select"',
+            'id="web-latex-font-family-select"',
+        ):
+            self.assertIn(token, assembled, f"Missing offline Hebrew script token in assembled HTML: {token}")
+        self.assertNotIn("fonts.googleapis.com", assembled)
+        self.assertNotIn("fonts.gstatic.com", assembled)
 
 
 class TestThreeCoreDesktopEditorsWaveK(unittest.TestCase):
@@ -968,6 +1101,37 @@ class TestWaveKAstAndLicenseHygiene(unittest.TestCase):
                         "PyQt6" in mod_name or any("PyQt6" in nm for nm in names),
                         f"Direct PyQt6 import found in {rel}:{node.lineno}",
                     )
+
+    def test_rt1_typography_control_chars_quotes_and_nonfinite_font_size(self):
+        """RT1 #17 & #23: strip XML 1.0 control chars, escape quotes, and reject ±Inf font sizes."""
+        import xml.etree.ElementTree as ET
+        from multi_writer.core.typography_symbols import (
+            format_rashi_docx_run_xml,
+            format_rashi_html_span,
+            parse_custom_font_size,
+        )
+
+        # #17a: XML 1.0 illegal control characters must be stripped so OOXML parses cleanly
+        xml_frag = format_rashi_docx_run_xml("א\x00\x07\x0b\x1f\"'<>&")
+        wrapped = (
+            '<root xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f"{xml_frag}</root>"
+        )
+        root = ET.fromstring(wrapped)
+        t_el = root.find(".//{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t")
+        self.assertIsNotNone(t_el)
+        self.assertEqual(t_el.text, "א\"'<>&")
+
+        # #17b: HTML span must escape quotes and strip control characters
+        span = format_rashi_html_span('א\x00" onclick="alert(1)')
+        self.assertNotIn("\x00", span)
+        self.assertNotIn('" onclick="', span)
+        self.assertIn("&quot;", span)
+
+        # #23: ±Inf and NaN must raise ValueError (never silently clamp)
+        for bad in (float("inf"), float("-inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                parse_custom_font_size(bad)
 
 
 if __name__ == "__main__":

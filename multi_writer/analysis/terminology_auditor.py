@@ -31,6 +31,13 @@ from collections import defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
+from .grammar import (
+    COMMONWEALTH_ENGLISH_LOCALES,
+    DEFAULT_ENGLISH_LOCALE,
+    REGIONAL_SPELLING_EXEMPTIONS,
+    SUPPORTED_ENGLISH_LOCALES,
+    normalize_english_locale,
+)
 
 _logger = get_logger("analysis.terminology_auditor")
 
@@ -82,6 +89,8 @@ UK_US_SPELLING_PAIRS: Tuple[Tuple[str, str], ...] = (
     ("grey", "gray"),
     ("judgement", "judgment"),
     ("acknowledgement", "acknowledgment"),
+    ("programme", "program"),
+    ("programmes", "programs"),
 )
 
 _SPELLING_WATCH_WORDS = frozenset(w for pair in UK_US_SPELLING_PAIRS for w in pair)
@@ -829,11 +838,9 @@ def _extract_table_abbreviation_defs(
 
 def _normalize_spelling_standard(spelling_standard: Any) -> str:
     raw = str(spelling_standard or "auto").strip().lower()
-    if raw in ("en-gb", "en_gb", "gb", "uk", "british"):
-        return "en-GB"
-    if raw in ("en-us", "en_us", "us", "american"):
-        return "en-US"
-    return "auto"
+    if not raw or raw == "auto":
+        return "auto"
+    return normalize_english_locale(raw, default=DEFAULT_ENGLISH_LOCALE)
 
 
 def _collect_documents(
@@ -1161,18 +1168,23 @@ def audit_project_terminology(
                 "chapters": unique_ch,
             })
 
-    # Evaluate UK/US spelling consistency
+    # Evaluate regional English spelling consistency across all 5 variants
     spelling_conflicts: List[Dict[str, Any]] = []
+    exempt_for_std = (
+        REGIONAL_SPELLING_EXEMPTIONS.get(std, frozenset())
+        if std in COMMONWEALTH_ENGLISH_LOCALES
+        else frozenset()
+    )
     for uk, us in UK_US_SPELLING_PAIRS:
         uk_n = word_counts.get(uk, 0)
         us_n = word_counts.get(us, 0)
-        if std == "en-GB" and us_n > 0:
+        if std in COMMONWEALTH_ENGLISH_LOCALES and us not in exempt_for_std and us_n > 0:
             spelling_conflicts.append({
                 "uk": uk,
                 "us": us,
                 "uk_count": uk_n,
                 "us_count": us_n,
-                "reason": f"en-GB lock violated by '{us}' ({us_n}x)",
+                "reason": f"{std} lock violated by '{us}' ({us_n}x)",
                 "chapters": sorted(set(word_chapters.get(us, []))),
             })
         elif std == "en-US" and uk_n > 0:

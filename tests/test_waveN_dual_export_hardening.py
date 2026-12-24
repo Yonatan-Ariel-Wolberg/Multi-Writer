@@ -529,7 +529,7 @@ class TestWaveNEpubAndMultiFormatExporters(unittest.TestCase):
             with open(odt_p, "wb") as fh:
                 fh.write(b"ORIGINAL_ODT_BYTES")
             with mock.patch.object(OdtExporter, "_build_styles_xml", return_value="<broken><xml"):
-                with self.assertRaises(ET.ParseError):
+                with self.assertRaises((ET.ParseError, ValueError)):
                     OdtExporter.export_odt("# Hi", odt_p, title="Title")
             with open(odt_p, "rb") as fh:
                 self.assertEqual(fh.read(), b"ORIGINAL_ODT_BYTES")

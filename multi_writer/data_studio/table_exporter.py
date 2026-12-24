@@ -51,12 +51,62 @@ _XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _SAFE_LABEL_RE = re.compile(r"[^A-Za-z0-9:._-]+")
 _SAFE_LATEX_REF_RE = re.compile(
     r"\\(?:cite[pt]?|parencite|textcite|footcite|autocite|ref|eqref|pageref|autoref|cref|Cref|nameref)"
-    r"(?:\[[^\[\]{}\\%\r\n]*\]){0,2}\{[A-Za-z0-9_:.,;/\-\s]+\}"
+    r"(?:\[[^\[\]{}\\%^\r\n]*\]){0,2}\{[A-Za-z0-9_:.,;/\-\s]+\}"
+)
+_DANGEROUS_TEX_COLSPEC_CORE_ALTS = (
+    r"write\s*18|write|immediate|openin|openout|closein|closeout|newwrite|newread|newhelp|"
+    r"@@input|@input|@nameuse|@namedef|@iffileexists|@@end|makeatletter|makeatother|UseName|ExpandArgs|"
+    r"NewEnvironmentCopy|RenewEnvironmentCopy|DeclareEnvironmentCopy|"
+    r"csuse|csdef|csgdef|csedef|csxdef|csletcs|cslet|letcs|csundef|undef|"
+    r"csappto|cseappto|csgappto|csxappto|cspreto|csepreto|csgpreto|csxpreto|"
+    r"IfFileExists|InputIfFileExists|inputminted|inputfrom|subinputfrom|input|"
+    r"includepdfmerge|includepdf|includestandalone|includeonly|includefrom|subincludefrom|include|"
+    r"import|subimport|subfileinclude|subfile|externaldocument|"
+    r"pgfplotstabletypeset|pgfplotstableread|pgfplotstablesave|tcbinputlisting|tcbverbatimwrite|tcboutputlisting|tcbwritetemp|"
+    r"tcbuselibrary|tikzset|pgfplotsset|pgfkeysalso|pgfqkeysalso|pgfkeys|pgfqkeys|tcbsetforeverylayer|tcbset|"
+    r"embedfile|textattachfile|attachfile|DTLloadrawdb|DTLloaddb|csvreader|csvautotabular|csvautolongtable|csvloop|"
+    r"ExecuteMetaData|CatchFileBetweenTags|CatchFileEdef|CatchFileDef|"
+    r"lstinputlisting|BVerbatimInput|LVerbatimInput|verbatimtabinput|verbatiminput|verbatimwrite|listinginput|VerbatimOut|"
+    r"LoadClassWithOptions|LoadClass|filecontentsdef\*?|filecontentsoverwrite\*?|filecontents\*?|"
+    r"directlua|luadirect|latelua|luaexec|luacode|luafunction|luabytecodecall|luabytecode|luadef|luaescapestring|"
+    r"catcode|special|readline|read|ShellEscape|tikzexternalize|usetikzlibrary|usepgfplotslibrary|"
+    r"csname|endcsname|expandafter|scantokens|"
+    r"pdfprimitive|pdffilesize|pdffiledump|pdfmdfivesum|pdffilemoddate|pdfextension|pdffeedback|pdfobj|"
+    r"pdf(?:annot|catalog|startlink|endlink|names|literal|trailer|ximage|refximage|xform|refxform|info|pageattr|pagesattr|pageresources|outline|dest|thread)|"
+    r"ProvidesExplFile|ProvidesExplPackage|ProvidesExplClass|ExplSyntaxOn|ExplSyntaxOff|"
+    r"_*(?:[A-Za-z@]+)(?:_+[A-Za-z@]+)*:[A-Za-z]*|"
+    r"cs_[A-Za-z0-9_:]*|tex_[A-Za-z0-9_:]*|luatex_[A-Za-z0-9_:]*|sys_[A-Za-z0-9_:]*|"
+    r"iow_[A-Za-z0-9_:]*|ior_[A-Za-z0-9_:]*|file_[A-Za-z0-9_:]*|"
+    r"lua_now[A-Za-z0-9_:]*|lua_shipout[A-Za-z0-9_:]*|"
+    r"def|edef|xdef|gdef|let|futurelet|usepackage|PassOptionsToPackage|PassOptionsToClass|"
+    r"RequirePackageWithOptions|RequirePackage|documentclass"
 )
 _DANGEROUS_TEX_COLSPEC_RE = re.compile(
-    r"\\(?:write18|immediate|input|include|openin|openout|read|closein|closeout|"
-    r"catcode|def|edef|gdef|xdef|let|csname|endcsname|usepackage|documentclass|special|directlua)\b",
+    r"\\((?:" + _DANGEROUS_TEX_COLSPEC_CORE_ALTS + r")(?![A-Za-z])"
+    r"|(?:begin|end)\s*\{\s*(?:luacode|filecontentsdef|filecontentsoverwrite|filecontents|minted|VerbatimOut|verbatimwrite|"
+    r"tcbverbatimwrite|tcboutputlisting|tcbwritetemp|tcblisting|"
+    r"pycode|bashful|gnuplot|asy|sageblock|sagesilent|pyconsole|pyverbatim|"
+    + _DANGEROUS_TEX_COLSPEC_CORE_ALTS
+    + r"|[^}]*[@:\\][^}]*)\*?\s*\})",
     re.IGNORECASE,
+)
+_MAX_COLSPEC_REPEAT = 64
+_MAX_COLSPEC_LEN = 1024
+_SAFE_COLSPEC_ALLOWED_CHARS_RE = re.compile(r"^[A-Za-z0-9\s{}\[\]|!@><*.,:=+\-\\]+$")
+_SAFE_COLSPEC_CMD_RE = re.compile(r"\\([A-Za-z@_:]+|.)")
+_SAFE_COLSPEC_CMDS = frozenset({
+    "raggedright", "raggedleft", "centering", "arraybackslash",
+    "bfseries", "itshape", "ttfamily", "sffamily", "rmfamily",
+    "normalfont", "footnotesize", "small", "scriptsize", "tiny", "normalsize",
+    "textwidth", "linewidth", "columnwidth", "hsize", "paperwidth",
+    "extracolsep", "fill", "hspace", "quad", "qquad", "enspace", "thinspace",
+    "tabcolsep", "color", "rowcolor", "columncolor", "hfill",
+})
+_SAFE_TABLE_WIDTH_RE = re.compile(
+    r"^(?:"
+    r"(?:\d+(?:\.\d+)?)?\s*\\(?:textwidth|linewidth|columnwidth|hsize|paperwidth)"
+    r"|\d+(?:\.\d+)?\s*(?:pt|mm|cm|in|em|ex|bp|pc|sp|dd|cc)"
+    r")$"
 )
 _ALLOWED_FONT_SIZES = frozenset({
     "tiny", "scriptsize", "footnotesize", "small", "normalsize", "large",
@@ -206,13 +256,204 @@ class TableExporter:
         return sanitized or fallback
 
     @staticmethod
+    def _validate_col_spec_repeats(spec: str) -> None:
+        """Strictly cap total expanded TeX column count (including ``*{N}{...}`` and multi-col bodies) to ``<= 64``."""
+        n = len(spec)
+
+        def _find_close(open_idx: int, open_ch: str = "{", close_ch: str = "}") -> int:
+            depth = 0
+            for idx in range(open_idx, n):
+                if spec[idx] == open_ch:
+                    depth += 1
+                elif spec[idx] == close_ch:
+                    depth -= 1
+                    if depth == 0:
+                        return idx
+            return -1
+
+        def _skip_ws(idx: int, limit: int) -> int:
+            while idx < limit and spec[idx].isspace():
+                idx += 1
+            return idx
+
+        def _scan(start: int, end: int, mult_so_far: int) -> int:
+            total_cols = 0
+            i = start
+            while i < end:
+                ch = spec[i]
+                if ch.isspace() or ch == "|":
+                    i += 1
+                    continue
+                # Skip separator / pre- / post-column expressions @{...}, !{...}, >{...}, <{...}
+                if ch in ("@", "!", ">", "<"):
+                    j_sep = _skip_ws(i + 1, end)
+                    if j_sep < end and spec[j_sep] == "{":
+                        close_sep = _find_close(j_sep, "{", "}")
+                        if close_sep != -1 and close_sep < end:
+                            i = close_sep + 1
+                            continue
+                    i += 1
+                    continue
+                # Skip any standalone escaped macro token (e.g. \quad) without miscounting letters as columns
+                if ch == "\\":
+                    i += 1
+                    if i < end and spec[i].isalpha():
+                        while i < end and spec[i].isalpha():
+                            i += 1
+                    elif i < end:
+                        i += 1
+                    continue
+                # Handle TeX *{N}{body} repetition counting ACTUAL expanded column tokens in body
+                if ch == "*":
+                    j = _skip_ws(i + 1, end)
+                    if j >= end or spec[j] != "{":
+                        raise ValueError(f"Malformed column repetition '*' in LaTeX col_spec: {spec!r}")
+                    close_n = _find_close(j, "{", "}")
+                    if close_n == -1 or close_n >= end:
+                        raise ValueError(f"Unclosed column repetition count in LaTeX col_spec: {spec!r}")
+                    raw_n = spec[j + 1 : close_n].strip()
+                    if not raw_n.isdigit():
+                        raise ValueError(f"Non-integer column repetition count '*{{{raw_n}}}' in col_spec: {spec!r}")
+                    repeat_n = int(raw_n)
+                    if repeat_n < 1 or repeat_n > _MAX_COLSPEC_REPEAT:
+                        raise ValueError(
+                            f"Column repetition count '*{{{repeat_n}}}' exceeds safe range [1, {_MAX_COLSPEC_REPEAT}]: {spec!r}"
+                        )
+                    k = _skip_ws(close_n + 1, end)
+                    if k >= end or spec[k] != "{":
+                        raise ValueError(f"Missing body for column repetition '*{{{repeat_n}}}' in col_spec: {spec!r}")
+                    close_body = _find_close(k, "{", "}")
+                    if close_body == -1 or close_body >= end:
+                        raise ValueError(f"Unclosed body for column repetition '*{{{repeat_n}}}' in col_spec: {spec!r}")
+                    nested_mult = mult_so_far * repeat_n
+                    if nested_mult > _MAX_COLSPEC_REPEAT:
+                        raise ValueError(
+                            f"Nested column repetition product ({nested_mult}) exceeds safe cap ({_MAX_COLSPEC_REPEAT}): {spec!r}"
+                        )
+                    inner_cols = _scan(k + 1, close_body, nested_mult)
+                    expanded = repeat_n * max(1, inner_cols)
+                    total_cols += expanded
+                    if total_cols * mult_so_far > _MAX_COLSPEC_REPEAT or total_cols > _MAX_COLSPEC_REPEAT:
+                        raise ValueError(
+                            f"Total expanded column count ({total_cols * mult_so_far}) exceeds safe cap "
+                            f"({_MAX_COLSPEC_REPEAT}): {spec!r}"
+                        )
+                    i = close_body + 1
+                    continue
+                # Width-bearing / parameterized column types: p{...}, m{...}, b{...}, w{a}{w}, W{a}{w}, S[...], D{i}{o}{d}
+                if ch in ("p", "m", "b"):
+                    total_cols += 1
+                    j_arg = _skip_ws(i + 1, end)
+                    if j_arg < end and spec[j_arg] == "{":
+                        close_arg = _find_close(j_arg, "{", "}")
+                        i = (close_arg + 1) if (close_arg != -1 and close_arg < end) else (i + 1)
+                    else:
+                        i += 1
+                elif ch in ("w", "W"):
+                    total_cols += 1
+                    cur = i + 1
+                    for _ in range(2):
+                        j_arg = _skip_ws(cur, end)
+                        if j_arg < end and spec[j_arg] == "{":
+                            close_arg = _find_close(j_arg, "{", "}")
+                            if close_arg != -1 and close_arg < end:
+                                cur = close_arg + 1
+                                continue
+                        break
+                    i = cur
+                elif ch == "D":
+                    total_cols += 1
+                    cur = i + 1
+                    for _ in range(3):
+                        j_arg = _skip_ws(cur, end)
+                        if j_arg < end and spec[j_arg] == "{":
+                            close_arg = _find_close(j_arg, "{", "}")
+                            if close_arg != -1 and close_arg < end:
+                                cur = close_arg + 1
+                                continue
+                        break
+                    i = cur
+                elif ch == "S":
+                    total_cols += 1
+                    j_opt = _skip_ws(i + 1, end)
+                    if j_opt < end and spec[j_opt] == "[":
+                        close_opt = _find_close(j_opt, "[", "]")
+                        i = (close_opt + 1) if (close_opt != -1 and close_opt < end) else (i + 1)
+                    else:
+                        i += 1
+                elif ch.isalpha():
+                    # Standard single-letter column specifier (l, c, r, X, L, C, R, Y, etc.)
+                    total_cols += 1
+                    i += 1
+                else:
+                    i += 1
+
+                if total_cols * mult_so_far > _MAX_COLSPEC_REPEAT or total_cols > _MAX_COLSPEC_REPEAT:
+                    raise ValueError(
+                        f"Total expanded column count ({total_cols * mult_so_far}) exceeds safe cap "
+                        f"({_MAX_COLSPEC_REPEAT}): {spec!r}"
+                    )
+            return total_cols
+
+        _scan(0, n, 1)
+
+    @staticmethod
     def _sanitize_col_spec(col_spec: str) -> str:
-        """Validates an explicit LaTeX column specification against command injection."""
-        clean = _strip_xml_ctrl(col_spec or "").replace("\r", " ").replace("\n", " ").strip()
+        """Validates an explicit LaTeX column specification via primitive denylist, ``^^`` block, balanced delimiters, repeat cap, and strict allowlist."""
+        raw = _strip_xml_ctrl(col_spec or "")
+        if "\r" in raw or "\n" in raw:
+            raise ValueError(f"Unsafe newline detected in col_spec: {col_spec!r}")
+        clean = raw.strip()
         if not clean:
             return ""
-        if _DANGEROUS_TEX_COLSPEC_RE.search(clean) or "%" in clean:
-            raise ValueError(f"Unsafe TeX command detected in col_spec: {col_spec!r}")
+        if len(clean) > _MAX_COLSPEC_LEN:
+            raise ValueError(f"LaTeX col_spec exceeds safe length cap ({_MAX_COLSPEC_LEN} chars).")
+        if "^^" in clean or "%" in clean or _DANGEROUS_TEX_COLSPEC_RE.search(clean):
+            raise ValueError(f"Unsafe TeX command or caret escape detected in col_spec: {col_spec!r}")
+        if not _SAFE_COLSPEC_ALLOWED_CHARS_RE.fullmatch(clean):
+            raise ValueError(f"Disallowed character in LaTeX col_spec: {col_spec!r}")
+        # Enforce strictly balanced braces and brackets (blocks brace breakout like 'l}\\@@input...')
+        brace_depth = 0
+        bracket_depth = 0
+        for ch in clean:
+            if ch == "{":
+                brace_depth += 1
+            elif ch == "}":
+                brace_depth -= 1
+                if brace_depth < 0:
+                    raise ValueError(f"Unbalanced closing brace in col_spec: {col_spec!r}")
+            elif ch == "[":
+                bracket_depth += 1
+            elif ch == "]":
+                bracket_depth -= 1
+                if bracket_depth < 0:
+                    raise ValueError(f"Unbalanced closing bracket in col_spec: {col_spec!r}")
+        if brace_depth != 0 or bracket_depth != 0:
+            raise ValueError(f"Unbalanced delimiters in col_spec: {col_spec!r}")
+        for m in _SAFE_COLSPEC_CMD_RE.finditer(clean):
+            if m.group(1) not in _SAFE_COLSPEC_CMDS:
+                raise ValueError(f"Disallowed TeX macro '\\{m.group(1)}' in col_spec: {col_spec!r}")
+        TableExporter._validate_col_spec_repeats(clean)
+        return clean
+
+    @staticmethod
+    def _sanitize_table_width(table_width: str) -> str:
+        """Validates LaTeX ``table_width`` against primitive denylist, ``^^`` block, and strict dimension allowlist."""
+        raw = _strip_xml_ctrl(table_width or "")
+        if "\r" in raw or "\n" in raw:
+            raise ValueError(f"Unsafe newline detected in table_width: {table_width!r}")
+        clean = raw.strip()
+        if not clean:
+            return r"\textwidth"
+        if (
+            "^^" in clean
+            or "%" in clean
+            or "{" in clean
+            or "}" in clean
+            or _DANGEROUS_TEX_COLSPEC_RE.search(clean)
+            or not _SAFE_TABLE_WIDTH_RE.fullmatch(clean)
+        ):
+            raise ValueError(f"Unsafe or invalid TeX table_width: {table_width!r}")
         return clean
 
     @staticmethod
@@ -706,9 +947,7 @@ class TableExporter:
 
         use_landscape = bool(spec and spec.landscape)
         use_tpt = bool(spec.use_threeparttable) if spec is not None else True
-        table_width = str(spec.table_width).strip() if (spec and spec.table_width) else r"\textwidth"
-        if _DANGEROUS_TEX_COLSPEC_RE.search(table_width) or "\n" in table_width or "\r" in table_width:
-            table_width = r"\textwidth"
+        table_width = cls._sanitize_table_width(spec.table_width) if (spec and spec.table_width) else r"\textwidth"
 
         # Resolve column specification
         if custom_col_spec:
@@ -2253,9 +2492,35 @@ class TableExporter:
     # 7. RFC-Compliant CSV & TSV Export
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _neutralize_csv_cell(val: Any) -> Any:
-        if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
+    _SAFE_SIGNED_NUMBER_RE = re.compile(
+        r"^[+-](?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\Z"
+    )
+    _CSV_LEADING_WS_CTRL_RE = re.compile(
+        r"^[\s\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+"
+    )
+
+    _CSV_FORMULA_TRIGGERS = (
+        "=", "+", "-", "@",
+        "\uff1d", "\uff0b", "\uff0d", "\uff20",
+        "\ufe66", "\ufe62", "\ufe63", "\ufe6b", "\u2212",
+    )
+
+    @classmethod
+    def _neutralize_csv_cell(cls, val: Any) -> Any:
+        if not isinstance(val, str) or not val:
+            return val
+        if cls._SAFE_SIGNED_NUMBER_RE.match(val):
+            try:
+                if math.isfinite(float(val)):
+                    return val
+            except (ValueError, OverflowError) as exc:
+                log_suppressed(_logger, f"Signed numeric CSV probe fell back to neutralization for {val!r}", exc)
+        stripped = cls._CSV_LEADING_WS_CTRL_RE.sub("", val)
+        if (
+            val[0] in cls._CSV_FORMULA_TRIGGERS
+            or val[0] in ("\t", "\r", "\n")
+            or stripped.startswith(cls._CSV_FORMULA_TRIGGERS)
+        ):
             return "'" + val
         return val
 
@@ -2265,7 +2530,7 @@ class TableExporter:
         dataset: TabularDataset,
         cols: Optional[List[str]] = None,
         *,
-        sanitize_formulas: bool = False,
+        sanitize_formulas: bool = True,
     ) -> str:
         out = io.StringIO()
         target_cols = [c for c in (cols or dataset.columns) if c in dataset.columns]
@@ -2285,7 +2550,7 @@ class TableExporter:
         dataset: TabularDataset,
         cols: Optional[List[str]] = None,
         *,
-        sanitize_formulas: bool = False,
+        sanitize_formulas: bool = True,
     ) -> str:
         out = io.StringIO()
         target_cols = [c for c in (cols or dataset.columns) if c in dataset.columns]

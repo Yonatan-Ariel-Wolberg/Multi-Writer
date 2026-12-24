@@ -53,7 +53,7 @@
             // Hero Section
             ["hero_badge", "100% Offline Desktop • Zero Tracking • Offline-Ready Web PWA", "Escritorio 100% sin conexión • Cero rastreo • Web PWA sin conexión", "Bureau 100 % hors ligne • Zéro suivi • Web PWA hors ligne", "100 % Offline-Desktop • Null Tracking • Offline-Web-PWA", "تطبيق سطح مكتب بدون إنترنت 100% • بلا تتبع • ويب PWA يعمل دون اتصال", "שולחן עבודה 100% לא מקוון • אפס מעקב • אפליקציית רשת PWA לא מקוונת"],
             ["hero_title", "The All-in-One Offline Studio for Serious Academic & Creative Authors", "El estudio sin conexión todo en uno para autores académicos y creativos", "Le studio hors ligne tout-en-un pour auteurs académiques et créatifs", "Das All-in-One-Offline-Studio für akademische und kreative Autoren", "الاستوديو الشامل دون اتصال للمؤلفين الأكاديميين والمبدعين", "הסטודיו הלא מקוון הכול-באחד למחברים אקדמיים ויצירתיים"],
-            ["hero_subtitle", "Harmonizes Overleaf LaTeX, Scrivener, Plottr, native Microsoft Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME, and offline AI in one air-gapped studio.", "Integra LaTeX estilo Overleaf, Scrivener, Plottr, Microsoft Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME e IA sin conexión en un solo estudio aislado.", "Réunit LaTeX style Overleaf, Scrivener, Plottr, Microsoft Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME et l'IA hors ligne dans un seul studio.", "Vereint Overleaf-LaTeX, Scrivener, Plottr, natives Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME und Offline-KI in einem isolierten Studio.", "يجمع بين LaTeX وScrivener وPlottr وWord (.docx) وLibreOffice (.odt) وCalc وPlotly وKNIME والذكاء الاصطناعي المحلي في استوديو واحد معزول.", "משלב LaTeX, Scrivener, Plottr, Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME ובינה מלאכותית מקומית בסטודיו מבודד אחד."],
+            ["hero_subtitle", "Harmonises Overleaf LaTeX, Scrivener, Plottr, native Microsoft Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME, and offline AI in one air-gapped studio.", "Integra LaTeX estilo Overleaf, Scrivener, Plottr, Microsoft Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME e IA sin conexión en un solo estudio aislado.", "Réunit LaTeX style Overleaf, Scrivener, Plottr, Microsoft Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME et l'IA hors ligne dans un seul studio.", "Vereint Overleaf-LaTeX, Scrivener, Plottr, natives Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME und Offline-KI in einem isolierten Studio.", "يجمع بين LaTeX وScrivener وPlottr وWord (.docx) وLibreOffice (.odt) وCalc وPlotly وKNIME والذكاء الاصطناعي المحلي في استوديو واحد معزول.", "משלב LaTeX, Scrivener, Plottr, Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME ובינה מלאכותית מקומית בסטודיו מבודד אחד."],
             ["detecting_system", "Detecting your system...", "Detectando tu sistema...", "Détection de votre système...", "System wird erkannt...", "جارٍ اكتشاف نظامك...", "מזהה את המערכת שלך..."],
             ["or_select_platform", "Or select platform:", "O selecciona plataforma:", "Ou choisissez la plateforme :", "Oder Plattform wählen:", "أو اختر المنصة:", "או בחר פלטפורמה:"],
             ["one_line_install", "1-Line Install", "Instalación en 1 línea", "Installation en 1 ligne", "1-Zeilen-Installation", "تثبيت بسطر واحد", "התקנה בשורה אחת"],
@@ -250,9 +250,9 @@
             ["wi_tpl_slide_deck", "Slide Deck", "Presentación de diapositivas", "Jeu de diapositives", "Folienpräsentation", "عرض شرائح", "מצגת שקופיות"],
             ["wi_welcome_open_shortcuts", "Keyboard Shortcuts (?)", "Atajos de teclado (?)", "Raccourcis clavier (?)", "Tastenkürzel (?)", "اختصارات لوحة المفاتيح (?)", "קיצורי מקלדת (?)"],
             ["wi_welcome_dismiss", "Dismiss", "Ocultar", "Masquer", "Ausblenden", "إخفاء", "הסתר"],
-            ["wi_shortcuts_btn", "? Shortcuts", "? Atajos", "? Raccourcis", "? Tastenkürzel", "? الاختصارات", "? קיצורים"],
-            ["wi_shortcuts_title", "Keyboard Shortcut Cheat-Sheet", "Guía de atajos de teclado", "Aide-mémoire des raccourcis clavier", "Tastenkürzel-Übersicht", "دليل اختصارات لوحة المفاتيح", "דף עזר לקיצורי מקלדת"],
-            ["wi_shortcuts_subtitle", "Press ? anywhere outside text fields to toggle this guide. Search by key or command.", "Pulsa ? fuera de cuadros de texto para abrir esta guía. Busca por tecla o comando.", "Appuyez sur ? hors des champs texte pour ouvrir ce guide. Recherchez par touche ou commande.", "Drücke ? außerhalb von Textfeldern, um diese Übersicht zu öffnen. Suche nach Taste oder Befehl.", "اضغط ? خارج حقول النص لفتح هذا الدليل. ابحث بالمفتاح أو الأمر.", "לחץ ? מחוץ לשדות טקסט לפתיחת המדריך. חפש לפי מקש או פקודה."],
+            ["wi_shortcuts_btn", "? Help", "? Ayuda", "? Aide", "? Hilfe", "? مساعدة", "? עזרה"],
+            ["wi_shortcuts_title", "LocalMuse AI Help, Prompt Cookbook & Shortcuts", "Ayuda LocalMuse IA, Recetario de Prompts y Atajos", "Aide LocalMuse IA, Recettes de Prompts et Raccourcis", "LocalMuse KI-Hilfe, Prompt-Kochbuch & Tastenkürzel", "مساعدة LocalMuse AI وكتاب الأوامر والاختصارات", "עזרת LocalMuse AI, ספר פרומפטים וקיצורי מקלדת"],
+            ["wi_shortcuts_subtitle", "Press ? anywhere outside text fields to toggle this 3-tab guide. 100% Offline · Suite A App Mastery + 36 Prompts (A–K).", "Pulsa ? fuera de cuadros de texto para abrir esta guía de 3 pestañas. 100% sin conexión · Suite A + 36 Prompts (A–K).", "Appuyez sur ? hors des champs texte pour ouvrir ce guide à 3 onglets. 100 % hors ligne · Suite A + 36 Prompts (A–K).", "Drücke ? außerhalb von Textfeldern für diese 3-Tab-Hilfe. 100 % offline · Suite A + 36 Prompts (A–K).", "اضغط ? خارج حقول النص لفتح هذا الدليل ذي 3 تبويبات. 100% دون اتصال · Suite A + 36 أمراً (A–K).", "לחץ ? מחוץ לשדות טקסט לפתיחת מדריך 3 הלשוניות. 100% לא מקוון · Suite A + 36 פרומפטים (A–K)."],
             ["wi_shortcuts_search_placeholder", "Search 36 shortcuts by key, action, or category...", "Buscar 36 atajos por tecla, acción o categoría...", "Rechercher 36 raccourcis par touche, action ou catégorie...", "36 Tastenkürzel nach Taste, Aktion oder Kategorie durchsuchen...", "ابحث في 36 اختصاراً بالمفتاح أو الإجراء أو الفئة...", "חפש 36 קיצורים לפי מקש, פעולה או קטגוריה..."],
             ["wi_shortcuts_cat_all", "All Categories", "Todas las categorías", "Toutes les catégories", "Alle Kategorien", "جميع الفئات", "כל הקטגוריות"],
             ["wi_shortcuts_cat_navigation", "Navigation & Focus", "Navegación y enfoque", "Navigation & Focus", "Navigation & Fokus", "التنقل والتركيز", "ניווט ומיקוד"],
@@ -302,13 +302,67 @@
             ["wn_download_script", "⬇ Download Ready-to-Run Script", "⬇ Descargar script listo para ejecutar", "⬇ Télécharger le script prêt à l'emploi", "⬇ Fertiges Skript herunterladen", "⬇ تنزيل سكربت جاهز للتشغيل", "⬇ הורד סקריפט מוכן להרצה"],
             ["wn_dry_run", "Dry-Run Preview (zero disk changes)", "Vista previa Dry-Run (sin cambios)", "Mode Dry-Run (aucune modification)", "Dry-Run-Vorschau (keine Änderungen)", "معاينة تجريبية (دون تعديل القرص)", "תצוגת ניסיון Dry-Run (ללא שינויים)"],
             ["wn_keep_config", "Keep user config preferences on uninstall", "Conservar preferencias de usuario al desinstalar", "Conserver les préférences lors de la désinstallation", "Benutzerkonfiguration bei Deinstallation behalten", "الاحتفاظ بإعدادات المستخدم عند الإزالة", "שמור העדפות משתמש בעת ההסרה"],
-            ["wn_manuscript_safe", "Manuscript Safety Guarantee: Documents/Multi-Writer Projects is NEVER deleted.", "Garantía de manuscritos: Documents/Multi-Writer Projects NUNCA se elimina.", "Garantie manuscrits : Documents/Multi-Writer Projects n'est JAMAIS supprimé.", "Manuskript-Garantie: Documents/Multi-Writer Projects wird NIEMALS gelöscht.", "ضمان سلامة المخطوطات: لن يُحذف مجلد Documents/Multi-Writer Projects أبداً.", "התחייבות לבטיחות כתבי יד: התיקייה Documents/Multi-Writer Projects לעולם לא תימחק."]
+            ["wn_manuscript_safe", "Manuscript Safety Guarantee: Documents/Multi-Writer Projects is NEVER deleted.", "Garantía de manuscritos: Documents/Multi-Writer Projects NUNCA se elimina.", "Garantie manuscrits : Documents/Multi-Writer Projects n'est JAMAIS supprimé.", "Manuskript-Garantie: Documents/Multi-Writer Projects wird NIEMALS gelöscht.", "ضمان سلامة المخطوطات: لن يُحذف مجلد Documents/Multi-Writer Projects أبداً.", "התחייבות לבטיחות כתבי יד: התיקייה Documents/Multi-Writer Projects לעולם לא תימחק."],
+            // UK English UI Terms (Commonwealth Default en-GB / en-IN / en-AU / en-ZA)
+            ["uk_colour", "Colour", "Color", "Couleur", "Farbe", "اللون", "צבע"],
+            ["uk_centre", "Centre", "Centro", "Centre", "Zentrum", "المركز", "מרכז"],
+            ["uk_analyse", "Analyse", "Analizar", "Analyser", "Analysieren", "تحليل", "נתח"],
+            ["uk_summarise", "Summarise", "Resumir", "Résumer", "Zusammenfassen", "تلخيص", "סכם"],
+            ["uk_optimise", "Optimise", "Optimizar", "Optimiser", "Optimieren", "تحسين", "מטב"],
+            ["uk_customise", "Customise", "Personalizar", "Personnaliser", "Anpassen", "تخصيص", "התאם אישית"],
+            ["uk_visualise", "Visualise", "Visualizar", "Visualiser", "Visualisieren", "تصور", "הצג חזותית"],
+            ["uk_organise", "Organise", "Organizar", "Organiser", "Organisieren", "تنظيم", "ארגן"],
+            ["uk_humaniser", "Humaniser", "Humanizador", "Humaniseur", "Humanisierer", "أنسنة النص", "האנשת טקסט"]
         ]);
 
-        // Hydrate WEB_I18N_CATALOG (all 6 locales) and build reverse English -> Locale phrase maps
-        const WEB_I18N_PHRASES = { en: {}, es: {}, fr: {}, de: {}, ar: {}, he: {} };
+        // Hydrate WEB_I18N_CATALOG (all 5 regional English variants + backwards-compat en + 5 international locales)
+        const WEB_I18N_PHRASES = { en: {}, "en-GB": {}, "en-US": {}, "en-IN": {}, "en-AU": {}, "en-ZA": {}, es: {}, fr: {}, de: {}, ar: {}, he: {} };
         const WEB_I18N_LOCALE_LIST = ["en", "es", "fr", "de", "ar", "he"];
+        const WEB_I18N_ALL_LOCALES = Object.freeze(["en-GB", "en-US", "en-IN", "en-AU", "en-ZA", "es", "fr", "de", "ar", "he"]);
+        const WEB_I18N_EN_US_OVERRIDES = Object.freeze({
+            name: "American English (en-US)",
+            hero_subtitle: "Harmonizes Overleaf LaTeX, Scrivener, Plottr, native Microsoft Word (.docx), LibreOffice (.odt), Calc, Plotly, KNIME, and offline AI in one air-gapped studio.",
+            uk_colour: "Color",
+            uk_centre: "Center",
+            uk_analyse: "Analyze",
+            uk_summarise: "Summarize",
+            uk_optimise: "Optimize",
+            uk_customise: "Customize",
+            uk_visualise: "Visualize",
+            uk_organise: "Organize",
+            uk_humaniser: "Humanizer"
+        });
         const WEB_I18N_LEADING_ICON_RE = /^((?:[\u2600-\u27BF\u2300-\u23FF\u25A0-\u25FF\u2190-\u21FF\u2B00-\u2BFF\u2900-\u297F]|[\uD83C-\uDBFF][\uDC00-\uDFFF]\uFE0F?|[<>/{}\[\]Ω⬡◌⊞◨◧⌘↺⇄↕▦∑•●✓✕⚡\-+]+)\s+)(.+)$/;
+
+        function normalizeEnglishLocale(locale, defaultLoc = "en-GB") {
+            if (locale === null || locale === undefined) return defaultLoc;
+            const raw = String(locale).trim().toLowerCase().replace(/_/g, "-");
+            if (!raw || raw === "en" || raw === "default" || raw === "english" || raw === "en-gb" || raw === "gb" || raw === "uk" || raw === "en-uk" || raw === "british") return "en-GB";
+            if (raw === "en-us" || raw === "us" || raw === "usa" || raw === "american") return "en-US";
+            if (raw === "en-in" || raw === "in" || raw === "ind" || raw === "india" || raw === "indian") return "en-IN";
+            if (raw === "en-au" || raw === "au" || raw === "aus" || raw === "australia" || raw === "australian") return "en-AU";
+            if (raw === "en-za" || raw === "za" || raw === "zaf" || raw === "sa" || raw === "south-africa" || raw === "south-african") return "en-ZA";
+            return defaultLoc;
+        }
+
+        function _normalizeWebUiLocale(locale) {
+            if (locale === null || locale === undefined) return "en-GB";
+            const raw = String(locale).trim();
+            if (!raw) return "en-GB";
+            const low = raw.toLowerCase().replace(/_/g, "-");
+            if (low === "en") return "en";
+            if (low === "en-gb" || low === "gb" || low === "uk" || low === "en-uk") return "en-GB";
+            if (low === "en-us" || low === "us" || low === "usa") return "en-US";
+            if (low === "en-in" || low === "in" || low === "india") return "en-IN";
+            if (low === "en-au" || low === "au" || low === "australia") return "en-AU";
+            if (low === "en-za" || low === "za" || low === "south-africa") return "en-ZA";
+            if (Object.prototype.hasOwnProperty.call(WEB_I18N_CATALOG, low)) return low;
+            return "en-GB";
+        }
+
+        function _isEnglishWebLocale(loc) {
+            return loc === "en" || loc === "en-GB" || loc === "en-US" || loc === "en-IN" || loc === "en-AU" || loc === "en-ZA";
+        }
 
         function _normalizeI18nPhrase(str) {
             return String(str == null ? "" : str).replace(/\s+/g, " ").trim();
@@ -322,6 +376,21 @@
         }
 
         (function hydrateWaveKI18nCatalog() {
+            const enVariantMeta = {
+                "en-GB": "British English (en-GB)",
+                "en-US": "American English (en-US)",
+                "en-IN": "Indian English (en-IN)",
+                "en-AU": "Australian English (en-AU)",
+                "en-ZA": "South African English (en-ZA)"
+            };
+            Object.keys(enVariantMeta).forEach((vLoc) => {
+                if (!WEB_I18N_CATALOG[vLoc]) {
+                    WEB_I18N_CATALOG[vLoc] = Object.assign({}, WEB_I18N_CATALOG.en || {}, { name: enVariantMeta[vLoc] });
+                } else {
+                    WEB_I18N_CATALOG[vLoc].name = enVariantMeta[vLoc];
+                }
+            });
+
             WEB_I18N_EXPANDED_ENTRIES.forEach((row) => {
                 const key = row[0];
                 const enRaw = row[1];
@@ -336,6 +405,17 @@
                     WEB_I18N_PHRASES[loc][enNorm] = val;
                     if (enStripped && !WEB_I18N_PHRASES[loc][enStripped]) {
                         WEB_I18N_PHRASES[loc][enStripped] = valStripped;
+                    }
+                });
+                Object.keys(enVariantMeta).forEach((vLoc) => {
+                    const val = (vLoc === "en-US" && Object.prototype.hasOwnProperty.call(WEB_I18N_EN_US_OVERRIDES, key))
+                        ? WEB_I18N_EN_US_OVERRIDES[key]
+                        : enRaw;
+                    WEB_I18N_CATALOG[vLoc][key] = val;
+                    const valStripped = _stripLeadingIconPrefix(val).core;
+                    WEB_I18N_PHRASES[vLoc][enNorm] = val;
+                    if (enStripped && !WEB_I18N_PHRASES[vLoc][enStripped]) {
+                        WEB_I18N_PHRASES[vLoc][enStripped] = valStripped;
                     }
                 });
             });
@@ -400,13 +480,23 @@
             return null;
         }
 
-        // Upgrade applyWebLocale with Full Two-Layer Reversible 6-Locale Translation
+        // Upgrade applyWebLocale with Full Two-Layer Reversible 10-Locale Translation (5 English variants + 5 international)
+        let webSpellingLocale = "en-GB";
+
         applyWebLocale = function applyWebLocaleTwoLayer(locale, persist = false) {
-            const raw = String(locale || "en").trim().toLowerCase();
-            const safeLoc = Object.prototype.hasOwnProperty.call(WEB_I18N_CATALOG, raw) ? raw : "en";
+            const safeLoc = _normalizeWebUiLocale(locale);
+            const isEnglish = _isEnglishWebLocale(safeLoc);
+            const isUkStyleEnglish = isEnglish && safeLoc !== "en-US";
             const rtl = isWebLocaleRtl(safeLoc);
             const dir = rtl ? "rtl" : "ltr";
             webCurrentLocale = safeLoc;
+            if (isEnglish) {
+                webSpellingLocale = safeLoc === "en" ? "en-GB" : safeLoc;
+                const gramSel = document.getElementById("wk-grammar-dialect-select");
+                if (gramSel && gramSel.value !== "auto") gramSel.value = webSpellingLocale;
+                const wmSel = document.getElementById("mw-wm-locale-select");
+                if (wmSel) wmSel.value = webSpellingLocale;
+            }
 
             if (document.documentElement) {
                 if (typeof document.documentElement.setAttribute === "function") {
@@ -416,17 +506,17 @@
                 document.documentElement.dir = dir;
             }
             const sel = document.getElementById("web-locale-select");
-            if (sel) sel.value = safeLoc;
+            if (sel) sel.value = safeLoc === "en" ? "en-GB" : safeLoc;
             const badge = document.getElementById("web-rtl-badge");
             if (badge) badge.textContent = rtl ? "RTL" : "LTR";
 
-            const dict = WEB_I18N_CATALOG[safeLoc];
+            const dict = WEB_I18N_CATALOG[safeLoc] || WEB_I18N_CATALOG["en-GB"] || WEB_I18N_CATALOG.en;
             let translatedCount = 0;
             let restoredCount = 0;
             const visited = new Set();
 
             if (typeof document.querySelectorAll === "function") {
-                // Layer A1: [data-i18n] textContent (preserving rich inline HTML when switching back to en)
+                // Layer A1: [data-i18n] textContent (preserving rich inline HTML when switching back to UK English / en)
                 document.querySelectorAll("[data-i18n]").forEach((el) => {
                     visited.add(el);
                     const key = el.getAttribute ? el.getAttribute("data-i18n") : null;
@@ -438,7 +528,7 @@
                             el.setAttribute("data-i18n-orig-html", el.innerHTML);
                         }
                     }
-                    if (safeLoc === "en") {
+                    if (isUkStyleEnglish) {
                         const origHtml = el.getAttribute ? el.getAttribute("data-i18n-orig-html") : null;
                         const origTxt = el.getAttribute ? el.getAttribute("data-i18n-orig") : null;
                         if (origHtml !== null) {
@@ -477,9 +567,9 @@
                         if (Object.prototype.hasOwnProperty.call(dict, key)) {
                             if (el.setAttribute) el.setAttribute(targetAttr, dict[key]);
                             if (targetAttr === "placeholder" || targetAttr === "title") el[targetAttr] = dict[key];
-                            if (safeLoc === "en") restoredCount++;
+                            if (isUkStyleEnglish) restoredCount++;
                             else translatedCount++;
-                        } else if (safeLoc === "en" && el.getAttribute && el.getAttribute(origAttr) !== null) {
+                        } else if (isUkStyleEnglish && el.getAttribute && el.getAttribute(origAttr) !== null) {
                             const origVal = el.getAttribute(origAttr);
                             if (el.setAttribute) el.setAttribute(targetAttr, origVal);
                             if (targetAttr === "placeholder" || targetAttr === "title") el[targetAttr] = origVal;
@@ -510,7 +600,7 @@
                         origText = rawTxt;
                         if (el.setAttribute) el.setAttribute("data-i18n-orig", origText);
                     }
-                    if (safeLoc === "en") {
+                    if (isUkStyleEnglish) {
                         el.textContent = origText;
                         restoredCount++;
                     } else {
@@ -530,5 +620,5 @@
                     setAutosaveStatus(`● ${lbl}: ${dict.name} (${dir.toUpperCase()})`);
                 }
             }
-            return { locale: safeLoc, dir, isRtl: rtl, translatedCount, restoredCount };
+            return { locale: safeLoc, spellingLocale: webSpellingLocale, dir, isRtl: rtl, translatedCount, restoredCount };
         };

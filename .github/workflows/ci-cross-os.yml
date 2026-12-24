@@ -1,4 +1,4 @@
-name: Multi-Writer Cross-OS Self-Certification Matrix
+name: Multi-Writer Cross-OS Self-Certification & Live Lifecycle Matrix
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   cross-os-certification:
-    name: Cross-OS Self-Certification (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    name: Cross-OS Lifecycle & Crypto Certification (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
@@ -48,13 +48,16 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[security,dev]"
 
-      - name: Run NIST/RFC Crypto Vectors & Cross-OS / Web Studio Test Suites
+      - name: Run NIST/RFC Crypto KAT, Vault v2 AEAD, Bootstrap & Cross-OS Test Suites
         run: |
-          python -m unittest tests/test_crypto_vectors.py tests/test_waveN2_crossos_web.py tests/test_waveN_ui_wizards_web.py -v
+          python -m unittest tests/test_crypto_vectors.py tests/test_waveU_crypto_kat_bootstrap_ci.py tests/test_waveN2_crossos_web.py tests/test_waveN_ui_wizards_web.py -v
 
-      - name: Run CareKit Optional Runtime Guide Smoke Check
+      - name: Run CareKit Optional Runtime Guide & Rootless Bootstrapper Smoke Check
         run: |
           python -m multi_writer.core.doctor --guide --json
+          python -m multi_writer.ops.bootstrap detect --json
+          python -m multi_writer.ops.bootstrap plan-tex --engine typst --dry-run --json
+          python -m multi_writer.ops.bootstrap plan-ai --backend mistralrs --dry-run --json
 
       - name: Run Windows One-Command Self-Certification (verify_windows.ps1)
         if: runner.os == 'Windows'
@@ -75,3 +78,210 @@ jobs:
         run: |
           bash -n scripts/verify_macos.sh
           bash scripts/verify_macos.sh --python "$(command -v python)" --report "${{ runner.temp }}/linux_verification_report.json"
+
+      # ========================================================================
+      # Live Rootless Installer -> Headless Smoke -> Uninstaller Lifecycle Gate
+      # ========================================================================
+
+      - name: Live Rootless Install -> Smoke -> Uninstall Lifecycle (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          LIVE_HOME="${{ runner.temp }}/mw-lifecycle-linux-home"
+          PREFIX="${LIVE_HOME}/.local/share/multi-writer"
+          rm -rf "$LIVE_HOME"
+          mkdir -p "$LIVE_HOME/Desktop"
+
+          # Pre-seed local git clone of exact PR commit so install.sh --source tests this checkout rootlessly
+          git clone "$GITHUB_WORKSPACE" "$PREFIX"
+
+          # 1. Real rootless install into isolated per-user space
+          HOME="$LIVE_HOME" bash install.sh --source --prefix "$PREFIX"
+          test -x "$LIVE_HOME/.local/bin/multi-writer"
+          test -x "$LIVE_HOME/.local/bin/uninstall-multi-writer"
+          test -f "$LIVE_HOME/.local/share/applications/multi-writer.desktop"
+          test -x "$PREFIX/.venv/bin/multiwriter"
+
+          # 2. Headless CLI smoke + CipherGate v2 AEAD & RFC 8439 KAT + optional PySide6 offscreen smoke
+          "$PREFIX/.venv/bin/multiwriter" --help >/dev/null
+          "$PREFIX/.venv/bin/multiwriter" doctor --json >/dev/null
+          "$PREFIX/.venv/bin/python" -m unittest "$GITHUB_WORKSPACE/tests/test_waveU_crypto_kat_bootstrap_ci.py" -v
+          "$PREFIX/.venv/bin/python" - <<'PYEOF'
+          import os, sys
+          os.environ["QT_QPA_PLATFORM"] = "offscreen"
+          from multi_writer.security import CipherGate, VaultV2
+          blob = CipherGate.encrypt_bytes(b"linux-lifecycle-aead-v2", "LifeCycle!Pass2026", cipher="chacha20-poly1305", iterations=10_000)
+          assert VaultV2.decrypt_bytes(blob, "LifeCycle!Pass2026") == b"linux-lifecycle-aead-v2"
+          try:
+              from PySide6.QtWidgets import QApplication
+              app = QApplication.instance() or QApplication(["multi-writer-ci-smoke"])
+              app.quit()
+              print("PySide6 offscreen smoke: PASS")
+          except ImportError:
+              print("PySide6 offscreen smoke: SKIPPED (optional GUI extra not installed)")
+          PYEOF
+
+          # 3. Real rootless uninstall + strict 0-leftover assertion
+          HOME="$LIVE_HOME" bash uninstall.sh --yes --prefix "$PREFIX"
+          for leftover in \
+            "$PREFIX" \
+            "$LIVE_HOME/.local/share/multi-writer" \
+            "$LIVE_HOME/.local/bin/multi-writer" \
+            "$LIVE_HOME/.local/bin/uninstall-multi-writer" \
+            "$LIVE_HOME/.local/share/applications/multi-writer.desktop" \
+            "$LIVE_HOME/Desktop/multi-writer.desktop"; do
+            if [ -e "$leftover" ] || [ -L "$leftover" ]; then
+              echo "FAIL: Leftover artifact after Linux uninstall: $leftover" >&2
+              exit 1
+            fi
+          done
+          shopt -s nullglob
+          leftover_icons=("$LIVE_HOME"/.local/share/icons/hicolor/*/apps/multi-writer.png)
+          shopt -u nullglob
+          if [ "${#leftover_icons[@]}" -ne 0 ]; then
+            echo "FAIL: Leftover hicolor icon(s) after Linux uninstall: ${leftover_icons[*]}" >&2
+            exit 1
+          fi
+          rm -rf "$LIVE_HOME"
+          echo "Linux live rootless install -> smoke -> uninstall lifecycle: PASS (0 leftovers)"
+
+      - name: Live Rootless Install -> Smoke -> Uninstall Lifecycle (macOS Apple Silicon)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          LIVE_HOME="${{ runner.temp }}/mw-lifecycle-macos-home"
+          PREFIX="${LIVE_HOME}/Applications/Multi-Writer"
+          rm -rf "$LIVE_HOME"
+          mkdir -p "$LIVE_HOME/Applications" "$LIVE_HOME/Desktop"
+
+          # Pre-seed local git clone of exact PR commit so install.sh --source tests this checkout rootlessly
+          git clone "$GITHUB_WORKSPACE" "$PREFIX"
+
+          # 1. Real rootless install into isolated per-user space
+          HOME="$LIVE_HOME" bash install.sh --source --prefix "$PREFIX"
+          test -x "$PREFIX/launch.sh"
+          test -x "$LIVE_HOME/.local/bin/uninstall-multi-writer"
+          test -x "$PREFIX/.venv/bin/multiwriter"
+
+          # 2. Headless CLI smoke + CipherGate v2 AEAD & RFC 8439 KAT + optional PySide6 offscreen smoke
+          "$PREFIX/.venv/bin/multiwriter" --help >/dev/null
+          "$PREFIX/.venv/bin/multiwriter" doctor --json >/dev/null
+          "$PREFIX/.venv/bin/python" -m unittest "$GITHUB_WORKSPACE/tests/test_waveU_crypto_kat_bootstrap_ci.py" -v
+          "$PREFIX/.venv/bin/python" - <<'PYEOF'
+          import os
+          os.environ["QT_QPA_PLATFORM"] = "offscreen"
+          from multi_writer.security import CipherGate, VaultV2
+          blob = CipherGate.encrypt_bytes(b"macos-lifecycle-aead-v2", "LifeCycle!Pass2026", cipher="chacha20-poly1305", iterations=10_000)
+          assert VaultV2.decrypt_bytes(blob, "LifeCycle!Pass2026") == b"macos-lifecycle-aead-v2"
+          try:
+              from PySide6.QtWidgets import QApplication
+              app = QApplication.instance() or QApplication(["multi-writer-ci-smoke"])
+              app.quit()
+              print("PySide6 offscreen smoke: PASS")
+          except ImportError:
+              print("PySide6 offscreen smoke: SKIPPED (optional GUI extra not installed)")
+          PYEOF
+
+          # 3. Real rootless uninstall + strict 0-leftover assertion
+          HOME="$LIVE_HOME" bash uninstall.sh --yes --prefix "$PREFIX"
+          for leftover in \
+            "$PREFIX" \
+            "$LIVE_HOME/Applications/Multi-Writer" \
+            "$LIVE_HOME/Applications/Multi-Writer.app" \
+            "$LIVE_HOME/.local/share/multi-writer" \
+            "$LIVE_HOME/.local/bin/multi-writer" \
+            "$LIVE_HOME/.local/bin/uninstall-multi-writer" \
+            "$LIVE_HOME/Desktop/Multi-Writer.command" \
+            "$LIVE_HOME/Library/Preferences/com.multiwriterstudio.Multi-Writer.plist"; do
+            if [ -e "$leftover" ] || [ -L "$leftover" ]; then
+              echo "FAIL: Leftover artifact after macOS uninstall: $leftover" >&2
+              exit 1
+            fi
+          done
+          rm -rf "$LIVE_HOME"
+          echo "macOS live rootless install -> smoke -> uninstall lifecycle: PASS (0 leftovers)"
+
+      - name: Live Rootless Install -> Smoke -> Uninstall Lifecycle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Prefix = Join-Path $env:LOCALAPPDATA "Multi-Writer"
+          if (Test-Path -LiteralPath $Prefix) {
+            Remove-Item -LiteralPath $Prefix -Recurse -Force
+          }
+
+          # Pre-seed local git clone of exact PR commit so install.ps1 -FromSource tests this checkout rootlessly
+          git clone "$env:GITHUB_WORKSPACE" "$Prefix"
+          if ($LASTEXITCODE -ne 0) { throw "git clone failed with exit code $LASTEXITCODE" }
+
+          # 1. Real rootless Windows install into per-user %LOCALAPPDATA% + HKCU uninstall entry
+          $env:QT_QPA_PLATFORM = "offscreen"
+          ./install.ps1 -FromSource -Prefix "$Prefix"
+
+          $VenvPy = Join-Path $Prefix ".venv\Scripts\python.exe"
+          $VenvCli = Join-Path $Prefix ".venv\Scripts\multiwriter.exe"
+          if (-not (Test-Path -LiteralPath $VenvPy)) { throw "Missing installed venv Python at $VenvPy" }
+          if (-not (Test-Path -LiteralPath $VenvCli)) { throw "Missing installed multiwriter CLI at $VenvCli" }
+          $HkcuUninstall = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Multi-Writer"
+          if (-not (Test-Path -LiteralPath $HkcuUninstall)) { throw "Missing expected HKCU uninstall key at $HkcuUninstall" }
+
+          # 2. Headless CLI smoke + CipherGate v2 AEAD & RFC 8439 KAT + optional PySide6 offscreen smoke
+          & $VenvCli --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "multiwriter --help failed" }
+          & $VenvCli doctor --json | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "multiwriter doctor --json failed" }
+          & $VenvPy -m unittest (Join-Path $env:GITHUB_WORKSPACE "tests\test_waveU_crypto_kat_bootstrap_ci.py") -v
+          if ($LASTEXITCODE -ne 0) { throw "Wave U crypto/bootstrap test suite failed" }
+
+          $SmokeCode = @'
+          import os
+          os.environ["QT_QPA_PLATFORM"] = "offscreen"
+          from multi_writer.security import CipherGate, VaultV2
+          blob = CipherGate.encrypt_bytes(b"windows-lifecycle-aead-v2", "LifeCycle!Pass2026", cipher="chacha20-poly1305", iterations=10_000)
+          assert VaultV2.decrypt_bytes(blob, "LifeCycle!Pass2026") == b"windows-lifecycle-aead-v2"
+          try:
+              from PySide6.QtWidgets import QApplication
+              app = QApplication.instance() or QApplication(["multi-writer-ci-smoke"])
+              app.quit()
+              print("PySide6 offscreen smoke: PASS")
+          except ImportError:
+              print("PySide6 offscreen smoke: SKIPPED (optional GUI extra not installed)")
+          '@
+          & $VenvPy -c $SmokeCode
+          if ($LASTEXITCODE -ne 0) { throw "Windows CipherGate / PySide6 offscreen smoke failed" }
+
+          # 3. Real rootless Windows uninstall + strict 0-leftover assertion (binaries, shortcuts, HKCU keys)
+          ./uninstall.ps1 -Yes -Prefix "$Prefix"
+
+          $DesktopDir = [Environment]::GetFolderPath('Desktop')
+          $StartPrograms = [Environment]::GetFolderPath('Programs')
+          $MustNotExistPaths = @(
+            $Prefix,
+            (Join-Path $env:LOCALAPPDATA "Multi-Writer"),
+            (Join-Path $env:LOCALAPPDATA "Programs\Multi-Writer")
+          )
+          if ($DesktopDir) { $MustNotExistPaths += (Join-Path $DesktopDir "Multi-Writer.lnk") }
+          if ($StartPrograms) {
+            $MustNotExistPaths += (Join-Path $StartPrograms "Multi-Writer")
+            $MustNotExistPaths += (Join-Path $StartPrograms "Multi-Writer.lnk")
+            $MustNotExistPaths += (Join-Path $StartPrograms "Uninstall Multi-Writer.lnk")
+          }
+          foreach ($p in $MustNotExistPaths) {
+            if ($p -and (Test-Path -LiteralPath $p)) {
+              throw "FAIL: Leftover binary or shortcut after Windows uninstall: $p"
+            }
+          }
+
+          $MustNotExistReg = @(
+            "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Multi-Writer",
+            "HKCU:\Software\MultiWriterStudio"
+          )
+          foreach ($rk in $MustNotExistReg) {
+            if (Test-Path -LiteralPath $rk) {
+              throw "FAIL: Leftover HKCU registry key after Windows uninstall: $rk"
+            }
+          }
+          Write-Host "Windows live rootless install -> smoke -> uninstall lifecycle: PASS (0 leftovers)"

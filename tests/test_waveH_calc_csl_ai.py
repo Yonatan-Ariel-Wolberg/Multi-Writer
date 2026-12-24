@@ -691,10 +691,10 @@ class TestWaveHRamCappedAI15SkillsMapReduceAndUpgrades(unittest.TestCase):
             "reviewer_rebuttal_drafter",
         ]
         actual_ids = [s.skill_id for s in BUILTIN_SKILLS]
-        self.assertEqual(len(BUILTIN_SKILLS), 65)
+        self.assertEqual(len(BUILTIN_SKILLS), 67)
         for legacy_id in expected_15:
             self.assertIn(legacy_id, actual_ids)
-        self.assertEqual(len(list_skills()), 65)
+        self.assertEqual(len(list_skills()), 67)
 
         for skill in BUILTIN_SKILLS:
             self.assertLess(

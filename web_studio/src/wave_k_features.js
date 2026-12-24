@@ -10,10 +10,10 @@
  * Purpose:
  *   Implements interactive pickers and offline engines across the Web Studio:
  *   38-language 10 pt code blocks & inline code, SIL OFL font & 8–72 pt scale
- *   controls (including Hebrew/Rashi script), 506-symbol 15-category picker,
- *   VectorPlot / TabulaPress LOF/LOT caption generators, FlowSketch vector
- *   diagram generators, StyleGuard offline grammar/spelling checks, and
- *   SlideCraft transition controls.
+ *   controls (including Hebrew, Rashi, Ktav Yad & Solitreo), 509-symbol
+ *   14-category picker, VectorPlot / TabulaPress LOF/LOT caption generators,
+ *   FlowSketch vector diagram generators, StyleGuard offline grammar/spelling
+ *   checks, and SlideCraft transition controls.
  *
  * Security & Rootless Invariants:
  *   - Strictly offline: zero external network requests, zero dynamic code
@@ -34,9 +34,9 @@
                     return extNodes.length === 0 &&
                         CODE_BLOCK_FONT_SIZE_PT === 10 &&
                         Array.isArray(CODE_LANGUAGE_SPECS) && CODE_LANGUAGE_SPECS.length >= 34 &&
-                        Array.isArray(SIL_OFL_FONT_CATALOG) && SIL_OFL_FONT_CATALOG.length >= 30 &&
+                        Array.isArray(SIL_OFL_FONT_CATALOG) && SIL_OFL_FONT_CATALOG.length >= 32 &&
                         Array.isArray(CROSS_EDITOR_SYMBOL_CATALOG) && CROSS_EDITOR_SYMBOL_CATALOG.length >= 500 &&
-                        CROSS_EDITOR_SYMBOL_CATEGORIES.length === 15;
+                        CROSS_EDITOR_SYMBOL_CATEGORIES.length === 14;
                 }},
                 { id: 50, run: () => {
                     const indentedCode = "def score(tp, fp):\n    if tp + fp == 0:\n        return 0.0\n    return tp / (tp + fp)";
@@ -69,18 +69,22 @@
                     const hasFullRange = FONT_SIZE_PT_PRESETS[0] === 8 && FONT_SIZE_PT_PRESETS[FONT_SIZE_PT_PRESETS.length - 1] === 72;
                     const customRes = applyWebDocumentFontSize(13.5, false);
                     const fontRes = applyWebDocumentFont("ibm_plex_serif", false);
+                    const ktavRes = applyWebDocumentFont("gveret_levin", false);
+                    const solitreoRes = applyWebDocumentFont("solitreo", false);
                     applyWebDocumentFont("carlito", false);
                     applyWebDocumentFontSize(11, false);
-                    const hasHebrewFonts = ["Noto Rashi Hebrew", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL"]
+                    const hasHebrewFonts = ["Noto Rashi Hebrew", "Gveret Levin", "Solitreo", "Noto Serif Hebrew", "Frank Ruhl Libre", "Ezra SIL"]
                         .every((nm) => SIL_OFL_FONT_CATALOG.some((f) => f.name === nm && f.license === "SIL OFL 1.1" && f.commercialSafe === true));
-                    return SIL_OFL_FONT_CATALOG.length >= 30 &&
+                    return SIL_OFL_FONT_CATALOG.length >= 32 &&
                         allOfl &&
                         hasHebrewFonts &&
                         !!calibriAlias && calibriAlias.name === "Carlito" &&
                         !!timesAlias && timesAlias.name === "Liberation Serif" &&
                         hasFullRange &&
                         customRes.sizePt === 13.5 &&
-                        fontRes.name === "IBM Plex Serif";
+                        fontRes.name === "IBM Plex Serif" &&
+                        ktavRes.name === "Gveret Levin" &&
+                        solitreoRes.name === "Solitreo";
                 }},
                 { id: 52, run: () => {
                     const cats = new Set(CROSS_EDITOR_SYMBOL_CATALOG.map((s) => s.category));
@@ -92,13 +96,13 @@
                     const wordVal = alphaSym ? formatSymbolForEditor(alphaSym, "docx") : "";
                     const hebrewLetters = CROSS_EDITOR_SYMBOL_CATALOG.filter((s) => s.category === "Hebrew Letters & Punctuation");
                     const niqqudSyms = CROSS_EDITOR_SYMBOL_CATALOG.filter((s) => s.category === "Hebrew Vowelisation (Niqqud & Vocalised)");
-                    const rashiSyms = CROSS_EDITOR_SYMBOL_CATALOG.filter((s) => s.category === "Hebrew Rashi Script (27 Letters)");
                     const kamatzMark = niqqudSyms.find((s) => s.char === "\u05B8");
-                    const rashiAlef = rashiSyms.find((s) => s.char === "\u05D0");
-                    const rashiLatex = rashiAlef ? formatSymbolForEditor(rashiAlef, "latex") : "";
-                    const rashiMd = rashiAlef ? formatSymbolForEditor(rashiAlef, "markdown") : "";
+                    const rashiSpan = formatHebrewScriptSpanHtml("\u05D0", "rashi");
+                    const ktavSpan = formatHebrewScriptSpanHtml("\u05D0", "ktav");
+                    const solitreoSpan = formatHebrewScriptSpanHtml("\u05D0", "solitreo");
                     return CROSS_EDITOR_SYMBOL_CATALOG.length >= 500 &&
-                        cats.size === 15 &&
+                        cats.size === 14 &&
+                        !cats.has("Hebrew Rashi Script (27 Letters)") &&
                         intHits.length >= 1 &&
                         latexVal === "\\alpha" &&
                         mdVal === "α" &&
@@ -107,10 +111,9 @@
                         niqqudSyms.length >= 52 &&
                         !!kamatzMark && kamatzMark.displayChar === "\u25CC\u05B8" &&
                         formatSymbolForEditor(kamatzMark, "markdown") === "\u05B8" &&
-                        rashiSyms.length === 27 &&
-                        !!rashiAlef && rashiAlef.rashi === true &&
-                        rashiLatex === "\\rashi{\u05D0}" &&
-                        rashiMd === "<span class=\"rashi-hebrew\" style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" dir=\"rtl\">\u05D0</span>";
+                        rashiSpan === "<span class=\"rashi-hebrew\" style=\"font-family:'Noto Rashi Hebrew','Rashi',serif\" dir=\"rtl\">\u05D0</span>" &&
+                        ktavSpan === "<span class=\"ktav-hebrew\" style=\"font-family:'Gveret Levin',cursive,serif\" dir=\"rtl\">\u05D0</span>" &&
+                        solitreoSpan === "<span class=\"solitreo-hebrew\" style=\"font-family:'Solitreo',cursive,serif\" dir=\"rtl\">\u05D0</span>";
                 }},
                 { id: 53, run: () => {
                     const art = formatDataStudioCaptionArtifacts({
@@ -144,14 +147,26 @@
                         "The affect of calibration will effect their results; their is a mismatch, and it's performance improved.",
                         "We analyze and optimise the colour behavior (unclosed [bracket."
                     ].join("\n");
-                    const resGb = runOfflineGrammarCheck(sample, { dialect: "en_GB" });
-                    const resUs = runOfflineGrammarCheck("We optimise colour and behaviour.", { dialect: "en_US" });
+                    const resGb = runOfflineGrammarCheck(sample, { dialect: "en-GB" });
+                    const resGbAlias = runOfflineGrammarCheck(sample, { dialect: "en_GB" });
+                    const resUs = runOfflineGrammarCheck("We optimise colour and behaviour.", { dialect: "en-US" });
+                    const resAu = runOfflineGrammarCheck("The program will analyze colour and centre.", { dialect: "en-AU" });
+                    const resIn = runOfflineGrammarCheck("The program will optimize color.", { dialect: "en-IN" });
+                    const resZa = runOfflineGrammarCheck("We analyze the program color.", { dialect: "en-ZA" });
+                    const auFlagsProgram = resAu.findings.some((f) => f.matched && f.matched.toLowerCase() === "program");
+                    const zaFlagsProgram = resZa.findings.some((f) => f.matched && f.matched.toLowerCase() === "program");
                     return resGb.clean === false &&
+                        resGb.dialect === "en-GB" &&
+                        resGbAlias.dialect === "en-GB" &&
                         resGb.countsByCategory.article >= 3 &&
                         resGb.countsByCategory.homophone >= 3 &&
                         resGb.countsByCategory.delimiter >= 2 &&
                         resGb.countsByCategory.dialect >= 2 &&
-                        resUs.countsByCategory.dialect >= 3;
+                        resUs.dialect === "en-US" &&
+                        resUs.countsByCategory.dialect >= 3 &&
+                        resAu.dialect === "en-AU" && !auFlagsProgram && resAu.countsByCategory.dialect === 1 &&
+                        resIn.dialect === "en-IN" && resIn.countsByCategory.dialect >= 2 &&
+                        resZa.dialect === "en-ZA" && zaFlagsProgram;
                 }},
                 { id: 56, run: () => {
                     const testSlides = [
@@ -175,7 +190,7 @@
                         ascii.includes('build="p"');
                 }},
                 { id: 57, run: () => {
-                    const locales = ["en", "es", "fr", "de", "ar", "he"];
+                    const locales = ["en-GB", "en-US", "en-IN", "en-AU", "en-ZA", "en", "es", "fr", "de", "ar", "he"];
                     const keyCountsOk = locales.every((loc) => WEB_I18N_CATALOG[loc] && Object.keys(WEB_I18N_CATALOG[loc]).length >= 120);
                     const prevLoc = webCurrentLocale;
                     const nonEnLocales = ["es", "fr", "de", "ar", "he"];
@@ -211,19 +226,23 @@
                         if (res.isRtl !== (loc === "ar" || loc === "he")) domSwitchOk = false;
                         if (hasFullDom && res.translatedCount < 60) domSwitchOk = false;
                     });
-                    const enRes = applyWebLocale("en", false);
+                    const enRes = applyWebLocale("en-GB", false);
                     if (hasFullDom && enRes.restoredCount < 60) domSwitchOk = false;
-                    if (prevLoc && prevLoc !== "en") applyWebLocale(prevLoc, false);
+                    const ukVsUsOk = WEB_I18N_CATALOG["en-GB"].uk_colour === "Colour" &&
+                        WEB_I18N_CATALOG["en-GB"].uk_humaniser === "Humaniser" &&
+                        WEB_I18N_CATALOG["en-US"].uk_colour === "Color" &&
+                        WEB_I18N_CATALOG["en-US"].uk_humaniser === "Humanizer";
+                    if (prevLoc && prevLoc !== "en-GB") applyWebLocale(prevLoc, false);
                     if (document.documentElement && prevDir) document.documentElement.dir = prevDir;
-                    return keyCountsOk && catalogDistinctOk && phraseCoverageOk && domSwitchOk && enRes.locale === "en";
+                    return keyCountsOk && catalogDistinctOk && phraseCoverageOk && domSwitchOk && ukVsUsOk && enRes.locale === "en-GB";
                 }}
 /* @END:WAVE_K_TEST_DEFS */
 
         // =====================================================================
         // Wave K Features: Inline Code & 38-Language 10 pt Code Blocks, SIL OFL
-        // Fonts (incl. Hebrew & Rashi) & 8-72 pt Scale, 506-Symbol 15-Category
-        // Cross-Editor Picker, Data Studio LOF/LOT Captions, Pure-MIT Smart
-        // Diagrams (7 Families), Pure-MIT Offline Grammar & PPTX Transitions
+        // Fonts (incl. Hebrew, Rashi, Ktav & Solitreo) & 8-72 pt Scale,
+        // 509-Symbol 14-Category Cross-Editor Picker, Data Studio LOF/LOT Captions,
+        // Pure-MIT Smart Diagrams (7 Families), Pure-MIT Offline Grammar & PPTX Transitions
         // =====================================================================
 
         let webActiveFontId = "carlito";
@@ -448,14 +467,23 @@
             return webActiveFontSizePt;
         }
 
+        const WEB_FONT_FAMILY_SELECT_IDS = Object.freeze([
+            "web-font-family-select",
+            "web-md-font-family-select",
+            "web-latex-font-family-select"
+        ]);
+
         function populateWebFontAndSizePickers() {
-            const fontSel = document.getElementById("web-font-family-select");
-            if (fontSel && fontSel.children && fontSel.children.length === 0) {
-                fontSel.innerHTML = SIL_OFL_FONT_CATALOG.map((f) =>
-                    `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name)} (≈ ${escapeHtml(f.officeAlias)})</option>`
-                ).join("");
-                fontSel.value = webActiveFontId;
-            }
+            const fontOptsHtml = SIL_OFL_FONT_CATALOG.map((f) =>
+                `<option value="${escapeHtml(f.id)}">${escapeHtml(f.name)} (≈ ${escapeHtml(f.officeAlias)})</option>`
+            ).join("");
+            WEB_FONT_FAMILY_SELECT_IDS.forEach((selId) => {
+                const fontSel = document.getElementById(selId);
+                if (fontSel && (!fontSel.children || fontSel.children.length === 0)) {
+                    fontSel.innerHTML = fontOptsHtml;
+                    fontSel.value = webActiveFontId;
+                }
+            });
             const sizeSel = document.getElementById("web-font-size-select");
             if (sizeSel && sizeSel.children && sizeSel.children.length === 0) {
                 sizeSel.innerHTML = FONT_SIZE_PT_PRESETS.map((pt) =>
@@ -474,15 +502,17 @@
             if (rootEl && rootEl.style && typeof rootEl.style.setProperty === "function") {
                 rootEl.style.setProperty("--mw-doc-font-family", spec.cssFamily);
             }
-            ["live-docx-preview", "live-rendered-preview"].forEach((id) => {
+            ["live-docx-preview", "live-rendered-preview", "live-latex-preview"].forEach((id) => {
                 const el = document.getElementById(id);
                 if (el) {
                     if (el.classList) el.classList.add("wk-custom-typo");
                     if (el.style) el.style.fontFamily = spec.cssFamily;
                 }
             });
-            const fontSel = document.getElementById("web-font-family-select");
-            if (fontSel) fontSel.value = spec.id;
+            WEB_FONT_FAMILY_SELECT_IDS.forEach((selId) => {
+                const fontSel = document.getElementById(selId);
+                if (fontSel) fontSel.value = spec.id;
+            });
             if (persist && typeof safeStorageSet === "function") {
                 safeStorageSet("mw_web_font_id", spec.id);
             }
@@ -500,7 +530,7 @@
             if (rootEl && rootEl.style && typeof rootEl.style.setProperty === "function") {
                 rootEl.style.setProperty("--mw-doc-font-size-pt", `${clamped}pt`);
             }
-            ["live-docx-preview", "live-rendered-preview"].forEach((id) => {
+            ["live-docx-preview", "live-rendered-preview", "live-latex-preview"].forEach((id) => {
                 const el = document.getElementById(id);
                 if (el) {
                     if (el.classList) el.classList.add("wk-custom-typo");
@@ -532,7 +562,7 @@
         }
 
         // ---------------------------------------------------------------------
-        // 3. Unified 500+ 15-Category Cross-Editor Symbol Picker (incl. Hebrew, Niqqud & Rashi)
+        // 3. Unified 509-Symbol 14-Category Cross-Editor Symbol Picker (incl. Hebrew & Niqqud)
         // ---------------------------------------------------------------------
         function searchCrossEditorSymbols(query = "", category = "ALL") {
             const q = String(query || "").trim().toLowerCase();
@@ -550,9 +580,100 @@
             });
         }
 
-        function formatRashiSymbolHtml(glyph) {
+        function formatHebrewScriptSpanHtml(glyph, script = "rashi") {
             const safeChar = escapeHtml(String(glyph || ""));
+            const s = String(script || "rashi").trim().toLowerCase();
+            if (s === "ktav" || s === "ktav-hebrew" || s === "gveret levin" || s === "gveret_levin") {
+                return `<span class="ktav-hebrew" style="font-family:'Gveret Levin',cursive,serif" dir="rtl">${safeChar}</span>`;
+            }
+            if (s === "solitreo" || s === "solitreo-hebrew") {
+                return `<span class="solitreo-hebrew" style="font-family:'Solitreo',cursive,serif" dir="rtl">${safeChar}</span>`;
+            }
             return `<span class="rashi-hebrew" style="font-family:'Noto Rashi Hebrew','Rashi',serif" dir="rtl">${safeChar}</span>`;
+        }
+
+        function formatRashiSymbolHtml(glyph) {
+            return formatHebrewScriptSpanHtml(glyph, "rashi");
+        }
+
+        function stashSafeRashiSpansHtml(rawText, tokenArr, tokenPrefix = "MWRASHI", stashFn = null) {
+            const src = String(rawText == null ? "" : rawText);
+            if (!src.includes("<")) return src;
+            const lower = src.toLowerCase();
+            if (!lower.includes("<span") || !lower.includes("</span>")) return src;
+            const MAX_OPEN_TAG_LEN = 256;
+            const MAX_INNER_LEN = 2048;
+            const out = [];
+            const len = src.length;
+            let pos = 0;
+
+            while (pos < len) {
+                const idx = lower.indexOf("<span", pos);
+                if (idx === -1) {
+                    out.push(src.slice(pos));
+                    break;
+                }
+                const nextCh = lower[idx + 5];
+                if (!nextCh || (nextCh !== " " && nextCh !== "\t" && nextCh !== "\n" && nextCh !== "\r" && nextCh !== ">" && nextCh !== "/")) {
+                    out.push(src.slice(pos, idx + 5));
+                    pos = idx + 5;
+                    continue;
+                }
+                const openLimit = Math.min(len, idx + MAX_OPEN_TAG_LEN);
+                let gtIdx = -1;
+                for (let k = idx + 5; k < openLimit; k++) {
+                    const c = src[k];
+                    if (c === ">") {
+                        gtIdx = k;
+                        break;
+                    }
+                    if (c === "<") {
+                        break;
+                    }
+                }
+                if (gtIdx === -1) {
+                    out.push(src.slice(pos, idx + 5));
+                    pos = idx + 5;
+                    continue;
+                }
+                const openAttrs = src.slice(idx + 5, gtIdx);
+                const clsAttrMatch = openAttrs.match(/(?:^|[\s/])class\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+                const rawClasses = clsAttrMatch ? (clsAttrMatch[1] !== undefined ? clsAttrMatch[1] : (clsAttrMatch[2] || "")) : "";
+                const classTokens = rawClasses.trim().toLowerCase().split(/\s+/);
+                const matchedClass = classTokens.find(
+                    (c) => c === "rashi-hebrew" || c === "ktav-hebrew" || c === "solitreo-hebrew"
+                );
+                if (!matchedClass) {
+                    out.push(src.slice(pos, gtIdx + 1));
+                    pos = gtIdx + 1;
+                    continue;
+                }
+                const innerStart = gtIdx + 1;
+                const closeLimit = Math.min(len, innerStart + MAX_INNER_LEN + 7);
+                const closeRel = lower.slice(innerStart, closeLimit).indexOf("</span>");
+                if (closeRel <= 0 || closeRel > MAX_INNER_LEN) {
+                    out.push(src.slice(pos, gtIdx + 1));
+                    pos = gtIdx + 1;
+                    continue;
+                }
+                const innerText = src.slice(innerStart, innerStart + closeRel);
+                if (innerText.includes("<") || innerText.includes(">")) {
+                    out.push(src.slice(pos, gtIdx + 1));
+                    pos = gtIdx + 1;
+                    continue;
+                }
+                if (idx > pos) out.push(src.slice(pos, idx));
+                const rendered = formatHebrewScriptSpanHtml(innerText, matchedClass);
+                if (typeof stashFn === "function") {
+                    out.push(stashFn(rendered));
+                } else {
+                    const tok = `@@${tokenPrefix}${tokenArr.length}@@`;
+                    tokenArr.push(rendered);
+                    out.push(tok);
+                }
+                pos = innerStart + closeRel + 7;
+            }
+            return out.join("");
         }
 
         function formatSymbolForEditor(symbolObj, targetMode = "markdown") {
@@ -561,8 +682,8 @@
             if (rawMode === "unicode" || rawMode === "plain") return symbolObj.char;
             const norm = normalizeEditorMode(targetMode);
             if (norm === "latex") return symbolObj.latex;
-            if (symbolObj.rashi || symbolObj.script === "rashi") {
-                return formatRashiSymbolHtml(symbolObj.char);
+            if (symbolObj.rashi || symbolObj.script === "rashi" || symbolObj.script === "ktav" || symbolObj.script === "solitreo") {
+                return formatHebrewScriptSpanHtml(symbolObj.char, symbolObj.script || "rashi");
             }
             return symbolObj.char;
         }
@@ -626,15 +747,16 @@
                 const cellClass = isRashi ? "wk-symbol-cell wk-symbol-rashi" : "wk-symbol-cell";
                 const scriptAttr = isRashi ? ' data-script="rashi"' : (isHebrew ? ' data-script="hebrew"' : "");
                 const dirAttr = isHebrew ? ' dir="rtl"' : "";
+                const glyphClass = isRashi ? "wk-symbol-glyph rashi-hebrew" : "wk-symbol-glyph";
                 const glyphStyle = isRashi
-                    ? " style=\"font-family:'Noto Rashi Hebrew','Rashi','Guttman Rashi','Frank Ruhl Libre',serif; font-style:italic; font-weight:500;\""
-                    : (isHebrew ? " style=\"font-family:'Noto Serif Hebrew','Frank Ruhl Libre','Ezra SIL',serif;\"" : "");
+                    ? " style=\"font-family:'Noto Rashi Hebrew','Rashi','Guttman Rashi','Frank Ruhl Libre',serif; font-style:normal; font-weight:400; direction:rtl; unicode-bidi:isolate; font-size:1.45rem;\""
+                    : (isHebrew ? " style=\"font-family:'Noto Serif Hebrew','Frank Ruhl Libre','Ezra SIL',serif; direction:rtl;\"" : "");
                 const rashiBadge = isRashi
                     ? `<span class="wk-rashi-badge" style="font-size:0.56rem; padding:1px 4px; border-radius:4px; background:rgba(139,92,246,0.14); color:#6d28d9; font-weight:700; letter-spacing:0.03em;">RASHI</span>`
                     : "";
                 return `<button type="button" class="${cellClass}" data-sym-id="${escapeHtml(sym.id)}"${scriptAttr} title="${escapeHtml(sym.name)} (${escapeHtml(sym.category)}) — Inserts: ${escapeHtml(previewOut)}" onclick="insertCrossEditorSymbol('${escapeHtml(sym.id)}')">` +
                     `${rashiBadge}` +
-                    `<span class="wk-symbol-glyph"${dirAttr}${glyphStyle}>${escapeHtml(displayGlyph)}</span>` +
+                    `<span class="${glyphClass}"${dirAttr}${glyphStyle}>${escapeHtml(displayGlyph)}</span>` +
                     `<span class="wk-symbol-latex">${escapeHtml(sym.latex)}</span>` +
                     `<span class="wk-symbol-name">${escapeHtml(sym.name)}</span>` +
                     `</button>`;
@@ -1031,9 +1153,21 @@
             return String(rawText || "").replace(/```[\s\S]*?```/g, (m) => m.replace(/[^\n]/g, " "));
         }
 
+        function normalizeGrammarDialect(dialectOpt) {
+            const raw = String(dialectOpt || "").trim().toLowerCase().replace(/_/g, "-");
+            if (raw === "auto") return "auto";
+            if (!raw) return (typeof webSpellingLocale === "string" && webSpellingLocale) ? webSpellingLocale : "en-GB";
+            if (typeof normalizeEnglishLocale === "function") return normalizeEnglishLocale(raw, "en-GB");
+            if (raw === "en-us" || raw === "us") return "en-US";
+            if (raw === "en-in" || raw === "in") return "en-IN";
+            if (raw === "en-au" || raw === "au") return "en-AU";
+            if (raw === "en-za" || raw === "za") return "en-ZA";
+            return "en-GB";
+        }
+
         function runOfflineGrammarCheck(rawText, options = {}) {
             const text = String(rawText == null ? "" : rawText);
-            const dialectOpt = ["en_GB", "en_US", "auto"].includes(options.dialect) ? options.dialect : "en_GB";
+            const dialectOpt = normalizeGrammarDialect(options.dialect);
             const masked = maskFencedCodeBlocks(text);
             const findings = [];
             const lineOf = (idx) => text.slice(0, idx).split("\n").length;
@@ -1136,7 +1270,7 @@
                 });
             });
 
-            // 4. en_GB vs en_US spelling consistency check
+            // 4. 5-Regional English spelling consistency check (en-GB default, en-US, en-IN, en-AU, en-ZA)
             const ukHits = [];
             const usHits = [];
             const ukMap = new Map();
@@ -1157,18 +1291,24 @@
                 }
             }
             const effectiveDialect = dialectOpt === "auto"
-                ? (ukHits.length >= usHits.length ? "en_GB" : "en_US")
+                ? (ukHits.length >= usHits.length ? "en-GB" : "en-US")
                 : dialectOpt;
-            if (effectiveDialect === "en_GB") {
+            const isCommonwealth = effectiveDialect !== "en-US";
+            const exemptList = (typeof REGIONAL_SPELLING_EXEMPTIONS !== "undefined" && REGIONAL_SPELLING_EXEMPTIONS[effectiveDialect])
+                ? REGIONAL_SPELLING_EXEMPTIONS[effectiveDialect]
+                : [];
+            const exemptSet = new Set(exemptList);
+            if (isCommonwealth) {
                 usHits.forEach((h) => {
+                    if (exemptSet.has(h.low)) return;
                     findings.push({
                         category: "dialect",
-                        rule: "en_GB_consistency",
+                        rule: `${effectiveDialect.replace("-", "_")}_consistency`,
                         line: h.line,
                         offset: h.idx,
                         matched: h.tok,
                         suggestion: h.alt,
-                        message: `US spelling "${h.tok}" found in en_GB document; prefer "${h.alt}".`
+                        message: `US spelling "${h.tok}" found in ${effectiveDialect} document; prefer Commonwealth "${h.alt}".`
                     });
                 });
             } else {
@@ -1180,7 +1320,7 @@
                         offset: h.idx,
                         matched: h.tok,
                         suggestion: h.alt,
-                        message: `UK spelling "${h.tok}" found in en_US document; prefer "${h.alt}".`
+                        message: `Commonwealth/UK spelling "${h.tok}" found in en-US document; prefer American "${h.alt}".`
                     });
                 });
             }
@@ -1195,6 +1335,7 @@
             return {
                 clean: findings.length === 0,
                 dialect: effectiveDialect,
+                isCommonwealth,
                 totalFindings: findings.length,
                 countsByCategory,
                 findings
@@ -1211,11 +1352,33 @@
             return src.slice(0, finding.offset) + finding.suggestion + src.slice(finding.offset + finding.matched.length);
         }
 
+        let _wkGrammarListWired = false;
+
         function openGrammarCheckerModal(editorMode) {
             webGrammarTargetMode = normalizeEditorMode(editorMode);
+            const dialSel = document.getElementById("wk-grammar-dialect-select");
+            if (dialSel && dialSel.value !== "auto" && typeof webSpellingLocale === "string" && webSpellingLocale) {
+                dialSel.value = webSpellingLocale;
+            }
             const bd = document.getElementById("web-grammar-checker-backdrop");
             if (bd && bd.classList) bd.classList.add("open");
-            return runGrammarCheckerModalUi();
+            if (!_wkGrammarListWired) {
+                _wkGrammarListWired = true;
+                const listEl = document.getElementById("wk-grammar-findings-list");
+                if (listEl && typeof listEl.addEventListener === "function") {
+                    listEl.addEventListener("click", (evt) => {
+                        const btn = evt && evt.target && typeof evt.target.closest === "function"
+                            ? evt.target.closest("[data-grammar-fix-idx]")
+                            : null;
+                        if (!btn) return;
+                        const idx = Number(btn.getAttribute("data-grammar-fix-idx"));
+                        if (Number.isInteger(idx)) applyGrammarFindingInActiveEditor(idx);
+                    });
+                }
+            }
+            const report = runGrammarCheckerModalUi();
+            if (typeof runAiWatermarkPanelUi === "function") runAiWatermarkPanelUi(webGrammarTargetMode);
+            return report;
         }
 
         function closeGrammarCheckerModal() {
@@ -1226,7 +1389,7 @@
         function runGrammarCheckerModalUi() {
             const ta = getEditorTextareaByMode(webGrammarTargetMode);
             const dialSel = document.getElementById("wk-grammar-dialect-select");
-            const dialect = dialSel ? dialSel.value : "en_GB";
+            const dialect = dialSel ? dialSel.value : (typeof webSpellingLocale === "string" ? webSpellingLocale : "en-GB");
             const report = runOfflineGrammarCheck(ta ? ta.value : "", { dialect });
             webLastGrammarReport = report;
 
@@ -1240,11 +1403,11 @@
             const listEl = document.getElementById("wk-grammar-findings-list");
             if (listEl) {
                 if (report.findings.length === 0) {
-                    listEl.innerHTML = `<div style="padding:14px; text-align:center; color:var(--emerald); font-weight:600;">✓ No grammar, delimiter, or ${escapeHtml(report.dialect)} dialect issues detected.</div>`;
+                    listEl.innerHTML = `<div style="padding:14px; text-align:center; color:var(--emerald); font-weight:600;">✓ No grammar, delimiter, or ${escapeHtml(report.dialect)} spelling issues detected.</div>`;
                 } else {
                     listEl.innerHTML = report.findings.map((f, idx) => {
                         const fixBtn = f.category !== "delimiter"
-                            ? `<button type="button" class="copy-btn" style="padding:3px 8px; font-size:0.74rem; white-space:nowrap;" onclick="applyGrammarFindingInActiveEditor(${idx})">Apply → ${escapeHtml(f.suggestion)}</button>`
+                            ? `<button type="button" class="copy-btn" style="padding:3px 8px; font-size:0.74rem; white-space:nowrap;" data-grammar-fix-idx="${idx}">Apply → ${escapeHtml(f.suggestion)}</button>`
                             : "";
                         return `<div class="wk-grammar-card cat-${escapeHtml(f.category)}">` +
                             `<div>` +

@@ -51,13 +51,58 @@ _logger = get_logger("data_studio.vector_scale_presets")
 _SVG_NS = "http://www.w3.org/2000/svg"
 _XLINK_NS = "http://www.w3.org/1999/xlink"
 _MAX_SVG_BYTES = 50 * 1024 * 1024
+_MAX_RASTER_AXIS_PX = 100_000
+_MAX_RASTER_TOTAL_PIXELS = 1_000_000_000
 _MM_PER_INCH = 25.4
 _PT_PER_INCH = 72.0
 _CSS_PX_PER_INCH = 96.0
 _PT_PER_MM = _PT_PER_INCH / _MM_PER_INCH  # 2.834645669291339
 _MM_PER_PT = _MM_PER_INCH / _PT_PER_INCH
 
+_DANGEROUS_SVG_TAGS = frozenset({
+    "script", "foreignobject", "iframe", "object", "embed", "applet",
+    "handler", "listener", "set", "animate", "animatecolor",
+    "animatetransform", "animatemotion", "discard",
+    "img", "source", "video", "audio", "track", "link", "meta", "base",
+    "form", "input", "button", "textarea", "select", "frame", "frameset", "picture",
+    "body", "html", "head", "table", "thead", "tbody", "tfoot", "tr", "td", "th",
+})
+_SVG_BLOCKED_ATTRS = frozenset({
+    "srcset", "poster", "ping", "codebase", "archive",
+    "longdesc", "usemap", "dynsrc", "lowsrc",
+    "base", "manifest", "profile", "background",
+})
+_CSS_HEX_ESCAPE_RE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
+_CSS_CHAR_ESCAPE_RE = re.compile(r"\\([^\r\n\f0-9a-fA-F])")
+_CSS_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+_DANGEROUS_CSS_STYLE_RE = re.compile(
+    r"(?:@import\b|javascript\s*:|vbscript\s*:|data\s*:\s*text/html|data\s*:\s*image/svg\+xml|"
+    r"expression\s*\(|behavior\s*:|-moz-binding\s*:|"
+    r"(?<![A-Za-z0-9_-])(?:-(?:webkit|moz|o|ms)-)?(?:src|image|image-set|cross-fade|element)\s*\(|"
+    r"url\s*\(\s*(?:['\"]\s*(?![\s#])|(?![\s'\"#])))",
+    re.IGNORECASE,
+)
+_SVG_PRESENTATION_URL_ATTRS = frozenset({
+    "filter", "fill", "stroke", "clip-path", "mask", "mask-image",
+    "marker", "marker-start", "marker-mid", "marker-end",
+    "cursor", "shape-inside", "shape-subtract", "offset-path",
+    "background", "background-image", "list-style", "list-style-image",
+    "border-image", "border-image-source", "content",
+})
+_SVG_ATTR_URL_FUNC_HINT_RE = re.compile(
+    r"(?:url|src|image|image-set|cross-fade|element|expression)\s*\(|"
+    r"(?:javascript|vbscript)\s*:|"
+    r"data\s*:\s*(?:text/html|image/svg\+xml)",
+    re.IGNORECASE,
+)
+_SAFE_RASTER_DATA_URI_RE = re.compile(
+    r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=\s]+$",
+    re.IGNORECASE,
+)
+
 _XXE_RE = re.compile(r"<!\s*(?:ENTITY|DOCTYPE)\b", re.IGNORECASE)
+_XXE_BYTES_RE = re.compile(rb"<!\s*(?:ENTITY|DOCTYPE)\b", re.IGNORECASE)
+_MAX_VIEWBOX_COORD = 1e9
 _CSS_LENGTH_RE = re.compile(
     r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z%]*)\s*$"
 )
@@ -87,12 +132,20 @@ def _require_pos_finite(value: Any, name: str) -> float:
 
 
 def _local_tag(tag: str) -> str:
-    """Return lowercase local XML element name stripped of Clark namespace prefix."""
+    """Return lowercase local XML element name stripped of Clark or colon namespace prefix."""
     if not isinstance(tag, str):
         return ""
-    if "}" in tag:
-        return tag.rsplit("}", 1)[-1].lower()
-    return tag.lower()
+    s = tag.rsplit("}", 1)[-1] if "}" in tag else tag
+    return s.rsplit(":", 1)[-1].lower()
+
+
+def _xml_ns_uri(tag: str) -> str:
+    """Extract XML namespace URI from a Clark-notation tag ``{uri}local`` (or empty string if unnamespaced)."""
+    if isinstance(tag, str) and tag.startswith("{"):
+        end_b = tag.find("}")
+        if end_b != -1:
+            return tag[1:end_b].strip()
+    return ""
 
 
 @dataclass(frozen=True)
@@ -529,13 +582,218 @@ def _parse_viewbox(raw: Optional[str]) -> Optional[Tuple[float, float, float, fl
     return (min_x, min_y, w, h)
 
 
+def _strip_css_comments_linear(css: str) -> str:
+    """Strictly O(N) CSS ``/* ... */`` comment stripper (truncates trailing unclosed ``/*`` immediately)."""
+    if "/*" not in css:
+        return css
+    out: List[str] = []
+    pos = 0
+    n = len(css)
+    while pos < n:
+        start = css.find("/*", pos)
+        if start == -1:
+            out.append(css[pos:])
+            break
+        out.append(css[pos:start])
+        end = css.find("*/", start + 2)
+        if end == -1:
+            break
+        pos = end + 2
+    return "".join(out)
+
+
+def _normalize_css_for_security(css: str) -> str:
+    """Strip CSS comments in O(N) time and decode CSS backslash/hex escapes to defeat obfuscation."""
+    s = str(css or "")
+    for _ in range(4):
+        prev = s
+        s = _strip_css_comments_linear(s)
+
+        def _dec_hex(m: re.Match) -> str:
+            cp = int(m.group(1), 16)
+            if cp == 0 or cp > 0x10FFFF or (0xD800 <= cp <= 0xDFFF):
+                return "\ufffd"
+            return chr(cp)
+
+        s = _CSS_HEX_ESCAPE_RE.sub(_dec_hex, s)
+        s = _CSS_CHAR_ESCAPE_RE.sub(r"\1", s)
+        s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", s)
+        if s == prev:
+            break
+    return s
+
+
+def _sanitize_css_inline(style_val: str) -> str:
+    """Sanitize inline CSS `style="..."` declarations."""
+    norm = _normalize_css_for_security(style_val)
+    if not norm.strip():
+        return ""
+    safe_decls = [
+        d.strip()
+        for d in norm.split(";")
+        if d.strip() and not _DANGEROUS_CSS_STYLE_RE.search(d)
+    ]
+    joined = "; ".join(safe_decls)
+    return "" if _DANGEROUS_CSS_STYLE_RE.search(joined) else joined
+
+
+def _sanitize_css_stylesheet(css_text: str) -> str:
+    """Sanitize an embedded `<style>` stylesheet block in O(N) time while keeping safe presentation rules."""
+    norm = _normalize_css_for_security(css_text)
+    if not norm.strip() or "{" not in norm or "}" not in norm:
+        return ""
+    norm = re.sub(r"@import\b[^;\n]*(?:;|$)", "", norm, flags=re.IGNORECASE)
+    out_rules: List[str] = []
+    pos = 0
+    n = len(norm)
+    while pos < n:
+        open_b = norm.find("{", pos)
+        if open_b == -1:
+            break
+        close_b = norm.find("}", open_b + 1)
+        if close_b == -1:
+            break
+        inner_open = norm.rfind("{", open_b + 1, close_b)
+        if inner_open != -1:
+            sel_start = norm.rfind("{", pos, inner_open) + 1
+            open_b = inner_open
+        else:
+            sel_start = pos
+        sel_raw = norm[sel_start:open_b]
+        if "@" in sel_raw:
+            sel_raw = sel_raw.rsplit("@", 1)[-1]
+        sel = sel_raw.strip()
+        body = norm[open_b + 1 : close_b]
+        pos = close_b + 1
+        if not sel or _DANGEROUS_CSS_STYLE_RE.search(sel):
+            continue
+        safe_decls = _sanitize_css_inline(body)
+        if safe_decls:
+            out_rules.append(f"{sel} {{{safe_decls}}}")
+    result = "\n".join(out_rules).strip()
+    return "" if _DANGEROUS_CSS_STYLE_RE.search(result) else result
+
+
+def _assert_no_svg_xxe(xml_bytes: bytes) -> None:
+    """Reject <!DOCTYPE / <!ENTITY across raw, NUL-stripped, and UTF-8/16/32 encodings."""
+    if not xml_bytes:
+        return
+    if _XXE_BYTES_RE.search(xml_bytes):
+        raise ValueError("SVG input containing <!DOCTYPE> or <!ENTITY> declarations is rejected.")
+    if b"\x00" in xml_bytes and _XXE_BYTES_RE.search(xml_bytes.replace(b"\x00", b"")):
+        raise ValueError("SVG input containing <!DOCTYPE> or <!ENTITY> declarations is rejected.")
+    for enc in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+        if _XXE_RE.search(xml_bytes.decode(enc, errors="replace")):
+            raise ValueError("SVG input containing <!DOCTYPE> or <!ENTITY> declarations is rejected.")
+
+
+def _sanitize_svg_tree(root: ET.Element) -> ET.Element:
+    """
+    Sanitize an SVG ElementTree in-place to eliminate active XSS vectors:
+      - Removes dangerous executable/embedded/SMIL/event elements (``script``,
+        ``foreignObject``, ``iframe``, ``object``, ``embed``, ``applet``, ``handler``,
+        ``listener``, ``set``, ``animate``, ``animateColor``, ``animateTransform``,
+        ``animateMotion``, ``discard``) regardless of XML namespace prefix.
+      - Strips all ``on*`` event-handler attributes (case-insensitive).
+      - Strips any ``href`` / ``xlink:href`` / ``src`` attribute whose stripped lowercase
+        scheme is not ``#``, ``http://``, or ``https://``.
+      - Sanitizes BOTH ``<style>`` element text AND inline ``style`` attributes after
+        decoding CSS hex/backslash escapes and stripping ``/*...*/`` comments.
+    """
+    def _clean_elem(elem: ET.Element) -> None:
+        # Remove foreign-namespace elements, dangerous child elements, and sanitize <style> elements
+        for child in list(elem):
+            if not isinstance(child.tag, str):
+                elem.remove(child)
+                continue
+            child_ns = _xml_ns_uri(child.tag)
+            if child_ns and child_ns != _SVG_NS:
+                elem.remove(child)
+                continue
+            ctag = _local_tag(child.tag)
+            if ctag in _DANGEROUS_SVG_TAGS:
+                elem.remove(child)
+            elif ctag == "style":
+                raw_css = "".join(child.itertext())
+                for sub in list(child):
+                    child.remove(sub)
+                clean_css = _sanitize_css_stylesheet(raw_css)
+                if clean_css:
+                    child.text = clean_css
+                else:
+                    elem.remove(child)
+            else:
+                _clean_elem(child)
+
+        # Sanitize attributes on this element
+        elem_tag = _local_tag(elem.tag)
+        for attr_key in list(elem.attrib.keys()):
+            attr_local = _local_tag(attr_key)
+            if attr_local.startswith("on") or attr_local in _SVG_BLOCKED_ATTRS:
+                del elem.attrib[attr_key]
+                continue
+            if attr_local in ("href", "src", "action", "formaction"):
+                raw_val = elem.attrib.get(attr_key, "")
+                # Collapse control chars/whitespace to neutralize obfuscated schemes like "java\tscript:"
+                norm_val = re.sub(r"[\x00-\x20\x7f]+", "", str(raw_val)).lower()
+                allowed = False
+                if attr_local == "href":
+                    if elem_tag == "a":
+                        allowed = (
+                            norm_val.startswith("#")
+                            or norm_val.startswith("http://")
+                            or norm_val.startswith("https://")
+                        )
+                    elif elem_tag in ("image", "feimage"):
+                        allowed = norm_val.startswith("#") or bool(
+                            _SAFE_RASTER_DATA_URI_RE.match(norm_val)
+                        )
+                    else:
+                        # <use> and all other elements allow internal #fragment refs ONLY
+                        allowed = norm_val.startswith("#")
+                if not allowed:
+                    del elem.attrib[attr_key]
+                continue
+            if attr_local == "style":
+                style_val = str(elem.attrib.get(attr_key, ""))
+                clean_style = _sanitize_css_inline(style_val)
+                if clean_style:
+                    elem.attrib[attr_key] = clean_style
+                else:
+                    del elem.attrib[attr_key]
+                continue
+            raw_attr_val = str(elem.attrib.get(attr_key, ""))
+            if (
+                attr_local in _SVG_PRESENTATION_URL_ATTRS
+                or "(" in raw_attr_val
+                or "\\" in raw_attr_val
+                or "/*" in raw_attr_val
+                or ":" in raw_attr_val
+            ):
+                norm_attr = _normalize_css_for_security(raw_attr_val)
+                if attr_local in _SVG_PRESENTATION_URL_ATTRS:
+                    if _DANGEROUS_CSS_STYLE_RE.search(norm_attr):
+                        del elem.attrib[attr_key]
+                        continue
+                elif (
+                    _SVG_ATTR_URL_FUNC_HINT_RE.search(norm_attr)
+                    and _DANGEROUS_CSS_STYLE_RE.search(norm_attr)
+                ):
+                    del elem.attrib[attr_key]
+                    continue
+
+    _clean_elem(root)
+    return root
+
+
 def _parse_svg_root(svg_text: str) -> ET.Element:
-    """Safely parse SVG XML rejecting XXE/DTD payloads and verifying root ``<svg>``."""
+    """Safely parse & XSS-sanitize SVG XML rejecting XXE/DTD payloads and verifying root ``<svg>``."""
     if not isinstance(svg_text, str) or not svg_text.strip():
         raise ValueError("svg_text must be a non-empty SVG XML string.")
     encoded = svg_text.encode("utf-8", errors="strict")
     if len(encoded) > _MAX_SVG_BYTES:
         raise ValueError(f"SVG payload exceeds maximum safety limit ({_MAX_SVG_BYTES} bytes).")
+    _assert_no_svg_xxe(encoded)
     if _XXE_RE.search(svg_text):
         raise ValueError("SVG input containing <!DOCTYPE> or <!ENTITY> declarations is rejected.")
 
@@ -550,9 +808,10 @@ def _parse_svg_root(svg_text: str) -> ET.Element:
     except ET.ParseError as exc:
         raise ValueError(f"Malformed SVG XML: {exc}") from exc
 
-    if _local_tag(root.tag) != "svg":
-        raise ValueError(f"Expected root <svg> element, got <{_local_tag(root.tag)}>.")
-    return root
+    root_ns = _xml_ns_uri(root.tag)
+    if _local_tag(root.tag) != "svg" or (root_ns and root_ns != _SVG_NS):
+        raise ValueError(f"Expected root <svg> element in SVG namespace, got <{root.tag}>.")
+    return _sanitize_svg_tree(root)
 
 
 def _parse_inline_style(style_str: Optional[str]) -> Dict[str, str]:
@@ -572,17 +831,34 @@ def _parse_inline_style(style_str: Optional[str]) -> Dict[str, str]:
 
 
 def _extract_css_rules(root: ET.Element) -> List[Tuple[str, Dict[str, str]]]:
-    """Extract simple tag/class/id CSS declarations from embedded ``<style>`` blocks."""
+    """Extract simple tag/class/id CSS declarations from embedded ``<style>`` blocks in O(N) time."""
     rules: List[Tuple[str, Dict[str, str]]] = []
     for elem in root.iter():
         if _local_tag(elem.tag) != "style":
             continue
-        css_text = "".join(elem.itertext())
-        # Strip CSS comments
-        css_text = re.sub(r"/\*[\s\S]*?\*/", "", css_text)
-        for m in _CSS_RULE_RE.finditer(css_text):
-            selectors = [s.strip() for s in m.group(1).split(",") if s.strip()]
-            decls = _parse_inline_style(m.group(2))
+        css_text = _strip_css_comments_linear("".join(elem.itertext()))
+        if "{" not in css_text or "}" not in css_text:
+            continue
+        pos = 0
+        n = len(css_text)
+        while pos < n:
+            open_b = css_text.find("{", pos)
+            if open_b == -1:
+                break
+            close_b = css_text.find("}", open_b + 1)
+            if close_b == -1:
+                break
+            inner_open = css_text.rfind("{", open_b + 1, close_b)
+            if inner_open != -1:
+                sel_start = css_text.rfind("{", pos, inner_open) + 1
+                open_b = inner_open
+            else:
+                sel_start = pos
+            sel_group = css_text[sel_start:open_b]
+            body = css_text[open_b + 1 : close_b]
+            pos = close_b + 1
+            selectors = [s.strip() for s in sel_group.split(",") if s.strip()]
+            decls = _parse_inline_style(body)
             if not decls:
                 continue
             for sel in selectors:
@@ -725,13 +1001,32 @@ def scale_svg_for_medium(
             root.remove(child)
 
     # Resolve or derive base viewBox (undoing any prior bleed expansion if re-scaling)
-    vb = _parse_viewbox(root.attrib.get("viewBox"))
+    raw_vb_attr = root.attrib.get("viewBox")
+    vb = _parse_viewbox(raw_vb_attr)
+    if raw_vb_attr is not None and str(raw_vb_attr).strip() and vb is None:
+        raise ValueError(
+            f"Invalid or overflowing SVG viewBox attribute {raw_vb_attr!r}: "
+            "values must be finite with strictly positive width and height."
+        )
     if vb is None:
-        w_px = _length_to_css_px(root.attrib.get("width"))
-        h_px = _length_to_css_px(root.attrib.get("height"))
+        raw_w = root.attrib.get("width")
+        raw_h = root.attrib.get("height")
+        w_px = _length_to_css_px(raw_w)
+        h_px = _length_to_css_px(raw_h)
+        for dim_name, raw_dim, px_val in (("width", raw_w, w_px), ("height", raw_h, h_px)):
+            if px_val is not None and (not math.isfinite(px_val) or px_val <= 0.0 or px_val > _MAX_VIEWBOX_COORD):
+                raise ValueError(
+                    f"SVG {dim_name}={raw_dim!r} overflows safe viewBox bounds (<= {_MAX_VIEWBOX_COORD:g})."
+                )
+            if raw_dim is not None and str(raw_dim).strip() and px_val is None:
+                # Reject explicit inf/nan/overflowing numeric lengths instead of silently swallowing
+                if re.search(r"(?:inf|nan|e[+-]?\d{2,})", str(raw_dim), re.IGNORECASE):
+                    raise ValueError(f"SVG {dim_name}={raw_dim!r} is non-finite or out of safe bounds.")
         if w_px is None or h_px is None:
             w_px = preset.width_mm * (_CSS_PX_PER_INCH / _MM_PER_INCH)
             h_px = preset.height_mm * (_CSS_PX_PER_INCH / _MM_PER_INCH)
+        if not (math.isfinite(w_px) and math.isfinite(h_px) and 0.0 < w_px <= _MAX_VIEWBOX_COORD and 0.0 < h_px <= _MAX_VIEWBOX_COORD):
+            raise ValueError(f"Computed SVG pixel dimensions ({w_px!r}, {h_px!r}) exceed safe bounds.")
         vb = (0.0, 0.0, w_px, h_px)
 
     # If the SVG was previously expanded with bleed by scale_svg_for_medium, restore trim viewBox first
@@ -757,6 +1052,18 @@ def scale_svg_for_medium(
             log_suppressed(_logger, "Ignoring non-numeric prior bleed metadata on SVG", exc)
 
     minx, miny, vbw, vbh = vb
+    if (
+        not all(math.isfinite(v) for v in (minx, miny, vbw, vbh))
+        or vbw <= 0.0
+        or vbh <= 0.0
+        or vbw > _MAX_VIEWBOX_COORD
+        or vbh > _MAX_VIEWBOX_COORD
+        or abs(minx) > _MAX_VIEWBOX_COORD
+        or abs(miny) > _MAX_VIEWBOX_COORD
+    ):
+        raise ValueError(
+            f"SVG viewBox ({minx!r}, {miny!r}, {vbw!r}, {vbh!r}) must be finite, positive, and <= {_MAX_VIEWBOX_COORD:g}."
+        )
     bleed_applied = preset.bleed_mm if (include_bleed and preset.bleed_mm > 0.0) else 0.0
     target_w_mm = preset.width_mm + 2.0 * bleed_applied
     target_h_mm = preset.height_mm + 2.0 * bleed_applied
@@ -772,6 +1079,19 @@ def scale_svg_for_medium(
         out_vbh = vbh + 2.0 * bleed_vb_y
     else:
         out_minx, out_miny, out_vbw, out_vbh = minx, miny, vbw, vbh
+
+    if (
+        not all(math.isfinite(v) for v in (out_minx, out_miny, out_vbw, out_vbh))
+        or out_vbw <= 0.0
+        or out_vbh <= 0.0
+        or out_vbw > _MAX_VIEWBOX_COORD
+        or out_vbh > _MAX_VIEWBOX_COORD
+        or abs(out_minx) > _MAX_VIEWBOX_COORD
+        or abs(out_miny) > _MAX_VIEWBOX_COORD
+    ):
+        raise ValueError(
+            f"Scaled SVG viewBox ({out_minx!r}, {out_miny!r}, {out_vbw!r}, {out_vbh!r}) overflows safe bounds."
+        )
 
     root.attrib["width"] = f"{target_w_mm:.2f}mm"
     root.attrib["height"] = f"{target_h_mm:.2f}mm"
@@ -899,7 +1219,58 @@ def audit_svg_optical_legibility(
     target_w_mm = preset.width_mm + 2.0 * bleed_mm
     target_h_mm = preset.height_mm + 2.0 * bleed_mm
 
-    vb = _parse_viewbox(root.attrib.get("viewBox"))
+    geometry_errors: List[str] = []
+    raw_vb = root.attrib.get("viewBox")
+    vb = _parse_viewbox(raw_vb)
+    if raw_vb is not None and vb is None:
+        geometry_errors.append(
+            f"Invalid or non-positive SVG viewBox attribute {raw_vb!r}: "
+            "viewBox width and height must be finite and strictly positive."
+        )
+    elif vb is not None and any(abs(v) > _MAX_VIEWBOX_COORD for v in vb):
+        geometry_errors.append(
+            f"SVG viewBox attribute {raw_vb!r} exceeds safe coordinate ceiling ({_MAX_VIEWBOX_COORD:g})."
+        )
+        vb = None
+
+    for dim_attr in ("width", "height"):
+        raw_dim = root.attrib.get(dim_attr)
+        if raw_dim is None:
+            continue
+        s_dim = str(raw_dim).strip()
+        m_dim = _CSS_LENGTH_RE.match(s_dim)
+        if not m_dim:
+            geometry_errors.append(
+                f"Invalid SVG root {dim_attr} attribute {raw_dim!r}: expected a positive finite length."
+            )
+            continue
+        try:
+            dim_val = float(m_dim.group(1))
+        except (ValueError, OverflowError):
+            geometry_errors.append(
+                f"Non-finite SVG root {dim_attr} attribute {raw_dim!r}."
+            )
+            continue
+        if not math.isfinite(dim_val) or dim_val <= 0.0:
+            geometry_errors.append(
+                f"Non-positive SVG root {dim_attr} attribute {raw_dim!r}: "
+                "physical/canvas dimensions must be finite and strictly positive."
+            )
+            continue
+        if dim_val > _MAX_VIEWBOX_COORD:
+            geometry_errors.append(
+                f"SVG root {dim_attr} attribute {raw_dim!r} exceeds safe coordinate ceiling ({_MAX_VIEWBOX_COORD:g})."
+            )
+            continue
+        px_chk = _length_to_css_px(raw_dim)
+        mm_chk = _length_to_mm_if_physical(raw_dim)
+        if (px_chk is not None and (not math.isfinite(px_chk) or px_chk > _MAX_VIEWBOX_COORD)) or (
+            mm_chk is not None and (not math.isfinite(mm_chk) or mm_chk > _MAX_VIEWBOX_COORD)
+        ):
+            geometry_errors.append(
+                f"Converted SVG root {dim_attr} attribute {raw_dim!r} exceeds safe coordinate ceiling ({_MAX_VIEWBOX_COORD:g})."
+            )
+
     if vb is not None:
         _, _, vbw, vbh = vb
         # Under preserveAspectRatio="xMidYMid meet", the limiting axis dictates the
@@ -920,7 +1291,7 @@ def audit_svg_optical_legibility(
     css_rules = _extract_css_rules(root)
     font_violations: List[SvgOpticalViolation] = []
     stroke_violations: List[SvgOpticalViolation] = []
-    warnings: List[str] = []
+    warnings: List[str] = list(geometry_errors)
     observed_fonts: List[float] = []
     observed_strokes: List[float] = []
     text_checked = 0
@@ -1073,7 +1444,7 @@ def audit_svg_optical_legibility(
             "No live <text> elements found (text may be outlined as vector <path> glyphs or omitted)."
         )
 
-    if font_violations or stroke_violations:
+    if font_violations or stroke_violations or geometry_errors:
         status = "FAIL"
         passed = False
     elif warnings:
@@ -1114,11 +1485,28 @@ _JPEG_SOF_MARKERS = frozenset({
 })
 
 
+def _validate_raster_dimensions(w: int, h: int, fmt: str) -> Tuple[int, int, str]:
+    """Validate raster dimensions against strict positive bounds and pixel/axis DoS caps."""
+    if w <= 0 or h <= 0:
+        raise ValueError(f"Invalid {fmt} dimensions: {w}x{h} (must be strictly positive)")
+    if w > _MAX_RASTER_AXIS_PX or h > _MAX_RASTER_AXIS_PX:
+        raise ValueError(
+            f"Invalid {fmt} dimensions: {w}x{h} exceeds maximum axis cap ({_MAX_RASTER_AXIS_PX} px)"
+        )
+    if w * h > _MAX_RASTER_TOTAL_PIXELS:
+        raise ValueError(
+            f"Invalid {fmt} dimensions: {w}x{h} ({w * h:,} px) exceeds maximum total pixel cap "
+            f"({_MAX_RASTER_TOTAL_PIXELS:,} px)"
+        )
+    return int(w), int(h), fmt
+
+
 def read_image_dimensions(image_bytes: bytes) -> Tuple[int, int, str]:
     """
     Pure-stdlib binary header parser extracting ``(width_px, height_px, format_name)``
     from PNG (``IHDR``), JPEG (``SOF0``/``SOF2``/SOF*), GIF (``GIF87a``/``GIF89a``),
     or BMP (``BITMAPINFOHEADER`` / ``BITMAPCOREHEADER``) bytes.
+    Enforces strict raster axis (<= 100,000 px) and total pixel (<= 1,000,000,000 px) caps.
     """
     if isinstance(image_bytes, (bytearray, memoryview)):
         data = bytes(image_bytes)
@@ -1136,16 +1524,12 @@ def read_image_dimensions(image_bytes: bytes) -> Tuple[int, int, str]:
         if n < 24 or data[12:16] != b"IHDR":
             raise ValueError("Malformed PNG header: missing IHDR chunk.")
         w, h = struct.unpack(">II", data[16:24])
-        if w <= 0 or h <= 0:
-            raise ValueError(f"Invalid PNG dimensions: {w}x{h}")
-        return int(w), int(h), "PNG"
+        return _validate_raster_dimensions(w, h, "PNG")
 
     # 2. GIF (GIF87a / GIF89a logical screen descriptor at bytes 6..10)
     if data[:6] in (b"GIF87a", b"GIF89a"):
         w, h = struct.unpack("<HH", data[6:10])
-        if w <= 0 or h <= 0:
-            raise ValueError(f"Invalid GIF dimensions: {w}x{h}")
-        return int(w), int(h), "GIF"
+        return _validate_raster_dimensions(w, h, "GIF")
 
     # 3. BMP (BM header + DIB header at offset 14)
     if data[:2] == b"BM":
@@ -1158,10 +1542,10 @@ def read_image_dimensions(image_bytes: bytes) -> Tuple[int, int, str]:
             if n < 26:
                 raise ValueError("Truncated BMP BITMAPINFOHEADER.")
             w, raw_h = struct.unpack("<ii", data[18:26])
+            if raw_h == -(1 << 31):
+                raise ValueError(f"Invalid BMP dimensions: {w}x{raw_h} (signed 32-bit height overflow)")
             h = abs(raw_h)
-        if w <= 0 or h <= 0:
-            raise ValueError(f"Invalid BMP dimensions: {w}x{h}")
-        return int(w), int(h), "BMP"
+        return _validate_raster_dimensions(w, h, "BMP")
 
     # 4. JPEG (FF D8 ... scan marker segments for SOF0/SOF2/SOF*)
     if data[:2] == b"\xff\xd8":
@@ -1190,9 +1574,7 @@ def read_image_dimensions(image_bytes: bytes) -> Tuple[int, int, str]:
                 if seg_len < 7 or pos + 7 > n:
                     raise ValueError("Truncated JPEG SOF frame header.")
                 h, w = struct.unpack(">HH", data[pos + 3 : pos + 7])
-                if w <= 0 or h <= 0:
-                    raise ValueError(f"Invalid JPEG dimensions: {w}x{h}")
-                return int(w), int(h), "JPEG"
+                return _validate_raster_dimensions(w, h, "JPEG")
             pos += seg_len
         raise ValueError("JPEG stream missing SOF0/SOF2 frame dimension header.")
 
@@ -1231,10 +1613,7 @@ def check_effective_raster_dpi(
     elif isinstance(image_bytes_or_dims, (tuple, list)) and len(image_bytes_or_dims) == 2:
         w_f = _require_pos_finite(image_bytes_or_dims[0], "width_px")
         h_f = _require_pos_finite(image_bytes_or_dims[1], "height_px")
-        w_px, h_px = int(round(w_f)), int(round(h_f))
-        if w_px <= 0 or h_px <= 0:
-            raise ValueError(f"Pixel dimensions must be positive integers, got {image_bytes_or_dims!r}")
-        img_fmt = "DIMENSIONS"
+        w_px, h_px, img_fmt = _validate_raster_dimensions(int(round(w_f)), int(round(h_f)), "DIMENSIONS")
     else:
         raise TypeError(
             "image_bytes_or_dims must be image bytes, a file path, or a (width_px, height_px) pair."

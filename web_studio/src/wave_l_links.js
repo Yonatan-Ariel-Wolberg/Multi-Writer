@@ -188,24 +188,37 @@
         // control/whitespace bytes before scheme prefix matching so obfuscated XSS URIs
         // (e.g. `&#106;avascript:` or `JaVa\tScRiPt:`) are deterministically blocked.
         function decodeWaveLSchemeEntities(raw) {
-            return String(raw == null ? "" : raw)
-                .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => {
-                    const cp = parseInt(hex, 16);
-                    return Number.isFinite(cp) && cp >= 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : "";
-                })
-                .replace(/&#([0-9]+);?/g, (_m, dec) => {
-                    const cp = parseInt(dec, 10);
-                    return Number.isFinite(cp) && cp >= 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : "";
-                })
-                .replace(/&colon;/gi, ":")
-                .replace(/&tab;/gi, "\t")
-                .replace(/&newline;/gi, "\n")
-                .replace(/[\u0000-\u0020\u007F]+/g, "")
-                .toLowerCase();
+            let s = String(raw == null ? "" : raw);
+            if (s.includes("&")) {
+                s = s
+                    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex) => {
+                        const cp = parseInt(hex, 16);
+                        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : "";
+                    })
+                    .replace(/&#([0-9]+);?/g, (_m, dec) => {
+                        const cp = parseInt(dec, 10);
+                        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : "";
+                    })
+                    .replace(/&colon;/gi, ":")
+                    .replace(/&tab;/gi, "\t")
+                    .replace(/&newline;/gi, "\n");
+            }
+            if (/[\u0000-\u0020\u007F]/.test(s)) {
+                s = s.replace(/[\u0000-\u0020\u007F]+/g, "");
+            }
+            return s.toLowerCase();
+        }
+
+        function _stripAnyPuaSentinels(raw) {
+            const s = String(raw == null ? "" : raw);
+            if (!s.includes("\uE000") && !s.includes("\uE001")) return s;
+            return s
+                .replace(/\uE000[^\uE000\uE001]*\uE001/g, "")
+                .replace(/[\uE000\uE001]/g, "");
         }
 
         function sanitizeAnchorId(raw) {
-            let s = String(raw == null ? "" : raw).trim();
+            let s = _stripAnyPuaSentinels(raw).trim();
             if (s.startsWith("#")) s = s.slice(1).trim();
             s = s.replace(/\s+/g, "-").replace(/[^A-Za-z0-9_.:-]/g, "");
             if (!s || !/^[A-Za-z0-9]/.test(s)) {
@@ -226,8 +239,8 @@
                     return { safe: false, kind: "blocked", href: "", anchor: "", scheme: bad };
                 }
             }
-            // Reject control characters or attribute-breaking characters anywhere in raw URL
-            if (/[\u0000-\u001F\u007F<>"'\\]/.test(raw)) {
+            // Reject control characters, PUA preview sentinels, or attribute-breaking characters anywhere in raw URL
+            if (/[\u0000-\u001F\u007F\uE000\uE001<>"'\\]/.test(raw)) {
                 return { safe: false, kind: "blocked", href: "", anchor: "", scheme: "invalid_chars" };
             }
             if (raw.startsWith("#")) {
@@ -270,6 +283,8 @@
         function slugifyHeadingAnchor(rawText) {
             let s = String(rawText == null ? "" : rawText);
             s = s
+                .replace(/\uE000[^\uE000\uE001]*\uE001/g, " ")
+                .replace(/[\uE000\uE001]/g, " ")
                 .replace(/@@MW[A-Z0-9]+@@/g, " ")
                 .replace(/<[^>]*>/g, " ")
                 .replace(/&(?:amp|lt|gt|quot|#39|apos);/gi, " ")
@@ -334,203 +349,318 @@
             return { target: s, title: "" };
         }
 
+        function _computeLineParenMatches(src, lineStart, lineEnd) {
+            const matchMap = new Map();
+            const stack = [];
+            for (let k = lineStart; k < lineEnd; k++) {
+                const c = src[k];
+                if (c === "(") {
+                    stack.push(k);
+                } else if (c === ")") {
+                    if (stack.length > 0) {
+                        matchMap.set(stack.pop(), k);
+                    }
+                }
+            }
+            return matchMap;
+        }
+
         function tokenizeMarkdownInlineLinks(text) {
             const src = String(text == null ? "" : text);
+            const len = src.length;
             const tokens = [];
-            let buf = "";
+            let plainStart = 0;
             let i = 0;
 
-            const flushText = () => {
-                if (buf) {
-                    tokens.push({ type: "text", text: buf });
-                    buf = "";
+            let nextNewline = src.indexOf("\n");
+            let lineStart = 0;
+            let lineEnd = nextNewline === -1 ? len : nextNewline;
+            let cachedLineStart = -1;
+            let cachedLineParenMap = null;
+
+            let nextCloseTick = -2;
+            let nextCloseAtAt = -2;
+            let nextCloseBracket = -2;
+            let nextCloseParen = -2;
+            let nextCloseAngle = -2;
+
+            const advanceLineBounds = (pos) => {
+                while (pos > lineEnd && lineEnd < len) {
+                    lineStart = lineEnd + 1;
+                    nextNewline = src.indexOf("\n", lineStart);
+                    lineEnd = nextNewline === -1 ? len : nextNewline;
                 }
             };
 
-            while (i < src.length) {
+            const getLineParenClose = (openParenPos) => {
+                if (nextCloseParen === -1) return -1;
+                if (nextCloseParen < openParenPos) {
+                    nextCloseParen = src.indexOf(")", openParenPos);
+                    if (nextCloseParen === -1) return -1;
+                }
+                if (nextCloseParen >= lineEnd) return -1;
+                if (cachedLineStart !== lineStart) {
+                    cachedLineStart = lineStart;
+                    cachedLineParenMap = _computeLineParenMatches(src, lineStart, lineEnd);
+                }
+                const matched = cachedLineParenMap.get(openParenPos);
+                return matched !== undefined ? matched : -1;
+            };
+
+            const flushPlain = (endIdx) => {
+                if (endIdx > plainStart) {
+                    tokens.push({ type: "text", text: src.slice(plainStart, endIdx) });
+                }
+            };
+
+            while (i < len) {
+                if (i > lineEnd) advanceLineBounds(i);
                 const ch = src[i];
 
-                // 1. Preserve inline code spans verbatim
+                // 1. Preserve inline code spans verbatim (O(1) amortized)
                 if (ch === "`") {
-                    const closeTick = src.indexOf("`", i + 1);
-                    if (closeTick > i && src.slice(i + 1, closeTick).indexOf("\n") === -1) {
-                        flushText();
-                        tokens.push({ type: "raw", text: src.slice(i, closeTick + 1) });
-                        i = closeTick + 1;
+                    if (nextCloseTick !== -1) {
+                        if (nextCloseTick <= i) {
+                            nextCloseTick = src.indexOf("`", i + 1);
+                        }
+                        if (nextCloseTick > i && nextCloseTick < lineEnd) {
+                            flushPlain(i);
+                            tokens.push({ type: "raw", text: src.slice(i, nextCloseTick + 1) });
+                            i = nextCloseTick + 1;
+                            plainStart = i;
+                            continue;
+                        }
+                    }
+                    i++;
+                    continue;
+                }
+
+                // 2a. Preserve collision-proof PUA preview sentinels \uE000MW...\uE001
+                if (ch === "\uE000" && src.startsWith("\uE000MW", i)) {
+                    const endPua = src.indexOf("\uE001", i + 3);
+                    if (endPua > i + 3 && endPua - i <= 64) {
+                        flushPlain(i);
+                        tokens.push({ type: "raw", text: src.slice(i, endPua + 1) });
+                        i = endPua + 1;
+                        plainStart = i;
                         continue;
                     }
                 }
 
-                // 2. Preserve internal stash placeholders @@MW...@@
+                // 2b. Preserve legacy internal stash placeholders @@MW...@@
                 if (ch === "@" && src.startsWith("@@MW", i)) {
-                    const endTok = src.indexOf("@@", i + 4);
-                    if (endTok > i + 4 && /^[A-Z0-9]+$/.test(src.slice(i + 2, endTok))) {
-                        flushText();
-                        tokens.push({ type: "raw", text: src.slice(i, endTok + 2) });
-                        i = endTok + 2;
-                        continue;
+                    if (nextCloseAtAt !== -1) {
+                        if (nextCloseAtAt < i + 4) {
+                            nextCloseAtAt = src.indexOf("@@", i + 4);
+                        }
+                        if (nextCloseAtAt > i + 4 && nextCloseAtAt - i <= 48 && /^[A-Z0-9]+$/.test(src.slice(i + 2, nextCloseAtAt))) {
+                            flushPlain(i);
+                            tokens.push({ type: "raw", text: src.slice(i, nextCloseAtAt + 2) });
+                            i = nextCloseAtAt + 2;
+                            plainStart = i;
+                            continue;
+                        }
                     }
+                    i++;
+                    continue;
                 }
 
-                // 3. Preserve Markdown image syntax ![alt](src) verbatim
+                // 3. Preserve Markdown image syntax ![alt](src) verbatim (strictly O(N))
                 if (ch === "!" && src[i + 1] === "[") {
-                    const closeBracket = src.indexOf("]", i + 2);
-                    if (closeBracket > i + 1 && src[closeBracket + 1] === "(") {
-                        let depth = 1;
-                        let j = closeBracket + 2;
-                        while (j < src.length && depth > 0 && src[j] !== "\n") {
-                            if (src[j] === "(") depth++;
-                            else if (src[j] === ")") depth--;
-                            j++;
+                    if (nextCloseBracket !== -1) {
+                        if (nextCloseBracket < i + 2) {
+                            nextCloseBracket = src.indexOf("]", i + 2);
                         }
-                        if (depth === 0) {
-                            flushText();
-                            tokens.push({ type: "raw", text: src.slice(i, j) });
-                            i = j;
-                            continue;
-                        }
-                    }
-                }
-
-                // 4. Markdown link [label](target)
-                if (ch === "[") {
-                    const closeBracket = src.indexOf("]", i + 1);
-                    if (closeBracket > i + 1 && src[closeBracket + 1] === "(" && src.slice(i + 1, closeBracket).indexOf("\n") === -1) {
-                        let depth = 1;
-                        let j = closeBracket + 2;
-                        while (j < src.length && depth > 0 && src[j] !== "\n") {
-                            if (src[j] === "(") depth++;
-                            else if (src[j] === ")") depth--;
-                            j++;
-                        }
-                        if (depth === 0) {
-                            const label = src.slice(i + 1, closeBracket);
-                            const rawInner = src.slice(closeBracket + 2, j - 1);
-                            const parsed = _parseMarkdownLinkTargetAndTitle(rawInner);
-                            const check = validateSafeLinkUrl(parsed.target);
-                            flushText();
-                            if (check.safe) {
-                                tokens.push({
-                                    type: "link",
-                                    kind: check.kind,
-                                    autolink: false,
-                                    label,
-                                    href: check.href,
-                                    anchor: check.anchor,
-                                    scheme: check.scheme,
-                                    title: parsed.title,
-                                    raw: src.slice(i, j)
-                                });
-                            } else {
-                                tokens.push({
-                                    type: "blocked_link",
-                                    label,
-                                    rawTarget: parsed.target,
-                                    scheme: check.scheme,
-                                    raw: src.slice(i, j)
-                                });
-                            }
-                            i = j;
-                            continue;
-                        }
-                    }
-                }
-
-                // 5. Angle-bracket autolinks <https://...>, <mailto:...>, <ftp://...> & blocked <javascript:...>
-                if (ch === "<") {
-                    const closeAngle = src.indexOf(">", i + 1);
-                    if (closeAngle > i + 4 && src.slice(i + 1, closeAngle).indexOf("\n") === -1) {
-                        const inner = src.slice(i + 1, closeAngle).trim();
-                        const probe = decodeWaveLSchemeEntities(inner);
-                        const looksLikeAngleLink =
-                            /^(https?|ftp):\/\//.test(probe) ||
-                            /^mailto:[^\s]+@[^\s]+/.test(probe) ||
-                            /^(javascript|data|vbscript):/.test(probe);
-                        if (looksLikeAngleLink) {
-                            const check = validateSafeLinkUrl(inner);
-                            flushText();
-                            if (check.safe) {
-                                const displayLabel = check.scheme === "mailto" ? check.href.replace(/^mailto:/i, "") : check.href;
-                                tokens.push({
-                                    type: "link",
-                                    kind: "external",
-                                    autolink: true,
-                                    label: displayLabel,
-                                    href: check.href,
-                                    anchor: "",
-                                    scheme: check.scheme,
-                                    title: "",
-                                    raw: src.slice(i, closeAngle + 1)
-                                });
-                            } else {
-                                tokens.push({
-                                    type: "blocked_link",
-                                    label: "[blocked-url]",
-                                    rawTarget: inner,
-                                    scheme: check.scheme,
-                                    raw: src.slice(i, closeAngle + 1)
-                                });
-                            }
-                            i = closeAngle + 1;
-                            continue;
-                        }
-                    }
-                }
-
-                // 6. Bare URL autolink: https://..., http://..., ftp://...
-                if ((ch === "h" || ch === "H" || ch === "f" || ch === "F")) {
-                    const prevCh = i > 0 ? src[i - 1] : "";
-                    const boundaryOk = !prevCh || /[\s(\[{,:;|]/.test(prevCh);
-                    if (boundaryOk) {
-                        const slice = src.slice(i);
-                        const bareM = slice.match(/^(?:https?|ftp):\/\/[^\s<>"'`]+/i);
-                        if (bareM) {
-                            let urlCandidate = bareM[0];
-                            // Strip trailing sentence punctuation while keeping balanced parens inside URL
-                            while (urlCandidate.length > 0) {
-                                const last = urlCandidate[urlCandidate.length - 1];
-                                if (/[.,;:!?]/.test(last)) {
-                                    urlCandidate = urlCandidate.slice(0, -1);
-                                } else if (last === ")") {
-                                    const opens = (urlCandidate.match(/\(/g) || []).length;
-                                    const closes = (urlCandidate.match(/\)/g) || []).length;
-                                    if (closes > opens) urlCandidate = urlCandidate.slice(0, -1);
-                                    else break;
-                                } else if (last === "]") {
-                                    const opens = (urlCandidate.match(/\[/g) || []).length;
-                                    const closes = (urlCandidate.match(/\]/g) || []).length;
-                                    if (closes > opens) urlCandidate = urlCandidate.slice(0, -1);
-                                    else break;
-                                } else {
-                                    break;
-                                }
-                            }
-                            const check = validateSafeLinkUrl(urlCandidate);
-                            if (check.safe) {
-                                flushText();
-                                tokens.push({
-                                    type: "link",
-                                    kind: "external",
-                                    autolink: true,
-                                    label: check.href,
-                                    href: check.href,
-                                    anchor: "",
-                                    scheme: check.scheme,
-                                    title: "",
-                                    raw: urlCandidate
-                                });
-                                i += urlCandidate.length;
+                        if (nextCloseBracket > i + 1 && nextCloseBracket < lineEnd && src[nextCloseBracket + 1] === "(") {
+                            const closeParen = getLineParenClose(nextCloseBracket + 1);
+                            if (closeParen > nextCloseBracket + 1) {
+                                flushPlain(i);
+                                tokens.push({ type: "raw", text: src.slice(i, closeParen + 1) });
+                                i = closeParen + 1;
+                                plainStart = i;
                                 continue;
                             }
                         }
                     }
+                    i++;
+                    continue;
                 }
 
-                buf += ch;
+                // 4. Markdown link [label](target) (strictly O(N) via monotonic cursors + per-line paren stack)
+                if (ch === "[") {
+                    if (nextCloseBracket !== -1) {
+                        if (nextCloseBracket <= i) {
+                            nextCloseBracket = src.indexOf("]", i + 1);
+                        }
+                        if (nextCloseBracket > i + 1 && nextCloseBracket < lineEnd && src[nextCloseBracket + 1] === "(") {
+                            const closeParen = getLineParenClose(nextCloseBracket + 1);
+                            if (closeParen > nextCloseBracket + 1) {
+                                const label = src.slice(i + 1, nextCloseBracket);
+                                const rawInner = src.slice(nextCloseBracket + 2, closeParen);
+                                const parsed = _parseMarkdownLinkTargetAndTitle(rawInner);
+                                const check = validateSafeLinkUrl(parsed.target);
+                                flushPlain(i);
+                                if (check.safe) {
+                                    tokens.push({
+                                        type: "link",
+                                        kind: check.kind,
+                                        autolink: false,
+                                        label,
+                                        href: check.href,
+                                        anchor: check.anchor,
+                                        scheme: check.scheme,
+                                        title: parsed.title,
+                                        raw: src.slice(i, closeParen + 1)
+                                    });
+                                } else {
+                                    tokens.push({
+                                        type: "blocked_link",
+                                        label,
+                                        rawTarget: parsed.target,
+                                        scheme: check.scheme,
+                                        raw: src.slice(i, closeParen + 1)
+                                    });
+                                }
+                                i = closeParen + 1;
+                                plainStart = i;
+                                continue;
+                            }
+                        }
+                    }
+                    i++;
+                    continue;
+                }
+
+                // 5. Angle-bracket autolinks <https://...>, <mailto:...>, <ftp://...> & blocked <javascript:...>
+                if (ch === "<") {
+                    if (nextCloseAngle !== -1) {
+                        if (nextCloseAngle <= i) {
+                            nextCloseAngle = src.indexOf(">", i + 1);
+                        }
+                        if (nextCloseAngle > i + 4 && nextCloseAngle < lineEnd) {
+                            const inner = src.slice(i + 1, nextCloseAngle).trim();
+                            const probe = decodeWaveLSchemeEntities(inner);
+                            const looksLikeAngleLink =
+                                /^(https?|ftp):\/\//.test(probe) ||
+                                /^mailto:[^\s]+@[^\s]+/.test(probe) ||
+                                /^(javascript|data|vbscript):/.test(probe);
+                            if (looksLikeAngleLink) {
+                                const check = validateSafeLinkUrl(inner);
+                                flushPlain(i);
+                                if (check.safe) {
+                                    const displayLabel = check.scheme === "mailto" ? check.href.replace(/^mailto:/i, "") : check.href;
+                                    tokens.push({
+                                        type: "link",
+                                        kind: "external",
+                                        autolink: true,
+                                        label: displayLabel,
+                                        href: check.href,
+                                        anchor: "",
+                                        scheme: check.scheme,
+                                        title: "",
+                                        raw: src.slice(i, nextCloseAngle + 1)
+                                    });
+                                } else {
+                                    tokens.push({
+                                        type: "blocked_link",
+                                        label: "[blocked-url]",
+                                        rawTarget: inner,
+                                        scheme: check.scheme,
+                                        raw: src.slice(i, nextCloseAngle + 1)
+                                    });
+                                }
+                                i = nextCloseAngle + 1;
+                                plainStart = i;
+                                continue;
+                            }
+                        }
+                    }
+                    i++;
+                    continue;
+                }
+
+                // 6. Bare URL autolink: https://..., http://..., ftp://... (strictly linear char-code scan, zero regex overhead)
+                if ((ch === "h" || ch === "H" || ch === "f" || ch === "F") && i + 7 < len) {
+                    const prevCh = i > 0 ? src[i - 1] : "";
+                    const boundaryOk = !prevCh || prevCh === " " || prevCh === "\t" || prevCh === "\n" || prevCh === "\r" ||
+                        prevCh === "(" || prevCh === "[" || prevCh === "{" || prevCh === "," || prevCh === ":" || prevCh === ";" || prevCh === "|";
+                    if (boundaryOk) {
+                        let scheme = "";
+                        let protoLen = 0;
+                        if (ch === "h" || ch === "H") {
+                            const p5 = src.slice(i, i + 8).toLowerCase();
+                            if (p5 === "https://") { scheme = "https"; protoLen = 8; }
+                            else if (p5.startsWith("http://")) { scheme = "http"; protoLen = 7; }
+                        } else if (src.slice(i, i + 6).toLowerCase() === "ftp://") {
+                            scheme = "ftp";
+                            protoLen = 6;
+                        }
+                        if (protoLen > 0) {
+                            let uEnd = i + protoLen;
+                            while (uEnd < len) {
+                                const cc = src.charCodeAt(uEnd);
+                                if (cc <= 32 || cc === 127 || cc === 60 || cc === 62 || cc === 34 || cc === 39 || cc === 96) {
+                                    break;
+                                }
+                                uEnd++;
+                            }
+                            if (uEnd > i + protoLen) {
+                                let urlCandidate = src.slice(i, uEnd);
+                                // Strip trailing sentence punctuation while keeping balanced parens inside URL
+                                while (urlCandidate.length > protoLen) {
+                                    const last = urlCandidate[urlCandidate.length - 1];
+                                    if (last === "." || last === "," || last === ";" || last === ":" || last === "!" || last === "?") {
+                                        urlCandidate = urlCandidate.slice(0, -1);
+                                    } else if (last === ")") {
+                                        const opens = (urlCandidate.match(/\(/g) || []).length;
+                                        const closes = (urlCandidate.match(/\)/g) || []).length;
+                                        if (closes > opens) urlCandidate = urlCandidate.slice(0, -1);
+                                        else break;
+                                    } else if (last === "]") {
+                                        const opens = (urlCandidate.match(/\[/g) || []).length;
+                                        const closes = (urlCandidate.match(/\]/g) || []).length;
+                                        if (closes > opens) urlCandidate = urlCandidate.slice(0, -1);
+                                        else break;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                // Fast path when guaranteed valid http(s)/ftp URL without backslash, '&', or PUA chars
+                                const fastSafe = urlCandidate.length > protoLen &&
+                                    urlCandidate[protoLen] !== "/" &&
+                                    !urlCandidate.includes("\\") &&
+                                    !urlCandidate.includes("&") &&
+                                    !urlCandidate.includes("\uE000") &&
+                                    !urlCandidate.includes("\uE001");
+                                const check = fastSafe
+                                    ? { safe: true, href: urlCandidate, scheme }
+                                    : validateSafeLinkUrl(urlCandidate);
+                                if (check.safe) {
+                                    flushPlain(i);
+                                    tokens.push({
+                                        type: "link",
+                                        kind: "external",
+                                        autolink: true,
+                                        label: check.href,
+                                        href: check.href,
+                                        anchor: "",
+                                        scheme: check.scheme,
+                                        title: "",
+                                        raw: urlCandidate
+                                    });
+                                    i += urlCandidate.length;
+                                    plainStart = i;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+
                 i++;
             }
 
-            flushText();
+            flushPlain(len);
             return tokens;
         }
 
@@ -559,18 +689,32 @@
             return false;
         }
 
-        function _formatSafeLinkLabelHtml(rawLabel) {
-            return escapeHtml(rawLabel)
+        function _formatSafeLinkLabelHtml(rawLabel, tokenCtx = null) {
+            let labelHtml = escapeHtml(rawLabel)
                 .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
                 .replace(/`([^`\n]+)`/g, '<code class="mw-inline-code">$1</code>');
+            if (labelHtml.includes("\uE000") || labelHtml.includes("\uE001")) {
+                if (tokenCtx && typeof tokenCtx.restoreInline === "function") {
+                    labelHtml = tokenCtx.restoreInline(labelHtml);
+                }
+                labelHtml = _stripAnyPuaSentinels(labelHtml);
+            }
+            return labelHtml;
         }
 
-        function renderSafeLinkHtml(tok) {
-            const labelHtml = _formatSafeLinkLabelHtml(tok.label || tok.href || "");
+        function renderSafeLinkHtml(tok, tokenCtx = null) {
+            const labelHtml = _formatSafeLinkLabelHtml(tok.label || tok.href || "", tokenCtx);
             if (tok.type === "blocked_link") {
                 return `<span class="mw-blocked-link" data-blocked-link="true" data-blocked-scheme="${escapeHtml(tok.scheme || "unsafe")}" title="Blocked unsafe URL scheme">${labelHtml}</span>`;
             }
-            const titleAttr = tok.title ? ` title="${escapeHtml(tok.title)}"` : "";
+            const cleanTitle = tok.title
+                ? _stripAnyPuaSentinels(
+                    tokenCtx && typeof tokenCtx.stripSentinels === "function"
+                        ? tokenCtx.stripSentinels(tok.title)
+                        : tok.title
+                ).trim()
+                : "";
+            const titleAttr = cleanTitle ? ` title="${escapeHtml(cleanTitle)}"` : "";
             if (tok.kind === "internal") {
                 const safeAnchor = sanitizeAnchorId(tok.anchor);
                 return `<a class="mw-link mw-link-internal" href="#${escapeHtml(safeAnchor)}" data-anchor="${escapeHtml(safeAnchor)}"${titleAttr} onclick="return navigateWebPreviewAnchor(event, '${escapeHtml(safeAnchor)}')">${labelHtml}</a>`;
@@ -579,14 +723,18 @@
             return `<a class="${cls}" href="${escapeHtml(tok.href)}" target="_blank" rel="noopener noreferrer"${titleAttr}>${labelHtml}</a>`;
         }
 
-        function stashMarkdownLinksToHtml(text, linkTokens, prefix = "MWLINK") {
+        function stashMarkdownLinksToHtml(text, linkTokens, prefix = "MWLINK", stashFn = null, tokenCtx = null) {
             const tokens = tokenizeMarkdownInlineLinks(text);
             return tokens.map((tok) => {
                 if (tok.type === "text" || tok.type === "raw") {
                     return tok.text;
                 }
+                const rendered = renderSafeLinkHtml(tok, tokenCtx);
+                if (typeof stashFn === "function") {
+                    return stashFn(rendered);
+                }
                 const placeholder = `@@${prefix}${linkTokens.length}@@`;
-                linkTokens.push(renderSafeLinkHtml(tok));
+                linkTokens.push(rendered);
                 return placeholder;
             }).join("");
         }
@@ -646,126 +794,153 @@
                 .replace(/#/g, "\\#");
         }
 
-        function stashLatexLinksToHtml(body, linkTokens, prefix = "MWLXLINK") {
-            const src = String(body == null ? "" : body);
-            const stash = (frag) => {
-                const tok = `@@${prefix}${linkTokens.length}@@`;
-                linkTokens.push(frag);
-                return tok;
-            };
-            let out = "";
-            let i = 0;
-
-            while (i < src.length) {
-                if (src[i] !== "\\") {
-                    out += src[i++];
+        function buildWaveLBraceMatchMap(str) {
+            const map = new Map();
+            const stack = [];
+            for (let i = 0; i < str.length; i++) {
+                const c = str[i];
+                if (c === "\\" && i + 1 < str.length) {
+                    i++;
                     continue;
                 }
-                const rest = src.slice(i);
+                if (c === "{") {
+                    stack.push(i);
+                } else if (c === "}") {
+                    if (stack.length > 0) {
+                        map.set(stack.pop(), i);
+                    }
+                }
+            }
+            return map;
+        }
+
+        function extractWaveLBraceArgFromMap(str, startIdx, braceMap) {
+            if (!str || startIdx < 0 || str[startIdx] !== "{") return null;
+            const closeIdx = braceMap.get(startIdx);
+            if (closeIdx === undefined) return null;
+            return { content: str.slice(startIdx + 1, closeIdx), endIdx: closeIdx + 1 };
+        }
+
+        const WAVE_L_HREF_Y = /\\href\s*\{/y;
+        const WAVE_L_URL_Y = /\\url\s*\{/y;
+        const WAVE_L_HYPERREF_Y = /\\hyperref\s*\[([^\]]+)\]\s*\{/y;
+        const WAVE_L_HYPERLINK_Y = /\\hyperlink\s*\{/y;
+        const WAVE_L_HYPERTARGET_Y = /\\hypertarget\s*\{/y;
+        const WAVE_L_REF_Y = /\\(ref|autoref|cref|Cref|eqref|nameref|pageref)\s*\{([^}]+)\}/y;
+
+        function stashLatexLinksToHtml(body, linkTokens, prefix = "MWLXLINK", stashFn = null, tokenCtx = null) {
+            const src = String(body == null ? "" : body);
+            if (!src.includes("\\") || !src.includes("}")) {
+                return src;
+            }
+            const stash = typeof stashFn === "function"
+                ? stashFn
+                : (frag) => {
+                    const tok = `@@${prefix}${linkTokens.length}@@`;
+                    linkTokens.push(frag);
+                    return tok;
+                };
+            const braceMap = buildWaveLBraceMatchMap(src);
+            const out = [];
+            let plainStart = 0;
+            let i = 0;
+            const len = src.length;
+
+            while (i < len) {
+                const bs = src.indexOf("\\", i);
+                if (bs === -1) break;
+                i = bs;
+                const nextCh = src[i + 1];
 
                 // \href{url}{label}
-                if (/^\\href\s*\{/.test(rest)) {
-                    const bracePos = src.indexOf("{", i + 5);
-                    const urlArg = extractWaveLBraceArg(src, bracePos);
-                    if (urlArg) {
-                        let nextPos = urlArg.endIdx;
-                        while (nextPos < src.length && /\s/.test(src[nextPos])) nextPos++;
-                        const lblArg = extractWaveLBraceArg(src, nextPos);
-                        if (lblArg) {
-                            const url = unescapeLatexUrl(urlArg.content);
-                            const check = validateSafeLinkUrl(url);
-                            if (check.safe) {
-                                out += stash(renderSafeLinkHtml({
-                                    type: "link",
-                                    kind: check.kind,
-                                    autolink: false,
-                                    label: lblArg.content,
-                                    href: check.href,
-                                    anchor: check.anchor,
-                                    scheme: check.scheme,
-                                    title: ""
-                                }));
-                            } else {
-                                out += stash(renderSafeLinkHtml({
-                                    type: "blocked_link",
-                                    label: lblArg.content,
-                                    scheme: check.scheme
-                                }));
+                if (nextCh === "h" && src.startsWith("\\href", i)) {
+                    WAVE_L_HREF_Y.lastIndex = i;
+                    const hm = WAVE_L_HREF_Y.exec(src);
+                    if (hm) {
+                        const bracePos = i + hm[0].length - 1;
+                        const urlArg = extractWaveLBraceArgFromMap(src, bracePos, braceMap);
+                        if (urlArg) {
+                            let nextPos = urlArg.endIdx;
+                            while (nextPos < len && /\s/.test(src[nextPos])) nextPos++;
+                            const lblArg = extractWaveLBraceArgFromMap(src, nextPos, braceMap);
+                            if (lblArg) {
+                                if (i > plainStart) out.push(src.slice(plainStart, i));
+                                const url = unescapeLatexUrl(urlArg.content);
+                                const check = validateSafeLinkUrl(url);
+                                if (check.safe) {
+                                    out.push(stash(renderSafeLinkHtml({
+                                        type: "link",
+                                        kind: check.kind,
+                                        autolink: false,
+                                        label: lblArg.content,
+                                        href: check.href,
+                                        anchor: check.anchor,
+                                        scheme: check.scheme,
+                                        title: ""
+                                    }, tokenCtx)));
+                                } else {
+                                    out.push(stash(renderSafeLinkHtml({
+                                        type: "blocked_link",
+                                        label: lblArg.content,
+                                        scheme: check.scheme
+                                    }, tokenCtx)));
+                                }
+                                i = lblArg.endIdx;
+                                plainStart = i;
+                                continue;
                             }
-                            i = lblArg.endIdx;
-                            continue;
                         }
                     }
                 }
 
                 // \url{url}
-                if (/^\\url\s*\{/.test(rest)) {
-                    const bracePos = src.indexOf("{", i + 4);
-                    const urlArg = extractWaveLBraceArg(src, bracePos);
-                    if (urlArg) {
-                        const url = unescapeLatexUrl(urlArg.content);
-                        const check = validateSafeLinkUrl(url);
-                        if (check.safe) {
-                            out += stash(renderSafeLinkHtml({
-                                type: "link",
-                                kind: check.kind,
-                                autolink: true,
-                                label: check.href,
-                                href: check.href,
-                                anchor: check.anchor,
-                                scheme: check.scheme,
-                                title: ""
-                            }));
-                        } else {
-                            out += stash(renderSafeLinkHtml({
-                                type: "blocked_link",
-                                label: "[blocked-url]",
-                                scheme: check.scheme
-                            }));
+                if (nextCh === "u" && src.startsWith("\\url", i)) {
+                    WAVE_L_URL_Y.lastIndex = i;
+                    const um = WAVE_L_URL_Y.exec(src);
+                    if (um) {
+                        const bracePos = i + um[0].length - 1;
+                        const urlArg = extractWaveLBraceArgFromMap(src, bracePos, braceMap);
+                        if (urlArg) {
+                            if (i > plainStart) out.push(src.slice(plainStart, i));
+                            const url = unescapeLatexUrl(urlArg.content);
+                            const check = validateSafeLinkUrl(url);
+                            if (check.safe) {
+                                out.push(stash(renderSafeLinkHtml({
+                                    type: "link",
+                                    kind: check.kind,
+                                    autolink: true,
+                                    label: check.href,
+                                    href: check.href,
+                                    anchor: check.anchor,
+                                    scheme: check.scheme,
+                                    title: ""
+                                }, tokenCtx)));
+                            } else {
+                                out.push(stash(renderSafeLinkHtml({
+                                    type: "blocked_link",
+                                    label: "[blocked-url]",
+                                    scheme: check.scheme
+                                }, tokenCtx)));
+                            }
+                            i = urlArg.endIdx;
+                            plainStart = i;
+                            continue;
                         }
-                        i = urlArg.endIdx;
-                        continue;
                     }
                 }
 
                 // \hyperref[anchor]{label}
-                const hyperrefM = rest.match(/^\\hyperref\s*\[([^\]]+)\]\s*\{/);
-                if (hyperrefM) {
-                    const bracePos = i + hyperrefM[0].length - 1;
-                    const lblArg = extractWaveLBraceArg(src, bracePos);
-                    if (lblArg) {
-                        const anchor = sanitizeAnchorId(hyperrefM[1]);
-                        if (anchor) {
-                            out += stash(renderSafeLinkHtml({
-                                type: "link",
-                                kind: "internal",
-                                autolink: false,
-                                label: lblArg.content,
-                                href: "#" + anchor,
-                                anchor,
-                                scheme: "#",
-                                title: ""
-                            }));
-                        } else {
-                            out += escapeHtml(lblArg.content);
-                        }
-                        i = lblArg.endIdx;
-                        continue;
-                    }
-                }
-
-                // \hyperlink{anchor}{label}
-                if (/^\\hyperlink\s*\{/.test(rest)) {
-                    const bracePos = src.indexOf("{", i + 10);
-                    const ancArg = extractWaveLBraceArg(src, bracePos);
-                    if (ancArg) {
-                        let nextPos = ancArg.endIdx;
-                        while (nextPos < src.length && /\s/.test(src[nextPos])) nextPos++;
-                        const lblArg = extractWaveLBraceArg(src, nextPos);
+                if (nextCh === "h" && src.startsWith("\\hyperref", i)) {
+                    WAVE_L_HYPERREF_Y.lastIndex = i;
+                    const hyperrefM = WAVE_L_HYPERREF_Y.exec(src);
+                    if (hyperrefM) {
+                        const bracePos = i + hyperrefM[0].length - 1;
+                        const lblArg = extractWaveLBraceArgFromMap(src, bracePos, braceMap);
                         if (lblArg) {
-                            const anchor = sanitizeAnchorId(ancArg.content);
+                            if (i > plainStart) out.push(src.slice(plainStart, i));
+                            const anchor = sanitizeAnchorId(hyperrefM[1]);
                             if (anchor) {
-                                out += stash(renderSafeLinkHtml({
+                                out.push(stash(renderSafeLinkHtml({
                                     type: "link",
                                     kind: "internal",
                                     autolink: false,
@@ -774,97 +949,208 @@
                                     anchor,
                                     scheme: "#",
                                     title: ""
-                                }));
+                                }, tokenCtx)));
+                            } else {
+                                out.push(stash(_formatSafeLinkLabelHtml(lblArg.content, tokenCtx)));
                             }
                             i = lblArg.endIdx;
+                            plainStart = i;
                             continue;
+                        }
+                    }
+                }
+
+                // \hyperlink{anchor}{label}
+                if (nextCh === "h" && src.startsWith("\\hyperlink", i)) {
+                    WAVE_L_HYPERLINK_Y.lastIndex = i;
+                    const hlm = WAVE_L_HYPERLINK_Y.exec(src);
+                    if (hlm) {
+                        const bracePos = i + hlm[0].length - 1;
+                        const ancArg = extractWaveLBraceArgFromMap(src, bracePos, braceMap);
+                        if (ancArg) {
+                            let nextPos = ancArg.endIdx;
+                            while (nextPos < len && /\s/.test(src[nextPos])) nextPos++;
+                            const lblArg = extractWaveLBraceArgFromMap(src, nextPos, braceMap);
+                            if (lblArg) {
+                                if (i > plainStart) out.push(src.slice(plainStart, i));
+                                const anchor = sanitizeAnchorId(ancArg.content);
+                                if (anchor) {
+                                    out.push(stash(renderSafeLinkHtml({
+                                        type: "link",
+                                        kind: "internal",
+                                        autolink: false,
+                                        label: lblArg.content,
+                                        href: "#" + anchor,
+                                        anchor,
+                                        scheme: "#",
+                                        title: ""
+                                    }, tokenCtx)));
+                                } else {
+                                    out.push(stash(_formatSafeLinkLabelHtml(lblArg.content, tokenCtx)));
+                                }
+                                i = lblArg.endIdx;
+                                plainStart = i;
+                                continue;
+                            }
                         }
                     }
                 }
 
                 // \hypertarget{anchor}{label}
-                if (/^\\hypertarget\s*\{/.test(rest)) {
-                    const bracePos = src.indexOf("{", i + 12);
-                    const ancArg = extractWaveLBraceArg(src, bracePos);
-                    if (ancArg) {
-                        let nextPos = ancArg.endIdx;
-                        while (nextPos < src.length && /\s/.test(src[nextPos])) nextPos++;
-                        const lblArg = extractWaveLBraceArg(src, nextPos);
-                        if (lblArg) {
-                            const anchor = sanitizeAnchorId(ancArg.content);
-                            const idAttr = anchor ? ` id="${escapeHtml(anchor)}"` : "";
-                            out += stash(`<span${idAttr} class="mw-latex-anchor">${escapeHtml(lblArg.content)}</span>`);
-                            i = lblArg.endIdx;
-                            continue;
+                if (nextCh === "h" && src.startsWith("\\hypertarget", i)) {
+                    WAVE_L_HYPERTARGET_Y.lastIndex = i;
+                    const htm = WAVE_L_HYPERTARGET_Y.exec(src);
+                    if (htm) {
+                        const bracePos = i + htm[0].length - 1;
+                        const ancArg = extractWaveLBraceArgFromMap(src, bracePos, braceMap);
+                        if (ancArg) {
+                            let nextPos = ancArg.endIdx;
+                            while (nextPos < len && /\s/.test(src[nextPos])) nextPos++;
+                            const lblArg = extractWaveLBraceArgFromMap(src, nextPos, braceMap);
+                            if (lblArg) {
+                                if (i > plainStart) out.push(src.slice(plainStart, i));
+                                const anchor = sanitizeAnchorId(ancArg.content);
+                                const idAttr = anchor ? ` id="${escapeHtml(anchor)}"` : "";
+                                out.push(stash(`<span${idAttr} class="mw-latex-anchor">${_formatSafeLinkLabelHtml(lblArg.content, tokenCtx)}</span>`));
+                                i = lblArg.endIdx;
+                                plainStart = i;
+                                continue;
+                            }
                         }
                     }
                 }
 
                 // \ref{lbl}, \autoref{lbl}, \cref{lbl}, \Cref{lbl}, \eqref{lbl}, \nameref{lbl}, \pageref{lbl}
-                const refM = rest.match(/^\\(ref|autoref|cref|Cref|eqref|nameref|pageref)\s*\{([^}]+)\}/);
-                if (refM) {
-                    const cmd = refM[1];
-                    const anchor = sanitizeAnchorId(refM[2]);
-                    const displayLabel = cmd === "eqref" ? `(${anchor || refM[2]})` : `[Ref: ${anchor || refM[2]}]`;
-                    if (anchor) {
-                        out += stash(
-                            `<a class="mw-link mw-link-internal mw-link-ref" href="#${escapeHtml(anchor)}" data-anchor="${escapeHtml(anchor)}" data-ref-cmd="${escapeHtml(cmd)}" onclick="return navigateWebPreviewAnchor(event, '${escapeHtml(anchor)}')">${escapeHtml(displayLabel)}</a>`
-                        );
-                    } else {
-                        out += stash(escapeHtml(displayLabel));
+                if (nextCh === "r" || nextCh === "a" || nextCh === "c" || nextCh === "C" || nextCh === "e" || nextCh === "n" || nextCh === "p") {
+                    WAVE_L_REF_Y.lastIndex = i;
+                    const refM = WAVE_L_REF_Y.exec(src);
+                    if (refM) {
+                        if (i > plainStart) out.push(src.slice(plainStart, i));
+                        const cmd = refM[1];
+                        const cleanRefRaw = _stripAnyPuaSentinels(refM[2]);
+                        const anchor = sanitizeAnchorId(cleanRefRaw);
+                        const displayLabel = cmd === "eqref" ? `(${anchor || cleanRefRaw})` : `[Ref: ${anchor || cleanRefRaw}]`;
+                        if (anchor) {
+                            out.push(stash(
+                                `<a class="mw-link mw-link-internal mw-link-ref" href="#${escapeHtml(anchor)}" data-anchor="${escapeHtml(anchor)}" data-ref-cmd="${escapeHtml(cmd)}" onclick="return navigateWebPreviewAnchor(event, '${escapeHtml(anchor)}')">${escapeHtml(displayLabel)}</a>`
+                            ));
+                        } else {
+                            out.push(stash(escapeHtml(displayLabel)));
+                        }
+                        i += refM[0].length;
+                        plainStart = i;
+                        continue;
                     }
-                    i += refM[0].length;
-                    continue;
                 }
 
-                out += src[i++];
+                i++;
             }
 
-            return out;
+            if (plainStart === 0) return src;
+            if (plainStart < len) out.push(src.slice(plainStart));
+            return out.join("");
+        }
+
+        function _replaceLatexHeadingWithCallbackLinear(src, cmdBase, renderFn) {
+            const needle = "\\" + cmdBase;
+            const nlen = needle.length;
+            let idx = src.indexOf(needle);
+            if (idx === -1) return src;
+            let nextClose = src.indexOf("}", idx + nlen);
+            if (nextClose === -1) return src;
+            const out = [];
+            let pos = 0;
+            const len = src.length;
+            while (idx !== -1) {
+                let openIdx = idx + nlen;
+                if (src[openIdx] === "*") openIdx++;
+                if (src[openIdx] === "{") {
+                    const contentStart = openIdx + 1;
+                    if (nextClose < contentStart) {
+                        nextClose = src.indexOf("}", contentStart);
+                        if (nextClose === -1) break;
+                    }
+                    if (nextClose > contentStart) {
+                        const title = src.slice(contentStart, nextClose);
+                        let endPos = nextClose + 1;
+                        let explicitLabel = "";
+                        let scan = endPos;
+                        while (scan < len && (src[scan] === " " || src[scan] === "\t" || src[scan] === "\n" || src[scan] === "\r")) scan++;
+                        if (src.startsWith("\\label{", scan)) {
+                            const lblStart = scan + 7;
+                            const lblEnd = src.indexOf("}", lblStart);
+                            if (lblEnd > lblStart) {
+                                explicitLabel = src.slice(lblStart, lblEnd);
+                                endPos = lblEnd + 1;
+                            }
+                        }
+                        if (idx > pos) out.push(src.slice(pos, idx));
+                        out.push(renderFn(title, explicitLabel));
+                        pos = endPos;
+                        idx = src.indexOf(needle, pos);
+                        continue;
+                    }
+                }
+                idx = src.indexOf(needle, idx + nlen);
+            }
+            if (pos === 0) return src;
+            if (pos < len) out.push(src.slice(pos));
+            return out.join("");
+        }
+
+        function _replaceLatexHeadingLinear(html, cmdBase, tag, style, anchors) {
+            return _replaceLatexHeadingWithCallbackLinear(html, cmdBase, (title, explicitLabel) => {
+                const base = explicitLabel ? sanitizeAnchorId(explicitLabel) : slugifyHeadingAnchor(title);
+                const anchor = allocateUniqueAnchor(base, anchors);
+                return `<${tag} id="${escapeHtml(anchor)}" style="${style}">${title}</${tag}>`;
+            });
         }
 
         function renderLatexHeadingsAndLabelsHtml(escapedHtml, usedAnchors = null) {
             const anchors = usedAnchors || new Set();
             let html = String(escapedHtml || "");
+            if (!html.includes("\\") || !html.includes("}")) {
+                return html;
+            }
 
-            const headingSpecs = [
-                {
-                    rx: /\\chapter\*?\{([^}]+)\}(?:\s*\\label\{([^}]+)\})?/g,
-                    tag: "h1",
-                    style: "color:var(--text-strong); border-bottom:2px solid var(--border-highlight); padding-bottom:6px; margin:18px 0 12px;"
-                },
-                {
-                    rx: /\\section\*?\{([^}]+)\}(?:\s*\\label\{([^}]+)\})?/g,
-                    tag: "h2",
-                    style: "color:var(--text-strong); border-bottom:1px solid var(--border); padding-bottom:6px; margin:16px 0 10px;"
-                },
-                {
-                    rx: /\\subsection\*?\{([^}]+)\}(?:\s*\\label\{([^}]+)\})?/g,
-                    tag: "h3",
-                    style: "color:var(--primary-light); margin:14px 0 8px;"
-                },
-                {
-                    rx: /\\subsubsection\*?\{([^}]+)\}(?:\s*\\label\{([^}]+)\})?/g,
-                    tag: "h4",
-                    style: "color:var(--text-strong); margin:12px 0 6px;"
+            html = _replaceLatexHeadingLinear(html, "chapter", "h1", "color:var(--text-strong); border-bottom:2px solid var(--border-highlight); padding-bottom:6px; margin:18px 0 12px;", anchors);
+            html = _replaceLatexHeadingLinear(html, "section", "h2", "color:var(--text-strong); border-bottom:1px solid var(--border); padding-bottom:6px; margin:16px 0 10px;", anchors);
+            html = _replaceLatexHeadingLinear(html, "subsection", "h3", "color:var(--primary-light); margin:14px 0 8px;", anchors);
+            html = _replaceLatexHeadingLinear(html, "subsubsection", "h4", "color:var(--text-strong); margin:12px 0 6px;", anchors);
+
+            // Remaining standalone \label{key} -> invisible anchor span (strictly linear)
+            const lblNeedle = "\\label{";
+            let idx = html.indexOf(lblNeedle);
+            if (idx !== -1) {
+                let nextClose = html.indexOf("}", idx + 7);
+                if (nextClose !== -1) {
+                    const out = [];
+                    let pos = 0;
+                    while (idx !== -1) {
+                        const cStart = idx + 7;
+                        if (nextClose < cStart) {
+                            nextClose = html.indexOf("}", cStart);
+                            if (nextClose === -1) break;
+                        }
+                        if (nextClose > cStart) {
+                            if (idx > pos) out.push(html.slice(pos, idx));
+                            const anchor = sanitizeAnchorId(html.slice(cStart, nextClose));
+                            if (anchor) {
+                                anchors.add(anchor);
+                                out.push(`<span id="${escapeHtml(anchor)}" class="mw-latex-anchor" data-latex-label="${escapeHtml(anchor)}"></span>`);
+                            }
+                            pos = nextClose + 1;
+                            idx = html.indexOf(lblNeedle, pos);
+                        } else {
+                            idx = html.indexOf(lblNeedle, cStart);
+                        }
+                    }
+                    if (pos > 0) {
+                        if (pos < html.length) out.push(html.slice(pos));
+                        html = out.join("");
+                    }
                 }
-            ];
-
-            headingSpecs.forEach((spec) => {
-                html = html.replace(spec.rx, (_m, title, explicitLabel) => {
-                    const base = explicitLabel ? sanitizeAnchorId(explicitLabel) : slugifyHeadingAnchor(title);
-                    const anchor = allocateUniqueAnchor(base, anchors);
-                    return `<${spec.tag} id="${escapeHtml(anchor)}" style="${spec.style}">${title}</${spec.tag}>`;
-                });
-            });
-
-            // Remaining standalone \label{key} -> invisible anchor span
-            html = html.replace(/\\label\{([^}]+)\}/g, (_m, lbl) => {
-                const anchor = sanitizeAnchorId(lbl);
-                if (!anchor) return "";
-                anchors.add(anchor);
-                return `<span id="${escapeHtml(anchor)}" class="mw-latex-anchor" data-latex-label="${escapeHtml(anchor)}"></span>`;
-            });
+            }
 
             return html;
         }
@@ -934,139 +1220,181 @@
         }
 
         function convertLatexLinksToMarkdown(texText) {
-            let src = String(texText == null ? "" : texText).replace(/\r\n/g, "\n");
+            let src = String(texText == null ? "" : texText).replace(/\r\n/g, "\n").replace(/[\uE000\uE001]/g, "");
+            if (!src.includes("\\")) return src;
 
-            // Preserve lstlisting and verbatim environments untouched
-            const protectedBlocks = [];
-            src = src.replace(/\\begin\{(lstlisting|verbatim)\}[\s\S]*?\\end\{\1\}/g, (match) => {
-                const tok = `@@MWLPROTECT${protectedBlocks.length}@@`;
-                protectedBlocks.push(match);
-                return tok;
-            });
-
-            // Headings with optional \label{id} -> Markdown heading with optional {#id}
-            src = src
-                .replace(/\\subsubsection\*?\{([^}]+)\}(?:\s*\\label\{([^}]+)\})?/g, (_m, title, lbl) => {
-                    const anchor = lbl ? sanitizeAnchorId(lbl) : "";
-                    return anchor ? `### ${title} {#${anchor}}` : `### ${title}`;
-                })
-                .replace(/\\subsection\*?\{([^}]+)\}(?:\s*\\label\{([^}]+)\})?/g, (_m, title, lbl) => {
-                    const anchor = lbl ? sanitizeAnchorId(lbl) : "";
-                    return anchor ? `## ${title} {#${anchor}}` : `## ${title}`;
-                })
-                .replace(/\\(?:section|chapter)\*?\{([^}]+)\}(?:\s*\\label\{([^}]+)\})?/g, (_m, title, lbl) => {
-                    const anchor = lbl ? sanitizeAnchorId(lbl) : "";
-                    return anchor ? `# ${title} {#${anchor}}` : `# ${title}`;
-                });
-
-            // Brace-balanced scan for \href, \url, \hyperref, \hyperlink, \hypertarget, \ref/\autoref/\cref
-            let out = "";
-            let i = 0;
-            while (i < src.length) {
-                if (src[i] !== "\\") {
-                    out += src[i++];
-                    continue;
+            // Preserve lstlisting and verbatim environments untouched (collision-proof PUA sentinels, strictly O(N))
+            const puaSent = "\uE000MWLP" + Math.floor(Math.random() * 1e9) + "_";
+            const protectedMap = new Map();
+            let pSeq = 0;
+            if (src.includes("\\end{lstlisting}") || src.includes("\\end{verbatim}")) {
+                const stashEnv = (match) => {
+                    const tok = puaSent + (pSeq++) + "\uE001";
+                    protectedMap.set(tok, match);
+                    return tok;
+                };
+                if (typeof replaceLatexEnvLinear === "function") {
+                    src = replaceLatexEnvLinear(src, ["lstlisting", "verbatim"], (match) => stashEnv(match));
                 }
-                const rest = src.slice(i);
-
-                if (/^\\href\s*\{/.test(rest)) {
-                    const bracePos = src.indexOf("{", i + 5);
-                    const urlArg = extractWaveLBraceArg(src, bracePos);
-                    if (urlArg) {
-                        let nextPos = urlArg.endIdx;
-                        while (nextPos < src.length && /\s/.test(src[nextPos])) nextPos++;
-                        const lblArg = extractWaveLBraceArg(src, nextPos);
-                        if (lblArg) {
-                            const url = unescapeLatexUrl(urlArg.content);
-                            const check = validateSafeLinkUrl(url);
-                            if (check.safe) {
-                                out += `[${lblArg.content}](${check.href})`;
-                            } else {
-                                out += lblArg.content;
-                            }
-                            i = lblArg.endIdx;
-                            continue;
-                        }
-                    }
-                }
-
-                if (/^\\url\s*\{/.test(rest)) {
-                    const bracePos = src.indexOf("{", i + 4);
-                    const urlArg = extractWaveLBraceArg(src, bracePos);
-                    if (urlArg) {
-                        const url = unescapeLatexUrl(urlArg.content);
-                        const check = validateSafeLinkUrl(url);
-                        if (check.safe && check.kind === "external") {
-                            out += `<${check.href}>`;
-                        } else if (check.safe && check.kind === "internal") {
-                            out += `[${check.anchor}](${check.href})`;
-                        } else {
-                            out += "[blocked-url]";
-                        }
-                        i = urlArg.endIdx;
-                        continue;
-                    }
-                }
-
-                const hyperrefM = rest.match(/^\\hyperref\s*\[([^\]]+)\]\s*\{/);
-                if (hyperrefM) {
-                    const bracePos = i + hyperrefM[0].length - 1;
-                    const lblArg = extractWaveLBraceArg(src, bracePos);
-                    if (lblArg) {
-                        const anchor = sanitizeAnchorId(hyperrefM[1]);
-                        out += anchor ? `[${lblArg.content}](#${anchor})` : lblArg.content;
-                        i = lblArg.endIdx;
-                        continue;
-                    }
-                }
-
-                if (/^\\hyperlink\s*\{/.test(rest)) {
-                    const bracePos = src.indexOf("{", i + 10);
-                    const ancArg = extractWaveLBraceArg(src, bracePos);
-                    if (ancArg) {
-                        let nextPos = ancArg.endIdx;
-                        while (nextPos < src.length && /\s/.test(src[nextPos])) nextPos++;
-                        const lblArg = extractWaveLBraceArg(src, nextPos);
-                        if (lblArg) {
-                            const anchor = sanitizeAnchorId(ancArg.content);
-                            out += anchor ? `[${lblArg.content}](#${anchor})` : lblArg.content;
-                            i = lblArg.endIdx;
-                            continue;
-                        }
-                    }
-                }
-
-                if (/^\\hypertarget\s*\{/.test(rest)) {
-                    const bracePos = src.indexOf("{", i + 12);
-                    const ancArg = extractWaveLBraceArg(src, bracePos);
-                    if (ancArg) {
-                        let nextPos = ancArg.endIdx;
-                        while (nextPos < src.length && /\s/.test(src[nextPos])) nextPos++;
-                        const lblArg = extractWaveLBraceArg(src, nextPos);
-                        if (lblArg) {
-                            const anchor = sanitizeAnchorId(ancArg.content);
-                            out += anchor ? `${lblArg.content} {#${anchor}}` : lblArg.content;
-                            i = lblArg.endIdx;
-                            continue;
-                        }
-                    }
-                }
-
-                const refM = rest.match(/^\\(?:ref|autoref|cref|Cref|eqref|nameref|pageref)\s*\{([^}]+)\}/);
-                if (refM) {
-                    const anchor = sanitizeAnchorId(refM[1]);
-                    out += anchor ? `[Ref](#${anchor})` : "Ref";
-                    i += refM[0].length;
-                    continue;
-                }
-
-                out += src[i++];
             }
 
-            protectedBlocks.forEach((blk, idx) => {
-                out = out.split(`@@MWLPROTECT${idx}@@`).join(blk);
-            });
-            return out;
+            if (src.includes("}")) {
+                // Headings with optional \label{id} -> Markdown heading with optional {#id} (strictly O(N))
+                const toMdHeading = (hashes) => (title, lbl) => {
+                    const anchor = lbl ? sanitizeAnchorId(lbl) : "";
+                    return anchor ? `${hashes} ${title} {#${anchor}}` : `${hashes} ${title}`;
+                };
+                src = _replaceLatexHeadingWithCallbackLinear(src, "subsubsection", toMdHeading("###"));
+                src = _replaceLatexHeadingWithCallbackLinear(src, "subsection", toMdHeading("##"));
+                src = _replaceLatexHeadingWithCallbackLinear(src, "section", toMdHeading("#"));
+                src = _replaceLatexHeadingWithCallbackLinear(src, "chapter", toMdHeading("#"));
+
+                // Strictly O(N) brace-balanced scan for \href, \url, \hyperref, \hyperlink, \hypertarget, \ref/\autoref/\cref
+                const braceMap = buildWaveLBraceMatchMap(src);
+                const out = [];
+                let plainStart = 0;
+                let i = 0;
+                const len = src.length;
+                while (i < len) {
+                    const bs = src.indexOf("\\", i);
+                    if (bs === -1) break;
+                    i = bs;
+                    const nextCh = src[i + 1];
+
+                    if (nextCh === "h" && src.startsWith("\\href", i)) {
+                        WAVE_L_HREF_Y.lastIndex = i;
+                        const hm = WAVE_L_HREF_Y.exec(src);
+                        if (hm) {
+                            const bracePos = i + hm[0].length - 1;
+                            const urlArg = extractWaveLBraceArgFromMap(src, bracePos, braceMap);
+                            if (urlArg) {
+                                let nextPos = urlArg.endIdx;
+                                while (nextPos < len && /\s/.test(src[nextPos])) nextPos++;
+                                const lblArg = extractWaveLBraceArgFromMap(src, nextPos, braceMap);
+                                if (lblArg) {
+                                    if (i > plainStart) out.push(src.slice(plainStart, i));
+                                    const url = unescapeLatexUrl(urlArg.content);
+                                    const check = validateSafeLinkUrl(url);
+                                    out.push(check.safe ? `[${lblArg.content}](${check.href})` : lblArg.content);
+                                    i = lblArg.endIdx;
+                                    plainStart = i;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+
+                    if (nextCh === "u" && src.startsWith("\\url", i)) {
+                        WAVE_L_URL_Y.lastIndex = i;
+                        const um = WAVE_L_URL_Y.exec(src);
+                        if (um) {
+                            const bracePos = i + um[0].length - 1;
+                            const urlArg = extractWaveLBraceArgFromMap(src, bracePos, braceMap);
+                            if (urlArg) {
+                                if (i > plainStart) out.push(src.slice(plainStart, i));
+                                const url = unescapeLatexUrl(urlArg.content);
+                                const check = validateSafeLinkUrl(url);
+                                if (check.safe && check.kind === "external") {
+                                    out.push(`<${check.href}>`);
+                                } else if (check.safe && check.kind === "internal") {
+                                    out.push(`[${check.anchor}](${check.href})`);
+                                } else {
+                                    out.push("[blocked-url]");
+                                }
+                                i = urlArg.endIdx;
+                                plainStart = i;
+                                continue;
+                            }
+                        }
+                    }
+
+                    if (nextCh === "h" && src.startsWith("\\hyperref", i)) {
+                        WAVE_L_HYPERREF_Y.lastIndex = i;
+                        const hyperrefM = WAVE_L_HYPERREF_Y.exec(src);
+                        if (hyperrefM) {
+                            const bracePos = i + hyperrefM[0].length - 1;
+                            const lblArg = extractWaveLBraceArgFromMap(src, bracePos, braceMap);
+                            if (lblArg) {
+                                if (i > plainStart) out.push(src.slice(plainStart, i));
+                                const anchor = sanitizeAnchorId(hyperrefM[1]);
+                                out.push(anchor ? `[${lblArg.content}](#${anchor})` : lblArg.content);
+                                i = lblArg.endIdx;
+                                plainStart = i;
+                                continue;
+                            }
+                        }
+                    }
+
+                    if (nextCh === "h" && src.startsWith("\\hyperlink", i)) {
+                        WAVE_L_HYPERLINK_Y.lastIndex = i;
+                        const hlm = WAVE_L_HYPERLINK_Y.exec(src);
+                        if (hlm) {
+                            const bracePos = i + hlm[0].length - 1;
+                            const ancArg = extractWaveLBraceArgFromMap(src, bracePos, braceMap);
+                            if (ancArg) {
+                                let nextPos = ancArg.endIdx;
+                                while (nextPos < len && /\s/.test(src[nextPos])) nextPos++;
+                                const lblArg = extractWaveLBraceArgFromMap(src, nextPos, braceMap);
+                                if (lblArg) {
+                                    if (i > plainStart) out.push(src.slice(plainStart, i));
+                                    const anchor = sanitizeAnchorId(ancArg.content);
+                                    out.push(anchor ? `[${lblArg.content}](#${anchor})` : lblArg.content);
+                                    i = lblArg.endIdx;
+                                    plainStart = i;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+
+                    if (nextCh === "h" && src.startsWith("\\hypertarget", i)) {
+                        WAVE_L_HYPERTARGET_Y.lastIndex = i;
+                        const htm = WAVE_L_HYPERTARGET_Y.exec(src);
+                        if (htm) {
+                            const bracePos = i + htm[0].length - 1;
+                            const ancArg = extractWaveLBraceArgFromMap(src, bracePos, braceMap);
+                            if (ancArg) {
+                                let nextPos = ancArg.endIdx;
+                                while (nextPos < len && /\s/.test(src[nextPos])) nextPos++;
+                                const lblArg = extractWaveLBraceArgFromMap(src, nextPos, braceMap);
+                                if (lblArg) {
+                                    if (i > plainStart) out.push(src.slice(plainStart, i));
+                                    const anchor = sanitizeAnchorId(ancArg.content);
+                                    out.push(anchor ? `${lblArg.content} {#${anchor}}` : lblArg.content);
+                                    i = lblArg.endIdx;
+                                    plainStart = i;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+
+                    if (nextCh === "r" || nextCh === "a" || nextCh === "c" || nextCh === "C" || nextCh === "e" || nextCh === "n" || nextCh === "p") {
+                        WAVE_L_REF_Y.lastIndex = i;
+                        const refM = WAVE_L_REF_Y.exec(src);
+                        if (refM) {
+                            if (i > plainStart) out.push(src.slice(plainStart, i));
+                            const anchor = sanitizeAnchorId(refM[2]);
+                            out.push(anchor ? `[Ref](#${anchor})` : "Ref");
+                            i += refM[0].length;
+                            plainStart = i;
+                            continue;
+                        }
+                    }
+
+                    i++;
+                }
+                if (plainStart > 0) {
+                    if (plainStart < len) out.push(src.slice(plainStart));
+                    src = out.join("");
+                }
+            }
+
+            if (protectedMap.size > 0) {
+                const pRe = new RegExp(puaSent.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\d+\uE001", "g");
+                src = src.replace(pRe, (m) => (protectedMap.has(m) ? protectedMap.get(m) : m));
+            }
+            return src;
         }
 
         // ---------------------------------------------------------------------
@@ -1235,35 +1563,19 @@
         function buildWaveLOdtInlineXml(text, isoDate) {
             const src = String(text == null ? "" : text);
             const defaultAuthor = typeof getActiveAuthorName === "function" ? getActiveAuthorName() : "Author (You)";
-            const criticRx = /(\{\+\+[\s\S]*?\+\+\}|\{--[\s\S]*?--\}|\{~~[\s\S]*?~>[\s\S]*?~~\}|\{>>[\s\S]*?<<\})/g;
-            let lastIdx = 0;
-            let out = "";
-            let m;
-            while ((m = criticRx.exec(src)) !== null) {
-                if (m.index > lastIdx) {
-                    out += _buildOdtSegmentWithLinksXml(src.slice(lastIdx, m.index));
-                }
-                const tok = m[0];
-                if (tok.startsWith("{++")) {
-                    out += `<text:span text:style-name="T_Ins">${escapeXml(tok.slice(3, -3))}</text:span>`;
-                } else if (tok.startsWith("{--")) {
-                    out += `<text:span text:style-name="T_Del">${escapeXml(tok.slice(3, -3))}</text:span>`;
-                } else if (tok.startsWith("{~~")) {
-                    const inner = tok.slice(3, -3);
-                    const sep = inner.indexOf("~>");
-                    const oldT = sep >= 0 ? inner.slice(0, sep) : inner;
-                    const newT = sep >= 0 ? inner.slice(sep + 2) : "";
-                    out += `<text:span text:style-name="T_Del">${escapeXml(oldT)}</text:span><text:span text:style-name="T_Ins">${escapeXml(newT)}</text:span>`;
-                } else if (tok.startsWith("{>>")) {
-                    const parsedC = parseCriticCommentPayload(tok.slice(3, -3), defaultAuthor);
-                    out += `<office:annotation><dc:creator>${escapeXml(parsedC.author)}</dc:creator><dc:date>${escapeXml(isoDate)}</dc:date><text:p>${escapeXml(parsedC.text)}</text:p></office:annotation>`;
-                }
-                lastIdx = m.index + tok.length;
+            if (typeof replaceCriticMarkupLinear === "function") {
+                return replaceCriticMarkupLinear(src, {
+                    onPlain: (seg) => _buildOdtSegmentWithLinksXml(seg),
+                    onIns: (insText) => `<text:span text:style-name="T_Ins">${escapeXml(insText)}</text:span>`,
+                    onDel: (delText) => `<text:span text:style-name="T_Del">${escapeXml(delText)}</text:span>`,
+                    onSub: (oldT, newT) => `<text:span text:style-name="T_Del">${escapeXml(oldT)}</text:span><text:span text:style-name="T_Ins">${escapeXml(newT)}</text:span>`,
+                    onComment: (commentBody) => {
+                        const parsedC = parseCriticCommentPayload(commentBody, defaultAuthor);
+                        return `<office:annotation><dc:creator>${escapeXml(parsedC.author)}</dc:creator><dc:date>${escapeXml(isoDate)}</dc:date><text:p>${escapeXml(parsedC.text)}</text:p></office:annotation>`;
+                    }
+                });
             }
-            if (lastIdx < src.length) {
-                out += _buildOdtSegmentWithLinksXml(src.slice(lastIdx));
-            }
-            return out;
+            return _buildOdtSegmentWithLinksXml(src);
         }
 
         function buildWaveLOdtHeadingXml(level, styleName, rawTitle, isoDate, usedAnchors = null) {

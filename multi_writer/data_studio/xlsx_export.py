@@ -32,6 +32,7 @@ import os
 import posixpath
 import re
 import zipfile
+import zlib
 import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
@@ -57,9 +58,36 @@ _STRICT_NUMBER_RE = re.compile(
 )
 _SAFE_SQREF_RE = re.compile(r"^[A-Za-z]{1,3}\d+(?::[A-Za-z]{1,3}\d+)?(?:\s+[A-Za-z]{1,3}\d+(?::[A-Za-z]{1,3}\d+)?)*$")
 
+_MAX_ZIP_FILES = 4_000
 _MAX_ZIP_MEMBER_BYTES = 50 * 1024 * 1024  # 50 MiB
 _MAX_TOTAL_UNCOMPRESSED_BYTES = 150 * 1024 * 1024  # 150 MiB cumulative across all archive members
 _MAX_ZIP_RATIO = 200.0
+_XML_XXE_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_XML_XXE_TEXT_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _assert_no_xml_xxe(xml_bytes: bytes, member_name: str = "XML") -> None:
+    """Reject XML <!DOCTYPE / <!ENTITY (XXE & Billion-Laughs) declarations across UTF-8/16/32 + NUL-stripped bytes."""
+    if not xml_bytes:
+        return
+    if _XML_XXE_RE.search(xml_bytes):
+        raise ValueError(
+            f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in XLSX member {member_name!r}."
+        )
+    if b"\x00" in xml_bytes and _XML_XXE_RE.search(xml_bytes.replace(b"\x00", b"")):
+        raise ValueError(
+            f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in XLSX member {member_name!r}."
+        )
+    for enc in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+        if _XML_XXE_TEXT_RE.search(xml_bytes.decode(enc, errors="replace")):
+            raise ValueError(
+                f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in XLSX member {member_name!r}."
+            )
+        if enc.startswith("utf-16") and len(xml_bytes) > 1:
+            if _XML_XXE_TEXT_RE.search(xml_bytes[1:].decode(enc, errors="replace")):
+                raise ValueError(
+                    f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in XLSX member {member_name!r}."
+                )
 _MAX_EXCEL_ROWS = 1_048_576
 _MAX_EXCEL_COLS = 16_384
 _MAX_IMPORT_DENSE_CELLS = 1_000_000  # Prevents 1-cell ZZ5000 (3.51M) / XFD1048576 OOM amplification
@@ -91,6 +119,117 @@ _EXCEL_ERRORS = frozenset({
     "#CYCLE!", "#ERROR!", "#DIV/0!", "#NUM!", "#VALUE!", "#REF!", "#NAME?", "#N/A",
     "#SPILL!", "#CALC!", "#RANGE!",
 })
+
+_DANGEROUS_FORMULA_FUNC_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])(?:[A-Za-z0-9_]+\.)*"
+    r"(?:WEBSERVICE|HYPERLINK|IMPORTXML|IMPORTDATA|IMPORTHTML|IMPORTFEED|"
+    r"IMPORTRANGE|FILTERXML|EUROCONVERT|RTD|CALL|REGISTER\.ID|REGISTER|EXEC|DDE|"
+    r"SQL\.REQUEST|INFO|CELL|CUBEVALUE|CUBEMEMBER|CUBESET|CUBESETCOUNT|CUBEKPIMEMBER|"
+    r"CUBERANKEDMEMBER|CUBEMEMBERPROPERTY|FIELDVALUE|ENCODEURL|TRANSLATE|DETECTLANGUAGE|COPILOT|"
+    r"EVALUATE|FILE\.DELETE|SEND\.MAIL|FOPEN|FCLOSE|FREADLN|FREAD|FWRITE|FWRITELN|FPOS|FSIZE|"
+    r"GET\.WORKSPACE|GET\.WORKBOOK|GET\.CELL|GET\.DOCUMENT|GET\.WINDOW|"
+    r"GET\.NAME|GET\.FORMULA|SET\.NAME|DEFINE\.NAME|DELETE\.NAME|DIRECTORY|"
+    r"FORMULA\.ARRAY|FORMULA\.REPLACE|FORMULA\.FILL|FORMULA|OPEN|SAVE\.AS|SAVE\.COPY\.AS|SAVE\.WORKSPACE|"
+    r"UPDATE\.LINK|CHANGE\.LINK|VBA\.INSERT\.FILE|INSERT\.OBJECT|CREATE\.OBJECT|"
+    r"SEND\.KEYS|ON\.TIME|ON\.KEY|ON\.DATA|ON\.ENTRY|ON\.SHEET|ON\.WINDOW|"
+    r"ON\.DOUBLECLICK|ON\.RECALC|GOTO|APP\.ACTIVATE|ACTIVATE|CALLER|"
+    r"WORKBOOK\.SELECT|WORKBOOK\.INSERT|WORKBOOK\.ACTIVATE|WORKBOOK\.ADD|WORKBOOK\.MOVE|WORKBOOK\.COPY|"
+    r"UNREGISTER|DIALOG\.BOX|NEW|CLOSE|"
+    r"FILES|LINKS|NAMES|DOCUMENTS|WINDOWS|STEP|RESUME|RETURN|"
+    r"REQUEST|ALERT|RUN|HALT|INITIATE|EXECUTE|POKE|TERMINATE|SET\.VALUE|"
+    r"PY|IMAGE|STOCKHISTORY|SHELL|SYSTEM|CMD|POWERSHELL|MSHTA|WSCRIPT|"
+    r"CSCRIPT|REGSVR32|CERTUTIL|RUNDLL32)\s*\(",
+    re.IGNORECASE,
+)
+_DANGEROUS_FORMULA_CMD_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])(?:[A-Za-z0-9_]+\.)*(?:CMD|COMMAND|POWERSHELL|PWSH|MSEXCEL|WINWORD|"
+    r"SOFFICE|MSHTA|WSCRIPT|CSCRIPT|RUNDLL32|REGSVR32)(?:\.exe)?\b\s*(?:\||!|'|\"|/c|-c)",
+    re.IGNORECASE,
+)
+_DANGEROUS_SHEET_REF_NAMES = frozenset({
+    "cmd", "command", "powershell", "pwsh", "msexcel", "winword",
+    "soffice", "mshta", "wscript", "cscript", "rundll32", "regsvr32",
+    "shell", "system",
+})
+_DOUBLE_QUOTED_STR_RE = re.compile(r'"(?:""|[^"])*"')
+_INTERNAL_SHEET_REF_RE = re.compile(
+    r"(?P<sheet>[A-Za-z_][A-Za-z0-9_.]{0,30}|'[^'\[\]\\/:?*|\x00-\x1f]{1,31}')!"
+    r"\$?[A-Za-z]{1,3}\$?[1-9]\d*(?::\$?[A-Za-z]{1,3}\$?[1-9]\d*)?"
+)
+_EXTERNAL_REF_MARKER_RE = re.compile(r"\[|\]|\\\\|://|#\$", re.IGNORECASE)
+_EXTERNAL_URI_RE = re.compile(r"(?:://|#\$)", re.IGNORECASE)
+
+
+def _is_dangerous_formula(
+    formula: str,
+    allowed_sheet_names: Optional[set] = None,
+) -> bool:
+    """
+    Returns True if ``formula`` contains DDE, external-link, or exfiltration constructs
+    (``|``, external ``://`` / ``#$`` URIs, untrusted ``!``, ``CMD``, ``WEBSERVICE``,
+    ``HYPERLINK``, ``IMPORTXML``, ``EUROCONVERT``, ``RTD``, ``CALL``, ``REGISTER.ID``, etc.).
+    Legitimate internal cross-sheet cell references (e.g. ``Sheet1!B5*2``) targeting sheets
+    present in the workbook are allowed.
+    """
+    raw = _normalize_formula_text(formula)
+    if not raw:
+        return False
+    # Pipe '|' is DDE syntax (e.g. CMD|'/C calc'!A0) and never needed in standard formulas.
+    if "|" in raw:
+        return True
+    # Block external URI schemes (file://, http://, https://, ftp://) and ODF external sheet refs (#$)
+    if _EXTERNAL_URI_RE.search(raw):
+        return True
+    if _DANGEROUS_FORMULA_FUNC_RE.search(raw) or _DANGEROUS_FORMULA_CMD_RE.search(raw):
+        return True
+    # Strip double-quoted string literals before inspecting '!' references (Excel quotes sheet names with single quotes).
+    unquoted = _DOUBLE_QUOTED_STR_RE.sub('""', raw)
+    if "!" in unquoted:
+        if _EXTERNAL_REF_MARKER_RE.search(unquoted):
+            return True
+
+        def _validate_sheet_ref(match: re.Match) -> str:
+            sname = match.group("sheet")
+            if sname.startswith("'") and sname.endswith("'"):
+                sname = sname[1:-1]
+            low = sname.strip().lower()
+            if not low or low in _DANGEROUS_SHEET_REF_NAMES:
+                return match.group(0)
+            if allowed_sheet_names is not None and low not in allowed_sheet_names:
+                return match.group(0)
+            return "__SAFE_REF__"
+
+        cleaned = _INTERNAL_SHEET_REF_RE.sub(_validate_sheet_ref, unquoted)
+        if "!" in cleaned:
+            return True
+    return False
+
+
+_FORMULA_LEADING_INVIS_RE = re.compile(
+    r"^[\s\x00-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+"
+)
+
+
+_FORMULA_TRIGGER_CHARS = (
+    "=", "+", "-", "@",
+    "\uff1d", "\uff0b", "\uff0d", "\uff20",
+    "\ufe66", "\ufe62", "\ufe63", "\ufe6b", "\u2212",
+)
+
+
+def _neutralize_formula_literal(text: str) -> str:
+    """Neutralizes a blocked formula string into a safe plain-text literal."""
+    cleaned = _INVALID_XML_CHARS_RE.sub("", str(text or ""))
+    if not cleaned:
+        return cleaned
+    stripped = _FORMULA_LEADING_INVIS_RE.sub("", cleaned)
+    if (
+        cleaned[0] in _FORMULA_TRIGGER_CHARS
+        or cleaned[0] in ("\t", "\r", "\n")
+        or stripped.startswith(_FORMULA_TRIGGER_CHARS)
+    ):
+        return "'" + cleaned
+    return cleaned
 
 
 def _xml_clean(text: Any) -> str:
@@ -181,25 +320,50 @@ def _safe_read_zip_member(
     member: str,
     max_bytes: int = _MAX_ZIP_MEMBER_BYTES,
     budget: Optional[List[int]] = None,
+    *,
+    force_xxe_check: bool = False,
 ) -> bytes:
-    """Reads an OOXML ZIP member with size, cumulative budget, and compression-ratio Zip-Bomb checks."""
+    """Reads an OOXML ZIP member with streaming size, cumulative budget, compression-ratio, and XXE checks."""
     norm = _validate_zip_member_path(member)
-    info = zf.getinfo(norm)
+    try:
+        info = zf.getinfo(member)
+    except KeyError:
+        info = zf.getinfo(norm)
     if info.file_size > max_bytes:
         raise ValueError(f"Zip member {norm!r} exceeds size limit ({info.file_size} > {max_bytes})")
     if info.compress_size > 0 and info.file_size > 256 * 1024:
         if (info.file_size / float(info.compress_size)) > _MAX_ZIP_RATIO:
             raise ValueError(f"Zip Bomb detected in member {norm!r}")
-    with zf.open(info, "r") as stream:
-        data = stream.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ValueError(f"Zip member {norm!r} expanded beyond {max_bytes} bytes")
-    if budget is not None:
-        budget[0] += len(data)
-        if budget[0] > _MAX_TOTAL_UNCOMPRESSED_BYTES:
-            raise ValueError(
-                f"Archive cumulative decompressed size exceeds limit ({_MAX_TOTAL_UNCOMPRESSED_BYTES} bytes)"
-            )
+    chunks: List[bytes] = []
+    read_total = 0
+    try:
+        with zf.open(info, "r") as stream:
+            while True:
+                buf = stream.read(65536)
+                if not buf:
+                    break
+                read_total += len(buf)
+                if read_total > max_bytes:
+                    raise ValueError(f"Zip member {norm!r} expanded beyond {max_bytes} bytes")
+                if budget is not None:
+                    budget[0] += len(buf)
+                    if budget[0] > _MAX_TOTAL_UNCOMPRESSED_BYTES:
+                        raise ValueError(
+                            f"Archive cumulative decompressed size exceeds limit ({_MAX_TOTAL_UNCOMPRESSED_BYTES} bytes)"
+                        )
+                if read_total > 256 * 1024 and info.compress_size > 0:
+                    if (read_total / float(info.compress_size)) > _MAX_ZIP_RATIO:
+                        raise ValueError(f"Zip Bomb detected during streaming read of member {norm!r}")
+                chunks.append(buf)
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Corrupt or unreadable XLSX archive member {norm!r}: {exc}") from exc
+    except ValueError:
+        raise
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError) as exc:
+        raise ValueError(f"Corrupt or unreadable XLSX archive member {norm!r}: {exc}") from exc
+    data = b"".join(chunks)
+    if force_xxe_check or norm.lower().endswith((".xml", ".rels")):
+        _assert_no_xml_xxe(data, norm)
     return data
 
 
@@ -321,10 +485,22 @@ class XlsxExporter:
         style_idx: int,
         shared_strings: _SharedStringsBuilder,
         force_string: bool = False,
+        allow_dangerous_formulas: bool = False,
+        allowed_sheet_names: Optional[set] = None,
     ) -> str:
         s_attr = f' s="{style_idx}"' if style_idx else ""
 
         if formula:
+            if not allow_dangerous_formulas and _is_dangerous_formula(
+                formula, allowed_sheet_names=allowed_sheet_names
+            ):
+                _logger.warning(
+                    "Blocked dangerous DDE/exfiltration formula in cell %s; downgraded to safe literal string",
+                    ref,
+                )
+                safe_literal = _neutralize_formula_literal(formula)
+                sid = shared_strings.add(safe_literal)
+                return f'<c r="{ref}"{s_attr} t="s"><v>{sid}</v></c>'
             f_clean = _normalize_formula_text(formula)
             f_xml = f"<f>{html.escape(f_clean, quote=False)}</f>"
             if value is None:
@@ -400,6 +576,8 @@ class XlsxExporter:
         shared_strings: _SharedStringsBuilder,
         rules: List[Dict[str, Any]],
         dxf_colors: List[str],
+        allow_dangerous_formulas: bool = False,
+        allowed_sheet_names: Optional[set] = None,
     ) -> str:
         columns = list(sheet_spec.get("columns") or [])
         rows = list(sheet_spec.get("rows") or [])
@@ -530,6 +708,8 @@ class XlsxExporter:
                     style_idx=style_idx,
                     shared_strings=shared_strings,
                     force_string=force_str,
+                    allow_dangerous_formulas=allow_dangerous_formulas,
+                    allowed_sheet_names=allowed_sheet_names,
                 )
                 if cell_xml:
                     row_cells_xml.append(cell_xml)
@@ -617,6 +797,14 @@ class XlsxExporter:
                 formula_val = f'"{thresh}"'
             else:
                 formula_val = str(thresh)
+            if not allow_dangerous_formulas and _is_dangerous_formula(
+                formula_val, allowed_sheet_names=allowed_sheet_names
+            ):
+                _logger.warning(
+                    "Skipping dangerous conditionalFormatting formula in sheet %r",
+                    sheet_name,
+                )
+                continue
             argb = _normalize_argb(rule.get("color"))
             dxf_id = len(dxf_colors)
             dxf_colors.append(argb)
@@ -646,6 +834,7 @@ class XlsxExporter:
         output_path: str,
         freeze_header: bool = True,
         conditional_rules: Optional[Dict[str, Any]] = None,
+        allow_dangerous_formulas: bool = False,
     ) -> str:
         """
         Exports one or more sheets to a native multi-sheet OOXML ``.xlsx`` workbook.
@@ -675,6 +864,11 @@ class XlsxExporter:
             clean_name = _sanitize_sheet_name(str(orig_name), used_names, idx)
             sanitized_entries.append((str(orig_name), clean_name, spec if isinstance(spec, dict) else {}))
 
+        allowed_sheet_names: set = set()
+        for orig_name, clean_name, _ in sanitized_entries:
+            allowed_sheet_names.add(orig_name.strip().lower())
+            allowed_sheet_names.add(clean_name.strip().lower())
+
         worksheet_xmls: List[str] = []
         for idx, (orig_name, clean_name, spec) in enumerate(sanitized_entries):
             rules = XlsxExporter._extract_sheet_rules(orig_name, spec, conditional_rules)
@@ -688,6 +882,8 @@ class XlsxExporter:
                 shared_strings=shared_strings,
                 rules=rules,
                 dxf_colors=dxf_colors,
+                allow_dangerous_formulas=allow_dangerous_formulas,
+                allowed_sheet_names=allowed_sheet_names,
             )
             worksheet_xmls.append(ws_xml)
 
@@ -774,7 +970,12 @@ class XlsxExporter:
         return output_path
 
     @staticmethod
-    def export_workbook_to_xlsx(workbook: Any, output_path: str, freeze_header: bool = True) -> str:
+    def export_workbook_to_xlsx(
+        workbook: Any,
+        output_path: str,
+        freeze_header: bool = True,
+        allow_dangerous_formulas: bool = False,
+    ) -> str:
         """
         Exports a ``CalcWorkbook`` to native OOXML ``.xlsx`` preserving EVERY sheet,
         EVERY live ``<f>`` formula, cached evaluated ``<v>`` values, bold styles,
@@ -857,7 +1058,7 @@ class XlsxExporter:
                 "columns": columns,
                 "rows": rows_data,
                 "formulas": formulas,
-                "allow_inline_formulas": True,
+                "allow_inline_formulas": False,
                 "bold_cells": bold_cells,
                 "freeze_row": freeze_r,
                 "freeze_col": freeze_c,
@@ -868,6 +1069,7 @@ class XlsxExporter:
             sheets_payload,
             output_path,
             freeze_header=freeze_header,
+            allow_dangerous_formulas=allow_dangerous_formulas,
         )
 
     @staticmethod
@@ -875,6 +1077,7 @@ class XlsxExporter:
         datasets: Dict[str, "TabularDataset"],
         output_path: str,
         freeze_header: bool = True,
+        allow_dangerous_formulas: bool = False,
     ) -> str:
         """Exports a mapping of ``{sheet_name: TabularDataset}`` to a multi-sheet ``.xlsx`` file."""
         sheets_payload: Dict[str, Dict[str, Any]] = {}
@@ -889,6 +1092,7 @@ class XlsxExporter:
             sheets_payload,
             output_path,
             freeze_header=freeze_header,
+            allow_dangerous_formulas=allow_dangerous_formulas,
         )
 
     @staticmethod
@@ -899,13 +1103,68 @@ class XlsxExporter:
 
         parsed_sheets: List[Dict[str, Any]] = []
         budget = [0]
-        with zipfile.ZipFile(xlsx_path, "r") as zf:
+        try:
+            zf_ctx = zipfile.ZipFile(xlsx_path, "r")
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+            raise ValueError(f"Corrupt or unreadable XLSX archive {os.path.basename(xlsx_path)!r}: {exc}") from exc
+
+        with zf_ctx as zf:
+            try:
+                infos = zf.infolist()
+            except (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, RuntimeError, UnicodeDecodeError) as exc:
+                raise ValueError(f"Corrupt XLSX archive directory in {os.path.basename(xlsx_path)!r}: {exc}") from exc
+
+            if len(infos) > _MAX_ZIP_FILES:
+                raise ValueError(f"XLSX archive contains too many entries ({len(infos)} > {_MAX_ZIP_FILES}).")
+
+            # Pre-flight validate all archive paths, reject symlinks and normalized-duplicate paths,
+            # and screen EVERY .xml / .rels member with multi-encoding XXE guard BEFORE ET.fromstring.
+            seen_norm_paths: set = set()
+            xml_cache: Dict[str, bytes] = {}
+            for info in infos:
+                raw_name = info.filename
+                if "\x00" in raw_name:
+                    raise ValueError(f"Unsafe NUL byte in XLSX archive member: {raw_name!r}")
+                if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                    raise ValueError(f"Unsafe symlink entry in XLSX archive: {raw_name!r}")
+                norm_slashes = raw_name.replace("\\", "/")
+                if norm_slashes.startswith("/") or re.match(r"^[A-Za-z]:", norm_slashes):
+                    raise ValueError(f"Unsafe absolute path in XLSX archive: {raw_name!r}")
+                if ".." in norm_slashes.split("/"):
+                    raise ValueError(f"Path traversal detected in XLSX archive member: {raw_name!r}")
+                if info.is_dir():
+                    continue
+                dup_key = posixpath.normpath(norm_slashes).lstrip("/").lower()
+                if dup_key in seen_norm_paths:
+                    raise ValueError(f"Duplicate ZIP archive member blocked in XLSX: {raw_name!r}")
+                seen_norm_paths.add(dup_key)
+                _validate_zip_member_path(raw_name)
+                if raw_name.lower().endswith((".xml", ".rels")):
+                    xml_cache[raw_name] = _safe_read_zip_member(zf, raw_name, budget=budget)
+
             namelist = set(zf.namelist())
+
+            def _get_xml_bytes(member: str) -> bytes:
+                if member in xml_cache:
+                    raw = xml_cache[member]
+                else:
+                    raw = _safe_read_zip_member(zf, member, budget=budget, force_xxe_check=True)
+                    xml_cache[member] = raw
+                _assert_no_xml_xxe(raw, member)
+                return raw
+
+            def _parse_xml_member(member: str) -> ET.Element:
+                raw_bytes = _get_xml_bytes(member)
+                _assert_no_xml_xxe(raw_bytes, member)
+                try:
+                    return ET.fromstring(raw_bytes)
+                except ET.ParseError as exc:
+                    raise ValueError(f"Malformed XML in XLSX archive member {member!r}: {exc}") from exc
 
             # 1. Shared strings table
             shared_strings: List[str] = []
             if "xl/sharedStrings.xml" in namelist:
-                ss_root = ET.fromstring(_safe_read_zip_member(zf, "xl/sharedStrings.xml", budget=budget))
+                ss_root = _parse_xml_member("xl/sharedStrings.xml")
                 for si in ss_root.findall(".//{*}si"):
                     parts = [t.text or "" for t in si.findall(".//{*}t")]
                     shared_strings.append("".join(parts))
@@ -914,15 +1173,28 @@ class XlsxExporter:
             sheet_entries: List[Tuple[str, str]] = []
             rel_map: Dict[str, str] = {}
             if "xl/_rels/workbook.xml.rels" in namelist:
-                rel_root = ET.fromstring(_safe_read_zip_member(zf, "xl/_rels/workbook.xml.rels", budget=budget))
+                rel_root = _parse_xml_member("xl/_rels/workbook.xml.rels")
                 for rel in rel_root.findall(".//{*}Relationship"):
                     rid = rel.attrib.get("Id")
                     target = rel.attrib.get("Target")
+                    t_mode = (rel.attrib.get("TargetMode") or "").strip().lower()
                     if rid and target:
                         rel_map[rid] = target
+                        if t_mode != "external" and "\\" not in target and "\x00" not in target and ".." not in target.split("/"):
+                            cand_rel = (
+                                target.lstrip("/")
+                                if target.lstrip("/").startswith("xl/")
+                                else posixpath.join("xl", target.lstrip("/"))
+                            )
+                            try:
+                                norm_rel = _validate_zip_member_path(cand_rel, required_prefix="xl/")
+                            except ValueError:
+                                norm_rel = ""
+                            if norm_rel and norm_rel in namelist and norm_rel not in xml_cache:
+                                _get_xml_bytes(norm_rel)
 
             if "xl/workbook.xml" in namelist:
-                wb_root = ET.fromstring(_safe_read_zip_member(zf, "xl/workbook.xml", budget=budget))
+                wb_root = _parse_xml_member("xl/workbook.xml")
                 for idx, s_el in enumerate(wb_root.findall(".//{*}sheet"), start=1):
                     s_name = s_el.attrib.get("name", f"Sheet{idx}")
                     rid = s_el.attrib.get(f"{{{_REL_DOC_NS}}}id")
@@ -948,7 +1220,7 @@ class XlsxExporter:
 
             # 3. Parse each worksheet XML
             for s_name, sheet_path in sheet_entries:
-                ws_root = ET.fromstring(_safe_read_zip_member(zf, sheet_path, budget=budget))
+                ws_root = _parse_xml_member(sheet_path)
                 freeze_row = 0
                 freeze_col = 0
                 pane_el = ws_root.find(".//{*}pane")

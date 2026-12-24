@@ -45,6 +45,11 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from xml.sax.saxutils import escape as xml_escape
 
+from ..analysis.grammar import (
+    DEFAULT_ENGLISH_LOCALE,
+    SUPPORTED_ENGLISH_LOCALES,
+    normalize_english_locale,
+)
 from ..core.logging_utils import get_logger, log_suppressed
 from ..core.recovery import atomic_write_bytes
 
@@ -117,8 +122,32 @@ _REMOTE_URI_PREFIXES = ("http://", "https://", "data:", "file://", "ftp://")
 _XML_ILLEGAL_RE = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]"
 )
-_SVG_DOCTYPE_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b[^>]*>", re.IGNORECASE | re.DOTALL)
-_SVG_STYLE_EXT_URL_RE = re.compile(r"url\s*\(\s*['\"]?\s*(?!#)", re.IGNORECASE)
+_XML_XXE_RE = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_XML_XXE_TEXT_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _assert_no_xml_xxe(xml_bytes: bytes, member_name: str = "XML") -> None:
+    """Fail-closed guard blocking XML <!DOCTYPE / <!ENTITY (XXE & Billion-Laughs) across UTF-8/16/32 + NUL-stripped bytes."""
+    if not xml_bytes:
+        return
+    if _XML_XXE_RE.search(xml_bytes):
+        raise ValueError(
+            f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in PPTX member {member_name!r}."
+        )
+    if b"\x00" in xml_bytes and _XML_XXE_RE.search(xml_bytes.replace(b"\x00", b"")):
+        raise ValueError(
+            f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in PPTX member {member_name!r}."
+        )
+    for enc in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+        if _XML_XXE_TEXT_RE.search(xml_bytes.decode(enc, errors="replace")):
+            raise ValueError(
+                f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in PPTX member {member_name!r}."
+            )
+        if enc.startswith("utf-16") and len(xml_bytes) > 1:
+            if _XML_XXE_TEXT_RE.search(xml_bytes[1:].decode(enc, errors="replace")):
+                raise ValueError(
+                    f"Forbidden XML DTD/ENTITY declaration (XXE/Billion-Laughs) blocked in PPTX member {member_name!r}."
+                )
 
 _FENCE_OPEN_RE = re.compile(r"^[ \t]*(?P<fence>`{3,}|~{3,})[ \t]*(?P<lang>[^\s`~]*)[ \t]*$")
 _SLIDE_RULE_RE = re.compile(r"^[ \t]*---+[ \t]*$")
@@ -329,7 +358,7 @@ def _fit_box_emu(
 
 
 def _read_valid_svg_bytes(svg_path: str) -> Optional[bytes]:
-    """Read, validate, and sanitize an `.svg` file (strips DTD/script/foreignObject/on*/external href)."""
+    """Read, validate, and strictly sanitize an `.svg` file via fail-closed multi-encoding XXE + unified SVG sanitizer."""
     try:
         if not svg_path or not os.path.isfile(svg_path):
             return None
@@ -340,44 +369,56 @@ def _read_valid_svg_bytes(svg_path: str) -> Optional[bytes]:
             raw = fh.read(_MAX_PPTX_IMAGE_BYTES + 1)
         if len(raw) > _MAX_PPTX_IMAGE_BYTES:
             return None
-        text = _XML_ILLEGAL_RE.sub("", raw.decode("utf-8", errors="replace"))
-        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", text, re.IGNORECASE):
-            text = _SVG_DOCTYPE_RE.sub("", text)
-        root = ET.fromstring(text.encode("utf-8"))
-        local = root.tag.split("}", 1)[-1].lower() if "}" in root.tag else root.tag.lower()
-        if local != "svg":
+        # Fail-closed multi-encoding XXE / DTD / ENTITY rejection (UTF-8, UTF-16LE/BE, UTF-32LE/BE, NUL-stripped)
+        _assert_no_xml_xxe(raw, os.path.basename(svg_path))
+        # Delegate to the unified hardened SVG sanitizer (blocks SMIL, <script>, <foreignObject>,
+        # <handler>/<listener>, on*, CSS escapes/comments, src()/image()/image-set()/cross-fade()/element(),
+        # and external url(...)/href across all presentation attributes and resource tags).
+        from .odt_export import _sanitize_odt_svg_bytes
+
+        cleaned = _sanitize_odt_svg_bytes(raw)
+        if not cleaned:
             return None
-        blocked = {"script", "foreignobject", "iframe", "object", "embed", "audio", "video"}
+        # Unconditionally strip any <style>, foreign-namespace elements, and base/manifest/profile/background attrs
+        root = ET.fromstring(cleaned)
+        svg_ns = "http://www.w3.org/2000/svg"
+        root_ns = root.tag[1 : root.tag.find("}")] if root.tag.startswith("{") and "}" in root.tag else ""
+        local_root = root.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
+        if local_root != "svg" or (root_ns and root_ns != svg_ns):
+            return None
+        removed_nodes = False
+        _pptx_blocked_attrs = frozenset({"base", "manifest", "profile", "background"})
 
-        def _clean(el: ET.Element) -> None:
-            for ch in list(el):
-                cl = ch.tag.split("}", 1)[-1].lower() if "}" in ch.tag else ch.tag.lower()
-                if cl in blocked:
-                    el.remove(ch)
-                else:
-                    _clean(ch)
-            for ak in list(el.attrib):
-                lk = ak.split("}", 1)[-1].lower() if "}" in ak else ak.lower()
-                val = _XML_ILLEGAL_RE.sub("", el.attrib[ak])
-                if lk.startswith("on"):
+        def _strip_style_and_foreign(el: ET.Element) -> None:
+            nonlocal removed_nodes
+            for ak in list(el.attrib.keys()):
+                alk = ak.rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
+                if alk in _pptx_blocked_attrs:
                     del el.attrib[ak]
+                    removed_nodes = True
+            for ch in list(el):
+                if not isinstance(ch.tag, str):
+                    el.remove(ch)
+                    removed_nodes = True
                     continue
-                if lk in ("href", "src"):
-                    compact = re.sub(r"[\x00-\x20\x7f]+", "", val).lower()
-                    if compact.startswith("#") or re.match(r"^data:image/(?:png|jpeg|jpg|gif|webp);base64,", compact):
-                        el.attrib[ak] = val
-                    else:
-                        del el.attrib[ak]
+                ch_ns = ch.tag[1 : ch.tag.find("}")] if ch.tag.startswith("{") and "}" in ch.tag else ""
+                if ch_ns and ch_ns != svg_ns:
+                    el.remove(ch)
+                    removed_nodes = True
                     continue
-                if lk == "style" and _SVG_STYLE_EXT_URL_RE.search(val):
-                    el.attrib[ak] = _SVG_STYLE_EXT_URL_RE.sub("url(#blocked-", val)
-                    continue
-                el.attrib[ak] = val
+                ltag = ch.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
+                if ltag == "style":
+                    el.remove(ch)
+                    removed_nodes = True
+                else:
+                    _strip_style_and_foreign(ch)
 
-        _clean(root)
-        ET.register_namespace("", "http://www.w3.org/2000/svg")
-        ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
-        return ET.tostring(root, encoding="utf-8", xml_declaration=False)
+        _strip_style_and_foreign(root)
+        if removed_nodes:
+            ET.register_namespace("", svg_ns)
+            ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+            return ET.tostring(root, encoding="utf-8", xml_declaration=False)
+        return cleaned
     except Exception as exc:
         log_suppressed(_logger, f"Invalid SVG file {svg_path!r}", exc)
         return None
@@ -712,8 +753,10 @@ def _build_runs_xml(
     code_hex: str,
     force_bold: bool = False,
     force_italic: bool = False,
+    lang: str = DEFAULT_ENGLISH_LOCALE,
 ) -> str:
     """Compile inline Markdown text into DrawingML `<a:r>` elements."""
+    norm_lang = _xattr(normalize_english_locale(lang))
     sz = max(600, int(round(size_pt * 100)))
     runs = _parse_inline_runs(text)
     parts: List[str] = []
@@ -733,7 +776,7 @@ def _build_runs_xml(
         r_sz = max(600, int(round((size_pt * 0.92) * 100))) if is_code else sz
         parts.append(
             f'<a:r>'
-            f'<a:rPr lang="en-US" sz="{r_sz}"{b_attr}{i_attr}{u_attr} dirty="0">'
+            f'<a:rPr lang="{norm_lang}" sz="{r_sz}"{b_attr}{i_attr}{u_attr} dirty="0">'
             f'<a:solidFill><a:srgbClr val="{_hex6(r_color)}"/></a:solidFill>'
             f'<a:latin typeface="{_xattr(r_font)}"/>'
             f'<a:cs typeface="{_xattr(r_font)}"/>'
@@ -742,7 +785,7 @@ def _build_runs_xml(
             f'</a:r>'
         )
     if not parts:
-        parts.append(f'<a:endParaRPr lang="en-US" sz="{sz}"/>')
+        parts.append(f'<a:endParaRPr lang="{norm_lang}" sz="{sz}"/>')
     return "".join(parts)
 
 
@@ -750,10 +793,13 @@ def _build_body_paragraphs_xml(
     body_text: str,
     theme_spec: Dict[str, str],
     base_size_pt: float = 17.0,
+    lang: str = DEFAULT_ENGLISH_LOCALE,
 ) -> str:
     """Convert Markdown prose/bullets/headings into DrawingML `<a:p>` elements."""
+    norm_lang = normalize_english_locale(lang)
+    norm_lang_attr = _xattr(norm_lang)
     if not body_text.strip():
-        return f'<a:p><a:endParaRPr lang="en-US" sz="{int(base_size_pt * 100)}"/></a:p>'
+        return f'<a:p><a:endParaRPr lang="{norm_lang_attr}" sz="{int(base_size_pt * 100)}"/></a:p>'
 
     font_body = theme_spec["font_body"]
     font_heading = theme_spec["font_heading"]
@@ -784,6 +830,7 @@ def _build_body_paragraphs_xml(
                 accent_hex,
                 code_hex,
                 force_bold=True,
+                lang=norm_lang,
             )
             paragraphs.append(
                 f'<a:p>'
@@ -806,6 +853,7 @@ def _build_body_paragraphs_xml(
                 accent_hex,
                 code_hex,
                 force_italic=True,
+                lang=norm_lang,
             )
             paragraphs.append(
                 f'<a:p>'
@@ -831,6 +879,7 @@ def _build_body_paragraphs_xml(
                 text_hex,
                 accent_hex,
                 code_hex,
+                lang=norm_lang,
             )
             paragraphs.append(
                 f'<a:p>'
@@ -860,6 +909,7 @@ def _build_body_paragraphs_xml(
                 text_hex,
                 accent_hex,
                 code_hex,
+                lang=norm_lang,
             )
             paragraphs.append(
                 f'<a:p>'
@@ -882,6 +932,7 @@ def _build_body_paragraphs_xml(
             text_hex,
             accent_hex,
             code_hex,
+            lang=norm_lang,
         )
         paragraphs.append(
             f'<a:p>'
@@ -891,7 +942,7 @@ def _build_body_paragraphs_xml(
         )
 
     if not paragraphs:
-        return f'<a:p><a:endParaRPr lang="en-US" sz="{int(base_size_pt * 100)}"/></a:p>'
+        return f'<a:p><a:endParaRPr lang="{norm_lang_attr}" sz="{int(base_size_pt * 100)}"/></a:p>'
     return "".join(paragraphs)
 
 
@@ -953,8 +1004,10 @@ def _build_code_card_xml(
     code_text: str,
     theme_spec: Dict[str, str],
     lang: str = "",
+    text_lang: str = DEFAULT_ENGLISH_LOCALE,
 ) -> str:
     """Build a styled monospace fenced code block shape."""
+    norm_lang_attr = _xattr(normalize_english_locale(text_lang))
     font_mono = theme_spec["font_mono"]
     code_bg = _hex6(theme_spec["code_bg"])
     code_fg = _hex6(theme_spec["code_text"])
@@ -970,7 +1023,7 @@ def _build_code_card_xml(
     if lang:
         p_xml.append(
             f'<a:p><a:pPr><a:spcAft><a:spcPts val="200"/></a:spcAft><a:buNone/></a:pPr>'
-            f'<a:r><a:rPr lang="en-US" sz="900" b="1">'
+            f'<a:r><a:rPr lang="{norm_lang_attr}" sz="900" b="1">'
             f'<a:solidFill><a:srgbClr val="{muted_hex}"/></a:solidFill>'
             f'<a:latin typeface="{_xattr(font_mono)}"/>'
             f'</a:rPr><a:t>{_xesc(lang.upper())}</a:t></a:r></a:p>'
@@ -981,14 +1034,14 @@ def _build_code_card_xml(
         if safe_ln:
             p_xml.append(
                 f'<a:p><a:pPr><a:buNone/></a:pPr>'
-                f'<a:r><a:rPr lang="en-US" sz="{sz}" dirty="0">'
+                f'<a:r><a:rPr lang="{norm_lang_attr}" sz="{sz}" dirty="0">'
                 f'<a:solidFill><a:srgbClr val="{code_fg}"/></a:solidFill>'
                 f'<a:latin typeface="{_xattr(font_mono)}"/>'
                 f'<a:cs typeface="{_xattr(font_mono)}"/>'
                 f'</a:rPr><a:t>{_xesc(safe_ln)}</a:t></a:r></a:p>'
             )
         else:
-            p_xml.append(f'<a:p><a:pPr><a:buNone/></a:pPr><a:endParaRPr lang="en-US" sz="{sz}"/></a:p>')
+            p_xml.append(f'<a:p><a:pPr><a:buNone/></a:pPr><a:endParaRPr lang="{norm_lang_attr}" sz="{sz}"/></a:p>')
 
     return _build_text_shape_xml(
         shape_id=shape_id,
@@ -1013,8 +1066,10 @@ def _build_table_frame_xml(
     cy: int,
     table_data: Sequence[Sequence[str]],
     theme_spec: Dict[str, str],
+    lang: str = DEFAULT_ENGLISH_LOCALE,
 ) -> str:
     """Build a native OOXML `<p:graphicFrame>` containing a styled `<a:tbl>` table."""
+    norm_lang_attr = _xattr(normalize_english_locale(lang))
     clean_rows = [list(r) for r in table_data if r]
     if not clean_rows:
         return ""
@@ -1076,14 +1131,14 @@ def _build_table_frame_xml(
             safe_cell = _clean_xml_text(cell_txt)
             run_inner = (
                 f'<a:r>'
-                f'<a:rPr lang="en-US" sz="{font_sz}"{b_attr} dirty="0">'
+                f'<a:rPr lang="{norm_lang_attr}" sz="{font_sz}"{b_attr} dirty="0">'
                 f'<a:solidFill><a:srgbClr val="{fg_c}"/></a:solidFill>'
                 f'<a:latin typeface="{_xattr(face)}"/>'
                 f'</a:rPr>'
                 f'<a:t>{_xesc(safe_cell)}</a:t>'
                 f'</a:r>'
                 if safe_cell
-                else f'<a:endParaRPr lang="en-US" sz="{font_sz}"/>'
+                else f'<a:endParaRPr lang="{norm_lang_attr}" sz="{font_sz}"/>'
             )
             cells_xml.append(
                 f'<a:tc>'
@@ -1184,22 +1239,23 @@ def _build_accent_bar_xml(shape_id: int, name: str, x: int, y: int, cx: int, cy:
     )
 
 
-def _build_notes_slide_xml(notes_text: str) -> str:
+def _build_notes_slide_xml(notes_text: str, lang: str = DEFAULT_ENGLISH_LOCALE) -> str:
     """Build a valid OOXML `ppt/notesSlides/notesSlide{N}.xml` part for speaker notes."""
+    norm_lang_attr = _xattr(normalize_english_locale(lang))
     clean_notes = _clean_xml_text(notes_text).strip()
     if clean_notes:
         p_parts = []
         for ln in clean_notes.splitlines():
             if ln:
                 p_parts.append(
-                    f'<a:p><a:r><a:rPr lang="en-US" sz="1200" dirty="0"/>'
+                    f'<a:p><a:r><a:rPr lang="{norm_lang_attr}" sz="1200" dirty="0"/>'
                     f'<a:t>{_xesc(ln)}</a:t></a:r></a:p>'
                 )
             else:
-                p_parts.append('<a:p><a:endParaRPr lang="en-US" sz="1200"/></a:p>')
+                p_parts.append(f'<a:p><a:endParaRPr lang="{norm_lang_attr}" sz="1200"/></a:p>')
         notes_paras = "".join(p_parts)
     else:
-        notes_paras = '<a:p><a:endParaRPr lang="en-US" sz="1200"/></a:p>'
+        notes_paras = f'<a:p><a:endParaRPr lang="{norm_lang_attr}" sz="1200"/></a:p>'
 
     return (
         f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -1590,14 +1646,36 @@ class PptxExporter:
     MAX_PPTX_COMPRESSION_RATIO = 100.0
 
     @classmethod
-    def _validate_pptx_archive(cls, zf: zipfile.ZipFile) -> None:
-        """Enforce Zip-Slip, symlink, and Zip-Bomb limits on an incoming `.pptx` archive."""
-        infos = zf.infolist()
+    def _validate_pptx_archive(
+        cls,
+        zf: zipfile.ZipFile,
+        *,
+        total_budget: Optional[List[int]] = None,
+        return_xml_cache: bool = False,
+    ) -> Optional[Dict[str, bytes]]:
+        """Enforce Zip-Slip, symlink, duplicate-path, Zip-Bomb, and multi-encoding XML XXE guards on an incoming `.pptx`."""
+        try:
+            infos = zf.infolist()
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            UnicodeDecodeError,
+            EOFError,
+            RuntimeError,
+            NotImplementedError,
+            struct.error,
+            OSError,
+        ) as exc:
+            raise ValueError(f"Corrupt PPTX archive directory: {exc}") from exc
         if len(infos) > cls.MAX_PPTX_FILES:
             raise ValueError(
                 f"PPTX archive contains too many entries ({len(infos)} > {cls.MAX_PPTX_FILES})."
             )
         total_claimed = 0
+        seen_norm_paths: set = set()
+        xml_cache: Dict[str, bytes] = {}
+        eff_budget = total_budget if total_budget is not None else [0]
         for info in infos:
             raw_name = info.filename
             if "\x00" in raw_name:
@@ -1610,6 +1688,11 @@ class PptxExporter:
             segments = [seg for seg in norm_slashes.split("/") if seg]
             if ".." in segments or (segments and posixpath.normpath("/".join(segments)).startswith("..")):
                 raise ValueError(f"Zip-Slip blocked (parent traversal path): {raw_name!r}")
+            if not info.is_dir():
+                dup_key = posixpath.normpath(norm_slashes).lstrip("/").lower()
+                if dup_key in seen_norm_paths:
+                    raise ValueError(f"Duplicate ZIP archive member blocked in PPTX: {raw_name!r}")
+                seen_norm_paths.add(dup_key)
             if info.file_size > cls.MAX_PPTX_MEMBER_BYTES:
                 raise ValueError(
                     f"PPTX member {raw_name!r} exceeds safe member limit ({info.file_size} bytes)."
@@ -1625,6 +1708,11 @@ class PptxExporter:
                     raise ValueError(
                         f"Zip-Bomb suspected in PPTX member {raw_name!r} (compression ratio {ratio:.1f}x)."
                     )
+            if not info.is_dir() and raw_name.lower().endswith((".xml", ".rels")):
+                xml_cache[raw_name] = cls._read_zip_member_bounded(
+                    zf, raw_name, total_budget=eff_budget, force_xxe_check=True
+                )
+        return xml_cache if return_xml_cache else None
 
     @classmethod
     def _read_zip_member_bounded(
@@ -1633,37 +1721,60 @@ class PptxExporter:
         member: str,
         max_bytes: Optional[int] = None,
         total_budget: Optional[List[int]] = None,
+        *,
+        force_xxe_check: bool = False,
     ) -> bytes:
-        """Stream-read a PPTX archive member enforcing per-member, cumulative, and ratio caps."""
+        """Stream-read a PPTX archive member enforcing per-member, cumulative, ratio, and multi-encoding XML XXE caps."""
         cap = cls.MAX_PPTX_MEMBER_BYTES if max_bytes is None else int(max_bytes)
-        info = zf.getinfo(member)
+        try:
+            info = zf.getinfo(member)
+        except KeyError as exc:
+            raise ValueError(f"Missing PPTX archive member {member!r}: {exc}") from exc
         if info.file_size > cap:
             raise ValueError(f"PPTX member {member!r} exceeds safe byte limit ({cap} bytes).")
         chunks: List[bytes] = []
         total = 0
-        with zf.open(info, "r") as stream:
-            while True:
-                buf = stream.read(65536)
-                if not buf:
-                    break
-                total += len(buf)
-                if total > cap:
-                    raise ValueError(
-                        f"PPTX member {member!r} exceeded streaming decompression limit ({cap} bytes)."
-                    )
-                if total_budget is not None:
-                    total_budget[0] += len(buf)
-                    if total_budget[0] > cls.MAX_PPTX_TOTAL_BYTES:
+        try:
+            with zf.open(info, "r") as stream:
+                while True:
+                    buf = stream.read(65536)
+                    if not buf:
+                        break
+                    total += len(buf)
+                    if total > cap:
                         raise ValueError(
-                            f"PPTX archive exceeded cumulative decompression limit ({cls.MAX_PPTX_TOTAL_BYTES} bytes)."
+                            f"PPTX member {member!r} exceeded streaming decompression limit ({cap} bytes)."
                         )
-                if total > 256 * 1024 and info.compress_size > 0:
-                    if (total / float(info.compress_size)) > cls.MAX_PPTX_COMPRESSION_RATIO:
-                        raise ValueError(
-                            f"Zip-Bomb suspected during streaming read of PPTX member {member!r}."
-                        )
-                chunks.append(buf)
-        return b"".join(chunks)
+                    if total_budget is not None:
+                        total_budget[0] += len(buf)
+                        if total_budget[0] > cls.MAX_PPTX_TOTAL_BYTES:
+                            raise ValueError(
+                                f"PPTX archive exceeded cumulative decompression limit ({cls.MAX_PPTX_TOTAL_BYTES} bytes)."
+                            )
+                    if total > 256 * 1024 and info.compress_size > 0:
+                        if (total / float(info.compress_size)) > cls.MAX_PPTX_COMPRESSION_RATIO:
+                            raise ValueError(
+                                f"Zip-Bomb suspected during streaming read of PPTX member {member!r}."
+                            )
+                    chunks.append(buf)
+        except ValueError:
+            raise
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            UnicodeDecodeError,
+            EOFError,
+            RuntimeError,
+            NotImplementedError,
+            struct.error,
+            OSError,
+        ) as exc:
+            raise ValueError(f"Corrupt or unreadable PPTX archive member {member!r}: {exc}") from exc
+        data = b"".join(chunks)
+        if force_xxe_check or member.lower().endswith((".xml", ".rels")):
+            _assert_no_xml_xxe(data, member)
+        return data
 
     THEMES: Dict[str, Dict[str, str]] = {
         "academic_light": {
@@ -2142,6 +2253,7 @@ class PptxExporter:
         theme: str = "academic_light",
         base_dir: Optional[str] = None,
         aspect: str = "16:9",
+        lang: str = DEFAULT_ENGLISH_LOCALE,
     ) -> str:
         """Parse Markdown text into slides and export a standards-compliant `.pptx` file."""
         slides = cls.markdown_to_slides(markdown_text)
@@ -2155,6 +2267,7 @@ class PptxExporter:
             theme=theme,
             aspect=aspect,
             base_dir=base_dir,
+            lang=lang,
         )
 
     @classmethod
@@ -2167,12 +2280,14 @@ class PptxExporter:
         theme: str = "academic_light",
         aspect: str = "16:9",
         base_dir: Optional[str] = None,
+        lang: str = DEFAULT_ENGLISH_LOCALE,
     ) -> str:
         """Compile a sequence of `SlideItem` objects into a standards-compliant OOXML `.pptx` file."""
         if not output_path or not str(output_path).strip():
             raise ValueError("Output path must not be empty.")
         if os.path.isdir(output_path):
             raise ValueError(f"Output path is a directory: {output_path!r}")
+        norm_lang = normalize_english_locale(lang)
         slide_list = list(slides) if slides else [
             SlideItem(title=title or "Presentation", subtitle=author, layout="title")
         ]
@@ -2219,10 +2334,11 @@ class PptxExporter:
                 theme_spec=theme_spec,
                 base_dir=base_dir,
                 register_media=_register_media,
+                lang=norm_lang,
             )
             slide_xml_map[idx] = s_xml
             slide_rels_map[idx] = s_rels
-            notes_xml_map[idx] = _build_notes_slide_xml(slide.speaker_notes)
+            notes_xml_map[idx] = _build_notes_slide_xml(slide.speaker_notes, lang=norm_lang)
             notes_rels_map[idx] = _build_rels_xml([
                 ("rId1", REL_NOTES_MASTER, "../notesMasters/notesMaster1.xml"),
                 ("rId2", REL_SLIDE, f"../slides/slide{idx}.xml"),
@@ -2415,8 +2531,11 @@ class PptxExporter:
         theme_spec: Dict[str, str],
         base_dir: Optional[str],
         register_media: Any,
+        lang: str = DEFAULT_ENGLISH_LOCALE,
     ) -> Tuple[str, str]:
         """Compile a single `SlideItem` into `(slide_xml, slide_rels_xml)`."""
+        norm_lang = normalize_english_locale(lang)
+        norm_lang_attr = _xattr(norm_lang)
         bg_hex = _hex6(theme_spec["bg"])
         accent_hex = _hex6(theme_spec["accent"])
         text_hex = _hex6(theme_spec["text"])
@@ -2488,7 +2607,7 @@ class PptxExporter:
             base_size_pt: float,
         ) -> None:
             sid = _next_sid()
-            p_xml = _build_body_paragraphs_xml(md_text, theme_spec, base_size_pt=base_size_pt)
+            p_xml = _build_body_paragraphs_xml(md_text, theme_spec, base_size_pt=base_size_pt, lang=norm_lang)
             shapes.append(
                 _build_text_shape_xml(
                     sid, name, x, y, cx, cy, p_xml, ph_type="body",
@@ -2511,7 +2630,7 @@ class PptxExporter:
             title_h = int(round(slide_h * 0.22))
             title_p = (
                 f'<a:p><a:pPr algn="l"><a:buNone/></a:pPr>'
-                f'{_build_runs_xml(slide.title or "Presentation", font_h, font_m, 40.0, text_hex, accent_hex, text_hex, force_bold=True)}'
+                f'{_build_runs_xml(slide.title or "Presentation", font_h, font_m, 40.0, text_hex, accent_hex, text_hex, force_bold=True, lang=norm_lang)}'
                 f'</a:p>'
             )
             t_sid = _next_sid()
@@ -2532,7 +2651,7 @@ class PptxExporter:
             if slide.subtitle:
                 sub_p = (
                     f'<a:p><a:pPr algn="l"><a:buNone/></a:pPr>'
-                    f'{_build_runs_xml(slide.subtitle, font_b, font_m, 20.0, muted_hex, accent_hex, muted_hex)}'
+                    f'{_build_runs_xml(slide.subtitle, font_b, font_m, 20.0, muted_hex, accent_hex, muted_hex, lang=norm_lang)}'
                     f'</a:p>'
                 )
                 shapes.append(
@@ -2568,7 +2687,7 @@ class PptxExporter:
                 if slide.title:
                     title_p = (
                         f'<a:p><a:pPr algn="l"><a:buNone/></a:pPr>'
-                        f'{_build_runs_xml(slide.title, font_h, font_m, 28.0, text_hex, accent_hex, text_hex, force_bold=True)}'
+                        f'{_build_runs_xml(slide.title, font_h, font_m, 28.0, text_hex, accent_hex, text_hex, force_bold=True, lang=norm_lang)}'
                         f'</a:p>'
                     )
                     t_sid = _next_sid()
@@ -2584,7 +2703,7 @@ class PptxExporter:
                     sub_h = 365760
                     sub_p = (
                         f'<a:p><a:pPr algn="l"><a:buNone/></a:pPr>'
-                        f'{_build_runs_xml(slide.subtitle, font_b, font_m, 14.0, muted_hex, accent_hex, muted_hex)}'
+                        f'{_build_runs_xml(slide.subtitle, font_b, font_m, 14.0, muted_hex, accent_hex, muted_hex, lang=norm_lang)}'
                         f'</a:p>'
                     )
                     shapes.append(
@@ -2605,7 +2724,7 @@ class PptxExporter:
                 # Blank layout with explicit title renders title cleanly without chrome rule
                 title_p = (
                     f'<a:p><a:pPr algn="l"><a:buNone/></a:pPr>'
-                    f'{_build_runs_xml(slide.title, font_h, font_m, 24.0, text_hex, accent_hex, text_hex, force_bold=True)}'
+                    f'{_build_runs_xml(slide.title, font_h, font_m, 24.0, text_hex, accent_hex, text_hex, force_bold=True, lang=norm_lang)}'
                     f'</a:p>'
                 )
                 t_sid = _next_sid()
@@ -2632,10 +2751,10 @@ class PptxExporter:
                         px, py, pcx, pcy = _fit_box_emu(iw, ih, right_x, content_top, col_w, avail_h)
                         shapes.append(_build_picture_xml(_next_sid(), "Picture 1", descr, px, py, pcx, pcy, r_rid, s_rid))
                     elif table_data:
-                        shapes.append(_build_table_frame_xml(_next_sid(), right_x, content_top, col_w, avail_h, table_data, theme_spec))
+                        shapes.append(_build_table_frame_xml(_next_sid(), right_x, content_top, col_w, avail_h, table_data, theme_spec, lang=norm_lang))
                     elif code_blocks:
-                        lang, code = code_blocks[0]
-                        shapes.append(_build_code_card_xml(_next_sid(), right_x, content_top, col_w, avail_h, code, theme_spec, lang))
+                        code_lang, code = code_blocks[0]
+                        shapes.append(_build_code_card_xml(_next_sid(), right_x, content_top, col_w, avail_h, code, theme_spec, code_lang, text_lang=norm_lang))
                 else:
                     left_md, right_md = _split_two_columns(prose_md)
                     _append_body_shape("ColumnLeft", left_x, content_top, col_w, avail_h, left_md, base_size_pt=16.0)
@@ -2656,7 +2775,7 @@ class PptxExporter:
             elif layout == "table":
                 tbl_h = avail_h if not prose_md else int(round(avail_h * 0.72))
                 if table_data:
-                    shapes.append(_build_table_frame_xml(_next_sid(), margin_x, content_top, content_w, tbl_h, table_data, theme_spec))
+                    shapes.append(_build_table_frame_xml(_next_sid(), margin_x, content_top, content_w, tbl_h, table_data, theme_spec, lang=norm_lang))
                 if prose_md:
                     note_y = content_top + tbl_h + 91440 if table_data else content_top
                     note_h = max(457200, avail_h - (note_y - content_top))
@@ -2680,19 +2799,19 @@ class PptxExporter:
                         bot_h = max(914400, avail_h - top_h - 137160)
                         _append_body_shape("Content", margin_x, content_top, content_w, top_h, prose_md, base_size_pt=16.0)
                         if table_data:
-                            shapes.append(_build_table_frame_xml(_next_sid(), margin_x, bot_y, content_w, bot_h, table_data, theme_spec))
+                            shapes.append(_build_table_frame_xml(_next_sid(), margin_x, bot_y, content_w, bot_h, table_data, theme_spec, lang=norm_lang))
                         elif code_blocks:
-                            lang, code = code_blocks[0]
-                            shapes.append(_build_code_card_xml(_next_sid(), margin_x, bot_y, content_w, bot_h, code, theme_spec, lang))
+                            code_lang, code = code_blocks[0]
+                            shapes.append(_build_code_card_xml(_next_sid(), margin_x, bot_y, content_w, bot_h, code, theme_spec, code_lang, text_lang=norm_lang))
                 elif visual_media:
                     r_rid, s_rid, iw, ih, descr = visual_media
                     px, py, pcx, pcy = _fit_box_emu(iw, ih, margin_x, content_top, content_w, avail_h)
                     shapes.append(_build_picture_xml(_next_sid(), "Picture 1", descr, px, py, pcx, pcy, r_rid, s_rid))
                 elif table_data:
-                    shapes.append(_build_table_frame_xml(_next_sid(), margin_x, content_top, content_w, avail_h, table_data, theme_spec))
+                    shapes.append(_build_table_frame_xml(_next_sid(), margin_x, content_top, content_w, avail_h, table_data, theme_spec, lang=norm_lang))
                 elif code_blocks:
-                    lang, code = code_blocks[0]
-                    shapes.append(_build_code_card_xml(_next_sid(), margin_x, content_top, content_w, avail_h, code, theme_spec, lang))
+                    code_lang, code = code_blocks[0]
+                    shapes.append(_build_code_card_xml(_next_sid(), margin_x, content_top, content_w, avail_h, code, theme_spec, code_lang, text_lang=norm_lang))
                 elif prose_md:
                     _append_body_shape("Content", margin_x, content_top, content_w, avail_h, prose_md, base_size_pt=17.5)
 
@@ -2700,7 +2819,7 @@ class PptxExporter:
         if layout != "blank":
             num_p = (
                 f'<a:p><a:pPr algn="r"><a:buNone/></a:pPr>'
-                f'<a:r><a:rPr lang="en-US" sz="1000" dirty="0">'
+                f'<a:r><a:rPr lang="{norm_lang_attr}" sz="1000" dirty="0">'
                 f'<a:solidFill><a:srgbClr val="{muted_hex}"/></a:solidFill>'
                 f'<a:latin typeface="{_xattr(font_b)}"/>'
                 f'</a:rPr><a:t>{slide_num} / {total_slides}</a:t></a:r></a:p>'
@@ -2755,26 +2874,66 @@ class PptxExporter:
             raise FileNotFoundError(f"PPTX file not found: {pptx_path}")
 
         slides: List[SlideItem] = []
-        with zipfile.ZipFile(pptx_path, "r") as zf:
-            cls._validate_pptx_archive(zf)
-            names = set(zf.namelist())
-            total_budget = [0]
-            ordered_slide_paths = cls._resolve_ordered_slide_paths(zf, names, total_budget=total_budget)
+        try:
+            zf_ctx = zipfile.ZipFile(pptx_path, "r")
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            UnicodeDecodeError,
+            EOFError,
+            RuntimeError,
+            NotImplementedError,
+            struct.error,
+            OSError,
+        ) as exc:
+            raise ValueError(f"Corrupt or unreadable PPTX archive {os.path.basename(pptx_path)!r}: {exc}") from exc
 
-            for idx, slide_member in enumerate(ordered_slide_paths, start=1):
-                if slide_member not in names:
-                    continue
-                try:
-                    slide_root = ET.fromstring(
-                        cls._read_zip_member_bounded(zf, slide_member, total_budget=total_budget)
+        try:
+            with zf_ctx as zf:
+                total_budget = [0]
+                xml_cache = cls._validate_pptx_archive(zf, total_budget=total_budget, return_xml_cache=True) or {}
+                names = set(zf.namelist())
+                ordered_slide_paths = cls._resolve_ordered_slide_paths(
+                    zf, names, total_budget=total_budget, xml_cache=xml_cache
+                )
+
+                for idx, slide_member in enumerate(ordered_slide_paths, start=1):
+                    if slide_member not in names:
+                        continue
+                    slide_bytes = (
+                        xml_cache[slide_member]
+                        if slide_member in xml_cache
+                        else cls._read_zip_member_bounded(
+                            zf, slide_member, total_budget=total_budget, force_xxe_check=True
+                        )
                     )
-                except ET.ParseError as exc:
-                    log_suppressed(_logger, f"Failed parsing slide XML {slide_member!r}", exc)
-                    continue
+                    _assert_no_xml_xxe(slide_bytes, slide_member)
+                    try:
+                        slide_root = ET.fromstring(slide_bytes)
+                    except ET.ParseError as exc:
+                        raise ValueError(f"Malformed XML in PPTX slide {slide_member!r}: {exc}") from exc
 
-                notes_text = cls._extract_notes_for_slide(zf, names, slide_member, total_budget=total_budget)
-                item = cls._parse_imported_slide_xml(slide_root, notes_text=notes_text, slide_idx=idx)
-                slides.append(item)
+                    notes_text = cls._extract_notes_for_slide(
+                        zf, names, slide_member, total_budget=total_budget, xml_cache=xml_cache
+                    )
+                    item = cls._parse_imported_slide_xml(slide_root, notes_text=notes_text, slide_idx=idx)
+                    slides.append(item)
+        except ValueError:
+            raise
+        except (
+            zipfile.BadZipFile,
+            zipfile.LargeZipFile,
+            zlib.error,
+            UnicodeDecodeError,
+            ET.ParseError,
+            EOFError,
+            RuntimeError,
+            NotImplementedError,
+            struct.error,
+            OSError,
+        ) as exc:
+            raise ValueError(f"Corrupt or unreadable PPTX archive {os.path.basename(pptx_path)!r}: {exc}") from exc
 
         return slides
 
@@ -2794,17 +2953,24 @@ class PptxExporter:
         zf: zipfile.ZipFile,
         names: set,
         total_budget: Optional[List[int]] = None,
+        xml_cache: Optional[Dict[str, bytes]] = None,
     ) -> List[str]:
         """Determine exact slide ZIP paths ordered by `ppt/presentation.xml` `<p:sldIdLst>`."""
         pres_path = "ppt/presentation.xml"
         pres_rels_path = "ppt/_rels/presentation.xml.rels"
         ordered: List[str] = []
 
+        def _get_bytes(member: str) -> bytes:
+            if xml_cache is not None and member in xml_cache:
+                raw = xml_cache[member]
+            else:
+                raw = cls._read_zip_member_bounded(zf, member, total_budget=total_budget, force_xxe_check=True)
+            _assert_no_xml_xxe(raw, member)
+            return raw
+
         if pres_path in names and pres_rels_path in names:
             try:
-                rels_root = ET.fromstring(
-                    cls._read_zip_member_bounded(zf, pres_rels_path, total_budget=total_budget)
-                )
+                rels_root = ET.fromstring(_get_bytes(pres_rels_path))
                 rid_to_target: Dict[str, str] = {}
                 for rel in rels_root:
                     if rel.tag.endswith("Relationship"):
@@ -2815,9 +2981,7 @@ class PptxExporter:
                         if rid and tgt:
                             rid_to_target[rid] = cls._normalize_zip_rel_target(pres_path, tgt)
 
-                pres_root = ET.fromstring(
-                    cls._read_zip_member_bounded(zf, pres_path, total_budget=total_budget)
-                )
+                pres_root = ET.fromstring(_get_bytes(pres_path))
                 sld_id_lst = pres_root.find(f"{{{P_NS}}}sldIdLst")
                 if sld_id_lst is not None:
                     for sld_id in sld_id_lst.findall(f"{{{P_NS}}}sldId"):
@@ -2826,7 +2990,7 @@ class PptxExporter:
                         if target and target in names:
                             ordered.append(target)
             except ET.ParseError as exc:
-                log_suppressed(_logger, "Failed parsing presentation.xml sldIdLst; falling back to slide glob", exc)
+                raise ValueError(f"Malformed XML in PPTX presentation metadata: {exc}") from exc
 
         if ordered:
             return ordered
@@ -2848,6 +3012,7 @@ class PptxExporter:
         names: set,
         slide_member: str,
         total_budget: Optional[List[int]] = None,
+        xml_cache: Optional[Dict[str, bytes]] = None,
     ) -> str:
         """Locate and parse the matching `notesSlide*.xml` speaker notes for `slide_member`."""
         slide_dir = os.path.dirname(slide_member)
@@ -2855,13 +3020,19 @@ class PptxExporter:
         rels_member = f"{slide_dir}/_rels/{slide_base}.rels"
         if rels_member not in names:
             return ""
+
+        def _get_bytes(member: str) -> bytes:
+            if xml_cache is not None and member in xml_cache:
+                raw = xml_cache[member]
+            else:
+                raw = cls._read_zip_member_bounded(zf, member, total_budget=total_budget, force_xxe_check=True)
+            _assert_no_xml_xxe(raw, member)
+            return raw
+
         try:
-            rels_root = ET.fromstring(
-                cls._read_zip_member_bounded(zf, rels_member, total_budget=total_budget)
-            )
+            rels_root = ET.fromstring(_get_bytes(rels_member))
         except ET.ParseError as exc:
-            log_suppressed(_logger, f"Failed parsing slide rels {rels_member!r}", exc)
-            return ""
+            raise ValueError(f"Malformed XML in PPTX slide rels {rels_member!r}: {exc}") from exc
 
         notes_target: Optional[str] = None
         for rel in rels_root:
@@ -2880,12 +3051,9 @@ class PptxExporter:
             return ""
 
         try:
-            notes_root = ET.fromstring(
-                cls._read_zip_member_bounded(zf, notes_target, total_budget=total_budget)
-            )
+            notes_root = ET.fromstring(_get_bytes(notes_target))
         except ET.ParseError as exc:
-            log_suppressed(_logger, f"Failed parsing notes XML {notes_target!r}", exc)
-            return ""
+            raise ValueError(f"Malformed XML in PPTX notes {notes_target!r}: {exc}") from exc
 
         lines: List[str] = []
         for sp in notes_root.iter(f"{{{P_NS}}}sp"):
@@ -3386,6 +3554,9 @@ class PptxExporter:
 
 
 __all__ = [
+    "SUPPORTED_ENGLISH_LOCALES",
+    "DEFAULT_ENGLISH_LOCALE",
+    "normalize_english_locale",
     "ASVG_NS",
     "A_NS",
     "P14_NS",

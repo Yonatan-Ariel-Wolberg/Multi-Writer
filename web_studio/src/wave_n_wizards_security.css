@@ -335,3 +335,134 @@
             display: inline-block;
             border: 1px solid rgba(15, 23, 42, 0.2);
         }
+
+        /* =====================================================================
+           UK English / AI Signature, Watermark & Humaniser Panel +
+           3-Source Typeset Studio Thesis Compiler Bar
+           ===================================================================== */
+
+        .mw-wm-panel {
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .mw-wm-disclaimer {
+            background: var(--primary-soft);
+            border: 1px solid var(--primary-border);
+            color: var(--text-main);
+            border-radius: 8px;
+            padding: 7px 10px;
+            font-size: 0.75rem;
+            line-height: 1.4;
+        }
+        .mw-wm-temporal-badge {
+            background: rgba(31, 132, 90, 0.09);
+            border: 1px solid rgba(31, 132, 90, 0.35);
+            color: var(--text-main);
+            border-radius: 8px;
+            padding: 6px 10px;
+            font-size: 0.73rem;
+            line-height: 1.38;
+        }
+        .mw-wm-abstention {
+            background: rgba(245, 158, 11, 0.12);
+            border: 1px solid rgba(245, 158, 11, 0.5);
+            color: var(--text-strong);
+            border-radius: 8px;
+            padding: 7px 10px;
+            font-size: 0.74rem;
+            line-height: 1.4;
+        }
+        .mw-wm-asymmetries {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 7px 10px;
+            font-size: 0.72rem;
+            line-height: 1.42;
+            color: var(--text-main);
+        }
+        .mw-c2pa-drawer {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 8px 10px;
+        }
+        .mw-c2pa-badge-safe {
+            display: inline-block;
+            padding: 1px 6px;
+            border-radius: 999px;
+            font-size: 0.66rem;
+            font-weight: 700;
+            background: rgba(31, 132, 90, 0.14);
+            color: var(--emerald-text);
+        }
+        .mw-c2pa-badge-nc {
+            display: inline-block;
+            padding: 1px 6px;
+            border-radius: 999px;
+            font-size: 0.66rem;
+            font-weight: 700;
+            background: rgba(244, 63, 94, 0.14);
+            color: #be123c;
+        }
+        .mw-wm-axes-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+            gap: 8px;
+        }
+        .mw-wm-axis-card {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 8px 10px;
+            font-size: 0.76rem;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+        .mw-wm-axis-card.flagged {
+            border-color: rgba(245, 158, 11, 0.55);
+            background: rgba(245, 158, 11, 0.06);
+        }
+        .mw-wm-axis-card.clean {
+            border-color: rgba(31, 132, 90, 0.35);
+        }
+        .mw-thesis-bar {
+            background: var(--bg-surface-alt);
+            border-bottom: 1px solid var(--border);
+            padding: 9px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+            font-size: 0.77rem;
+        }
+        .mw-thesis-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+        }
+        .mw-thesis-cli-box {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            background: var(--bg-canvas);
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            padding: 6px 10px;
+        }
+        .mw-thesis-cli-code {
+            font-family: "JetBrains Mono", Consolas, monospace;
+            font-size: 0.73rem;
+            color: var(--code-accent);
+            flex: 1;
+            min-width: 240px;
+            word-break: break-all;
+        }

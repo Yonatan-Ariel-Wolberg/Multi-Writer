@@ -35,6 +35,152 @@ _ABBREV_PATTERN = re.compile(
 )
 
 
+_LATEX_MATH_ENV_OPEN_RE = re.compile(
+    r"\\begin\{(equation|align|gather|multline|eqnarray|math|displaymath)\*?\}"
+)
+
+
+def _replace_delimited_linear(text: str, open_delim: str, close_delim: str, repl: str = " ") -> str:
+    """Strictly O(N) non-backtracking replacement for paired ``open_delim ... close_delim`` spans."""
+    if open_delim not in text:
+        return text
+    out = []
+    pos = 0
+    n = len(text)
+    olen = len(open_delim)
+    clen = len(close_delim)
+    while pos < n:
+        start = text.find(open_delim, pos)
+        if start == -1:
+            out.append(text[pos:])
+            break
+        end = text.find(close_delim, start + olen)
+        if end == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:start])
+        out.append(repl)
+        pos = end + clen
+    return "".join(out)
+
+
+def _strip_html_tags_linear(text: str) -> str:
+    """Strictly O(N) HTML/XML tag stripper (replaces ``<[^>]+>`` without quadratic backtracking)."""
+    if "<" not in text:
+        return text
+    out = []
+    pos = 0
+    n = len(text)
+    next_gt = -2
+    while pos < n:
+        lt = text.find("<", pos)
+        if lt == -1:
+            out.append(text[pos:])
+            break
+        if next_gt != -1 and next_gt < lt + 1:
+            next_gt = text.find(">", lt + 1)
+        if next_gt == -1:
+            out.append(text[pos:])
+            break
+        if next_gt == lt + 1:
+            out.append(text[pos : lt + 1])
+            pos = lt + 1
+            continue
+        out.append(text[pos:lt])
+        out.append(" ")
+        pos = next_gt + 1
+    return "".join(out)
+
+
+def _strip_latex_math_envs_linear(text: str) -> str:
+    """Strictly O(N) display math environment stripper with failed-env tracking."""
+    if "\\begin{" not in text or "\\end{" not in text:
+        return text
+    out = []
+    failed_envs = set()
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = _LATEX_MATH_ENV_OPEN_RE.search(text, pos)
+        if not m:
+            out.append(text[pos:])
+            break
+        env_full = m.group(0)[7:-1]  # strip '\begin{' and '}'
+        if env_full in failed_envs:
+            out.append(text[pos : m.end()])
+            pos = m.end()
+            continue
+        end_tag = f"\\end{{{env_full}}}"
+        end_idx = text.find(end_tag, m.end())
+        if end_idx == -1:
+            failed_envs.add(env_full)
+            out.append(text[pos : m.end()])
+            pos = m.end()
+            continue
+        out.append(text[pos : m.start()])
+        out.append(" ")
+        pos = end_idx + len(end_tag)
+    return "".join(out)
+
+
+def _strip_md_links_linear(text: str, *, images: bool) -> str:
+    """Strictly O(N) monotonic close-watermark scanner replacing ``![alt](url)`` or ``[label](url)``."""
+    open_tok = "![" if images else "["
+    if open_tok not in text or "](" not in text:
+        return text
+    out = []
+    pos = 0
+    n = len(text)
+    olen = len(open_tok)
+    next_rb = -2
+    next_rp = -2
+    while pos < n:
+        idx = text.find(open_tok, pos)
+        if idx == -1:
+            out.append(text[pos:])
+            break
+        if next_rb != -1 and next_rb < idx + olen:
+            next_rb = text.find("]", idx + olen)
+        if next_rb == -1:
+            out.append(text[pos:])
+            break
+        if (not images and next_rb == idx + olen) or next_rb + 1 >= n or text[next_rb + 1] != "(":
+            out.append(text[pos : idx + olen])
+            pos = idx + olen
+            continue
+        if next_rp != -1 and next_rp < next_rb + 2:
+            next_rp = text.find(")", next_rb + 2)
+        if next_rp == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:idx])
+        out.append(" " if images else text[idx + olen : next_rb])
+        pos = next_rp + 1
+    return "".join(out)
+
+
+_LATEX_META_CMD_LINEAR_RE = re.compile(
+    r"\\(?:documentclass|usepackage|bibliography|bibliographystyle|label|ref|eqref|pageref|"
+    r"cite[a-z]*|input|include|graphicspath|includegraphics|hspace|vspace|setlength|"
+    r"newcommand|renewcommand|begin|end)\*?(?:\[[^\[\]]*\])?(?:\{[^{}]*\})*"
+)
+_LATEX_PROSE_CMD_LINEAR_RE = re.compile(r"\\[A-Za-z]+\*?(?:\[[^\[\]]*\])?\{([^{}]*)\}")
+
+
+def _strip_latex_meta_cmds_linear(text: str) -> str:
+    """Strictly O(N) C-speed stripper for non-prose LaTeX meta commands & args (non-nested brackets/braces)."""
+    if "\\" not in text:
+        return text
+    return _LATEX_META_CMD_LINEAR_RE.sub(" ", text)
+
+
+def _unwrap_latex_prose_cmds_linear(text: str) -> str:
+    """Strictly O(N) C-speed pass unwrapping ``\\cmd*?[opt]{inner}`` without nested brackets/braces."""
+    if "\\" not in text or "{" not in text or "}" not in text:
+        return text
+    return _LATEX_PROSE_CMD_LINEAR_RE.sub(r" \1 ", text)
+
+
 def strip_markup_for_readability(text: str) -> str:
     """
     Strips Markdown and LaTeX markup (code blocks, math, commands, citations, links, headings)
@@ -45,58 +191,75 @@ def strip_markup_for_readability(text: str) -> str:
 
     s = text
 
-    # 1. Remove fenced code blocks and inline code
-    s = re.sub(r'```[\s\S]*?```', ' ', s)
-    s = re.sub(r'`[^`\n]+`', ' ', s)
+    # 1. Remove fenced code blocks and inline code (strictly O(N))
+    if "`" in s:
+        s = _replace_delimited_linear(s, "```", "```", " ")
+        if "`" in s:
+            s = re.sub(r'`[^`\n]+`', ' ', s)
 
-    # 2. Remove HTML comments and tags
-    s = re.sub(r'<!--[\s\S]*?-->', ' ', s)
-    s = re.sub(r'<[^>]+>', ' ', s)
+    # 2. Remove HTML comments and tags (strictly O(N))
+    if "<" in s:
+        s = _replace_delimited_linear(s, "<!--", "-->", " ")
+        s = _strip_html_tags_linear(s)
 
     # 3. Remove LaTeX comments (unescaped % to end of line)
-    s = re.sub(r'(?<!\\)%[^\n]*', '', s)
+    if "%" in s:
+        s = re.sub(r'(?<!\\)%[^\n]*', '', s)
 
-    # 4. Remove LaTeX display & inline math environments
-    s = re.sub(r'\\begin\{(?:equation|align|gather|multline|eqnarray|math|displaymath)\*?\}[\s\S]*?\\end\{(?:equation|align|gather|multline|eqnarray|math|displaymath)\*?\}', ' ', s)
-    s = re.sub(r'\$\$[\s\S]*?\$\$', ' ', s)
-    s = re.sub(r'\\\[[\s\S]*?\\\]', ' ', s)
-    s = re.sub(r'(?<!\\)\$[^$\n]+\$', ' ', s)
+    # 4. Remove LaTeX display & inline math environments (strictly O(N))
+    if "\\" in s:
+        s = _strip_latex_math_envs_linear(s)
+        s = _replace_delimited_linear(s, "\\[", "\\]", " ")
+    if "$" in s:
+        s = _replace_delimited_linear(s, "$$", "$$", " ")
+        if "$" in s:
+            s = re.sub(r'(?<!\\)\$[^$\n]+\$', ' ', s)
 
-    # 5. Remove non-prose LaTeX preamble/meta commands & arguments
-    s = re.sub(
-        r'\\(?:documentclass|usepackage|bibliography|bibliographystyle|label|ref|eqref|pageref|cite[a-z]*|input|include|graphicspath|includegraphics|hspace|vspace|setlength|newcommand|renewcommand|begin|end)\*?(?:\[[^\]]*\])?(?:\{[^}]*\})*',
-        ' ',
-        s,
-    )
+    # 5. Remove non-prose LaTeX preamble/meta commands & arguments (strictly O(N))
+    if "\\" in s:
+        s = _strip_latex_meta_cmds_linear(s)
 
-    # 6. Unwrap prose-bearing LaTeX commands (\textbf{word}, \emph{word}, \section{Title}, \title{...}, etc.)
-    # Bounded 3-pass unwrapping handles nested formatting (e.g. \section{\emph{Title}}) without backtracking risk.
-    for _ in range(3):
-        prev = s
-        s = re.sub(r'\\[A-Za-z]+\*?(?:\[[^\]]*\])?\{([^{}]*)\}', r' \1 ', s)
-        if s == prev:
-            break
+        # 6. Unwrap prose-bearing LaTeX commands (\textbf{word}, \emph{word}, \section{Title}, \title{...}, etc.)
+        # Bounded 3-pass O(N) unwrapping handles nested formatting (e.g. \section{\emph{Title}}) without backtracking risk.
+        if "\\" in s and "{" in s and "}" in s:
+            for _ in range(3):
+                prev = s
+                s = _unwrap_latex_prose_cmds_linear(s)
+                if s == prev:
+                    break
 
-    # 7. Strip remaining bare LaTeX commands and stray braces
-    s = re.sub(r'\\[A-Za-z]+\*?', ' ', s)
-    s = re.sub(r'\\\\', ' ', s)
-    s = s.replace('{', ' ').replace('}', ' ')
+        # 7. Strip remaining bare LaTeX commands and stray braces
+        if "\\" in s:
+            s = re.sub(r'\\[A-Za-z]+\*?', ' ', s)
+            s = s.replace('\\\\', ' ')
+    if "{" in s:
+        s = s.replace('{', ' ')
+    if "}" in s:
+        s = s.replace('}', ' ')
 
-    # 8. Strip Markdown formatting while keeping link text and prose
-    s = re.sub(r'!\[[^\]]*\]\([^)]*\)', ' ', s)           # images
-    s = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', s)        # links -> anchor text
-    s = re.sub(r'\[@[^\]]+\]', '', s)                     # pandoc citations [@key]
-    s = re.sub(r'(?m)^\s*#{1,6}\s+', '', s)               # heading hashes
-    s = re.sub(r'(?m)^\s*>\s?', '', s)                    # blockquotes
-    s = re.sub(r'(?m)^\s*(?:[-*_]\s*){3,}$', ' ', s)      # horizontal rules
-    s = re.sub(r'\*\*([^*]+)\*\*', r'\1', s)
-    s = re.sub(r'__([^_]+)__', r'\1', s)
-    s = re.sub(r'\*([^*]+)\*', r'\1', s)
-    s = re.sub(r'~~([^~]+)~~', r'\1', s)
+    # 8. Strip Markdown formatting while keeping link text and prose (strictly O(N))
+    if "[" in s:
+        s = _strip_md_links_linear(s, images=True)
+        s = _strip_md_links_linear(s, images=False)
+        s = _replace_delimited_linear(s, "[@", "]", "")
+    if "#" in s:
+        s = re.sub(r'(?m)^\s*#{1,6}\s+', '', s)               # heading hashes
+    if ">" in s:
+        s = re.sub(r'(?m)^\s*>\s?', '', s)                    # blockquotes
+    if "-" in s or "*" in s or "_" in s:
+        s = re.sub(r'(?m)^\s*(?:[-*_]\s*){3,}$', ' ', s)      # horizontal rules
+    if "*" in s:
+        s = re.sub(r'\*\*([^*]+)\*\*', r'\1', s)
+        s = re.sub(r'\*([^*]+)\*', r'\1', s)
+    if "_" in s:
+        s = re.sub(r'__([^_]+)__', r'\1', s)
+    if "~" in s:
+        s = re.sub(r'~~([^~]+)~~', r'\1', s)
 
     # Collapse excess spaces while preserving paragraph breaks
     s = re.sub(r'[ \t]+', ' ', s)
-    s = re.sub(r'\n{3,}', '\n\n', s)
+    if "\n\n\n" in s:
+        s = re.sub(r'\n{3,}', '\n\n', s)
     return s.strip()
 
 
