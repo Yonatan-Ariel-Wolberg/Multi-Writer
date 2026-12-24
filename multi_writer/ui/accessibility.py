@@ -113,7 +113,7 @@ def _humanize_object_name(obj_name: str) -> str:
 
 def _match_tracked_class(widget: Any) -> Optional[str]:
     """Return canonical tracked Qt widget class name if `widget` matches, else `None`."""
-    if widget is None or isinstance(widget, _HeadlessStubWidget):
+    if widget is None or (_HeadlessStubWidget is not None and isinstance(widget, _HeadlessStubWidget)):
         return None
     if QT_AVAILABLE and QtWidgets is not None:
         for cls_name in TRACKED_WIDGET_CLASS_NAMES:
@@ -137,7 +137,7 @@ def _match_tracked_class(widget: Any) -> Optional[str]:
 def _is_walkable_widget(obj: Any) -> bool:
     if obj is None or isinstance(obj, (str, bytes, int, float, bool, list, dict, set, tuple)):
         return False
-    if isinstance(obj, _HeadlessStubWidget):
+    if _HeadlessStubWidget is not None and isinstance(obj, _HeadlessStubWidget):
         return False
     if QT_AVAILABLE and QtWidgets is not None and isinstance(obj, QtWidgets.QWidget):
         return True

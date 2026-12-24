@@ -446,7 +446,12 @@ class TestRT7C4AndH3PptxExcelOverleafXXEAndChaos(unittest.TestCase):
                 TabularDataLoader.load_excel(bin_xlsx)
 
     def test_h3_direct_loaders_never_leak_raw_zip_zlib_unicode_or_parse_errors(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="mw_rt7_h3_") as td:
+        import gc
+        import sys as _sys
+        td_kwargs = {"prefix": "mw_rt7_h3_"}
+        if _sys.version_info >= (3, 10) and os.name == "nt":
+            td_kwargs["ignore_cleanup_errors"] = True
+        with tempfile.TemporaryDirectory(**td_kwargs) as td:
             corrupt_payloads = {
                 "empty": b"",
                 "not_zip": b"NOT A ZIP FILE AT ALL",

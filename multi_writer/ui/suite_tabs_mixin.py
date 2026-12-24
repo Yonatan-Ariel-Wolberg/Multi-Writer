@@ -1397,7 +1397,7 @@ class SuiteTabsMixin:
             self.slide_studio_tab = SlideDeckStudioTab(parent=self)
         except Exception as exc:
             log_suppressed(_logger, "SlideDeckStudioTab unavailable; mounting headless stub", exc)
-            self.slide_studio_tab = _HeadlessStubWidget(self)
+            self.slide_studio_tab = _HeadlessStubWidget(self) if _HeadlessStubWidget is not None else QWidget(self)
 
         if hasattr(self.slide_studio_tab, "slides_synced_to_markdown"):
             try:
@@ -1422,7 +1422,7 @@ class SuiteTabsMixin:
             self.notebook_studio_tab = NotebookStudioTab(parent=self)
         except Exception as exc:
             log_suppressed(_logger, "NotebookStudioTab unavailable; mounting headless stub", exc)
-            self.notebook_studio_tab = _HeadlessStubWidget(self)
+            self.notebook_studio_tab = _HeadlessStubWidget(self) if _HeadlessStubWidget is not None else QWidget(self)
 
         if hasattr(self.notebook_studio_tab, "insert_into_document"):
             try:
@@ -1451,7 +1451,7 @@ class SuiteTabsMixin:
             self.git_collab_panel = GitCollabPanel(repo_path=proj_root, parent=self)
         except Exception as exc:
             log_suppressed(_logger, "GitCollabPanel unavailable; mounting headless stub", exc)
-            self.git_collab_panel = _HeadlessStubWidget(self)
+            self.git_collab_panel = _HeadlessStubWidget(self) if _HeadlessStubWidget is not None else QWidget(self)
 
         if hasattr(self.git_collab_panel, "status_message"):
             try:
@@ -1506,7 +1506,7 @@ class SuiteTabsMixin:
             )
         except Exception as exc:
             log_suppressed(_logger, "ProjectFileExplorerDock unavailable; mounting headless stub", exc)
-            self.project_explorer_dock = _HeadlessStubWidget(self)
+            self.project_explorer_dock = _HeadlessStubWidget(self) if _HeadlessStubWidget is not None else QWidget(self)
             self.project_file_explorer = self.project_explorer_dock
 
         if hasattr(self, "addDockWidget") and hasattr(Qt, "DockWidgetArea"):

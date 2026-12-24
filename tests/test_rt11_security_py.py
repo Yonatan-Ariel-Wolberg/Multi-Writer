@@ -37,10 +37,15 @@ Permanent regression suite covering ALL 5 confirmed Python Red-Team Round 11 bre
 from __future__ import annotations
 
 import os
-import resource
+import sys
 import tempfile
 import time
 import unittest
+
+try:
+    import resource
+except ImportError:
+    resource = None  # Windows stdlib has no `resource` module
 
 from multi_writer.data_studio.dataset import TabularDataset
 from multi_writer.data_studio.sql_studio import (
@@ -54,7 +59,7 @@ from multi_writer.references.manager import ReferenceItem
 
 
 def _current_rss_mib() -> float:
-    """Return current process RSS in MiB (Linux /proc/self/statm with ru_maxrss fallback)."""
+    """Return current process RSS in MiB (Linux /proc/self/statm, macOS/Unix ru_maxrss, Windows 0.0)."""
     statm_path = "/proc/self/statm"
     if os.path.isfile(statm_path):
         try:
@@ -63,8 +68,11 @@ def _current_rss_mib() -> float:
                 if len(parts) >= 2:
                     return (int(parts[1]) * os.sysconf("SC_PAGE_SIZE")) / (1024.0 * 1024.0)
         except OSError:
-            return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+            pass
+    if resource is None:
+        return 0.0
+    divisor = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / divisor
 
 
 class TestRT11C1NewhelpAndLuaTeXPrimitives(unittest.TestCase):
