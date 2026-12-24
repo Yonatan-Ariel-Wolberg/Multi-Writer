@@ -228,11 +228,29 @@ jobs:
           $HkcuUninstall = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Multi-Writer"
           if (-not (Test-Path -LiteralPath $HkcuUninstall)) { throw "Missing expected HKCU uninstall key at $HkcuUninstall" }
 
-          # 2. Headless CLI smoke + CipherGate v2 AEAD & RFC 8439 KAT + optional PySide6 offscreen smoke
+          # 2. Headless CLI smoke + Rootless Guard proof + CipherGate v2 AEAD & RFC 8439 KAT + PySide6 offscreen smoke
           & $VenvCli --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "multiwriter --help failed" }
-          & $VenvCli doctor --json | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "multiwriter doctor --json failed" }
+          $IsWinAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          $DocOut = (& $VenvCli doctor --json 2>&1 | Out-String)
+          if ($IsWinAdmin) {
+            if ($LASTEXITCODE -eq 0) { throw "Rootless guard failed: multiwriter doctor --json unexpectedly allowed elevated Windows Administrator execution" }
+            if ($DocOut -notmatch "ROOTLESS|Administrator|unprivileged") {
+              throw "Expected rootless policy refusal on elevated Windows CI runner, got: $DocOut"
+            }
+            Write-Host "Windows Rootless Guard LIVE PROOF: multiwriter doctor --json refused elevated runneradmin token (PASS)"
+            $UnprivDocCode = @'
+          from unittest import mock
+          from multiwriter.cli import main as cli_main
+          with mock.patch("multi_writer.core.doctor._is_windows_admin_default", return_value=False):
+              rc = cli_main(["doctor", "--json"])
+          assert rc == 0, f"Unprivileged multiwriter doctor --json failed with rc={rc}"
+          '@
+            & $VenvPy -c $UnprivDocCode | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Unprivileged multiwriter doctor --json failed" }
+          } else {
+            if ($LASTEXITCODE -ne 0) { throw "multiwriter doctor --json failed: $DocOut" }
+          }
           & $VenvPy -m unittest (Join-Path $env:GITHUB_WORKSPACE "tests\test_waveU_crypto_kat_bootstrap_ci.py") -v
           if ($LASTEXITCODE -ne 0) { throw "Wave U crypto/bootstrap test suite failed" }
 
