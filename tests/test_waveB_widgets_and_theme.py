@@ -29,6 +29,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from multi_writer.core.project import BinderItem, MultiWriterProject
+from tests.qt_test_helpers import emit_button_clicked_false
 from multi_writer.data_studio.asset_shelf import (
     FigureTableAssetShelfDock,
     ShelfAsset,
@@ -285,10 +286,10 @@ class TestP0_11_DataStudioPreviewPresetsWorkbookAndInsert(_WaveBBaseTest):
         widget.load_dataset(self.ds)
 
         # Simulate Qt6 QPushButton.clicked(False)
-        widget.btn_wb_sync_ds.clicked.emit(False)
+        emit_button_clicked_false(widget.btn_wb_sync_ds)
         self.assertEqual(widget.workbook.get_sheet("Sheet1").get_value(0, 0), "Group")
 
-        widget.btn_dash_refresh.clicked.emit(False)
+        emit_button_clicked_false(widget.btn_dash_refresh)
         self.assertIsNotNone(widget.dashboard)
 
         # Simulate Qt6 4-arg currentCellChanged and 1-arg currentTextChanged
@@ -438,7 +439,7 @@ class TestP0_12_And_P0_13_PlottrAndCharacters(_WaveBBaseTest):
         self.assertEqual(len(tab.get_visible_cards()), 1)
 
         # Qt6 QPushButton.clicked emits False; must still refresh matrix and restore all 2 cards!
-        tab.btn_clear_filters.clicked.emit(False)
+        emit_button_clicked_false(tab.btn_clear_filters)
         self.assertEqual(len(tab.get_visible_cards()), 2)
 
     def test_plottr_drop_event_uses_copy_action_and_preserves_both_swapped_cells(self):
@@ -517,7 +518,7 @@ class TestP0_12_And_P0_13_PlottrAndCharacters(_WaveBBaseTest):
 
         # Qt6 clicked(False) must still pass show_popup=True to _save_sheet!
         with mock.patch.object(CharMessageBox, "information") as mock_info:
-            tab.btn_save_sheet.clicked.emit(False)
+            emit_button_clicked_false(tab.btn_save_sheet)
             mock_info.assert_called_once()
 
         # save_current_if_dirty returns False when clean, True and saves silently when dirty

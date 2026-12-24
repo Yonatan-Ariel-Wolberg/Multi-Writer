@@ -584,7 +584,10 @@ class TestNotebookStudioTabUI(unittest.TestCase):
         self.assertTrue(len(statuses) >= 4)
 
         # Inline outputs rendered on cell cards
-        self.assertIn("<h1>Notebook Title</h1>", self.tab._cell_cards[0].output_view.toHtml())
+        self.assertRegex(
+            self.tab._cell_cards[0].output_view.toHtml(),
+            r"(?s)<h1\b[^>]*>.*?Notebook Title.*?</h1>",
+        )
         self.assertIn("beta=45", self.tab._cell_cards[2].output_view.toHtml())
         self.assertIn("<table", self.tab._cell_cards[2].output_view.toHtml())
         self.assertIn("DDD-Africa", self.tab._cell_cards[3].output_view.toHtml())

@@ -448,6 +448,7 @@ class TestP0_18HonestBuiltinAndCompilerHardening(unittest.TestCase):
             iso_env = {
                 "PATH": "",
                 "HOME": fake_home,
+                "USERPROFILE": fake_home,
                 "LOCALAPPDATA": os.path.join(tmp, "empty_la"),
                 "ProgramFiles": os.path.join(tmp, "empty_pf"),
                 "ProgramFiles(x86)": os.path.join(tmp, "empty_pf86"),
@@ -1246,6 +1247,7 @@ class TestP1HardeningRasterizerTikzOmmlAndLatexEditor(unittest.TestCase):
             base_env = {
                 "PATH": bare_bin,
                 "HOME": fake_home,
+                "USERPROFILE": fake_home,
                 "LOCALAPPDATA": os.path.join(tmp, "empty_la"),
                 "ProgramFiles": os.path.join(tmp, "empty_pf"),
                 "ProgramFiles(x86)": os.path.join(tmp, "empty_pf86"),

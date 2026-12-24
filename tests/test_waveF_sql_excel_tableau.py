@@ -26,7 +26,7 @@ from multi_writer.data_studio.dataset import TabularDataset
 from multi_writer.data_studio.sql_studio import OfflineSqlEngine, SqlStudioPanel
 from multi_writer.data_studio.xlsx_export import XlsxExporter
 from multi_writer.ui.theme import get_theme_tokens
-from tests.qt_test_helpers import cleanup_widget, ensure_qapplication
+from tests.qt_test_helpers import cleanup_widget, emit_button_clicked_false, ensure_qapplication
 
 
 def _sha256_file(path: str) -> str:
@@ -491,9 +491,9 @@ class TestWaveFQtAndHeadlessUI(unittest.TestCase):
         ensure_qapplication()
 
     def test_sql_studio_panel_ui_signals_exports_and_themes(self):
-        panel = SqlStudioPanel()
-        try:
-            with tempfile.TemporaryDirectory(prefix="mw_wF_panel_") as td:
+        with tempfile.TemporaryDirectory(prefix="mw_wF_panel_") as td:
+            panel = SqlStudioPanel()
+            try:
                 db_path = os.path.join(td, "clinical.db")
                 _create_sample_sqlite_db(db_path)
                 before_sha = _sha256_file(db_path)
@@ -548,8 +548,9 @@ class TestWaveFQtAndHeadlessUI(unittest.TestCase):
                     if mode == "sepia":
                         self.assertIn("#faf4e6", panel.txt_sql_editor.styleSheet().lower())
                         self.assertIn("#f5eedf", panel.lbl_sql_status.styleSheet().lower())
-        finally:
-            cleanup_widget(panel)
+            finally:
+                panel.shutdown()
+                cleanup_widget(panel)
 
     def test_data_studio_widget_sql_pivot_tableau_shelves_xlsx_and_themes(self):
         widget = DataStudioWidget()
@@ -593,7 +594,7 @@ class TestWaveFQtAndHeadlessUI(unittest.TestCase):
             widget.load_dataset(ds)
             widget.txt_calc_field_name.setText("Profit")
             widget.txt_calc_field_formula.setText("([Unit Price] - Cost) * Qty")
-            widget.btn_add_calc_field.clicked.emit(False)
+            emit_button_clicked_false(widget.btn_add_calc_field)
             self.assertIn("Profit", widget.dataset.columns)
             self.assertAlmostEqual(float(widget.dataset.get_column_values("Profit")[0]), 80.0, places=6)
 
@@ -613,7 +614,7 @@ class TestWaveFQtAndHeadlessUI(unittest.TestCase):
             cols_before = list(widget.dataset.columns)
             widget.txt_calc_field_name.setText("Hack")
             widget.txt_calc_field_formula.setText("__import__('os').system('id')")
-            widget.btn_add_calc_field.clicked.emit(False)
+            emit_button_clicked_false(widget.btn_add_calc_field)
             self.assertEqual(widget.dataset.columns, cols_before)
             self.assertIn("Error:", widget.lbl_calc_field_status.text())
 

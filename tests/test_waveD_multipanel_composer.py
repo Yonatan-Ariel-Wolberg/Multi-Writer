@@ -43,6 +43,7 @@ if REPO_ROOT not in sys.path:
 from PIL import Image
 
 from multi_writer.core.project import MultiWriterProject
+from tests.qt_test_helpers import emit_button_clicked_false
 from multi_writer.data_studio.data_viewer_widget import DataStudioWidget
 from multi_writer.data_studio.dataset import TabularDataset
 from multi_writer.data_studio.plotter import (
@@ -472,7 +473,7 @@ class TestWaveDInteractiveMultiPanelComposerUI(unittest.TestCase):
                 widget.insert_plot_requested.connect(lambda md, tex: emitted.append((md, tex)))
 
                 # Exercise real-Qt clicked(False) signal path on the Insert LaTeX Subfigures button!
-                widget.btn_composer_insert_latex.clicked.emit(False)
+                emit_button_clicked_false(widget.btn_composer_insert_latex)
                 self.assertEqual(len(emitted), 1)
                 md_out, tex_out = emitted[0]
 
@@ -496,14 +497,14 @@ class TestWaveDInteractiveMultiPanelComposerUI(unittest.TestCase):
                 self.assertIn("Panel D:", md_out)
 
                 # Test clicked(False) on Add/Up/Down/Compose/Toggle buttons never crashes or passes False as label
-                widget.btn_composer_add.clicked.emit(False)
+                emit_button_clicked_false(widget.btn_composer_add)
                 self.assertEqual(len(widget._panel_tray), 5)
                 self.assertEqual(widget._panel_tray[-1]["label"], "E")
-                widget.btn_composer_compose.clicked.emit(False)
+                emit_button_clicked_false(widget.btn_composer_compose)
                 self.assertIn('data-panel="E"', widget.last_svg)
-                widget.btn_toggle_composer.clicked.emit(False)
+                emit_button_clicked_false(widget.btn_toggle_composer)
                 self.assertFalse(widget._composer_expanded)
-                widget.btn_toggle_composer.clicked.emit(False)
+                emit_button_clicked_false(widget.btn_toggle_composer)
                 self.assertTrue(widget._composer_expanded)
             finally:
                 cleanup_widget(widget)

@@ -34,6 +34,7 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from multi_writer.core.project import MultiWriterProject
+from tests.qt_test_helpers import emit_button_clicked_false
 from multi_writer.ui import (
     assistant_pane as assistant_pane_mod,
     command_palette as command_palette_mod,
@@ -343,7 +344,7 @@ class TestWaveBStudioDialogsAndSvgFallback(unittest.TestCase):
         self.assertGreater(len(initial_top), 0)
 
         # Simulate real Qt QPushButton.clicked(bool=False) emission!
-        dlg.btn_refresh.clicked.emit(False)
+        emit_button_clicked_false(dlg.btn_refresh)
         after_top = list(dlg.last_analysis.get("top_words", []))
         self.assertEqual(len(after_top), len(initial_top))
         self.assertGreater(len(after_top), 0, "btn_refresh.clicked(False) must NOT pass top_n=0")

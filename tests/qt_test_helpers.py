@@ -174,6 +174,30 @@ def cleanup_mainwindow(win: Any) -> None:
     process_qt_events()
 
 
+def emit_button_clicked_false(btn: Any) -> None:
+    """Trigger a QPushButton click delivering `clicked(bool=False)` on BOTH real PySide6 and headless stubs."""
+    if qt_compat.QT_AVAILABLE and callable(getattr(btn, "click", None)):
+        btn.click()
+        return
+    btn.clicked.emit(False)
+
+
+def move_editor_cursor_to_end(editor_widget: Any) -> None:
+    """Move a QTextEdit/QPlainTextEdit cursor to document end on real PySide6 (headless stubs default to end)."""
+    inner = getattr(editor_widget, "editor", editor_widget)
+    if inner is None or not callable(getattr(inner, "textCursor", None)):
+        return
+    qt_gui = getattr(qt_compat, "QtGui", None)
+    qtc = getattr(qt_gui, "QTextCursor", None) if qt_gui is not None else None
+    end_op = getattr(getattr(qtc, "MoveOperation", None), "End", None)
+    if end_op is None:
+        return
+    cur = inner.textCursor()
+    if callable(getattr(cur, "movePosition", None)) and callable(getattr(inner, "setTextCursor", None)):
+        cur.movePosition(end_op)
+        inner.setTextCursor(cur)
+
+
 __all__ = [
     "ensure_qapplication",
     "process_qt_events",
@@ -181,4 +205,6 @@ __all__ = [
     "make_close_event",
     "cleanup_widget",
     "cleanup_mainwindow",
+    "emit_button_clicked_false",
+    "move_editor_cursor_to_end",
 ]

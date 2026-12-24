@@ -27,6 +27,7 @@ from multi_writer.core.review_comments import (
     ReviewManager,
     TrackChange,
 )
+from tests.qt_test_helpers import move_editor_cursor_to_end
 from multi_writer.analysis.readability_linter import (
     HIGHLIGHT_COLORS,
     ReadabilityStyleLinter,
@@ -428,6 +429,7 @@ class TestMarkdownStudioProUpgrades(unittest.TestCase):
 
             # Slash command autocomplete + apply
             ed.set_text("Intro\n/cal")
+            move_editor_cursor_to_end(ed)
             cands = ed.trigger_autocomplete()
             self.assertEqual(cands, ["/callout"])
             self.assertTrue(ed.apply_completion("/callout"))
@@ -652,21 +654,25 @@ class TestOverleafLaTeXStudioProUpgrades(unittest.TestCase):
             ed = OverleafLaTeXEditor()
             ed.set_project_dir(tmpdir)
 
-            ed.set_text("\\begin{ali")
+            def _set_and_move_end(text: str) -> None:
+                ed.set_text(text)
+                move_editor_cursor_to_end(ed)
+
+            _set_and_move_end("\\begin{ali")
             env_cands = ed.trigger_autocomplete()
             self.assertIn("align", env_cands)
             self.assertTrue(ed.apply_completion("align"))
             self.assertIn("\\begin{align}", ed.get_text())
             self.assertIn("\\end{align}", ed.get_text())
 
-            ed.set_text("\\includegraphics{workflow")
+            _set_and_move_end("\\includegraphics{workflow")
             fig_cands = ed.trigger_autocomplete()
             self.assertIn("assets/workflow_arch.svg", fig_cands)
             self.assertTrue(ed.apply_completion("assets/workflow_arch.svg"))
             self.assertIn("\\includegraphics{assets/workflow_arch.svg}", ed.get_text())
 
             # Slash command inside LaTeX editor expands to LaTeX markup!
-            ed.set_text("Section body\n/equ")
+            _set_and_move_end("Section body\n/equ")
             sl_cands = ed.trigger_autocomplete()
             self.assertEqual(sl_cands, ["/equation"])
             self.assertTrue(ed.apply_completion("/equation"))

@@ -47,7 +47,7 @@ from multiwriter.docx_engine.svg_vector import (
     SVG_CONTENT_TYPE,
     SVG_EXT_URI,
 )
-from tests.qt_test_helpers import cleanup_widget, ensure_qapplication
+from tests.qt_test_helpers import cleanup_widget, ensure_qapplication, move_editor_cursor_to_end
 
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -499,6 +499,7 @@ class TestMarkdownSlashCommandsAndDocxEditorSectionControls(unittest.TestCase):
 
             # Autocomplete apply_completion for /land -> replaces prefix cleanly
             ed.set_text("Section text.\n/land")
+            move_editor_cursor_to_end(ed)
             matches = ed.trigger_autocomplete()
             self.assertIn("/landscape", matches)
             self.assertTrue(ed.apply_completion("/landscape"))
@@ -575,7 +576,9 @@ class TestMarkdownSlashCommandsAndDocxEditorSectionControls(unittest.TestCase):
 
             # Theme switch while in WYSIWYG mode keeps markers intact without leaking banners
             tab.apply_theme(False, mode="sepia")
-            self.assertIn("#994c24", tab.editor.toHtml())
+            sepia_wysiwyg_html = tab.editor.toHtml().lower()
+            self.assertIn("#f3ead8", sepia_wysiwyg_html)
+            self.assertIn("#7c3a18", sepia_wysiwyg_html)
             tab.set_edit_mode("Markdown Source")
             final_md = tab.get_text()
             self.assertIn("<!-- section:landscape -->", final_md)

@@ -719,7 +719,12 @@ class TestRetranslateWidgetTreeRealisticMock(unittest.TestCase):
             # Verify RTL/LTR layout direction
             expected_dir = "rtl" if loc in ("ar", "he") else "ltr"
             self.assertEqual(getattr(win, "_mw_layout_direction", None), expected_dir)
-            self.assertEqual(win.layoutDirection(), expected_dir)
+            expected_ld = (
+                (Qt.LayoutDirection.RightToLeft if expected_dir == "rtl" else Qt.LayoutDirection.LeftToRight)
+                if QT_AVAILABLE
+                else expected_dir
+            )
+            self.assertEqual(win.layoutDirection(), expected_ld)
 
             # Verify ALL 8 top-level menus changed
             top_titles = [m.title() for m in win.menuBar()._menus]

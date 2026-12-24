@@ -50,11 +50,13 @@ from .headless_qt import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
+    QWidget,
     Qt,
     _HeadlessStubWidget,
 )
@@ -62,6 +64,23 @@ from .theme import apply_compact_viewport_ergonomics as _apply_compact_viewport_
 from .theme import get_theme_tokens
 
 _logger = get_logger("ui.suite_tabs_mixin")
+
+
+def _is_qt_wrapper_valid(obj: Any) -> bool:
+    """Return False if `obj` is None or a deleted PySide6/shiboken6 C++ wrapper."""
+    if obj is None:
+        return False
+    try:
+        import shiboken6  # type: ignore
+
+        is_valid = getattr(shiboken6, "isValid", None)
+        if callable(is_valid) and hasattr(obj, "metaObject"):
+            return bool(is_valid(obj))
+    except ImportError:
+        return True
+    except Exception as exc:
+        log_suppressed(_logger, "shiboken6.isValid() probe failed", exc)
+    return True
 
 
 def _safe_slug(name: str, fallback: str = "manuscript") -> str:
@@ -1568,6 +1587,21 @@ class SuiteTabsMixin:
                     except Exception as exc:
                         log_suppressed(_logger, f"Failed binding project explorer hook on {hook_name}", exc)
 
+            # Guard _rebuild_recent_projects_menu against PySide6 6.10 QMenu wrapper lifetime edge cases
+            orig_rebuild_recent = getattr(self, "_rebuild_recent_projects_menu", None)
+            if callable(orig_rebuild_recent):
+                def _wrap_rebuild_recent(fn: Any) -> Any:
+                    @functools.wraps(fn)
+                    def _safe_rebuild_recent(*args: Any, **kwargs: Any) -> Any:
+                        self._ensure_recent_projects_menu_alive()
+                        return fn(*args, **kwargs)
+                    return _safe_rebuild_recent
+
+                try:
+                    setattr(self, "_rebuild_recent_projects_menu", _wrap_rebuild_recent(orig_rebuild_recent))
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed binding safe _rebuild_recent_projects_menu wrapper", exc)
+
     def _on_project_explorer_visibility_changed(self, visible: bool) -> None:
         self.project_explorer_visible = bool(visible)
         act = getattr(self, "act_toggle_project_explorer", None)
@@ -2623,6 +2657,154 @@ class SuiteTabsMixin:
         if menu_import is not None:
             self._populate_suite_import_menu(menu_import)
 
+        # Retain strong Python references to File menu & submenus before _create_menus() exits (PySide6 6.10 GC guard)
+        extra_file_menus: List[Any] = [menu_export]
+        if menu_import is not None:
+            extra_file_menus.append(menu_import)
+        if callable(getattr(menu_export, "parent", None)):
+            try:
+                p_menu = menu_export.parent()
+                if p_menu is not None:
+                    extra_file_menus.append(p_menu)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed inspecting menu_export.parent() for retention", exc)
+        self._retain_menubar_hierarchy(extra_menus=extra_file_menus)
+
+    def _retain_menubar_hierarchy(self, extra_menus: Optional[List[Any]] = None) -> None:
+        """Keep strong Python references to all QMenuBar / QMenu / popup menus on `self`.
+
+        In PySide6 6.10+, local `QMenu` variables returned by `QMenuBar.addMenu(str)` inside
+        `MainWindow._create_menus()` can have their C++ objects destroyed when the local scope
+        exits unless retained on `self`. Keeping strong references here prevents premature
+        deletion of `&File` (and its child `recent_projects_menu`) with zero edits to
+        `main_window.py`.
+        """
+        retained = getattr(self, "_retained_menus", None)
+        if not isinstance(retained, list):
+            retained = []
+            self._retained_menus = retained
+        seen_ids = getattr(self, "_retained_menu_ids", None)
+        if not isinstance(seen_ids, set):
+            seen_ids = set()
+            self._retained_menu_ids = seen_ids
+
+        def _keep(obj: Any) -> bool:
+            if obj is None or not _is_qt_wrapper_valid(obj):
+                return False
+            oid = id(obj)
+            if oid in seen_ids:
+                return False
+            seen_ids.add(oid)
+            retained.append(obj)
+            return True
+
+        def _walk_menu(menu: Any) -> None:
+            if menu is None or not _is_qt_wrapper_valid(menu):
+                return
+            _keep(menu)
+            if callable(getattr(menu, "menuAction", None)):
+                try:
+                    _keep(menu.menuAction())
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed retaining menuAction()", exc)
+            for sub in list(getattr(menu, "_submenus", []) or []):
+                _walk_menu(sub)
+            if callable(getattr(menu, "actions", None)):
+                try:
+                    for act in list(menu.actions()):
+                        _keep(act)
+                        sub_fn = getattr(act, "menu", None)
+                        if callable(sub_fn):
+                            sub = sub_fn()
+                            if sub is not None and sub is not menu:
+                                _walk_menu(sub)
+                except Exception as exc:
+                    log_suppressed(_logger, "Failed walking menu actions for retention", exc)
+
+        if callable(getattr(self, "menuBar", None)):
+            try:
+                mb = self.menuBar()
+                self._retained_menu_bar = mb
+                _keep(mb)
+                for m in list(getattr(mb, "_menus", []) or []):
+                    _walk_menu(m)
+                if callable(getattr(mb, "actions", None)):
+                    for act in list(mb.actions()):
+                        _keep(act)
+                        sub_fn = getattr(act, "menu", None)
+                        if callable(sub_fn):
+                            sub = sub_fn()
+                            if sub is not None:
+                                _walk_menu(sub)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed retaining menuBar hierarchy", exc)
+
+        for btn_attr in ("btn_binder_compact_menu", "btn_minimal_export", "btn_minimal_more", "btn_export"):
+            btn = getattr(self, btn_attr, None)
+            if btn is not None and callable(getattr(btn, "menu", None)):
+                try:
+                    popup = btn.menu()
+                    if popup is not None:
+                        _walk_menu(popup)
+                except Exception as exc:
+                    log_suppressed(_logger, f"Failed retaining popup menu on {btn_attr}", exc)
+
+        recent_menu = getattr(self, "recent_projects_menu", None)
+        if recent_menu is not None:
+            _walk_menu(recent_menu)
+
+        for extra in (extra_menus or []):
+            _walk_menu(extra)
+
+    def _ensure_recent_projects_menu_alive(self) -> None:
+        """Ensure `self.recent_projects_menu` points to a live QMenu before rebuilding it."""
+        menu = getattr(self, "recent_projects_menu", None)
+        if menu is None:
+            return
+        alive = _is_qt_wrapper_valid(menu)
+        if alive and callable(getattr(menu, "title", None)):
+            try:
+                menu.title()
+            except RuntimeError:
+                alive = False
+        if alive:
+            return
+
+        # Recover cleanly by locating or recreating 'Recent Projects' under '&File'
+        file_menu = None
+        if callable(getattr(self, "menuBar", None)):
+            try:
+                mb = self.menuBar()
+                top_menus: List[Any] = (
+                    list(mb._menus)
+                    if hasattr(mb, "_menus")
+                    else [
+                        act.menu()
+                        for act in mb.actions()
+                        if hasattr(act, "menu") and act.menu() is not None
+                    ]
+                )
+                for m in top_menus:
+                    if not _is_qt_wrapper_valid(m):
+                        continue
+                    title = str(m.title() if callable(getattr(m, "title", None)) else "").replace("&", "").strip().lower()
+                    if title == "file":
+                        file_menu = m
+                        break
+            except Exception as exc:
+                log_suppressed(_logger, "Failed scanning menuBar() while recovering recent_projects_menu", exc)
+
+        if file_menu is not None:
+            try:
+                rebuilt = QMenu("Recent Projects", file_menu)
+                file_menu.addMenu(rebuilt)
+                self.recent_projects_menu = rebuilt
+                self._retain_menubar_hierarchy(extra_menus=[file_menu, rebuilt])
+                return
+            except Exception as exc:
+                log_suppressed(_logger, "Failed recreating Recent Projects submenu under File", exc)
+        self.recent_projects_menu = None
+
     def _populate_suite_tools_menu(self, menu_tools: Any) -> None:
         """Append Slide Studio, Notebook Studio, and SQL Studio launchers to Tools menu."""
         if menu_tools is None:
@@ -2752,6 +2934,8 @@ class SuiteTabsMixin:
         # Wave J/K Insert menu & Wave I View menu wiring (zero edits to main_window.py)
         self._populate_suite_insert_menu()
         self._populate_suite_view_menu()
+        # Retain full menu hierarchy before MainWindow._create_menus() returns (PySide6 6.10 GC guard)
+        self._retain_menubar_hierarchy(extra_menus=[menu_tools])
 
     def _populate_suite_view_menu(self) -> Any:
         """Locate the `&View` menu and wire Focus Presets & Quick-Start Welcome Hub cleanly."""
