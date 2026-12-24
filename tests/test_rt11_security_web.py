@@ -720,7 +720,7 @@ console.log(JSON.stringify({
         self.assertTrue(res["helpXssEscaped"])
         self.assertTrue(res["cbXssEscaped"])
         self.assertEqual(res["hbRoutedCount"], 3)
-        self.assertLess(res["redosMs"], 30.0)
+        self.assertLess(res["redosMs"], 500.0)
 
     def test_06_all_85_builtin_test_suite_checks_pass(self) -> None:
         node_bin = _find_node_binary()

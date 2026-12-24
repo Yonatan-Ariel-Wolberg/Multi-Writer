@@ -239,12 +239,14 @@ jobs:
 
       - name: Verify Standalone Binary
         shell: bash
+        env:
+          RUNNER_OS_MATRIX: ${{ matrix.os }}
         run: |
           set -euo pipefail
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+          if [ "$RUNNER_OS_MATRIX" = "windows-latest" ]; then
             test -s "dist/Multi-Writer/Multi-Writer.exe"
             ls -lh "dist/Multi-Writer/Multi-Writer.exe"
-          elif [[ "${{ matrix.os }}" == macos-* ]]; then
+          elif [[ "$RUNNER_OS_MATRIX" == macos-* ]]; then
             test -d "dist/Multi-Writer.app"
             test -s "dist/Multi-Writer.app/Contents/MacOS/Multi-Writer"
             ls -lh "dist/Multi-Writer.app/Contents/MacOS/Multi-Writer"
@@ -409,7 +411,11 @@ jobs:
             security set-keychain-settings -lut 3600 "$KEYCHAIN_PATH"
             security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
             security import "$CERT_P12_PATH" -P "${MACOS_CERT_PASSWORD:-}" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-            security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+            EXISTING_KEYCHAINS=()
+            while IFS= read -r kc; do
+              [ -n "$kc" ] && EXISTING_KEYCHAINS+=("$kc")
+            done < <(security list-keychains -d user | tr -d '"' | awk '{$1=$1; print}')
+            security list-keychains -d user -s "$KEYCHAIN_PATH" "${EXISTING_KEYCHAINS[@]}"
             security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
 
             SIGN_IDENTITY="${MACOS_SIGNING_IDENTITY:-}"
@@ -485,6 +491,10 @@ jobs:
 
       - name: Package Release Archives
         shell: bash
+        env:
+          RUNNER_OS_MATRIX: ${{ matrix.os }}
+          ARTIFACT_NAME: ${{ matrix.artifact_name }}
+          ARCHIVE_EXT: ${{ matrix.archive_ext }}
         run: |
           set -euo pipefail
           test -f LICENSE
@@ -494,7 +504,7 @@ jobs:
           test -f licenses/LGPL-3.0.txt
           test -f licenses/GPL-3.0.txt
           test -f licenses/APACHE-2.0.txt
-          if [[ "${{ matrix.os }}" == macos-* ]]; then
+          if [[ "$RUNNER_OS_MATRIX" == macos-* ]]; then
             cp uninstall.sh dist/uninstall.sh
             cp LICENSE dist/LICENSE
             cp THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.md
@@ -503,8 +513,8 @@ jobs:
             cp -R licenses dist/licenses
             chmod +x dist/uninstall.sh
             # Preserve macOS .framework symlinks with -y so Qt frameworks are never duplicated or corrupted
-            (cd dist && zip -y -r "../${{ matrix.artifact_name }}.zip" "Multi-Writer.app" "uninstall.sh" "LICENSE" "THIRD_PARTY_NOTICES.md" "SECURITY.md" "licenses")
-          elif [ "${{ matrix.os }}" = "windows-latest" ]; then
+            (cd dist && zip -y -r "../${ARTIFACT_NAME}.zip" "Multi-Writer.app" "uninstall.sh" "LICENSE" "THIRD_PARTY_NOTICES.md" "SECURITY.md" "licenses")
+          elif [ "$RUNNER_OS_MATRIX" = "windows-latest" ]; then
             cp uninstall.ps1 dist/Multi-Writer/uninstall.ps1
             cp LICENSE dist/Multi-Writer/LICENSE
             cp THIRD_PARTY_NOTICES.md dist/Multi-Writer/THIRD_PARTY_NOTICES.md
@@ -512,7 +522,7 @@ jobs:
             rm -rf dist/Multi-Writer/licenses
             cp -R licenses dist/Multi-Writer/licenses
             PY_BIN="$(command -v python || command -v python3 || command -v py)"
-            (cd dist && "$PY_BIN" -m zipfile -c "../${{ matrix.artifact_name }}.zip" "Multi-Writer")
+            (cd dist && "$PY_BIN" -m zipfile -c "../${ARTIFACT_NAME}.zip" "Multi-Writer")
           else
             cp uninstall.sh dist/Multi-Writer/uninstall.sh
             cp LICENSE dist/Multi-Writer/LICENSE
@@ -523,9 +533,9 @@ jobs:
             chmod +x dist/Multi-Writer/uninstall.sh
             echo "Running ClamAV scan on uncompressed Linux lean staging tree..."
             clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M dist/Multi-Writer/
-            (cd dist && tar -czf "../${{ matrix.artifact_name }}.tar.gz" "Multi-Writer")
+            (cd dist && tar -czf "../${ARTIFACT_NAME}.tar.gz" "Multi-Writer")
           fi
-          test -s "${{ matrix.artifact_name }}.${{ matrix.archive_ext }}"
+          test -s "${ARTIFACT_NAME}.${ARCHIVE_EXT}"
 
       - name: ClamAV Malware Scan Gate (Linux Lean Archive)
         if: matrix.os == 'ubuntu-latest'

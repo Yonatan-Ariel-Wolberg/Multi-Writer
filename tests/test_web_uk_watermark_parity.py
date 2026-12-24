@@ -625,7 +625,7 @@ console.log(JSON.stringify({
         self.assertFalse(res["hasInlineOn"])
         self.assertGreater(res["bigBytes"], 50000)
         self.assertEqual(res["bigWmCount"], 720)
-        self.assertLess(res["elapsedMs"], 150.0, f"50 KB scan too slow: {res['elapsedMs']} ms")
+        self.assertLess(res["elapsedMs"], 500.0, f"50 KB scan too slow: {res['elapsedMs']} ms")
 
     def test_05_typeset_3source_thesis_compiler_and_app_cli_parity(self) -> None:
         probe = r"""

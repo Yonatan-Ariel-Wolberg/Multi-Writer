@@ -259,8 +259,13 @@ class TestWaveHVisualScreenshotsAndThemes(unittest.TestCase):
                         self.assertTrue(out_png.is_file() and out_png.stat().st_size > 1024, f"Empty PNG for {mode}")
 
                         m = _analyze_png_visual_metrics(out_png)
-                        self.assertEqual(int(m["width"]), 1366, f"{mode} PNG width mismatch")
-                        self.assertEqual(int(m["height"]), 768, f"{mode} PNG height mismatch")
+                        dpr = float(pixmap.devicePixelRatio()) if callable(getattr(pixmap, "devicePixelRatio", None)) else 1.0
+                        if dpr <= 0.0:
+                            dpr = 1.0
+                        logical_w = int(round(m["width"] / dpr))
+                        logical_h = int(round(m["height"] / dpr))
+                        self.assertEqual(logical_w, 1366, f"{mode} PNG logical width mismatch (phys={m['width']}, dpr={dpr})")
+                        self.assertEqual(logical_h, 768, f"{mode} PNG logical height mismatch (phys={m['height']}, dpr={dpr})")
                         self.assertGreater(m["luma_stddev"], 1.0, f"{mode} screenshot appears blank monochrome")
                         self.assertGreaterEqual(m["unique_colors"], 5, f"{mode} screenshot lacks visual content")
                         metrics_by_theme[mode] = m
@@ -430,11 +435,14 @@ class TestWaveHReleaseBundlerAndWorkflowContracts(unittest.TestCase):
             self.assertIsInstance(ci_data, dict)
             self.assertIsInstance(rel_data, dict)
 
-            # Verify Wave M Ubuntu-default / tag+dispatch matrix `if:` optimization preserved
-            mat_if = str(ci_data["jobs"]["unit-and-parity-matrix"].get("if", ""))
-            self.assertIn("matrix.os == 'ubuntu-latest'", mat_if)
-            self.assertIn("workflow_dispatch", mat_if)
-            self.assertIn("refs/tags/v", mat_if)
+            # Verify ci.yml matrix covers Linux/Windows/macOS cleanly with zero illegal job-level `matrix.*` in `if:`
+            mat_job = ci_data["jobs"]["unit-and-parity-matrix"]
+            mat_if = str(mat_job.get("if", ""))
+            self.assertNotIn("matrix.", mat_if, "GitHub Actions forbids matrix context in job-level if:")
+            self.assertEqual(
+                set(mat_job["strategy"]["matrix"]["os"]),
+                {"ubuntu-latest", "windows-latest", "macos-latest"},
+            )
 
             # Verify ALL 4 Wave H suites registered in BOTH pyside6-gui-smoke and Anti-SIGABRT loop
             steps = ci_data["jobs"]["pyside6-gui-smoke"]["steps"]

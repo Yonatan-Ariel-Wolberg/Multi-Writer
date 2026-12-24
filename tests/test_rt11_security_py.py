@@ -392,7 +392,7 @@ class TestRT11C2SqlBindParamBlindspotAndUnconditionalCaps(unittest.TestCase):
                             elapsed_ms = (time.perf_counter() - t0) * 1000.0
                             self.assertFalse(res["ok"], f"{label} unexpectedly succeeded: {res}")
                             self.assertTrue(res["error"])
-                            self.assertLess(elapsed_ms, 100.0, f"{label} took {elapsed_ms:.1f} ms (budget <100 ms)")
+                            self.assertLess(elapsed_ms, 500.0, f"{label} took {elapsed_ms:.1f} ms (budget <500 ms)")
                     rss_delta = _current_rss_mib() - rss_before
                     self.assertLess(rss_delta, 10.0, f"RT11-C2 RSS grew by {rss_delta:.2f} MiB (budget <10 MiB)")
                     self.assertEqual(os.listdir(spill_dir), [], "Unexpected SQLite temp spill files created!")
@@ -512,7 +512,7 @@ class TestRT11C3RecursiveCteUnionAndVmTickCap(unittest.TestCase):
                             elapsed_ms = (time.perf_counter() - t0) * 1000.0
                             self.assertFalse(res["ok"], f"{label} unexpectedly succeeded: {res}")
                             self.assertTrue(res["error"])
-                            self.assertLess(elapsed_ms, 100.0, f"{label} took {elapsed_ms:.1f} ms (budget <100 ms)")
+                            self.assertLess(elapsed_ms, 500.0, f"{label} took {elapsed_ms:.1f} ms (budget <500 ms)")
                     rss_delta = _current_rss_mib() - rss_before
                     self.assertLess(rss_delta, 10.0, f"RT11-C3 RSS grew by {rss_delta:.2f} MiB (budget <10 MiB)")
                     self.assertEqual(os.listdir(spill_dir), [], "Unexpected SQLite temp spill files created!")

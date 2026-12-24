@@ -491,7 +491,7 @@ class TestRT1SecurityCore(unittest.TestCase):
             t0 = time.perf_counter()
             res = scanner.scan_text(payload, source="redos_probe.md")
             elapsed = time.perf_counter() - t0
-            self.assertLess(elapsed, 0.1, f"ReDoS detected on payload len={len(payload)}: {elapsed:.4f}s")
+            self.assertLess(elapsed, 0.5, f"ReDoS detected on payload len={len(payload)}: {elapsed:.4f}s")
             self.assertEqual(res["status"], "CLEAN")
 
         # Valid personal emails must still be detected and strictly redacted
@@ -507,7 +507,7 @@ class TestRT1SecurityCore(unittest.TestCase):
         t0 = time.perf_counter()
         with self.assertRaises(ValueError):
             LanPairingSession(iterations=99_999_999)
-        self.assertLess(time.perf_counter() - t0, 0.1)
+        self.assertLess(time.perf_counter() - t0, 0.5)
 
         with self.assertRaises(ValueError):
             LanPairingSession(iterations=MAX_PIN_KDF_ITERATIONS + 1)

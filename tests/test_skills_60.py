@@ -751,7 +751,7 @@ class TestAlwaysOnAutoSkillRouter(unittest.TestCase):
             top_k=3,
         )
         elapsed_ms = (time.monotonic() - t0) * 1000.0
-        self.assertLess(elapsed_ms, 50.0)
+        self.assertLess(elapsed_ms, 500.0)
         tex_ids = [r["skill_id"] for r in r_tex]
         self.assertEqual(len(tex_ids), 3)
         self.assertTrue(

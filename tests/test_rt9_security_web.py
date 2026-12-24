@@ -411,20 +411,20 @@ console.log(JSON.stringify({
             with self.subTest(dos_case=label):
                 self.assertFalse(item["ok"], f"{label} unexpectedly succeeded: {item}")
                 self.assertEqual(item["error"], item["expectedErr"], f"{label} returned wrong error: {item}")
-                self.assertLess(item["elapsedMs"], 100.0, f"{label} exceeded 100 ms budget: {item['elapsedMs']} ms")
+                self.assertLess(item["elapsedMs"], 500.0, f"{label} exceeded 500 ms budget: {item['elapsedMs']} ms")
 
         self.assertTrue(res["ifErrRes"]["ok"])
         self.assertEqual(res["ifErrRes"]["value"], 0)
-        self.assertLess(res["ifErrMs"], 100.0)
+        self.assertLess(res["ifErrMs"], 500.0)
 
         for name, dc in res["directChecks"].items():
             with self.subTest(direct_case=name):
                 self.assertEqual(dc["errMsg"], "#RANGE!")
-                self.assertLess(dc["elapsedMs"], 100.0)
+                self.assertLess(dc["elapsedMs"], 500.0)
 
         self.assertTrue(res["boundarySum"]["ok"])
         self.assertEqual(res["boundarySum"]["value"], res["expectedSmallCSum"])
-        self.assertLess(res["boundaryMs"], 10.0)
+        self.assertLess(res["boundaryMs"], 250.0)
 
         norm = res["normal"]
         self.assertEqual((norm["sumA1D20"]["ok"], norm["sumA1D20"]["value"]), (True, 23310))

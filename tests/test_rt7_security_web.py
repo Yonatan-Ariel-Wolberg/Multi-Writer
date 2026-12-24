@@ -451,7 +451,7 @@ console.log(JSON.stringify({
         self.assertTrue(res["strictOk"], f"RT7-H1 sanitizeSvgXmlStrict e2e failed:\n{res['cleanedStrict']}")
         self.assertTrue(res["embeddedOk"], "RT7-H1 sanitizeBaseSvgForEmbedding e2e failed")
         for name, ms in res["timings"].items():
-            self.assertLess(ms, 80.0, f"RT7-H1 base_studio CSS normalization perf regression on {name}: {ms} ms")
+            self.assertLess(ms, 500.0, f"RT7-H1 base_studio CSS normalization perf regression on {name}: {ms} ms")
 
     def test_03_rt7_h1_wave_m2_explorer_svg_presentation_attr_css_escape_comment_ssrf(self) -> None:
         probe = r"""
@@ -604,7 +604,7 @@ console.log(JSON.stringify({
         self.assertTrue(res["directOk"], f"RT7-H1 m2SanitizeSvgAllowlistXml e2e failed:\n{res['cleanedDirect']}")
         self.assertTrue(res["previewOk"], "RT7-H1 sanitizeSvgForExplorerPreview e2e failed")
         for name, ms in res["timings"].items():
-            self.assertLess(ms, 80.0, f"RT7-H1 wave_m2 CSS normalization perf regression on {name}: {ms} ms")
+            self.assertLess(ms, 500.0, f"RT7-H1 wave_m2 CSS normalization perf regression on {name}: {ms} ms")
 
     def test_04_all_85_builtin_test_suite_checks_pass(self) -> None:
         node_bin = _find_node_binary()

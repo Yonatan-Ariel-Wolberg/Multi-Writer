@@ -578,10 +578,8 @@ class TestPackagingNoticesCIAndAstHygiene(unittest.TestCase):
             triggers = parsed.get("on", parsed.get(True, {}))
             self.assertIn("v*", triggers["push"]["tags"])
             unit_job = parsed["jobs"]["unit-and-parity-matrix"]
-            self.assertEqual(
-                unit_job.get("if"),
-                "matrix.os == 'ubuntu-latest' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')",
-            )
+            # GitHub Actions forbids referencing `matrix.*` in job-level `if:` (causes 0-job workflow parse failure)
+            self.assertNotIn("matrix.", str(unit_job.get("if") or ""))
             self.assertEqual(
                 set(unit_job["strategy"]["matrix"]["os"]),
                 {"ubuntu-latest", "windows-latest", "macos-latest"},

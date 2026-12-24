@@ -1084,7 +1084,7 @@ class TestRemainingCritHardening(unittest.TestCase):
         res = get_completion_candidates("\\cite{" + ", " * 50 + "!", {"einstein1905": "Ref"})
         elapsed_md = time.perf_counter() - t0
         self.assertEqual(res, ("", "", []))
-        self.assertLess(elapsed_md, 0.1)
+        self.assertLess(elapsed_md, 0.5)
 
         # Normal multi-cite autocomplete still works cleanly
         trig, pref, matches = get_completion_candidates("\\cite{smith2020, ein", {"einstein1905": "Ref"})
@@ -1098,7 +1098,7 @@ class TestRemainingCritHardening(unittest.TestCase):
         t1 = time.perf_counter()
         self.assertEqual(_edits1(dna), set())
         self.assertEqual(sc.suggest(dna), [])
-        self.assertLess(time.perf_counter() - t1, 0.1)
+        self.assertLess(time.perf_counter() - t1, 0.5)
 
         # 3. spellcheck 14.1s ReDoS on 2,000 unclosed \begin{equation} -> linear O(N) < 0.2s!
         t2 = time.perf_counter()

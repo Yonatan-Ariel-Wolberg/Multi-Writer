@@ -4091,9 +4091,8 @@ class TestWebDiskIO(unittest.TestCase):
         self.assertIsInstance(ci_data, dict)
         self.assertIn("unit-and-parity-matrix", ci_data["jobs"])
         matrix_if = str(ci_data["jobs"]["unit-and-parity-matrix"].get("if", ""))
-        self.assertIn("ubuntu-latest", matrix_if)
-        self.assertIn("workflow_dispatch", matrix_if)
-        self.assertIn("refs/tags/v", matrix_if)
+        self.assertNotIn("matrix.", matrix_if, "GitHub Actions forbids matrix.* in job-level if:")
+        self.assertIn("ubuntu-latest", ci_data["jobs"]["unit-and-parity-matrix"]["strategy"]["matrix"]["os"])
 
         self.assertIn("pyside6-gui-smoke", ci_data["jobs"])
         steps = ci_data["jobs"]["pyside6-gui-smoke"]["steps"]
@@ -4612,9 +4611,8 @@ class TestWebDiskIO(unittest.TestCase):
         ci_data = yaml.safe_load(ci_text)
         self.assertIsInstance(ci_data, dict)
         matrix_if = str(ci_data["jobs"]["unit-and-parity-matrix"].get("if", ""))
-        self.assertIn("ubuntu-latest", matrix_if)
-        self.assertIn("workflow_dispatch", matrix_if)
-        self.assertIn("refs/tags/v", matrix_if)
+        self.assertNotIn("matrix.", matrix_if, "GitHub Actions forbids matrix.* in job-level if:")
+        self.assertIn("ubuntu-latest", ci_data["jobs"]["unit-and-parity-matrix"]["strategy"]["matrix"]["os"])
 
         self.assertIn("scripts/build_web_studio.py --check", ci_text)
         self.assertIn("scripts/audit_zero_gpl_sbom.py --check", ci_text)
@@ -5302,9 +5300,8 @@ class TestWebDiskIO(unittest.TestCase):
         ci_data = yaml.safe_load(ci_text)
         self.assertIsInstance(ci_data, dict)
         matrix_if = str(ci_data["jobs"]["unit-and-parity-matrix"].get("if", ""))
-        self.assertIn("ubuntu-latest", matrix_if)
-        self.assertIn("workflow_dispatch", matrix_if)
-        self.assertIn("refs/tags/v", matrix_if)
+        self.assertNotIn("matrix.", matrix_if, "GitHub Actions forbids matrix.* in job-level if:")
+        self.assertIn("ubuntu-latest", ci_data["jobs"]["unit-and-parity-matrix"]["strategy"]["matrix"]["os"])
 
         steps = ci_data["jobs"]["pyside6-gui-smoke"]["steps"]
         combined_step = ""

@@ -510,8 +510,9 @@ class TestWorkflowsInstallersLicensesAndDocsWaveC(unittest.TestCase):
     def test_build_release_hardening_invariants(self):
         wf = _read(".github/workflows/build-release.yml")
 
-        # 1. macOS Lean zip preserves symlinks (-y) AND Offline-AI re-signs .app ad-hoc
-        self.assertIn('zip -y -r "../${{ matrix.artifact_name }}.zip"', wf)
+        # 1. macOS Lean zip preserves symlinks (-y) via env-hardened ARTIFACT_NAME AND Offline-AI re-signs .app ad-hoc
+        self.assertIn("ARTIFACT_NAME: ${{ matrix.artifact_name }}", wf)
+        self.assertIn('zip -y -r "../${ARTIFACT_NAME}.zip"', wf)
         self.assertIn("codesign --force --deep --sign - dist/offline_stage/Multi-Writer.app", wf)
         self.assertIn("codesign --verify --deep --strict dist/offline_stage/Multi-Writer.app", wf)
 

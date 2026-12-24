@@ -1614,10 +1614,21 @@ class SuiteTabsMixin:
             return
         qsp = getattr(_qtc.QtWidgets, "QSizePolicy", None)
         qwidget_cls = getattr(_qtc.QtWidgets, "QWidget", None)
+        qsplitter_cls = getattr(_qtc.QtWidgets, "QSplitter", None)
         policy_enum = getattr(qsp, "Policy", None) if qsp is not None else None
         ignored_pol = getattr(policy_enum, "Ignored", None) if policy_enum is not None else None
         if qsp is None or ignored_pol is None:
             return
+
+        def _relax_horiz(widget: Any) -> None:
+            if widget is None:
+                return
+            if callable(getattr(widget, "setMinimumWidth", None)):
+                widget.setMinimumWidth(0)
+            if callable(getattr(widget, "sizePolicy", None)) and callable(getattr(widget, "setSizePolicy", None)):
+                sp = widget.sizePolicy()
+                widget.setSizePolicy(ignored_pol, sp.verticalPolicy())
+
         wide_names = frozenset({
             "LatexRibbonBar",
             "MarkdownToolbar",
@@ -1628,24 +1639,48 @@ class SuiteTabsMixin:
             "LatexHeaderBar",
         })
         tabs = getattr(self, "tabs", None)
-        if tabs is not None and callable(getattr(tabs, "setMinimumWidth", None)):
+        if tabs is not None:
             try:
-                tabs.setMinimumWidth(0)
+                _relax_horiz(tabs)
                 if callable(getattr(tabs, "tabBar", None)):
                     tb = tabs.tabBar()
                     if tb is not None and callable(getattr(tb, "setUsesScrollButtons", None)):
                         tb.setUsesScrollButtons(True)
-                sp = tabs.sizePolicy()
-                tabs.setSizePolicy(ignored_pol, sp.verticalPolicy())
+                if callable(getattr(tabs, "count", None)) and callable(getattr(tabs, "widget", None)):
+                    for idx in range(tabs.count()):
+                        _relax_horiz(tabs.widget(idx))
+                if qwidget_cls is not None and callable(getattr(tabs, "findChild", None)):
+                    stacked = tabs.findChild(qwidget_cls, "qt_tabwidget_stackedwidget")
+                    _relax_horiz(stacked)
+                parent_w = tabs.parentWidget() if callable(getattr(tabs, "parentWidget", None)) else None
+                while parent_w is not None and parent_w is not self:
+                    _relax_horiz(parent_w)
+                    parent_w = parent_w.parentWidget() if callable(getattr(parent_w, "parentWidget", None)) else None
             except Exception as exc:
                 log_suppressed(_logger, "Failed relaxing QTabWidget horizontal minimum width", exc)
+        if callable(getattr(self, "centralWidget", None)):
+            try:
+                cw = self.centralWidget()
+                _relax_horiz(cw)
+                if cw is not None and qsplitter_cls is not None and callable(getattr(cw, "findChildren", None)):
+                    for sp_w in cw.findChildren(qsplitter_cls):
+                        _relax_horiz(sp_w)
+                        for idx in range(sp_w.count()):
+                            child_w = sp_w.widget(idx)
+                            if child_w is not None and child_w.objectName() != "BinderContainer":
+                                _relax_horiz(child_w)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed relaxing centralWidget horizontal minimum width", exc)
+        if callable(getattr(self, "statusBar", None)):
+            try:
+                _relax_horiz(self.statusBar())
+            except Exception as exc:
+                log_suppressed(_logger, "Failed relaxing statusBar horizontal minimum width", exc)
         if qwidget_cls is not None and callable(getattr(self, "findChildren", None)):
             try:
                 for child in self.findChildren(qwidget_cls):
                     if child.objectName() in wide_names:
-                        child.setMinimumWidth(0)
-                        sp = child.sizePolicy()
-                        child.setSizePolicy(ignored_pol, sp.verticalPolicy())
+                        _relax_horiz(child)
             except Exception as exc:
                 log_suppressed(_logger, "Failed relaxing wide ribbon minimum widths", exc)
         if callable(getattr(self, "setMinimumSize", None)):
