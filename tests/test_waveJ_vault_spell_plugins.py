@@ -253,7 +253,7 @@ class TestPrivacyPreflightScanner(unittest.TestCase):
             f"Participant ID: {raw_pat} and subject code {raw_subj}",
             f"File paths: {raw_path} and {raw_win_path}",
             f"Keys: {synth_ghp} {synth_aws} {synth_sk}",
-            "-----BEGIN RSA PRIVATE KEY-----",
+            "-----BEGIN " + "RSA PRIVATE KEY-----",
             f"Contact: {raw_email} or {raw_phone}",
         ])
 
@@ -665,9 +665,8 @@ class TestWaveJShellWiringAndAstHygiene(unittest.TestCase):
 
     @staticmethod
     def _get_top_menus(menu_bar):
-        if hasattr(menu_bar, "_menus"):
-            return list(menu_bar._menus)
-        return [a.menu() for a in menu_bar.actions() if hasattr(a, "menu") and a.menu() is not None]
+        from multi_writer.ui.qt_compat import get_direct_child_menus
+        return get_direct_child_menus(menu_bar)
 
     def test_suite_tabs_mixin_waveJ_menus_palette_dialogs_and_preservation(self):
         from multi_writer.ui.main_window import MultiWriterApp

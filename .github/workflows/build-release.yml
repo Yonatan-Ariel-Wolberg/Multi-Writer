@@ -27,6 +27,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   test:
     name: Unit Tests (Python ${{ matrix.python-version }})
@@ -122,14 +126,26 @@ jobs:
         include:
           - os: windows-latest
             platform_id: windows
+            bundle_platform: windows
+            tex_platform: windows
             artifact_name: Multi-Writer-Windows
             archive_ext: zip
           - os: macos-latest
             platform_id: macos
+            bundle_platform: macos
+            tex_platform: macos
             artifact_name: Multi-Writer-macOS
+            archive_ext: zip
+          - os: macos-15-intel
+            platform_id: macos-intel
+            bundle_platform: macos
+            tex_platform: macos-intel
+            artifact_name: Multi-Writer-macOS-Intel
             archive_ext: zip
           - os: ubuntu-latest
             platform_id: linux
+            bundle_platform: linux
+            tex_platform: linux
             artifact_name: Multi-Writer-Linux
             archive_ext: tar.gz
 
@@ -207,8 +223,10 @@ jobs:
           if exist "dist" rmdir /s /q "dist"
           pyinstaller --clean --noconfirm --noconsole --windowed --name "Multi-Writer" --icon "icon.ico" --add-data "multi_writer\ui\assets;multi_writer\ui\assets" --add-data "icon.png;." --add-data "LICENSE;." --add-data "THIRD_PARTY_NOTICES.md;." --add-data "SECURITY.md;." --add-data "licenses;licenses" --hidden-import PySide6.QtCore --hidden-import PySide6.QtGui --hidden-import PySide6.QtWidgets --hidden-import PySide6.QtNetwork --hidden-import PySide6.QtPrintSupport --hidden-import PySide6.QtSvg --hidden-import PySide6.QtSvgWidgets --hidden-import PySide6.QtWebChannel --hidden-import PySide6.QtWebEngineCore --hidden-import PySide6.QtWebEngineWidgets --hidden-import multi_writer --hidden-import multiwriter --hidden-import lxml --hidden-import pypdf --hidden-import cryptography --hidden-import markdown --hidden-import markdown.extensions --hidden-import markdown.extensions.tables --hidden-import markdown.extensions.fenced_code --hidden-import markdown.extensions.toc --collect-submodules markdown.extensions --hidden-import pybtex --hidden-import pybtex.database --hidden-import pybtex.database.input.bibtex --hidden-import pybtex.database.output.bibtex --collect-submodules pybtex.database --collect-data pybtex --hidden-import plotly --hidden-import plotly.graph_objects --collect-data plotly --exclude-module PySide6.QtBluetooth --exclude-module PySide6.QtSensors --exclude-module PySide6.QtNfc --exclude-module PySide6.QtTest --exclude-module PyQt6 run.py || exit /b 1
 
-      - name: Build Standalone App Bundle (macOS)
-        if: matrix.os == 'macos-latest'
+      - name: Build Standalone App Bundle (macOS 12+ Apple Silicon & Intel)
+        if: startsWith(matrix.os, 'macos-')
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
         shell: bash
         run: |
           bash build_macos.sh
@@ -226,7 +244,7 @@ jobs:
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
             test -s "dist/Multi-Writer/Multi-Writer.exe"
             ls -lh "dist/Multi-Writer/Multi-Writer.exe"
-          elif [ "${{ matrix.os }}" = "macos-latest" ]; then
+          elif [[ "${{ matrix.os }}" == macos-* ]]; then
             test -d "dist/Multi-Writer.app"
             test -s "dist/Multi-Writer.app/Contents/MacOS/Multi-Writer"
             ls -lh "dist/Multi-Writer.app/Contents/MacOS/Multi-Writer"
@@ -253,7 +271,7 @@ jobs:
           runner_os = os.environ["RUNNER_OS_MATRIX"]
           if runner_os == "windows-latest":
               exe = pathlib.Path("dist/Multi-Writer/Multi-Writer.exe").resolve()
-          elif runner_os == "macos-latest":
+          elif runner_os.startswith("macos-"):
               exe = pathlib.Path("dist/Multi-Writer.app/Contents/MacOS/Multi-Writer").resolve()
           else:
               exe = pathlib.Path("dist/Multi-Writer/Multi-Writer").resolve()
@@ -313,7 +331,7 @@ jobs:
         shell: bash
         env:
           RUNNER_OS_MATRIX: ${{ matrix.os }}
-          PLATFORM_ID: ${{ matrix.platform_id }}
+          PLATFORM_ID: ${{ matrix.tex_platform }}
           INCLUDE_TEX_BUNDLE: ${{ inputs.include_tex_bundle || false }}
           TEX_BUNDLE_LOCAL_DIR: ${{ vars.TEX_BUNDLE_LOCAL_DIR || '' }}
           TEX_BUNDLE_CHECKSUMS_FILE: ${{ vars.TEX_BUNDLE_CHECKSUMS_FILE || '' }}
@@ -321,7 +339,7 @@ jobs:
         run: |
           set -euo pipefail
           PY_BIN="$(command -v python || command -v python3 || command -v py)"
-          if [ "$RUNNER_OS_MATRIX" = "macos-latest" ]; then
+          if [[ "$RUNNER_OS_MATRIX" == macos-* ]]; then
             TEX_DEST="dist/Multi-Writer.app/Contents/MacOS/tex_bundle"
           else
             TEX_DEST="dist/Multi-Writer/tex_bundle"
@@ -363,7 +381,7 @@ jobs:
           if not exist "dist\Multi-Writer-Setup.exe" exit /b 1
 
       - name: Conditional macOS Developer ID Code-Signing & Notarization
-        if: matrix.os == 'macos-latest'
+        if: startsWith(matrix.os, 'macos-')
         shell: bash
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -476,7 +494,7 @@ jobs:
           test -f licenses/LGPL-3.0.txt
           test -f licenses/GPL-3.0.txt
           test -f licenses/APACHE-2.0.txt
-          if [ "${{ matrix.os }}" = "macos-latest" ]; then
+          if [[ "${{ matrix.os }}" == macos-* ]]; then
             cp uninstall.sh dist/uninstall.sh
             cp LICENSE dist/LICENSE
             cp THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.md
@@ -574,6 +592,7 @@ jobs:
           ALLOW_CLOBBER: ${{ needs.prepare-release.outputs.allow_clobber }}
           RUNNER_OS_MATRIX: ${{ matrix.os }}
           PLATFORM_ID: ${{ matrix.platform_id }}
+          BUNDLE_PLATFORM: ${{ matrix.bundle_platform }}
           OFFLINE_ARCHIVE: ${{ matrix.artifact_name }}-OfflineAI.${{ matrix.archive_ext }}
         run: |
           set -euo pipefail
@@ -593,7 +612,7 @@ jobs:
             "$PY_BIN" scripts/bundle_offline_ollama.py \
               --out-dir dist/offline_stage/ollama_bundle \
               --model smollm2:1.7b \
-              --platform "$PLATFORM_ID" \
+              --platform "$BUNDLE_PLATFORM" \
               --cpu-only-eco
           )
 
@@ -620,7 +639,7 @@ jobs:
                       arcname = os.path.relpath(fpath, stage_root)
                       zf.write(fpath, arcname)
           PYEOF
-          elif [ "$RUNNER_OS_MATRIX" = "macos-latest" ]; then
+          elif [[ "$RUNNER_OS_MATRIX" == macos-* ]]; then
             cp -a dist/Multi-Writer.app dist/offline_stage/Multi-Writer.app
             mv dist/offline_stage/ollama_bundle dist/offline_stage/Multi-Writer.app/Contents/MacOS/ollama_bundle
             # Re-sign macOS .app ad-hoc AFTER staging ollama_bundle so the arm64 bundle seal remains valid

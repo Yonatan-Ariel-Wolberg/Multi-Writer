@@ -437,8 +437,9 @@ class TestWaveDShellWiringSyncAndHygiene(unittest.TestCase):
         app, _ = _make_isolated_window(self.proj_dir)
         try:
             # Menu Bar entries
+            from multi_writer.ui.qt_compat import get_direct_child_menus
             mb = app.menuBar()
-            menus = list(mb._menus) if hasattr(mb, "_menus") else [a.menu() for a in mb.actions() if a.menu()]
+            menus = get_direct_child_menus(mb)
             by_title = {
                 m.title(): [a.text() for a in m.actions() if a.text()]
                 for m in menus

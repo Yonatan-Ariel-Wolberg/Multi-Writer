@@ -630,15 +630,13 @@ class TestWaveGSuiteTabsWiringAndHygiene(unittest.TestCase):
 
     @staticmethod
     def _get_submenus(menu):
-        if hasattr(menu, "_submenus"):
-            return list(menu._submenus)
-        return [a.menu() for a in menu.actions() if hasattr(a, "menu") and a.menu() is not None]
+        from multi_writer.ui.qt_compat import get_direct_child_menus
+        return get_direct_child_menus(menu)
 
     @staticmethod
     def _get_top_menus(menu_bar):
-        if hasattr(menu_bar, "_menus"):
-            return list(menu_bar._menus)
-        return [a.menu() for a in menu_bar.actions() if hasattr(a, "menu") and a.menu() is not None]
+        from multi_writer.ui.qt_compat import get_direct_child_menus
+        return get_direct_child_menus(menu_bar)
 
     def test_file_menu_command_palette_and_roundtrip_helpers_preserve_waveF(self):
         from multi_writer.ui.main_window import MultiWriterApp

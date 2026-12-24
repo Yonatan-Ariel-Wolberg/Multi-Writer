@@ -200,9 +200,10 @@ class TestWebDiskIO(unittest.TestCase):
         self.assertEqual(len(ext_links), 0, f"External HTTP/HTTPS <link> forbidden in offline Web Studio: {ext_links}")
         self.assertEqual(len(ext_scripts), 0, f"External HTTP/HTTPS <script> forbidden in offline Web Studio: {ext_scripts}")
 
-        # macOS 13+ (Ventura) accuracy (PySide6/Qt 6.10 requires macOS 13+)
-        self.assertNotIn("macOS 11+", self.html, "Stale macOS 11+ claim found; PySide6/Qt 6.10 requires macOS 13+ (Ventura)")
-        self.assertIn("macOS 13+ (Ventura", self.html)
+        # macOS 12+ (Monterey–Sequoia/26+, Apple Silicon & Intel) accuracy (Qt 6.8 LTS PySide6==6.8.3 on darwin)
+        self.assertNotIn("macOS 11+", self.html, "Stale macOS 11+ claim found; macOS desktop bundle requires macOS 12+ (Monterey)")
+        self.assertIn("macOS 12+ (Monterey", self.html)
+        self.assertIn("Multi-Writer-macOS-Intel.zip", self.html)
 
         # CSS tokens & classes must be defined (no undefined --purple, .badge-todo, .status-fail)
         self.assertIn("--purple:", self.html)
@@ -1562,8 +1563,8 @@ class TestWebDiskIO(unittest.TestCase):
                 assert.strictEqual(env2.corkCards[0].querySelector('.cork-badge').textContent, 'To Do');
                 assert.strictEqual(env2.elements['diff-author-meta'].textContent, 'Author: Dr. Ada Lovelace · 0 unverified edits');
 
-                // Verify macOS 13+ Ventura label on macOS detection
-                assert.ok(env2.elements['smart-btn-sub'].textContent.includes('macOS 13+ (Ventura)'));
+                // Verify macOS 12+ (Apple Silicon & Intel) label on macOS detection
+                assert.ok(env2.elements['smart-btn-sub'].textContent.includes('macOS 12+ (Monterey'));
 
                 // 6. Command Palette Up/Down + Enter + Escape keyboard navigation
                 sb.openWebCommandPalette();

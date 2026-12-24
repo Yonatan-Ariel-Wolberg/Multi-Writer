@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..core.logging_utils import get_logger, log_suppressed
+from .qt_compat import get_direct_child_menus
 from .headless_qt import (
     QAction,
     QApplication,
@@ -1602,6 +1603,57 @@ class SuiteTabsMixin:
                 except Exception as exc:
                     log_suppressed(_logger, "Failed binding safe _rebuild_recent_projects_menu wrapper", exc)
 
+        # Ensure wide editor ribbons/toolbars never lock MainWindow wider than compact 1366x768 displays
+        self._relax_wide_ribbon_min_widths()
+
+    def _relax_wide_ribbon_min_widths(self) -> None:
+        """Allow tabs and wide editor ribbon bars to shrink horizontally so 1366x768 laptop viewports never clip."""
+        from . import qt_compat as _qtc
+
+        if not _qtc.QT_AVAILABLE or _qtc.QtWidgets is None:
+            return
+        qsp = getattr(_qtc.QtWidgets, "QSizePolicy", None)
+        qwidget_cls = getattr(_qtc.QtWidgets, "QWidget", None)
+        policy_enum = getattr(qsp, "Policy", None) if qsp is not None else None
+        ignored_pol = getattr(policy_enum, "Ignored", None) if policy_enum is not None else None
+        if qsp is None or ignored_pol is None:
+            return
+        wide_names = frozenset({
+            "LatexRibbonBar",
+            "MarkdownToolbar",
+            "DocxFileRibbon",
+            "PlottrToolbar",
+            "DocxRibbonTabContent",
+            "DocxPageSetupBar",
+            "LatexHeaderBar",
+        })
+        tabs = getattr(self, "tabs", None)
+        if tabs is not None and callable(getattr(tabs, "setMinimumWidth", None)):
+            try:
+                tabs.setMinimumWidth(0)
+                if callable(getattr(tabs, "tabBar", None)):
+                    tb = tabs.tabBar()
+                    if tb is not None and callable(getattr(tb, "setUsesScrollButtons", None)):
+                        tb.setUsesScrollButtons(True)
+                sp = tabs.sizePolicy()
+                tabs.setSizePolicy(ignored_pol, sp.verticalPolicy())
+            except Exception as exc:
+                log_suppressed(_logger, "Failed relaxing QTabWidget horizontal minimum width", exc)
+        if qwidget_cls is not None and callable(getattr(self, "findChildren", None)):
+            try:
+                for child in self.findChildren(qwidget_cls):
+                    if child.objectName() in wide_names:
+                        child.setMinimumWidth(0)
+                        sp = child.sizePolicy()
+                        child.setSizePolicy(ignored_pol, sp.verticalPolicy())
+            except Exception as exc:
+                log_suppressed(_logger, "Failed relaxing wide ribbon minimum widths", exc)
+        if callable(getattr(self, "setMinimumSize", None)):
+            try:
+                self.setMinimumSize(960, 580)
+            except Exception as exc:
+                log_suppressed(_logger, "Failed setting compact minimum size on MainWindow", exc)
+
     def _on_project_explorer_visibility_changed(self, visible: bool) -> None:
         self.project_explorer_visible = bool(visible)
         act = getattr(self, "act_toggle_project_explorer", None)
@@ -2564,15 +2616,7 @@ class SuiteTabsMixin:
         if file_menu is None and callable(getattr(self, "menuBar", None)):
             try:
                 mb = self.menuBar()
-                top_menus: List[Any] = []
-                if hasattr(mb, "_menus"):
-                    top_menus = list(mb._menus)
-                elif hasattr(mb, "actions"):
-                    top_menus = [
-                        act.menu()
-                        for act in mb.actions()
-                        if hasattr(act, "menu") and act.menu() is not None
-                    ]
+                top_menus: List[Any] = get_direct_child_menus(mb)
                 for m in top_menus:
                     title = str(m.title() if callable(getattr(m, "title", None)) else "").replace("&", "").strip().lower()
                     if title == "file":
@@ -2586,15 +2630,7 @@ class SuiteTabsMixin:
 
         # Locate the "Import" submenu inside File menu
         try:
-            submenus: List[Any] = []
-            if hasattr(file_menu, "_submenus"):
-                submenus = list(file_menu._submenus)
-            elif hasattr(file_menu, "actions"):
-                submenus = [
-                    act.menu()
-                    for act in file_menu.actions()
-                    if hasattr(act, "menu") and act.menu() is not None
-                ]
+            submenus: List[Any] = get_direct_child_menus(file_menu)
             for sub in submenus:
                 stitle = str(sub.title() if callable(getattr(sub, "title", None)) else "").replace("&", "").strip().lower()
                 if stitle == "import":
@@ -2708,17 +2744,13 @@ class SuiteTabsMixin:
                     _keep(menu.menuAction())
                 except Exception as exc:
                     log_suppressed(_logger, "Failed retaining menuAction()", exc)
-            for sub in list(getattr(menu, "_submenus", []) or []):
-                _walk_menu(sub)
+            for sub in get_direct_child_menus(menu):
+                if sub is not menu:
+                    _walk_menu(sub)
             if callable(getattr(menu, "actions", None)):
                 try:
                     for act in list(menu.actions()):
                         _keep(act)
-                        sub_fn = getattr(act, "menu", None)
-                        if callable(sub_fn):
-                            sub = sub_fn()
-                            if sub is not None and sub is not menu:
-                                _walk_menu(sub)
                 except Exception as exc:
                     log_suppressed(_logger, "Failed walking menu actions for retention", exc)
 
@@ -2727,16 +2759,11 @@ class SuiteTabsMixin:
                 mb = self.menuBar()
                 self._retained_menu_bar = mb
                 _keep(mb)
-                for m in list(getattr(mb, "_menus", []) or []):
+                for m in get_direct_child_menus(mb):
                     _walk_menu(m)
                 if callable(getattr(mb, "actions", None)):
                     for act in list(mb.actions()):
                         _keep(act)
-                        sub_fn = getattr(act, "menu", None)
-                        if callable(sub_fn):
-                            sub = sub_fn()
-                            if sub is not None:
-                                _walk_menu(sub)
             except Exception as exc:
                 log_suppressed(_logger, "Failed retaining menuBar hierarchy", exc)
 
@@ -2776,15 +2803,7 @@ class SuiteTabsMixin:
         if callable(getattr(self, "menuBar", None)):
             try:
                 mb = self.menuBar()
-                top_menus: List[Any] = (
-                    list(mb._menus)
-                    if hasattr(mb, "_menus")
-                    else [
-                        act.menu()
-                        for act in mb.actions()
-                        if hasattr(act, "menu") and act.menu() is not None
-                    ]
-                )
+                top_menus: List[Any] = get_direct_child_menus(mb)
                 for m in top_menus:
                     if not _is_qt_wrapper_valid(m):
                         continue
@@ -2945,15 +2964,7 @@ class SuiteTabsMixin:
         menu_view = None
         try:
             mb = self.menuBar()
-            top_menus: List[Any] = []
-            if hasattr(mb, "_menus"):
-                top_menus = list(mb._menus)
-            elif hasattr(mb, "actions"):
-                top_menus = [
-                    act.menu()
-                    for act in mb.actions()
-                    if hasattr(act, "menu") and act.menu() is not None
-                ]
+            top_menus: List[Any] = get_direct_child_menus(mb)
             menu_view = next(
                 (
                     m
@@ -3152,15 +3163,7 @@ class SuiteTabsMixin:
             return None
         try:
             mb = self.menuBar()
-            top_menus: List[Any] = []
-            if hasattr(mb, "_menus"):
-                top_menus = list(mb._menus)
-            elif hasattr(mb, "actions"):
-                top_menus = [
-                    act.menu()
-                    for act in mb.actions()
-                    if hasattr(act, "menu") and act.menu() is not None
-                ]
+            top_menus: List[Any] = get_direct_child_menus(mb)
             menu_insert = next(
                 (
                     m
@@ -4380,11 +4383,7 @@ class SuiteTabsMixin:
         if callable(getattr(self, "menuBar", None)):
             try:
                 mb = self.menuBar()
-                menus = (
-                    list(mb._menus)
-                    if hasattr(mb, "_menus")
-                    else [a.menu() for a in mb.actions() if hasattr(a, "menu") and a.menu() is not None]
-                )
+                menus = get_direct_child_menus(mb)
                 for menu in menus:
                     if not hasattr(menu, "_mw_i18n_orig_title"):
                         orig_t = str(menu.title() if callable(getattr(menu, "title", None)) else "")

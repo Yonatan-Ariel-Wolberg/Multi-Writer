@@ -30,6 +30,7 @@ import sys
 from typing import Dict, List, Optional, Sequence, Tuple
 
 SUPPORTED_PYTHON_VERSIONS: Tuple[str, ...] = ("3.9", "3.10", "3.11", "3.12")
+SUPPORTED_SYS_PLATFORMS: Tuple[str, ...] = ("linux", "win32", "darwin")
 
 _REQ_SPEC_RE = re.compile(r"^([A-Za-z0-9_.\-]+)\s*(==|>=|<=|>|<|~=)\s*([0-9][A-Za-z0-9_.\-]*)$")
 _MARKER_TOKEN_RE = re.compile(
@@ -39,7 +40,7 @@ _MARKER_TOKEN_RE = re.compile(
       | (?P<OP>==|!=|<=|>=|<|>)
       | (?P<AND>\band\b)
       | (?P<OR>\bor\b)
-      | (?P<VAR>python_version|python_full_version)
+      | (?P<VAR>python_version|python_full_version|sys_platform)
       | (?P<STR>"[^"]*"|'[^']*')
     )""",
     re.VERBOSE,
@@ -142,12 +143,29 @@ def _tokenize_marker(marker: str) -> List[Tuple[str, str]]:
     return tokens
 
 
-def evaluate_marker(marker: Optional[str], python_version: str) -> bool:
-    """Safely evaluate a PEP 508 `python_version` marker for a target version (e.g. '3.9')."""
+def _cmp_strings(lhs: str, op: str, rhs: str) -> bool:
+    if op == "==":
+        return lhs == rhs
+    if op == "!=":
+        return lhs != rhs
+    if op == "<":
+        return lhs < rhs
+    if op == "<=":
+        return lhs <= rhs
+    if op == ">":
+        return lhs > rhs
+    if op == ">=":
+        return lhs >= rhs
+    raise ValueError(f"Unsupported marker comparison operator: {op!r}")
+
+
+def evaluate_marker(marker: Optional[str], python_version: str, sys_platform: str = "linux") -> bool:
+    """Safely evaluate a PEP 508 `python_version` / `sys_platform` marker."""
     if marker is None:
         return True
     tokens = _tokenize_marker(marker)
     py_tuple = _parse_ver_tuple(python_version)
+    plat_str = str(sys_platform).strip().lower()
     idx = 0
 
     def _peek() -> Optional[Tuple[str, str]]:
@@ -195,11 +213,15 @@ def evaluate_marker(marker: Optional[str], python_version: str) -> bool:
         del op_kind
         rhs_kind, rhs_val = _consume()
         if lhs_kind == "VAR" and rhs_kind == "STR":
+            if lhs_val == "sys_platform":
+                return _cmp_strings(plat_str, op_val, rhs_val.lower())
             return _cmp_versions(py_tuple, op_val, _parse_ver_tuple(rhs_val))
         if lhs_kind == "STR" and rhs_kind == "VAR":
+            if rhs_val == "sys_platform":
+                return _cmp_strings(lhs_val.lower(), op_val, plat_str)
             return _cmp_versions(_parse_ver_tuple(lhs_val), op_val, py_tuple)
         raise ValueError(
-            f"PEP 508 marker comparison must compare python_version against a quoted version string: {marker!r}"
+            f"PEP 508 marker comparison must compare python_version/sys_platform against a quoted string: {marker!r}"
         )
 
     result = _parse_or()
@@ -256,8 +278,9 @@ def verify_lockfile(
     lock_path: pathlib.Path,
     *,
     python_versions: Sequence[str] = SUPPORTED_PYTHON_VERSIONS,
+    sys_platforms: Sequence[str] = SUPPORTED_SYS_PLATFORMS,
 ) -> List[str]:
-    """Return a list of violation strings across all supported Python versions (empty list means PASS)."""
+    """Return a list of violation strings across all supported Python versions & platforms (empty list means PASS)."""
     errors: List[str] = []
     if not req_path.is_file():
         return [f"Missing requirements file: {req_path}"]
@@ -296,57 +319,58 @@ def verify_lockfile(
 
     for py_ver in python_versions:
         py_tuple = _parse_ver_tuple(py_ver)
-        active_lock: Dict[str, Tuple[str, str, int]] = {}
-        for pkg, op, ver, marker, lineno in lock_entries:
-            if not evaluate_marker(marker, py_ver):
-                continue
-            norm = _norm_pkg(pkg)
-            if norm in active_lock:
-                _add_error(
-                    f"{lock_path.name}:{lineno}: duplicate active lockfile pin for `{pkg}` on Python {py_ver}"
-                )
-            active_lock[norm] = (pkg, ver, lineno)
+        for plat in sys_platforms:
+            active_lock: Dict[str, Tuple[str, str, int]] = {}
+            for pkg, op, ver, marker, lineno in lock_entries:
+                if not evaluate_marker(marker, py_ver, sys_platform=plat):
+                    continue
+                norm = _norm_pkg(pkg)
+                if norm in active_lock:
+                    _add_error(
+                        f"{lock_path.name}:{lineno}: duplicate active lockfile pin for `{pkg}` on Python {py_ver} ({plat})"
+                    )
+                active_lock[norm] = (pkg, ver, lineno)
 
-            # Check known upstream PyPI Requires-Python compatibility
-            min_py = required_python_floor(norm, ver)
-            if min_py is not None and _cmp_versions(py_tuple, "<", min_py):
-                min_py_str = ".".join(str(x) for x in min_py)
-                _add_error(
-                    f"{lock_path.name}:{lineno}: `{pkg}=={ver}` requires Python >={min_py_str} "
-                    f"and breaks declared Python {py_ver} (guard with PEP 508 `python_version` marker)"
-                )
+                # Check known upstream PyPI Requires-Python compatibility
+                min_py = required_python_floor(norm, ver)
+                if min_py is not None and _cmp_versions(py_tuple, "<", min_py):
+                    min_py_str = ".".join(str(x) for x in min_py)
+                    _add_error(
+                        f"{lock_path.name}:{lineno}: `{pkg}=={ver}` requires Python >={min_py_str} "
+                        f"and breaks declared Python {py_ver} (guard with PEP 508 `python_version` marker)"
+                    )
 
-        # Coverage & lower-bound satisfaction against requirements.txt for this Python version
-        for pkg, op, ver, marker, _lineno in req_entries:
-            if not evaluate_marker(marker, py_ver):
-                continue
-            norm = _norm_pkg(pkg)
-            if norm not in active_lock:
-                _add_error(
-                    f"{lock_path.name}: missing exact pin for direct dependency `{pkg}` "
-                    f"from {req_path.name} on Python {py_ver}"
-                )
-                continue
-            _locked_pkg, locked_ver, _lock_lineno = active_lock[norm]
-            if op == ">=" and _parse_ver_tuple(locked_ver) < _parse_ver_tuple(ver):
-                _add_error(
-                    f"{lock_path.name}: `{pkg}=={locked_ver}` violates {req_path.name} minimum "
-                    f"`{pkg}>={ver}` on Python {py_ver}"
-                )
-            elif op == "==" and locked_ver != ver:
-                _add_error(
-                    f"{lock_path.name}: `{pkg}=={locked_ver}` disagrees with {req_path.name} "
-                    f"`{pkg}=={ver}` on Python {py_ver}"
-                )
+            # Coverage & lower-bound satisfaction against requirements.txt for this Python version & platform
+            for pkg, op, ver, marker, _lineno in req_entries:
+                if not evaluate_marker(marker, py_ver, sys_platform=plat):
+                    continue
+                norm = _norm_pkg(pkg)
+                if norm not in active_lock:
+                    _add_error(
+                        f"{lock_path.name}: missing exact pin for direct dependency `{pkg}` "
+                        f"from {req_path.name} on Python {py_ver} ({plat})"
+                    )
+                    continue
+                _locked_pkg, locked_ver, _lock_lineno = active_lock[norm]
+                if op == ">=" and _parse_ver_tuple(locked_ver) < _parse_ver_tuple(ver):
+                    _add_error(
+                        f"{lock_path.name}: `{pkg}=={locked_ver}` violates {req_path.name} minimum "
+                        f"`{pkg}>={ver}` on Python {py_ver} ({plat})"
+                    )
+                elif op == "==" and locked_ver != ver:
+                    _add_error(
+                        f"{lock_path.name}: `{pkg}=={locked_ver}` disagrees with {req_path.name} "
+                        f"`{pkg}=={ver}` on Python {py_ver} ({plat})"
+                    )
 
-        # Ensure PySide6 and PySide6-Addons share identical exact pin (Qt ABI invariant)
-        ps6 = active_lock.get("pyside6")
-        ps6_addons = active_lock.get("pyside6-addons")
-        if ps6 and ps6_addons and ps6[1] != ps6_addons[1]:
-            _add_error(
-                f"{lock_path.name}: PySide6=={ps6[1]} and PySide6-Addons=={ps6_addons[1]} "
-                f"must share identical version pin on Python {py_ver}"
-            )
+            # Ensure PySide6 and PySide6-Addons share identical exact pin (Qt ABI invariant)
+            ps6 = active_lock.get("pyside6")
+            ps6_addons = active_lock.get("pyside6-addons")
+            if ps6 and ps6_addons and ps6[1] != ps6_addons[1]:
+                _add_error(
+                    f"{lock_path.name}: PySide6=={ps6[1]} and PySide6-Addons=={ps6_addons[1]} "
+                    f"must share identical version pin on Python {py_ver} ({plat})"
+                )
 
     return errors
 

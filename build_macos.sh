@@ -25,7 +25,11 @@
 # ==============================================================================
 set -euo pipefail
 
-echo "=== Building Multi-Writer for macOS ($(uname -m), LGPLv3 PySide6) ==="
+# Pin macOS deployment floor to 12.0 (Monterey) so both Intel (x86_64) and Apple Silicon (arm64)
+# .app bundles run cleanly on macOS 12, 13, 14, 15, and 16/26+ (paired with Qt 6.8 LTS PySide6 6.8.3).
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+
+echo "=== Building Multi-Writer for macOS ($(uname -m), MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}, LGPLv3 PySide6) ==="
 
 # Install reproducible locked runtime dependencies and PyInstaller in active user Python env
 if [ -f "requirements.lock" ]; then
@@ -113,5 +117,20 @@ pyinstaller \
     --osx-bundle-identifier "com.yonatanwolberg.multiwriter" \
     "${EXCLUDES[@]}" \
     run.py
+
+# Declare LSMinimumSystemVersion=12.0 explicitly in Info.plist for macOS 12+ LaunchServices compatibility
+python3 - <<'PYEOF'
+import pathlib, plistlib
+
+plist_path = pathlib.Path("dist/Multi-Writer.app/Contents/Info.plist")
+if plist_path.is_file():
+    with plist_path.open("rb") as fh:
+        data = plistlib.load(fh)
+    data["LSMinimumSystemVersion"] = "12.0"
+    data["NSHighResolutionCapable"] = True
+    with plist_path.open("wb") as fh:
+        plistlib.dump(data, fh)
+    print(f"Updated {plist_path}: LSMinimumSystemVersion=12.0, NSHighResolutionCapable=True")
+PYEOF
 
 echo "=== Multi-Writer.app successfully generated in dist/Multi-Writer.app ==="

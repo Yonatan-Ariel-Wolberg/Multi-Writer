@@ -832,8 +832,9 @@ class TestWaveBShellSignalWiringDataStudioAndMenus(unittest.TestCase):
     def test_menu_bar_wave5_entries_deduplication_qss_and_hygiene(self):
         app, _ = _make_isolated_window(self.proj_dir)
         try:
+            from multi_writer.ui.qt_compat import get_direct_child_menus
             mb = app.menuBar()
-            menus = list(mb._menus) if hasattr(mb, "_menus") else [a.menu() for a in mb.actions() if a.menu()]
+            menus = get_direct_child_menus(mb)
             by_title = {}
             for m in menus:
                 title = m.title()

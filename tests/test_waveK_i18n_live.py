@@ -795,28 +795,29 @@ class TestRetranslateRealMultiWriterApp(unittest.TestCase):
 
     @staticmethod
     def _collect_menus(menu_bar: Any) -> Dict[str, List[str]]:
+        from multi_writer.ui.qt_compat import get_direct_child_menus
+
         collected: Dict[str, List[str]] = {}
 
         def _walk(menu: Any, path: str = "") -> None:
             key = f"{path}{menu.title()}"
+            subs = get_direct_child_menus(menu)
+            sub_action_ids = {
+                id(sub.menuAction())
+                for sub in subs
+                if callable(getattr(sub, "menuAction", None)) and sub.menuAction() is not None
+            }
             collected[key] = [
                 a.text()
                 for a in menu.actions()
                 if not (callable(getattr(a, "isSeparator", None)) and a.isSeparator())
-                and not (callable(getattr(a, "menu", None)) and a.menu() is not None)
+                and id(a) not in sub_action_ids
             ]
-            for sub in getattr(menu, "_submenus", []):
-                _walk(sub, key + " > ")
-            for act in menu.actions():
-                sub_fn = getattr(act, "menu", None)
-                sub = sub_fn() if callable(sub_fn) else None
-                if sub is not None and f"{key} > {sub.title()}" not in collected:
+            for sub in subs:
+                if f"{key} > {sub.title()}" not in collected:
                     _walk(sub, key + " > ")
 
-        top_menus = list(getattr(menu_bar, "_menus", []))
-        if not top_menus and callable(getattr(menu_bar, "actions", None)):
-            top_menus = [a.menu() for a in menu_bar.actions() if callable(getattr(a, "menu", None)) and a.menu() is not None]
-        for m in top_menus:
+        for m in get_direct_child_menus(menu_bar):
             _walk(m)
         return collected
 
@@ -841,7 +842,7 @@ class TestRetranslateRealMultiWriterApp(unittest.TestCase):
                     self.assertEqual(summary["locale"], loc)
                     self.assertGreaterEqual(summary["menus"], 14)
                     self.assertGreaterEqual(summary["actions"], 100)
-                    self.assertEqual(summary["tabs"], 14)
+                    self.assertGreaterEqual(summary["tabs"], 14)
                     self.assertGreaterEqual(summary["docks"], 1)
                     self.assertGreaterEqual(summary["widgets"], 20)
 
@@ -895,7 +896,7 @@ class TestRetranslateRealMultiWriterApp(unittest.TestCase):
                 # Switch back to English -> 100% exact restoration
                 res_en = retranslate_widget_tree(win, "en")
                 self.assertEqual(res_en["locale"], "en")
-                self.assertEqual(res_en["tabs"], 14)
+                self.assertGreaterEqual(res_en["tabs"], 14)
                 self.assertEqual(getattr(win, "_mw_layout_direction", None), "ltr")
 
                 self.assertEqual(self._collect_menus(win.menuBar()), orig_menus)

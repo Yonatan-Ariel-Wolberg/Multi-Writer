@@ -28,8 +28,13 @@ defusedxml==0.7.1
 
 # Official Commercial-Safe Desktop GUI (Qt for Python — LGPLv3 dynamic linking)
 # PySide6 and PySide6-Addons MUST share an identical exact pin to prevent Qt ABI drift.
-PySide6==6.10.2
-PySide6-Addons==6.10.2
+# macOS pins Qt 6.8 LTS (PySide6==6.8.3, official macosx_12_0_universal2 wheels) so BOTH
+# Intel (x86_64) and Apple Silicon (arm64) Macs run cleanly on macOS 12 Monterey through
+# macOS 15/26+ (Qt 6.10 dropped macOS 12). Linux and Windows use PySide6==6.10.2.
+PySide6==6.8.3 ; sys_platform == "darwin"
+PySide6-Addons==6.8.3 ; sys_platform == "darwin"
+PySide6==6.10.2 ; sys_platform != "darwin"
+PySide6-Addons==6.10.2 ; sys_platform != "darwin"
 
 # Optional Interactive Analytics & Plotting (MIT)
 plotly==5.24.1 ; python_version < "3.10"

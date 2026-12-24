@@ -32,7 +32,7 @@ if REPO_ROOT not in sys.path:
 import installer_gui
 from multi_writer.core import project as project_mod
 from multi_writer.ui import main_window as main_window_mod
-from tests.qt_test_helpers import process_qt_events
+from tests.qt_test_helpers import cleanup_mainwindow, process_qt_events
 
 
 def _sha256_file(path: str) -> str:
@@ -210,41 +210,38 @@ class TestWritableProjectDirAndStartup(unittest.TestCase):
                 app = self._create_headless_app(project_path=forbidden_dir)
 
             expected_safe = os.path.abspath(os.path.join(safe_projects_root, "My_Manuscript"))
-            self.assertTrue(app.project_loaded)
-            self.assertIsNotNone(app.project)
-            self.assertEqual(os.path.abspath(app.project.root_dir), expected_safe)
-            if app.project is not None and hasattr(app.project, "release_lock"):
-                app.project.release_lock()
-            if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
-                app.deleteLater()
-                process_qt_events()
-            self.assertTrue(os.path.exists(os.path.join(expected_safe, "project.json")))
+            try:
+                self.assertTrue(app.project_loaded)
+                self.assertIsNotNone(app.project)
+                self.assertEqual(os.path.abspath(app.project.root_dir), expected_safe)
+                self.assertTrue(os.path.exists(os.path.join(expected_safe, "project.json")))
 
-            # Program Files path passed to create_new_project must redirect safely (case-insensitive)
-            with mock.patch.object(main_window_mod, "get_default_user_projects_dir", return_value=safe_projects_root), \
-                 mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None), \
-                 mock.patch.object(main_window_mod.QMessageBox, "warning", lambda *a, **k: None), \
-                 mock.patch.object(main_window_mod.QMessageBox, "information", lambda *a, **k: None), \
-                 mock.patch.object(main_window_mod.QMessageBox, "question", lambda *a, **k: None):
-                ok = app.create_new_project(r"c:\program files\Multi-Writer\BadTarget")
-            self.assertTrue(ok)
-            self.assertEqual(os.path.abspath(app.project.root_dir), expected_safe)
+                # Program Files path passed to create_new_project must redirect safely (case-insensitive)
+                with mock.patch.object(main_window_mod, "get_default_user_projects_dir", return_value=safe_projects_root), \
+                     mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None), \
+                     mock.patch.object(main_window_mod.QMessageBox, "warning", lambda *a, **k: None), \
+                     mock.patch.object(main_window_mod.QMessageBox, "information", lambda *a, **k: None), \
+                     mock.patch.object(main_window_mod.QMessageBox, "question", lambda *a, **k: None):
+                    ok = app.create_new_project(r"c:\program files\Multi-Writer\BadTarget")
+                self.assertTrue(ok)
+                self.assertEqual(os.path.abspath(app.project.root_dir), expected_safe)
 
-            # Unnormalized path equal to safe_dir must NOT recurse infinitely when initialize_new fails
-            unnormalized_safe = os.path.join(safe_projects_root, "sub", "..", "My_Manuscript")
-            app.project = None
-            with mock.patch.object(main_window_mod, "get_default_user_projects_dir", return_value=safe_projects_root), \
-                 mock.patch.object(main_window_mod.MultiWriterProject, "initialize_new", side_effect=PermissionError("disk locked")), \
-                 mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None), \
-                 mock.patch.object(main_window_mod.QMessageBox, "warning", lambda *a, **k: None), \
-                 mock.patch.object(main_window_mod.QMessageBox, "information", lambda *a, **k: None), \
-                 mock.patch.object(main_window_mod.QMessageBox, "question", lambda *a, **k: None):
-                result = app.create_new_project(unnormalized_safe)
-            self.assertFalse(result)
-            self.assertIsNone(app.project)
-            if main_window_mod.PYQT_AVAILABLE and hasattr(app, "deleteLater"):
-                app.deleteLater()
-                process_qt_events()
+                # Unnormalized path equal to safe_dir must NOT recurse infinitely when initialize_new fails
+                unnormalized_safe = os.path.join(safe_projects_root, "sub", "..", "My_Manuscript")
+                if app.project is not None and hasattr(app.project, "release_lock"):
+                    app.project.release_lock()
+                app.project = None
+                with mock.patch.object(main_window_mod, "get_default_user_projects_dir", return_value=safe_projects_root), \
+                     mock.patch.object(main_window_mod.MultiWriterProject, "initialize_new", side_effect=PermissionError("disk locked")), \
+                     mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None), \
+                     mock.patch.object(main_window_mod.QMessageBox, "warning", lambda *a, **k: None), \
+                     mock.patch.object(main_window_mod.QMessageBox, "information", lambda *a, **k: None), \
+                     mock.patch.object(main_window_mod.QMessageBox, "question", lambda *a, **k: None):
+                    result = app.create_new_project(unnormalized_safe)
+                self.assertFalse(result)
+                self.assertIsNone(app.project)
+            finally:
+                cleanup_mainwindow(app)
 
     def test_main_window_startup_failed_open_project_triggers_fallback(self):
         """If open_project(project_path) returns False on PermissionError, startup falls back."""

@@ -833,7 +833,7 @@ def _write_linux_desktop_entry(target_file: str, target_dir: str) -> None:
     )
     with open(target_file, "w", encoding="utf-8") as f:
         f.write(entry)
-    os.chmod(target_file, 0o755)
+    os.chmod(target_file, 0o700)
 
 
 def _create_macos_app_launcher(apps_dir: str, target_dir: str) -> str:
@@ -883,7 +883,7 @@ def _create_macos_app_launcher(apps_dir: str, target_dir: str) -> str:
         fh.write("#!/usr/bin/env bash\n")
         fh.write("set -euo pipefail\n")
         fh.write(f'exec {shell_cmd} "$@"\n')
-    os.chmod(launcher_bin, 0o755)
+    os.chmod(launcher_bin, 0o700)
     return app_bundle
 
 
@@ -909,7 +909,7 @@ def create_desktop_shortcut(target_dir: str) -> None:
                 f.write("#!/usr/bin/env bash\n")
                 f.write("set -euo pipefail\n")
                 f.write(f'exec {shell_cmd} "$@"\n')
-            os.chmod(launcher, 0o755)
+            os.chmod(launcher, 0o700)
 
 
 def create_menu_shortcut(target_dir: str) -> None:

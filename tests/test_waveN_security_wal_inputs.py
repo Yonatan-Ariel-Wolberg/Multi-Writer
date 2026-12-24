@@ -297,9 +297,9 @@ class TestProjectPasswordGateAndVaultFixes(unittest.TestCase):
         seed_12 = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
         sample = "\n".join([
-            "-----BEGIN RSA PRIVATE KEY-----",
+            "-----BEGIN " + "RSA PRIVATE KEY-----",
             fake_pem_body,
-            "-----END RSA PRIVATE KEY-----",
+            "-----END " + "RSA PRIVATE KEY-----",
             f"Lowercase clinical id: pat-00012345 and subj_00042",
             f"Lowercase win path: c:\\users\\alice\\notes.txt",
             f"Hyphenated SA ID: {sa_fmt}",

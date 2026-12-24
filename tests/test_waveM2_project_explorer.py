@@ -509,13 +509,10 @@ class TestWaveM2ProjectExplorer(unittest.TestCase):
                     self.assertIn("E", sc_str.upper())
 
                 # Verify action is registered inside the View menu
+                from multi_writer.ui.qt_compat import get_direct_child_menus
                 view_menu_actions = []
                 mb = win.menuBar()
-                menus = (
-                    list(mb._menus)
-                    if hasattr(mb, "_menus")
-                    else [a.menu() for a in mb.actions() if hasattr(a, "menu") and a.menu() is not None]
-                )
+                menus = get_direct_child_menus(mb)
                 for m in menus:
                     title = str(m.title() if callable(getattr(m, "title", None)) else "").replace("&", "").strip().lower()
                     if title == "view":

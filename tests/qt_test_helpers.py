@@ -17,8 +17,26 @@ from typing import Any
 
 from multi_writer.ui import qt_compat
 
+try:
+    import shiboken6 as _shiboken6  # type: ignore
+except ImportError:
+    _shiboken6 = None
+
 # Module-level reference keeps the singleton QApplication alive for process lifetime.
 _QT_APP: Any = None
+
+
+def _is_qt_valid(obj: Any) -> bool:
+    """Return False if a PySide6 C++ object has already been deleted."""
+    if obj is None:
+        return False
+    if _shiboken6 is not None:
+        try:
+            return bool(_shiboken6.isValid(obj))
+        except TypeError:
+            # Non-shiboken object (e.g., headless stub or unittest Mock)
+            return True
+    return True
 
 
 def ensure_qapplication() -> Any:
@@ -99,22 +117,24 @@ def make_close_event() -> Any:
 
 def cleanup_widget(widget: Any) -> None:
     """Safely shut down, close, and ``deleteLater()`` a standalone Qt widget or dock."""
-    if widget is None:
+    if not _is_qt_valid(widget):
         return
     if hasattr(widget, "shutdown"):
         widget.shutdown()
     elif hasattr(widget, "shutdown_runtime"):
         widget.shutdown_runtime()
+    if not _is_qt_valid(widget):
+        return
     if hasattr(widget, "close"):
         widget.close()
-    if qt_compat.QT_AVAILABLE and hasattr(widget, "deleteLater"):
+    if qt_compat.QT_AVAILABLE and _is_qt_valid(widget) and hasattr(widget, "deleteLater"):
         widget.deleteLater()
     process_qt_events()
 
 
 def cleanup_mainwindow(win: Any) -> None:
     """Safely stop timers, clear dirty state, release locks, shut down docks, and destroy ``MultiWriterApp``."""
-    if win is None:
+    if not _is_qt_valid(win):
         return
 
     # 1. Stop all background timers before tearing down state
@@ -190,8 +210,28 @@ def cleanup_mainwindow(win: Any) -> None:
     process_qt_events()
 
 
+def _is_transient_qt_popup(widget: Any) -> bool:
+    """Return True for Qt internal popup/tooltip windows (e.g. QCompleter/QComboBox popups, QMenu)."""
+    qt_core = getattr(qt_compat, "QtCore", None)
+    qt_ns = getattr(qt_core, "Qt", None) if qt_core is not None else None
+    win_type_enum = getattr(qt_ns, "WindowType", None) if qt_ns is not None else None
+    if win_type_enum is None or not callable(getattr(widget, "windowType", None)):
+        return False
+    wtype = widget.windowType()
+    popup_types = tuple(
+        t
+        for t in (
+            getattr(win_type_enum, "Popup", None),
+            getattr(win_type_enum, "ToolTip", None),
+            getattr(win_type_enum, "SplashScreen", None),
+        )
+        if t is not None
+    )
+    return wtype in popup_types
+
+
 def sweep_orphan_qt_widgets() -> int:
-    """Destroy any leaked top-level Qt widgets between unit tests so QApplication::allWidgets() stays clean."""
+    """Destroy any leaked parentless non-popup Qt windows between unit tests so QApplication::allWidgets() stays clean."""
     if not qt_compat.QT_AVAILABLE or qt_compat.QtWidgets is None:
         return 0
     qapp_cls = getattr(qt_compat.QtWidgets, "QApplication", None)
@@ -199,12 +239,27 @@ def sweep_orphan_qt_widgets() -> int:
     if app is None or not hasattr(app, "topLevelWidgets"):
         return 0
     swept = 0
-    # Pass 1: destroy parentless root windows/widgets first (cascading cleanly to owned child dialogs/menus)
-    top_widgets = [w for w in list(app.topLevelWidgets()) if w is not None]
-    ordered = [w for w in top_widgets if not callable(getattr(w, "parent", None)) or w.parent() is None]
-    ordered.extend(w for w in top_widgets if w not in ordered)
-    for w in ordered:
+    top_widgets = [w for w in list(app.topLevelWidgets()) if _is_qt_valid(w)]
+
+    # Pass 1: hide active Qt popups/tooltips WITHOUT deleting them directly (owned by QCompleter/QComboBox/etc.)
+    for w in top_widgets:
+        if not _is_qt_valid(w):
+            continue
         try:
+            if _is_transient_qt_popup(w) and callable(getattr(w, "hide", None)):
+                w.hide()
+        except RuntimeError:
+            continue
+
+    # Pass 2: destroy ONLY parentless non-popup root windows/widgets (their destructors safely free owned popups/children)
+    for w in top_widgets:
+        if not _is_qt_valid(w):
+            continue
+        try:
+            if callable(getattr(w, "parent", None)) and w.parent() is not None:
+                continue
+            if _is_transient_qt_popup(w):
+                continue
             if hasattr(w, "_stop_all_background_timers") or hasattr(w, "assistant_dock"):
                 cleanup_mainwindow(w)
             else:

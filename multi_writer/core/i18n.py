@@ -2428,11 +2428,13 @@ def _is_qaction(obj: Any, qt_available: bool, qt_widgets: Any, qt_gui: Any) -> b
 def _is_qtabwidget(obj: Any, qt_available: bool, qt_widgets: Any) -> bool:
     if obj is None or _is_stub_catchall(obj):
         return False
+    names = _mro_names(obj)
+    if "QTabBar" in names or any(n.endswith("TabBar") for n in names):
+        return False
     if qt_available and qt_widgets is not None:
         qtab_cls = getattr(qt_widgets, "QTabWidget", None)
         if qtab_cls is not None and isinstance(obj, qtab_cls):
             return True
-    names = _mro_names(obj)
     if any(n == "QTabWidget" or n.endswith("TabWidget") for n in names):
         return callable(getattr(obj, "count", None)) and callable(getattr(obj, "tabText", None))
     return callable(getattr(obj, "count", None)) and callable(getattr(obj, "tabText", None))
@@ -2669,16 +2671,19 @@ def retranslate_widget_tree(root: Any, locale: Optional[str] = None) -> Dict[str
             except Exception as exc:
                 log_suppressed(_logger, "QAction.isSeparator() check failed", exc)
 
-        # If this action represents a submenu in Qt, recurse into the submenu
-        menu_fn = getattr(act, "menu", None)
-        if callable(menu_fn):
-            try:
-                sub = menu_fn()
-                if sub is not None and _is_qmenu(sub, qt_available, qt_widgets):
-                    _retranslate_menu(sub)
-                    return
-            except Exception as exc:
-                log_suppressed(_logger, "QAction.menu() check failed during retranslation", exc)
+        # If this action represents a submenu in headless mode, recurse safely.
+        # On real PySide6 6.10+, NEVER call QAction.menu() (its wrapper can destroy live C++ QMenus);
+        # direct child QMenus are traversed via QObject.children() in _retranslate_menu / menuBar pass.
+        if not qt_available:
+            menu_fn = getattr(act, "menu", None)
+            if callable(menu_fn):
+                try:
+                    sub = menu_fn()
+                    if sub is not None and _is_qmenu(sub, qt_available, qt_widgets):
+                        _retranslate_menu(sub)
+                        return
+                except Exception as exc:
+                    log_suppressed(_logger, "QAction.menu() check failed during retranslation", exc)
 
         updated = False
         cur_text = _safe_str_call(act, "text")
@@ -2722,7 +2727,21 @@ def retranslate_widget_tree(root: Any, locale: Optional[str] = None) -> Dict[str
             return
         seen_menus.add(mid)
 
+        # Skip Qt internal empty-title extension/overflow QMenus (e.g. QMenuBar overflow container)
         cur_title = _safe_str_call(menu, "title")
+        if cur_title is not None and not cur_title.strip():
+            return
+
+        # Prevent QMenu.menuAction() from being re-processed as a standalone QAction by any overflow menu
+        ma_fn = getattr(menu, "menuAction", None)
+        if callable(ma_fn):
+            try:
+                ma = ma_fn()
+                if ma is not None:
+                    seen_actions.add(id(ma))
+            except Exception as exc:
+                log_suppressed(_logger, "QMenu.menuAction() inspection failed during retranslation", exc)
+
         if cur_title is not None:
             orig_title = _get_orig_cache(menu, "_mw_i18n_orig_title")
             if orig_title is None:
@@ -2733,6 +2752,23 @@ def retranslate_widget_tree(root: Any, locale: Optional[str] = None) -> Dict[str
                 if new_title != cur_title:
                     if _set_menu_title(menu, new_title):
                         counts["menus"] += 1
+
+        # Traverse nested child QMenus safely via QObject.children() on real Qt (avoids PySide6 QAction.menu() GC bug)
+        child_menu_action_ids: Set[int] = set()
+        if qt_available and qt_widgets is not None and callable(getattr(menu, "children", None)):
+            qmenu_cls = getattr(qt_widgets, "QMenu", None)
+            if qmenu_cls is not None:
+                try:
+                    for child in menu.children():
+                        if isinstance(child, qmenu_cls):
+                            ma_fn = getattr(child, "menuAction", None)
+                            if callable(ma_fn):
+                                ma = ma_fn()
+                                if ma is not None:
+                                    child_menu_action_ids.add(id(ma))
+                            _retranslate_menu(child)
+                except Exception as exc:
+                    log_suppressed(_logger, "QMenu.children() traversal failed during retranslation", exc)
 
         # Traverse menu actions (real Qt + headless)
         actions_list: List[Any] = []
@@ -2747,6 +2783,8 @@ def retranslate_widget_tree(root: Any, locale: Optional[str] = None) -> Dict[str
             actions_list.extend(raw_actions)
 
         for act in actions_list:
+            if id(act) in child_menu_action_ids:
+                continue
             _retranslate_action(act)
 
         # Traverse headless nested submenus stored in `_submenus`
@@ -2929,18 +2967,39 @@ def retranslate_widget_tree(root: Any, locale: Optional[str] = None) -> Dict[str
         if isinstance(raw_menus, (list, tuple)):
             for m in raw_menus:
                 _retranslate_menu(m)
-        mb_actions_fn = getattr(menu_bar, "actions", None)
-        if callable(mb_actions_fn):
-            try:
-                for act in mb_actions_fn():
-                    sub_fn = getattr(act, "menu", None)
-                    sub = sub_fn() if callable(sub_fn) else None
-                    if sub is not None and _is_qmenu(sub, qt_available, qt_widgets):
-                        _retranslate_menu(sub)
-                    else:
-                        _retranslate_action(act)
-            except Exception as exc:
-                log_suppressed(_logger, "menuBar().actions() failed during retranslation", exc)
+        if qt_available and qt_widgets is not None and callable(getattr(menu_bar, "children", None)):
+            qmenu_cls = getattr(qt_widgets, "QMenu", None)
+            if qmenu_cls is not None:
+                try:
+                    mb_menu_act_ids: Set[int] = set()
+                    for child in menu_bar.children():
+                        if isinstance(child, qmenu_cls):
+                            ma_fn = getattr(child, "menuAction", None)
+                            if callable(ma_fn):
+                                ma = ma_fn()
+                                if ma is not None:
+                                    mb_menu_act_ids.add(id(ma))
+                            _retranslate_menu(child)
+                    mb_actions_fn = getattr(menu_bar, "actions", None)
+                    if callable(mb_actions_fn):
+                        for act in mb_actions_fn():
+                            if id(act) not in mb_menu_act_ids:
+                                _retranslate_action(act)
+                except Exception as exc:
+                    log_suppressed(_logger, "menuBar().children() failed during retranslation", exc)
+        else:
+            mb_actions_fn = getattr(menu_bar, "actions", None)
+            if callable(mb_actions_fn):
+                try:
+                    for act in mb_actions_fn():
+                        sub_fn = getattr(act, "menu", None)
+                        sub = sub_fn() if callable(sub_fn) else None
+                        if sub is not None and _is_qmenu(sub, qt_available, qt_widgets):
+                            _retranslate_menu(sub)
+                        else:
+                            _retranslate_action(act)
+                except Exception as exc:
+                    log_suppressed(_logger, "menuBar().actions() failed during retranslation", exc)
 
     # 2. BFS traversal of the full widget hierarchy (real Qt + headless stubs)
     queue: List[Any] = []

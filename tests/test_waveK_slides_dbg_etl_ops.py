@@ -762,12 +762,9 @@ class TestCommercialOpsZeroGplSbomAndSuiteWiring(unittest.TestCase):
 
                 # 5. Live language switching: es -> ar (RTL) -> en (lossless restore)
                 def _menu_titles():
+                    from multi_writer.ui.qt_compat import get_direct_child_menus
                     mb = win.menuBar()
-                    menus = (
-                        list(mb._menus)
-                        if hasattr(mb, "_menus")
-                        else [a.menu() for a in mb.actions() if hasattr(a, "menu") and a.menu() is not None]
-                    )
+                    menus = get_direct_child_menus(mb)
                     return [m.title().replace("&", "").strip() for m in menus]
 
                 def _tab_titles():

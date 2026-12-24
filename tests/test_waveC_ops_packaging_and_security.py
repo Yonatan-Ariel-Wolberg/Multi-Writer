@@ -110,6 +110,17 @@ class TestLockfilePEP508AndVerifier(unittest.TestCase):
             self.assertEqual(resolved[py_ver]["markdown"], "3.11.4")
             self.assertEqual(resolved[py_ver]["pypdf"], "7.4.2")
             self.assertEqual(resolved[py_ver]["plotly"], "7.2.0")
+            self.assertEqual(resolved[py_ver]["pyside6"], "6.10.2")
+
+        # macOS (darwin) pins Qt 6.8 LTS (PySide6==6.8.3, macosx_12_0_universal2) for macOS 12+ Intel & ARM64
+        for py_ver in ("3.9", "3.10", "3.11", "3.12"):
+            darwin_active = {
+                self.verifier._norm_pkg(pkg): ver
+                for pkg, _op, ver, marker, _ln in entries
+                if self.verifier.evaluate_marker(marker, py_ver, sys_platform="darwin")
+            }
+            self.assertEqual(darwin_active["pyside6"], "6.8.3")
+            self.assertEqual(darwin_active["pyside6-addons"], "6.8.3")
 
     def test_verifier_rejects_unguarded_py311_and_py310_pins_and_marker_gaps(self):
         with tempfile.TemporaryDirectory(prefix="mw_lock_wavec_") as tmp_dir:
@@ -603,13 +614,17 @@ class TestWorkflowsInstallersLicensesAndDocsWaveC(unittest.TestCase):
                 script = "set -euo pipefail\nRED='' GREEN='' YELLOW='' CYAN='' NC=''\n" + snippet
                 return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
 
-            # Intel Mac x86_64 and Linux ARM64 aarch64 MUST be refused for prebuilt binaries
+            # Both Apple Silicon (arm64) and Intel (x86_64) macOS are supported by prebuilt binaries;
+            # unsupported Darwin arches (e.g. ppc64) and Linux ARM64 aarch64 MUST be refused fail-closed.
             r_mac_x64 = _run_bash(f"{fn_arch}\ncheck_binary_arch_compat Darwin x86_64")
-            self.assertNotEqual(r_mac_x64.returncode, 0)
-            self.assertIn("--source", r_mac_x64.stderr)
+            self.assertEqual(r_mac_x64.returncode, 0)
 
             r_mac_arm = _run_bash(f"{fn_arch}\ncheck_binary_arch_compat Darwin arm64")
             self.assertEqual(r_mac_arm.returncode, 0)
+
+            r_mac_ppc = _run_bash(f"{fn_arch}\ncheck_binary_arch_compat Darwin ppc64")
+            self.assertNotEqual(r_mac_ppc.returncode, 0)
+            self.assertIn("--source", r_mac_ppc.stderr)
 
             r_lin_arm = _run_bash(f"{fn_arch}\ncheck_binary_arch_compat Linux aarch64")
             self.assertNotEqual(r_lin_arm.returncode, 0)

@@ -107,7 +107,7 @@ while [ "$#" -gt 0 ]; do
         -h|--help)
             echo "Multi-Writer Automated Installer (Rootless, Fail-Closed SHA-256)"
             echo "Usage: install.sh [--source] [--prefix <dir>] [--no-shortcuts] [--dry-run] [--skip-checksum]"
-            echo "  --source          Explicitly install from source into an isolated .venv (required on Intel Mac x86_64 or Linux ARM64/aarch64)."
+            echo "  --source          Explicitly install from source into an isolated .venv (required on Linux ARM64/aarch64 or unsupported architectures)."
             echo "  --prefix <dir>    Install into a custom per-user directory (rootless)."
             echo "  --no-shortcuts    Skip Desktop & Applications shortcut creation."
             echo "  --dry-run         Preview exact install actions without modifying disk or downloading."
@@ -184,8 +184,8 @@ check_binary_arch_compat() {
     local os_name="$1"
     local arch_name="$2"
     if [ "$os_name" = "Darwin" ]; then
-        if [ "$arch_name" != "arm64" ]; then
-            echo -e "${RED}ERROR: Prebuilt macOS binary (Multi-Writer-macOS.zip) targets Apple Silicon (arm64) only; detected host architecture '${arch_name}'.${NC}" >&2
+        if [ "$arch_name" != "arm64" ] && [ "$arch_name" != "x86_64" ]; then
+            echo -e "${RED}ERROR: Prebuilt macOS binaries target Apple Silicon (arm64) or Intel (x86_64) only; detected host architecture '${arch_name}'.${NC}" >&2
             echo -e "${YELLOW}Refusing to download an incompatible binary. Re-run explicitly with '--source' to install in an isolated Python .venv:${NC}" >&2
             echo -e "  ${CYAN}curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash -s -- --source${NC}" >&2
             exit 1
@@ -339,7 +339,11 @@ EOF
     else
         check_binary_arch_compat "$OS" "$ARCH"
 
-        ARTIFACT="Multi-Writer-macOS.zip"
+        if [ "$ARCH" = "x86_64" ]; then
+            ARTIFACT="Multi-Writer-macOS-Intel.zip"
+        else
+            ARTIFACT="Multi-Writer-macOS.zip"
+        fi
         RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARTIFACT}"
         TMP_ZIP="$TMP_DIR/${ARTIFACT}"
 

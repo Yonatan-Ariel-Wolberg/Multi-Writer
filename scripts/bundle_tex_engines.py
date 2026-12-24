@@ -94,11 +94,13 @@ PLATFORM_ARCHIVE_TEMPLATES: Dict[str, Dict[str, str]] = {
     "tectonic": {
         "linux": "tectonic-{version}-x86_64-unknown-linux-gnu.tar.gz",
         "macos": "tectonic-{version}-aarch64-apple-darwin.tar.gz",
+        "macos-intel": "tectonic-{version}-x86_64-apple-darwin.tar.gz",
         "windows": "tectonic-{version}-x86_64-pc-windows-msvc.zip",
     },
     "typst": {
         "linux": "typst-x86_64-unknown-linux-musl.tar.xz",
         "macos": "typst-aarch64-apple-darwin.tar.xz",
+        "macos-intel": "typst-x86_64-apple-darwin.tar.xz",
         "windows": "typst-x86_64-pc-windows-msvc.zip",
     },
 }
@@ -148,16 +150,20 @@ def detect_target_platform(override: Optional[str] = None) -> str:
             "mac": "macos",
             "osx": "macos",
             "macos": "macos",
+            "macos-intel": "macos-intel",
+            "macos-x86_64": "macos-intel",
+            "darwin-x86_64": "macos-intel",
             "linux": "linux",
         }
         if norm not in aliases:
-            raise ValueError(f"Unsupported platform {override!r}. Expected windows, macos, or linux.")
+            raise ValueError(f"Unsupported platform {override!r}. Expected windows, macos, macos-intel, or linux.")
         return aliases[norm]
     sys_name = platform.system().lower()
     if sys_name.startswith("win"):
         return "windows"
     if sys_name == "darwin":
-        return "macos"
+        arch = platform.machine().lower()
+        return "macos-intel" if arch in ("x86_64", "amd64") else "macos"
     return "linux"
 
 

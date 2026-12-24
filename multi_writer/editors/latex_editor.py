@@ -3222,7 +3222,13 @@ if PYQT_AVAILABLE:
         def set_dark_mode(self, dark: bool) -> None:
             self.dark = bool(dark)
             self._init_rules()
-            self.rehighlight()
+            doc = self.document() if callable(getattr(self, "document", None)) else None
+            was_blocked = doc.blockSignals(True) if doc is not None and callable(getattr(doc, "blockSignals", None)) else None
+            try:
+                self.rehighlight()
+            finally:
+                if doc is not None and was_blocked is not None:
+                    doc.blockSignals(was_blocked)
 
         def _init_rules(self):
             self.rules = []
@@ -4950,7 +4956,16 @@ if PYQT_AVAILABLE:
             self.lbl_metrics.setStyleSheet(f"color: {muted_fg}; font-size: 11px; background: transparent;")
 
             if hasattr(self, "highlighter") and hasattr(self.highlighter, "set_dark_mode"):
-                self.highlighter.set_dark_mode(self._is_dark_theme)
+                ed_blocked = (
+                    self.editor.blockSignals(True)
+                    if hasattr(self, "editor") and callable(getattr(self.editor, "blockSignals", None))
+                    else None
+                )
+                try:
+                    self.highlighter.set_dark_mode(self._is_dark_theme)
+                finally:
+                    if ed_blocked is not None:
+                        self.editor.blockSignals(ed_blocked)
             if hasattr(self, "diagnostics_drawer") and hasattr(self.diagnostics_drawer, "apply_theme"):
                 try:
                     self.diagnostics_drawer.apply_theme(self._is_dark_theme, mode=self._theme_mode)

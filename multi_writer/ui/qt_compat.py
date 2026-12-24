@@ -248,6 +248,39 @@ def is_commercial_safe_binding() -> bool:
     return QT_LICENSE in ("LGPLv3", "none")
 
 
+def get_direct_child_menus(container: Any) -> list:
+    """Return direct child QMenus of a QMenuBar or QMenu safely across PySide6 6.10+ & headless stubs.
+
+    Avoids calling ``QAction.menu()`` on real PySide6 where PySide6 6.10's shiboken wrapper
+    marks the returned QMenu as Python-owned and deletes live C++ menus on garbage collection.
+    """
+    if container is None:
+        return []
+    if hasattr(container, "_menus"):
+        return list(container._menus)
+    if hasattr(container, "_submenus"):
+        return list(container._submenus)
+    if QT_AVAILABLE and QtWidgets is not None and callable(getattr(container, "children", None)):
+        qmenu_cls = getattr(QtWidgets, "QMenu", None)
+        if qmenu_cls is not None:
+            return [
+                c
+                for c in container.children()
+                if isinstance(c, qmenu_cls)
+                and str(c.title() if callable(getattr(c, "title", None)) else "").strip()
+            ]
+    if callable(getattr(container, "actions", None)):
+        out = []
+        for act in container.actions():
+            menu_fn = getattr(act, "menu", None)
+            if callable(menu_fn):
+                sub = menu_fn()
+                if sub is not None:
+                    out.append(sub)
+        return out
+    return []
+
+
 def get_qt_binding_info() -> Dict[str, Any]:
     """Returns structured diagnostic metadata for the active Qt binding and license."""
     return {
@@ -280,5 +313,6 @@ __all__ = [
     "is_offscreen_webengine_blocked",
     "can_use_webengine",
     "is_commercial_safe_binding",
+    "get_direct_child_menus",
     "get_qt_binding_info",
 ]
