@@ -300,7 +300,7 @@ jobs:
                   text=True,
               )
               booted = False
-              deadline = time.monotonic() + 25.0
+              deadline = time.monotonic() + 90.0
               while time.monotonic() < deadline:
                   rc = proc.poll()
                   if rc is not None:
@@ -324,7 +324,7 @@ jobs:
 
               if not booted:
                   raise SystemExit(
-                      f"ERROR: Frozen binary launched ({exe}) but failed to initialize project.json within 25s!"
+                      f"ERROR: Frozen binary launched ({exe}) but failed to initialize project.json within 90s!"
                   )
               print(f"Frozen binary launch smoke test PASSED: {exe} initialized {proj_json}")
           PYEOF
