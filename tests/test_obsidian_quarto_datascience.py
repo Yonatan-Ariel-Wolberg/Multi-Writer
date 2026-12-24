@@ -64,6 +64,15 @@ from multi_writer.data_studio.stat_engine import (
     wilcoxon_signed_rank,
 )
 from multi_writer.data_studio.data_viewer_widget import DataStudioWidget
+from tests.qt_test_helpers import ensure_qapplication, sweep_orphan_qt_widgets
+
+
+def setUpModule():
+    ensure_qapplication()
+
+
+def tearDownModule():
+    sweep_orphan_qt_widgets()
 
 
 # ==============================================================================

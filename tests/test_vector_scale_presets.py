@@ -521,7 +521,7 @@ class TestZeroDpi150UpgradesAndHygiene(unittest.TestCase):
                 "ax.bar(['A', 'B'], [3, 5])\n"
                 "```\n"
             )
-            res_svg = execute_code_chunks(md_svg, allow_execute=True, work_dir=td, timeout=20)
+            res_svg = execute_code_chunks(md_svg, allow_execute=True, work_dir=td, timeout=60)
             self.assertTrue(res_svg.executed)
             self.assertEqual(len(res_svg.figures), 1)
             self.assertTrue(res_svg.figures[0].endswith(".svg"), f"Expected vector SVG default, got {res_svg.figures}")
@@ -537,7 +537,7 @@ class TestZeroDpi150UpgradesAndHygiene(unittest.TestCase):
                 "```\n"
             )
             td2 = os.path.join(td, "png_run")
-            res_png = execute_code_chunks(md_png, allow_execute=True, work_dir=td2, timeout=20)
+            res_png = execute_code_chunks(md_png, allow_execute=True, work_dir=td2, timeout=60)
             self.assertTrue(res_png.executed)
             self.assertEqual(len(res_png.figures), 1)
             self.assertTrue(res_png.figures[0].endswith(".png"))

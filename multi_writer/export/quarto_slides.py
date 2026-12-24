@@ -301,8 +301,20 @@ def execute_code_chunks(
     else:
         run_dir = tempfile.mkdtemp(prefix="mw_quarto_chunks_")
 
-    mpl_cache = os.path.join(run_dir, ".mplconfig")
-    os.makedirs(mpl_cache, exist_ok=True)
+    # Reuse a persistent per-user Matplotlib cache so macOS/Windows don't rescan 400+ OS fonts on every chunk
+    env_mpl = os.environ.get("MPLCONFIGDIR", "").strip()
+    mpl_cache = ""
+    if env_mpl and os.path.isdir(env_mpl) and os.access(env_mpl, os.W_OK):
+        mpl_cache = env_mpl
+    else:
+        user_tag = str(os.getuid()) if hasattr(os, "getuid") else "user"
+        shared_mpl = os.path.join(tempfile.gettempdir(), f"mw_quarto_mplconfig_{user_tag}")
+        try:
+            os.makedirs(shared_mpl, exist_ok=True)
+            mpl_cache = shared_mpl
+        except OSError:
+            mpl_cache = os.path.join(run_dir, ".mplconfig")
+            os.makedirs(mpl_cache, exist_ok=True)
 
     # Minimal environment allowlist: prevents leaking secrets/API keys while keeping headless Matplotlib/R working
     env: Dict[str, str] = {}
@@ -357,32 +369,32 @@ def execute_code_chunks(
                         fig_dpi = parsed_dpi
                 except (TypeError, ValueError, OverflowError) as exc:
                     log_suppressed(_logger, f"Invalid chunk fig-dpi {raw_fig_dpi!r}; defaulting to 600", exc)
-            # Auto-save open matplotlib figures as crisp vector SVG (preferred) with 600-DPI PNG fallback
+            # Auto-save open matplotlib figures ONLY if user code imported matplotlib.pyplot
+            # (avoids costly 15-25s cold font-cache scans on macOS/Windows for non-plotting chunks)
             wrapper = (
                 "import os as _mw_os\n"
                 "import sys as _mw_sys\n"
                 "_mw_os.environ.setdefault('MPLBACKEND', 'Agg')\n"
                 f"{code}\n"
-                "try:\n"
-                "    import matplotlib as _mw_mpl\n"
-                "    import matplotlib.pyplot as _mw_plt\n"
-                "    _mw_vec_rc = {'pdf.fonttype': 42, 'ps.fonttype': 42, 'svg.fonttype': 'none'}\n"
-                "    for _mw_fi, _mw_fnum in enumerate(_mw_plt.get_fignums()):\n"
-                "        _mw_fig = _mw_plt.figure(_mw_fnum)\n"
-                f"        _mw_stem = 'chunk_{idx}_fig_' + str(_mw_fi + 1)\n"
-                "        with _mw_mpl.rc_context(_mw_vec_rc):\n"
-                f"            if {fig_fmt!r} == 'png':\n"
-                f"                _mw_fig.savefig(_mw_stem + '.png', format='png', dpi={fig_dpi}, bbox_inches='tight')\n"
-                "            else:\n"
-                "                try:\n"
-                "                    _mw_fig.savefig(_mw_stem + '.svg', format='svg', bbox_inches='tight')\n"
-                "                except Exception:\n"
+                "if 'matplotlib.pyplot' in _mw_sys.modules:\n"
+                "    try:\n"
+                "        _mw_mpl = _mw_sys.modules.get('matplotlib')\n"
+                "        _mw_plt = _mw_sys.modules['matplotlib.pyplot']\n"
+                "        _mw_vec_rc = {'pdf.fonttype': 42, 'ps.fonttype': 42, 'svg.fonttype': 'none'}\n"
+                "        for _mw_fi, _mw_fnum in enumerate(_mw_plt.get_fignums()):\n"
+                "            _mw_fig = _mw_plt.figure(_mw_fnum)\n"
+                f"            _mw_stem = 'chunk_{idx}_fig_' + str(_mw_fi + 1)\n"
+                "            with _mw_mpl.rc_context(_mw_vec_rc):\n"
+                f"                if {fig_fmt!r} == 'png':\n"
                 f"                    _mw_fig.savefig(_mw_stem + '.png', format='png', dpi={fig_dpi}, bbox_inches='tight')\n"
-                "    _mw_plt.close('all')\n"
-                "except ImportError:\n"
-                "    _mw_mpl = None\n"
-                "except Exception as _mw_fig_exc:\n"
-                "    _mw_sys.stderr.write('[figure-capture] ' + str(_mw_fig_exc) + '\\n')\n"
+                "                else:\n"
+                "                    try:\n"
+                "                        _mw_fig.savefig(_mw_stem + '.svg', format='svg', bbox_inches='tight')\n"
+                "                    except Exception:\n"
+                f"                        _mw_fig.savefig(_mw_stem + '.png', format='png', dpi={fig_dpi}, bbox_inches='tight')\n"
+                "        _mw_plt.close('all')\n"
+                "    except Exception as _mw_fig_exc:\n"
+                "        _mw_sys.stderr.write('[figure-capture] ' + str(_mw_fig_exc) + '\\n')\n"
             )
             atomic_write(script_path, wrapper)
             cmd = [sys.executable, script_path]

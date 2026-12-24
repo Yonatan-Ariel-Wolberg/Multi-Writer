@@ -465,7 +465,19 @@ def detect_system_memory_gb() -> float:
         except Exception as exc:
             log_suppressed(_logger, "GlobalMemoryStatusEx probe failed", exc)
 
-    # 3. POSIX sysconf (in-process, zero subprocess fork — works natively on macOS and Unix)
+    # 3. macOS in-process sysctlbyname via libSystem.B.dylib (zero subprocess fork!)
+    if sys.platform == "darwin":
+        try:
+            libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+            mem_val = ctypes.c_uint64(0)
+            mem_sz = ctypes.c_size_t(ctypes.sizeof(mem_val))
+            if libc.sysctlbyname(b"hw.memsize", ctypes.byref(mem_val), ctypes.byref(mem_sz), None, 0) == 0:
+                if mem_val.value > 0:
+                    return round(mem_val.value / float(1024 ** 3), 2)
+        except Exception as exc:
+            log_suppressed(_logger, "macOS ctypes sysctlbyname hw.memsize probe failed", exc)
+
+    # 4. POSIX sysconf (in-process, zero subprocess fork)
     if hasattr(os, "sysconf"):
         try:
             pages = int(os.sysconf("SC_PHYS_PAGES"))
@@ -475,7 +487,7 @@ def detect_system_memory_gb() -> float:
         except (ValueError, OSError, AttributeError) as exc:
             log_suppressed(_logger, "POSIX sysconf physical memory probe failed", exc)
 
-    # 4. macOS sysctl hw.memsize fallback (only if sysconf unavailable)
+    # 5. macOS sysctl CLI fallback (only if both ctypes & sysconf unavailable)
     if sys.platform == "darwin":
         try:
             proc = subprocess.run(

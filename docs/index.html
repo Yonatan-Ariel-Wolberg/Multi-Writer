@@ -6112,6 +6112,7 @@
                 <a href="#playground" data-i18n="nav_preview">Full UI Preview</a>
                 <a href="#test-suite" data-i18n="nav_diagnostic">Live Diagnostic</a>
                 <a href="#downloads" data-i18n="nav_downloads">Downloads</a>
+                <a href="./docs.html" id="nav-docs-guide" title="App Walkthrough &amp; Complete CLI Reference">📖 Docs &amp; CLI</a>
                 <a href="#features" data-i18n="nav_architecture">Architecture</a>
                 <button type="button" id="theme-toggle-btn" class="theme-toggle-btn" onclick="cycleWebTheme()" title="Switch appearance: Warm Paper (Light) / Midnight Slate (Dark) / Book Sepia">☀ Light</button>
                 <select id="web-locale-select" class="theme-toggle-btn" aria-label="Interface Language and RTL Direction" onchange="applyWebLocale(this.value, true)" title="Switch UI language (en-GB UK Default + 5 Regional English Variants + 5 International Locales)">
@@ -6155,13 +6156,22 @@
             </a>
             <div class="smart-btn-sub" id="smart-btn-sub">Multi-Writer v1.4.0 • Verified Build • 64-bit</div>
 
+            <!-- Interactive Bundle Edition Switcher (Lean Desktop vs All-in-One Offline AI) -->
+            <div id="mw-edition-bar" role="group" aria-label="Download edition" style="display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; margin:14px 0 6px;">
+                <button type="button" class="platform-chip active" id="edition-lean-btn" onclick="switchBundleEdition('lean')">⚡ Lean Desktop App</button>
+                <button type="button" class="platform-chip" id="edition-ai-btn" onclick="switchBundleEdition('offline_ai')">🤖 All-in-One Offline AI Bundle (SmolLM2 1.7B)</button>
+                <a class="platform-chip" href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/SHA256SUMS.txt" target="_blank" rel="noopener" style="text-decoration:none;">🔐 SHA256SUMS.txt</a>
+                <a class="platform-chip" href="./docs.html" style="text-decoration:none;">📖 App &amp; CLI Docs</a>
+            </div>
+
             <div class="other-platforms-bar" role="group" aria-label="Select platform">
                 <span data-i18n="or_select_platform">Or select platform:</span>
-                <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('windows')" onkeydown="handleKeyActivate(event, () => switchPlatform('windows'))">🪟 Windows</span>
-                <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('macos')" onkeydown="handleKeyActivate(event, () => switchPlatform('macos'))">🍎 macOS</span>
-                <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('linux')" onkeydown="handleKeyActivate(event, () => switchPlatform('linux'))">🐧 Linux</span>
-                <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('ios')" onkeydown="handleKeyActivate(event, () => switchPlatform('ios'))">📱 iOS / iPadOS</span>
-                <span class="platform-chip" role="button" tabindex="0" onclick="switchPlatform('android')" onkeydown="handleKeyActivate(event, () => switchPlatform('android'))">🤖 Android</span>
+                <span class="platform-chip" data-platform="windows" role="button" tabindex="0" onclick="switchPlatform('windows')" onkeydown="handleKeyActivate(event, () => switchPlatform('windows'))">🪟 Windows (x64 / ARM64)</span>
+                <span class="platform-chip" data-platform="macos" role="button" tabindex="0" onclick="switchPlatform('macos')" onkeydown="handleKeyActivate(event, () => switchPlatform('macos'))">🍎 macOS Apple Silicon</span>
+                <span class="platform-chip" data-platform="macos-intel" role="button" tabindex="0" onclick="switchPlatform('macos-intel')" onkeydown="handleKeyActivate(event, () => switchPlatform('macos-intel'))">🍎 macOS Intel</span>
+                <span class="platform-chip" data-platform="linux" role="button" tabindex="0" onclick="switchPlatform('linux')" onkeydown="handleKeyActivate(event, () => switchPlatform('linux'))">🐧 Linux x64</span>
+                <span class="platform-chip" data-platform="ios" role="button" tabindex="0" onclick="switchPlatform('ios')" onkeydown="handleKeyActivate(event, () => switchPlatform('ios'))">📱 iOS / iPadOS</span>
+                <span class="platform-chip" data-platform="android" role="button" tabindex="0" onclick="switchPlatform('android')" onkeydown="handleKeyActivate(event, () => switchPlatform('android'))">🤖 Android</span>
             </div>
 
             <!-- Automated 1-Line Terminal Install / Clean Uninstall Toggle -->
@@ -12328,34 +12338,58 @@ Clinical Sign-Out</textarea>
 
         let activePlatform = "windows";
         let activeTerminalMode = "install";
+        let activeBundleEdition = "lean";
+        let detectedArmWindows = false;
 
         const platforms = {
             windows: {
-                name: "Windows",
+                name: "Windows (AMD / Intel x64 · Win 11 ARM64 Prism)",
                 icon: "🪟",
                 label: "Download for Windows (Setup Wizard)",
-                sub: "Multi-Writer v1.4.0 • Windows 10 / 11 64-bit • Graphical Wizard .exe",
+                sub: "Multi-Writer v1.4.0 • Windows 10 / 11 64-bit (AMD/Intel native & Win 11 ARM64 via Prism) • Graphical Wizard .exe",
                 url: `${releaseBase}/Multi-Writer-Setup.exe`,
+                aiLabel: "Download Windows All-in-One Offline AI (.zip)",
+                aiSub: "Windows 10 / 11 64-bit • Pre-packed portable Ollama + SmolLM2 1.7B (Apache-2.0)",
+                aiUrl: `${releaseBase}/Multi-Writer-Windows-OfflineAI.zip`,
                 cmd: "irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex",
                 uninstallCmd: "irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex",
                 isMobilePwa: false
             },
             macos: {
-                name: "macOS",
+                name: "macOS (Apple Silicon M1–M5+)",
                 icon: "🍎",
-                label: "Download for macOS (.app Bundle)",
-                sub: "Multi-Writer v1.4.0 • macOS 12+ (Monterey–Sequoia/26+, Apple Silicon & Intel) (.zip)",
+                label: "Download for macOS Apple Silicon (.zip)",
+                sub: "Multi-Writer v1.4.0 • macOS 12+ (Monterey–Sequoia/26+, Apple Silicon ARM64) (.app Bundle)",
                 url: `${releaseBase}/Multi-Writer-macOS.zip`,
+                aiLabel: "Download macOS All-in-One Offline AI (.zip)",
+                aiSub: "macOS 12+ (Monterey–Sequoia/26+) • Pre-packed portable Ollama + SmolLM2 1.7B (Apache-2.0)",
+                aiUrl: `${releaseBase}/Multi-Writer-macOS-OfflineAI.zip`,
+                cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
+                uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",
+                isMobilePwa: false
+            },
+            "macos-intel": {
+                name: "macOS (Intel x86_64)",
+                icon: "🍎",
+                label: "Download for macOS Intel x86_64 (.zip)",
+                sub: "macOS 12+ (Monterey–Sequoia/26+, Intel x86_64) • Standalone .app Bundle (.zip)",
+                url: `${releaseBase}/Multi-Writer-macOS-Intel.zip`,
+                aiLabel: "Download macOS All-in-One Offline AI (.zip)",
+                aiSub: "macOS 12+ (Monterey–Sequoia/26+) • Pre-packed portable Ollama + SmolLM2 1.7B (Apache-2.0)",
+                aiUrl: `${releaseBase}/Multi-Writer-macOS-OfflineAI.zip`,
                 cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
                 uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",
                 isMobilePwa: false
             },
             linux: {
-                name: "Linux",
+                name: "Linux x64",
                 icon: "🐧",
-                label: "Download for Linux (Standalone)",
-                sub: "Multi-Writer v1.4.0 • Ubuntu, Debian, Fedora, Arch • Desktop launcher script",
+                label: "Download for Linux x64 (.tar.gz)",
+                sub: "Multi-Writer v1.4.0 • Ubuntu, Debian, Fedora, Arch (64-bit) • Desktop launcher script",
                 url: `${releaseBase}/Multi-Writer-Linux.tar.gz`,
+                aiLabel: "Download Linux All-in-One Offline AI (.tar.gz)",
+                aiSub: "Linux 64-bit • Pre-packed portable Ollama + SmolLM2 1.7B (Apache-2.0)",
+                aiUrl: `${releaseBase}/Multi-Writer-Linux-OfflineAI.tar.gz`,
                 cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
                 uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",
                 isMobilePwa: false
@@ -12395,10 +12429,61 @@ Clinical Sign-Out</textarea>
             if (ua.includes("android")) {
                 return "android";
             }
-            if (ua.includes("win")) return "windows";
-            if (ua.includes("mac")) return "macos";
+            if (ua.includes("win")) {
+                if (ua.includes("arm64") || ua.includes("aarch64") || ua.includes("wow64; arm")) {
+                    detectedArmWindows = true;
+                }
+                return "windows";
+            }
+            if (ua.includes("mac")) {
+                try {
+                    if (typeof document !== "undefined" && typeof document.createElement === "function") {
+                        const cv = document.createElement("canvas");
+                        const gl = cv && cv.getContext && (cv.getContext("webgl") || cv.getContext("experimental-webgl"));
+                        if (gl) {
+                            const ext = gl.getExtension && gl.getExtension("WEBGL_debug_renderer_info");
+                            const renderer = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) || "").toLowerCase();
+                            if (renderer.includes("intel") || renderer.includes("amd") || renderer.includes("radeon")) {
+                                return "macos-intel";
+                            }
+                        }
+                    }
+                } catch (_e) {}
+                return "macos";
+            }
             if (ua.includes("linux") || ua.includes("x11")) return "linux";
             return "windows";
+        }
+
+        function refreshBundleEditionUI() {
+            const leanBtn = document.getElementById("edition-lean-btn");
+            const aiBtn = document.getElementById("edition-ai-btn");
+            const editionBar = document.getElementById("mw-edition-bar");
+            const cfg = platforms[activePlatform] || platforms.windows;
+            if (leanBtn) leanBtn.classList.toggle("active", activeBundleEdition === "lean");
+            if (aiBtn) aiBtn.classList.toggle("active", activeBundleEdition === "offline_ai");
+            if (editionBar) editionBar.style.display = cfg.isMobilePwa ? "none" : "flex";
+        }
+
+        function switchBundleEdition(edition) {
+            activeBundleEdition = edition === "offline_ai" ? "offline_ai" : "lean";
+            switchPlatform(activePlatform);
+        }
+
+        function refineOSArchitectureAsync() {
+            const uad = window.navigator && window.navigator.userAgentData;
+            if (!uad || typeof uad.getHighEntropyValues !== "function") return;
+            uad.getHighEntropyValues(["architecture", "platform"]).then(vals => {
+                const p = String((vals && vals.platform) || "").toLowerCase();
+                const a = String((vals && vals.architecture) || "").toLowerCase();
+                if (p.includes("mac") && (activePlatform === "macos" || activePlatform === "macos-intel")) {
+                    const target = a.includes("arm") ? "macos" : (a.includes("x86") ? "macos-intel" : activePlatform);
+                    if (target !== activePlatform) switchPlatform(target);
+                } else if (p.includes("win") && activePlatform === "windows") {
+                    detectedArmWindows = a.includes("arm");
+                    switchPlatform("windows");
+                }
+            }).catch(() => {});
         }
 
         function refreshTerminalDisplay() {
@@ -12421,11 +12506,16 @@ Clinical Sign-Out</textarea>
         function switchPlatform(os) {
             activePlatform = platforms[os] ? os : "windows";
             const cfg = platforms[activePlatform];
-            document.getElementById("detected-os-label").textContent = `Detected System: ${cfg.name}`;
-            document.getElementById("smart-btn-icon").textContent = cfg.icon;
-            document.getElementById("smart-btn-text").textContent = cfg.label;
-            document.getElementById("smart-btn-sub").textContent = cfg.sub;
-            document.getElementById("smart-download-btn").href = cfg.url;
+            const useAi = activeBundleEdition === "offline_ai" && !cfg.isMobilePwa && Boolean(cfg.aiUrl);
+            const displayName = (activePlatform === "windows" && detectedArmWindows)
+                ? "Windows 11 ARM64 (Prism-compatible x64)"
+                : cfg.name;
+            document.getElementById("detected-os-label").textContent = `Detected System: ${displayName}`;
+            document.getElementById("smart-btn-icon").textContent = useAi ? "🤖" : cfg.icon;
+            document.getElementById("smart-btn-text").textContent = useAi ? cfg.aiLabel : cfg.label;
+            document.getElementById("smart-btn-sub").textContent = useAi ? cfg.aiSub : cfg.sub;
+            document.getElementById("smart-download-btn").href = useAi ? cfg.aiUrl : cfg.url;
+            refreshBundleEditionUI();
             refreshTerminalDisplay();
 
             const copyBtn = document.getElementById("copy-terminal-btn");
@@ -12435,6 +12525,8 @@ Clinical Sign-Out</textarea>
 
             document.querySelectorAll(".other-platforms-bar .platform-chip").forEach(el => el.classList.remove("active"));
             const targetChip = Array.from(document.querySelectorAll(".other-platforms-bar .platform-chip")).find(el => {
+                const dp = el.getAttribute && el.getAttribute("data-platform");
+                if (dp) return dp === activePlatform;
                 const txt = el.textContent.toLowerCase();
                 if (activePlatform === "ios") return txt.includes("ios");
                 return txt.includes(activePlatform);
@@ -19352,7 +19444,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 { id: 28, run: () => {
                     const os = detectOS();
                     const m = computeLiveReadability("Academic clarity improves scientific dissemination.");
-                    return ["windows", "macos", "linux", "ios", "android"].includes(os) && Number.isFinite(m.cli);
+                    return ["windows", "macos", "macos-intel", "linux", "ios", "android"].includes(os) && Number.isFinite(m.cli);
                 }},
                 { id: 29, run: () => Object.keys(knimeNodeConfigs).length === 5 && typeof selectKnimeNode === "function" },
                 { id: 30, run: () => {
@@ -28571,6 +28663,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             updateDiffAuthorDisplay();
             const detected = detectOS();
             switchPlatform(detected);
+            refineOSArchitectureAsync();
             updateLivePreview();
             updateLiveLatexPreview();
             updateLiveDocxPreview();
