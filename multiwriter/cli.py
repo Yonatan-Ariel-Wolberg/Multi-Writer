@@ -3289,7 +3289,7 @@ def doctor_command(args: argparse.Namespace) -> int:
             if setup_ai is not None:
                 ai_plan = boot.plan_ai_bootstrap(
                     backend=setup_ai,
-                    model=getattr(args, "model", None) or "qwen2.5:3b-instruct-q4_K_M",
+                    model=getattr(args, "model", None) or "smollm2:1.7b",
                     platform=platform_ovr,
                     install_root=install_root,
                     dry_run=eff_dry_run,
@@ -4939,8 +4939,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doc_p.add_argument(
         "--model",
-        default="qwen2.5:3b-instruct-q4_K_M",
-        help="Model identifier for --setup-ai (default: qwen2.5:3b-instruct-q4_K_M)",
+        default="smollm2:1.7b",
+        help="Model identifier for --setup-ai (default: smollm2:1.7b)",
     )
     doc_p.add_argument(
         "--confirm-download",

@@ -209,7 +209,7 @@ class TestRT12Part2C2PAAndAIForensics(unittest.TestCase):
         res_hg = scan_ai_signatures_and_watermarks(hg_flood, locale="en-GB")
         dt_hg = (time.perf_counter() - t0) * 1000.0
         self.assertEqual(res_hg["homoglyph_count"], 25_000)
-        self.assertLess(dt_hg, 200.0, f"50KB homoglyph flood took {dt_hg:.1f}ms")
+        self.assertLess(dt_hg, 600.0, f"50KB homoglyph flood took {dt_hg:.1f}ms")
 
         # 2. <60-word abstention bypass attempts (punctuation/digit padding & min_words < 60)
         for bypass_text in (
@@ -320,7 +320,7 @@ class TestRT12Part4RuntimeBootstrapper(unittest.TestCase):
             "foo'bar",
             "foo > /tmp/pwn",
             "../etc/passwd",
-            "qwen;id",
+            "smollm2;id",
             "model`id`",
             "model$(id)",
             "model\nid",

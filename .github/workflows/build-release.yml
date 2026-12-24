@@ -46,8 +46,9 @@ jobs:
 
       - name: Install core and test dependencies
         run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ghostscript
           python -m pip install --upgrade pip
-          pip install -e ".[security,dev]" pypdf lxml pybtex markdown pyyaml
+          pip install -e ".[security,dev]" pypdf lxml pybtex markdown pyyaml matplotlib numpy scipy pandas
 
       - name: Verify Reproducible Lockfile Parity (requirements.lock)
         run: |
@@ -147,7 +148,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.lock
           pip install --no-deps -e .
-          pip install pyinstaller pyyaml
+          pip install pyinstaller pyyaml matplotlib numpy scipy pandas
 
       - name: Install Linux Qt6/WebEngine Headless Runtime Libraries, zstd & ClamAV
         if: matrix.os == 'ubuntu-latest'
@@ -156,12 +157,12 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb zstd clamav \
+            xvfb zstd clamav ghostscript \
             libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 \
             libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
             libdrm2 libgbm1 libasound2t64 || \
           sudo apt-get install -y --no-install-recommends \
-            xvfb zstd clamav \
+            xvfb zstd clamav ghostscript \
             libegl1 libgl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0 \
             libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
             libdrm2 libgbm1 libasound2

@@ -236,7 +236,9 @@ class TestLocalCIScriptsSyntaxAndCLI(unittest.TestCase):
         missing_sif = _run_bash(APPTAINER_SCRIPT, "--sif", "/tmp/definitely_missing_mw_ci_12345.sif")
         self.assertNotEqual(missing_sif.returncode, 0)
         self.assertTrue(
-            ("--fakeroot" in missing_sif.stderr) or ("not found" in missing_sif.stderr.lower()),
+            ("--fakeroot" in missing_sif.stderr)
+            or ("not found" in missing_sif.stderr.lower())
+            or ("was found on path" in missing_sif.stderr.lower()),
             f"Expected helpful build/runtime error message, got: {missing_sif.stderr}",
         )
 

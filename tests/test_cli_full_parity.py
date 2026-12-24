@@ -1211,7 +1211,7 @@ class TestWaveUBootstrapperTypstAndVaultV2Cli(unittest.TestCase):
         # 2. --setup-ai across mistralrs and ollama with Turbo-Eco q8_0 defaults
         for backend in ("mistralrs", "ollama"):
             rc, ai_plan, _ = _run_cli_json([
-                "doctor", "--setup-ai", backend, "--model", "qwen2.5:3b-instruct-q4_K_M",
+                "doctor", "--setup-ai", backend, "--model", "smollm2:1.7b",
             ])
             self.assertEqual(rc, 0, ai_plan)
             self.assertTrue(ai_plan["ok"])
@@ -1232,7 +1232,7 @@ class TestWaveUBootstrapperTypstAndVaultV2Cli(unittest.TestCase):
         self.assertEqual(err_unver["code"], "BOOTSTRAP_VERIFICATION_ERROR")
 
         # 4. Unsafe shell metacharacters in --model MUST fail closed cleanly
-        rc_bad_m, err_bad_m, _ = _run_cli_json(["doctor", "--setup-ai", "mistralrs", "--model", "qwen; rm -rf /"])
+        rc_bad_m, err_bad_m, _ = _run_cli_json(["doctor", "--setup-ai", "mistralrs", "--model", "smollm2; rm -rf /"])
         self.assertEqual(rc_bad_m, 1)
         self.assertFalse(err_bad_m["ok"])
 

@@ -626,7 +626,7 @@ class TestRuntimeBootstrapperAndTypstConverter(unittest.TestCase):
                 with self.subTest(backend=backend, platform=plat):
                     plan = boot.plan_ai_bootstrap(
                         backend=backend,
-                        model="qwen2.5:3b-instruct-q4_K_M",
+                        model="smollm2:1.7b",
                         platform=plat,
                     )
                     self.assertTrue(plan["ok"])
@@ -637,7 +637,7 @@ class TestRuntimeBootstrapperAndTypstConverter(unittest.TestCase):
                     self.assertFalse(plan["modifies_hklm"])
                     self.assertTrue(plan["loopback_only"])
                     self.assertEqual(plan["host"], "127.0.0.1")
-                    self.assertEqual(plan["model"], "qwen2.5:3b-instruct-q4_K_M")
+                    self.assertEqual(plan["model"], "smollm2:1.7b")
                     # 16 GB Laptop Turbo-Eco defaults
                     te = plan["turbo_eco"]
                     self.assertEqual(te["kv_cache_type"], "q8_0")

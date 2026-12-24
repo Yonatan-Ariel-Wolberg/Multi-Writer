@@ -648,7 +648,7 @@ class RuntimeBootstrapper:
     def plan_ai_bootstrap(
         self,
         backend: str = "mistralrs",
-        model: str = "qwen2.5:3b-instruct-q4_K_M",
+        model: str = "smollm2:1.7b",
         platform: Optional[str] = None,
         *,
         arch: Optional[str] = None,
@@ -677,7 +677,7 @@ class RuntimeBootstrapper:
             raise ValueError(
                 f"Unsupported AI backend: {backend!r} (expected 'mistralrs' or 'ollama')."
             )
-        clean_model = str(model or "qwen2.5:3b-instruct-q4_K_M").strip()
+        clean_model = str(model or "smollm2:1.7b").strip()
         if not clean_model or ".." in clean_model or not _SAFE_MODEL_ID_RE.fullmatch(clean_model):
             raise ValueError(f"Unsafe or empty model identifier: {model!r}.")
 
@@ -1341,7 +1341,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_ai = sub.add_parser("plan-ai", help="Preview rootless 16 GB Turbo-Eco Local AI bootstrap plan (dry-run default).")
     p_ai.add_argument("--backend", default="mistralrs", choices=list(AI_BACKENDS))
-    p_ai.add_argument("--model", default="qwen2.5:3b-instruct-q4_K_M")
+    p_ai.add_argument("--model", default="smollm2:1.7b")
     p_ai.add_argument("--platform", default=None)
     p_ai.add_argument("--dry-run", action="store_true", default=True)
     p_ai.add_argument("--json", action="store_true")

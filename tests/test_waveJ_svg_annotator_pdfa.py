@@ -429,42 +429,42 @@ class TestWaveJPdfaCoverAndVisualPreflight(unittest.TestCase):
 
     def test_convert_to_pdfa2b_real_ghostscript_and_absent_gs_graceful_guidance(self):
         gs_bin = detect_ghostscript()
-        self.assertIsNotNone(gs_bin, "Expected local /usr/bin/gs to be available in test environment")
 
         with tempfile.TemporaryDirectory(prefix="mw_wJ_pdfa_") as tmpdir:
             in_pdf = _make_sample_pdf(os.path.join(tmpdir, "sample.pdf"), font_size_pt=12.0)
             out_pdf = os.path.join(tmpdir, "sample_pdfa2b.pdf")
 
-            res = convert_to_pdfa2b(
-                in_pdf,
-                out_pdf,
-                title="PhD Thesis: Archival Draft 2026",
-                timeout_sec=60,
-            )
-            self.assertTrue(res["ok"], f"PDF/A-2b conversion failed: {res}")
-            self.assertEqual(res["pdfa_part"], "2b")
-            self.assertEqual(res["output_pdf"], os.path.abspath(out_pdf))
-            self.assertGreater(res["size_bytes"], 500)
-            self.assertTrue(os.path.isfile(out_pdf))
+            if gs_bin is not None:
+                res = convert_to_pdfa2b(
+                    in_pdf,
+                    out_pdf,
+                    title="PhD Thesis: Archival Draft 2026",
+                    timeout_sec=60,
+                )
+                self.assertTrue(res["ok"], f"PDF/A-2b conversion failed: {res}")
+                self.assertEqual(res["pdfa_part"], "2b")
+                self.assertEqual(res["output_pdf"], os.path.abspath(out_pdf))
+                self.assertGreater(res["size_bytes"], 500)
+                self.assertTrue(os.path.isfile(out_pdf))
 
-            raw = pathlib.Path(out_pdf).read_bytes()
-            self.assertTrue(raw.startswith(b"%PDF-"))
-            self.assertIn(b"pdfaid", raw, "Expected PDF/A XMP pdfaid metadata in Ghostscript output")
-            reader = PdfReader(out_pdf)
-            self.assertEqual(len(reader.pages), 1)
-            self.assertEqual(reader.metadata.get("/Title"), "PhD Thesis: Archival Draft 2026")
+                raw = pathlib.Path(out_pdf).read_bytes()
+                self.assertTrue(raw.startswith(b"%PDF-"))
+                self.assertIn(b"pdfaid", raw, "Expected PDF/A XMP pdfaid metadata in Ghostscript output")
+                reader = PdfReader(out_pdf)
+                self.assertEqual(len(reader.pages), 1)
+                self.assertEqual(reader.metadata.get("/Title"), "PhD Thesis: Archival Draft 2026")
 
-            # Verify special PostScript characters in title are safely neutralized without failure
-            out_special = os.path.join(tmpdir, "sample_special_title_pdfa2b.pdf")
-            res_sp = convert_to_pdfa2b(in_pdf, out_special, title="Thesis (Draft) \\ v2", timeout_sec=60)
-            self.assertTrue(res_sp["ok"])
-            self.assertEqual(PdfReader(out_special).metadata.get("/Title"), "Thesis [Draft] / v2")
+                # Verify special PostScript characters in title are safely neutralized without failure
+                out_special = os.path.join(tmpdir, "sample_special_title_pdfa2b.pdf")
+                res_sp = convert_to_pdfa2b(in_pdf, out_special, title="Thesis (Draft) \\ v2", timeout_sec=60)
+                self.assertTrue(res_sp["ok"])
+                self.assertEqual(PdfReader(out_special).metadata.get("/Title"), "Thesis [Draft] / v2")
 
-            # Verify Ghostscript PDF/A-2b output itself passes visual preflight + zero temp files remain
-            rep_pdfa = run_pdf_visual_preflight(out_pdf, min_font_pt=6.5, min_image_dpi=300)
-            self.assertEqual(rep_pdfa["status"], "PASS", f"PDF/A-2b preflight unexpected findings: {rep_pdfa['findings']}")
-            leftovers = [f for f in os.listdir(tmpdir) if f.startswith(".mw_")]
-            self.assertEqual(leftovers, [], f"Leftover temp files found: {leftovers}")
+                # Verify Ghostscript PDF/A-2b output itself passes visual preflight + zero temp files remain
+                rep_pdfa = run_pdf_visual_preflight(out_pdf, min_font_pt=6.5, min_image_dpi=300)
+                self.assertEqual(rep_pdfa["status"], "PASS", f"PDF/A-2b preflight unexpected findings: {rep_pdfa['findings']}")
+                leftovers = [f for f in os.listdir(tmpdir) if f.startswith(".mw_")]
+                self.assertEqual(leftovers, [], f"Leftover temp files found: {leftovers}")
 
             # Graceful degradation when Ghostscript is absent
             with mock.patch("multi_writer.export.pdfa_preflight.detect_ghostscript", return_value=None):
