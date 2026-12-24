@@ -532,7 +532,7 @@ jobs:
             cp -R licenses dist/Multi-Writer/licenses
             chmod +x dist/Multi-Writer/uninstall.sh
             echo "Running ClamAV scan on uncompressed Linux lean staging tree..."
-            clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M dist/Multi-Writer/
+            clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M --max-scantime=0 --max-files=0 dist/Multi-Writer/
             (cd dist && tar -czf "../${ARTIFACT_NAME}.tar.gz" "Multi-Writer")
           fi
           test -s "${ARTIFACT_NAME}.${ARCHIVE_EXT}"
@@ -542,7 +542,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          clamscan --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M "${{ matrix.artifact_name }}.${{ matrix.archive_ext }}"
+          clamscan --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M --max-scantime=0 --max-files=0 "${{ matrix.artifact_name }}.${{ matrix.archive_ext }}"
 
       - name: Upload Release Assets Directly to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -675,7 +675,7 @@ jobs:
             mv dist/offline_stage/ollama_bundle dist/offline_stage/Multi-Writer/ollama_bundle
             # Scan uncompressed staging tree BEFORE building 1.25 GB archive (never silently skip!)
             echo "Running ClamAV scan on uncompressed Linux Offline-AI staging tree..."
-            clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M dist/offline_stage/Multi-Writer/
+            clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M --max-scantime=0 --max-files=0 dist/offline_stage/Multi-Writer/
             (cd dist/offline_stage && GZIP=-1 tar -czf "../../${OFFLINE_ARCHIVE}" "Multi-Writer")
           fi
 
@@ -845,7 +845,7 @@ jobs:
           PYEOF
 
           echo "Running ClamAV antivirus scan across all unpacked cross-platform release payloads..."
-          clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M release_scan_unpacked/
+          clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M --max-scantime=0 --max-files=0 release_scan_unpacked/
           rm -rf release_scan_unpacked
           echo "ClamAV Malware Scan Gate PASSED (0 infected files and 0 exceeded-size skips across all platforms)."
 

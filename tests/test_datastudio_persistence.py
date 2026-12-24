@@ -515,7 +515,7 @@ class TestVaultAndMainWindowIntegration(unittest.TestCase):
 
             with mock.patch.object(main_window_mod.MultiWriterApp, "_init_ui", fake_init_ui), \
                  mock.patch.object(main_window_mod.MultiWriterApp, "_create_menus", lambda s: None), \
-                 mock.patch.object(main_window_mod.MultiWriterApp, "apply_theme", lambda s, dark=True: None), \
+                 mock.patch.object(main_window_mod.MultiWriterApp, "apply_theme", lambda s, *a, **k: None), \
                  mock.patch.object(main_window_mod.QMessageBox, "critical", lambda *a, **k: None), \
                  mock.patch.object(main_window_mod.QMessageBox, "information") as info_mock:
                 app = main_window_mod.MultiWriterApp(project_path=proj_dir)
