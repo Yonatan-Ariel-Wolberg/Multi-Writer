@@ -1191,11 +1191,17 @@ _UNSAFE_TEX_DRIVER_RE = re.compile(r"[`$;\"'&|<>()\n\r\x00\\%]")
 
 def _format_latexmk_driver(drv: str, driver_bin: Optional[str]) -> str:
     """Format a safe TeX compiler executable path for latexmk's driver option."""
-    if not driver_bin or _UNSAFE_TEX_DRIVER_RE.search(driver_bin):
+    if not driver_bin:
         return drv
-    if any(ch.isspace() for ch in driver_bin):
-        return f'"{driver_bin}"'
-    return driver_bin
+    candidate = driver_bin
+    # Normalize Windows drive-letter backslashes to POSIX '/' (accepted natively by Perl latexmk & Windows CreateProcess)
+    if os.name == "nt" or re.match(r"^[A-Za-z]:\\", candidate):
+        candidate = candidate.replace("\\", "/")
+    if _UNSAFE_TEX_DRIVER_RE.search(candidate):
+        return drv
+    if any(ch.isspace() for ch in candidate):
+        return f'"{candidate}"'
+    return candidate
 
 
 def _build_latexmk_cmd(

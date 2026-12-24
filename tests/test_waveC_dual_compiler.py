@@ -1313,9 +1313,11 @@ class TestP1HardeningRasterizerTikzOmmlAndLatexEditor(unittest.TestCase):
                 with mock.patch("multiwriter.compiler.subprocess.run", side_effect=_capture_run):
                     compile_overleaf_pdf(tex_p, os.path.join(tmp, "both.pdf"), pdf_engine="latex")
             self.assertEqual(len(captured_cmds), 1)
-            expected_pdflatex_prefix = f"-pdflatex={os.path.normcase(os.path.abspath(fake_pdflatex))} "
+            expected_pdflatex_prefix = (
+                f"-pdflatex={os.path.normcase(os.path.abspath(fake_pdflatex)).replace(chr(92), '/')} "
+            )
             self.assertTrue(
-                any(os.path.normcase(arg).startswith(expected_pdflatex_prefix) for arg in captured_cmds[0]),
+                any(os.path.normcase(arg).replace("\\", "/").startswith(expected_pdflatex_prefix) for arg in captured_cmds[0]),
                 f"Expected resolved absolute pdflatex in latexmk command: {captured_cmds[0]}",
             )
 

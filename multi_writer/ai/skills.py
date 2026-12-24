@@ -11231,7 +11231,7 @@ def _locate_paragraph_spans(text: str) -> List[Tuple[int, int]]:
     spans: List[Tuple[int, int]] = []
     if not text:
         return spans
-    sep_re = re.compile(r"\n[ \t]*\n+")
+    sep_re = re.compile(r"\r?\n[ \t]*\r?\n(?:[ \t]*\r?\n)*")
     pos = 0
     for m in sep_re.finditer(text):
         if text[pos : m.start()].strip():
