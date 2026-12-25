@@ -530,6 +530,7 @@ else:
             self._text = str(text)
             self._checkable = False
             self._checked = False
+            self._menu = None
             self.clicked = _DummySignal()
 
         def setText(self, text: str):
@@ -537,6 +538,12 @@ else:
 
         def text(self) -> str:
             return self._text
+
+        def setMenu(self, menu):
+            self._menu = menu
+
+        def menu(self):
+            return self._menu
 
         def setCheckable(self, val: bool):
             self._checkable = bool(val)

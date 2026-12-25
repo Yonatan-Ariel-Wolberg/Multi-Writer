@@ -2062,7 +2062,8 @@ class SuiteTabsMixin:
                         lambda _c=False, tname=tab_canonical: self.reveal_and_activate_tab(tname)
                     )
                     sub.addAction(act)
-            btn.setMenu(menu)
+            if hasattr(btn, "setMenu"):
+                btn.setMenu(menu)
             self.tools_drawer_btn: Any = btn
             self._tools_drawer_menu: Any = menu
             if callable(getattr(self, "statusBar", None)):
