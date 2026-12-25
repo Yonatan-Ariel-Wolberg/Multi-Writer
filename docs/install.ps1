@@ -189,8 +189,14 @@ try {
     } else {
         Push-Location $InstallDir
         try {
-            git pull --ff-only
-            Assert-NativeSuccess "git pull --ff-only"
+            git symbolic-ref -q HEAD *> $null
+            if ($LASTEXITCODE -eq 0) {
+                git pull --ff-only
+                Assert-NativeSuccess "git pull --ff-only"
+            } else {
+                $headRev = (git rev-parse --short HEAD 2>$null)
+                Write-Host "Detached HEAD checkout preserved at $headRev."
+            }
         } finally {
             Pop-Location
         }

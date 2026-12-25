@@ -314,7 +314,7 @@ if [ "$OS" = "Darwin" ]; then
             prepare_git_clone_target "$DEST_DIR"
             git clone "https://github.com/${REPO}.git" "$DEST_DIR"
         else
-            (cd "$DEST_DIR" && git pull --ff-only)
+            (cd "$DEST_DIR" && if git symbolic-ref -q HEAD >/dev/null 2>&1; then git pull --ff-only; else echo "Detached HEAD checkout preserved at $(git rev-parse --short HEAD)."; fi)
         fi
         python3 -m venv "$DEST_DIR/.venv"
         "$DEST_DIR/.venv/bin/pip" install --upgrade pip
@@ -394,7 +394,7 @@ elif [ "$OS" = "Linux" ]; then
             prepare_git_clone_target "$INSTALL_DIR"
             git clone "https://github.com/${REPO}.git" "$INSTALL_DIR"
         else
-            (cd "$INSTALL_DIR" && git pull --ff-only)
+            (cd "$INSTALL_DIR" && if git symbolic-ref -q HEAD >/dev/null 2>&1; then git pull --ff-only; else echo "Detached HEAD checkout preserved at $(git rev-parse --short HEAD)."; fi)
         fi
         python3 -m venv "$INSTALL_DIR/.venv"
         "$INSTALL_DIR/.venv/bin/pip" install --upgrade pip

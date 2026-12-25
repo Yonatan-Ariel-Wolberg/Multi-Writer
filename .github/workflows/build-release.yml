@@ -91,8 +91,11 @@ jobs:
           fi
 
           ALLOW_CLOBBER="false"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_OVERWRITE_PRERELEASE" = "true" ] && [ "$IS_PRERELEASE" -eq 1 ]; then
+          if EXISTING_DRAFT="$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "$EXISTING_DRAFT" = "true" ]; then
+              echo "Resuming existing mutable draft release $RELEASE_TAG."
+              ALLOW_CLOBBER="true"
+            elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_OVERWRITE_PRERELEASE" = "true" ] && [ "$IS_PRERELEASE" -eq 1 ]; then
               echo "Authorized prerelease overwrite enabled for $RELEASE_TAG."
               ALLOW_CLOBBER="true"
             else
@@ -101,10 +104,12 @@ jobs:
               exit 1
             fi
           else
+            # Create as --draft so all 4 platform jobs + SBOM/checksums upload cleanly before
+            # the final publish step locks the release under GitHub Immutable Releases.
             if [ "$IS_PRERELEASE" -eq 1 ]; then
-              gh release create "$RELEASE_TAG" --title "Multi-Writer $RELEASE_TAG" --prerelease --generate-notes
+              gh release create "$RELEASE_TAG" --draft --title "Multi-Writer $RELEASE_TAG" --prerelease --generate-notes
             else
-              gh release create "$RELEASE_TAG" --title "Multi-Writer $RELEASE_TAG" --generate-notes
+              gh release create "$RELEASE_TAG" --draft --title "Multi-Writer $RELEASE_TAG" --generate-notes
             fi
           fi
 
@@ -353,9 +358,9 @@ jobs:
               EXTRA_ARGS+=(--checksums-file "$TEX_BUNDLE_CHECKSUMS_FILE")
             fi
             if [ -n "$TEX_BUNDLE_LOCAL_DIR" ] && [ -d "$TEX_BUNDLE_LOCAL_DIR" ]; then
-              "$PY_BIN" scripts/bundle_tex_engines.py --target-dir "$TEX_DEST" --platform "$PLATFORM_ID" --from-local "$TEX_BUNDLE_LOCAL_DIR" "${EXTRA_ARGS[@]}"
+              "$PY_BIN" scripts/bundle_tex_engines.py --target-dir "$TEX_DEST" --platform "$PLATFORM_ID" --from-local "$TEX_BUNDLE_LOCAL_DIR" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
             else
-              "$PY_BIN" scripts/bundle_tex_engines.py --target-dir "$TEX_DEST" --platform "$PLATFORM_ID" --download "${EXTRA_ARGS[@]}"
+              "$PY_BIN" scripts/bundle_tex_engines.py --target-dir "$TEX_DEST" --platform "$PLATFORM_ID" --download ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
             fi
             test -f "$TEX_DEST/tex_bundle_manifest.json"
             cat "$TEX_DEST/tex_bundle_manifest.json"
@@ -584,7 +589,7 @@ jobs:
             if [ "$ALLOW_CLOBBER" = "true" ] || [ "$attempt" -gt 1 ]; then
               CLOBBER_FLAG+=(--clobber)
             fi
-            if gh release upload "$RELEASE_TAG" "${UPLOAD_FILES[@]}" "${CLOBBER_FLAG[@]}"; then
+            if gh release upload "$RELEASE_TAG" "${UPLOAD_FILES[@]}" ${CLOBBER_FLAG[@]+"${CLOBBER_FLAG[@]}"}; then
               exit 0
             fi
             echo "Upload attempt $attempt failed; retrying in 5s..."
@@ -709,7 +714,7 @@ jobs:
             if [ "$ALLOW_CLOBBER" = "true" ] || [ "$attempt" -gt 1 ]; then
               CLOBBER_FLAG+=(--clobber)
             fi
-            if GH_TOKEN="$RELEASE_GH_TOKEN" gh release upload "$RELEASE_TAG" "$OFFLINE_ARCHIVE" "$OFFLINE_CHECKSUM_FILE" "${CLOBBER_FLAG[@]}"; then
+            if GH_TOKEN="$RELEASE_GH_TOKEN" gh release upload "$RELEASE_TAG" "$OFFLINE_ARCHIVE" "$OFFLINE_CHECKSUM_FILE" ${CLOBBER_FLAG[@]+"${CLOBBER_FLAG[@]}"}; then
               exit 0
             fi
             echo "Offline-AI upload attempt $attempt failed; retrying in 5s..."
@@ -1127,7 +1132,7 @@ jobs:
             THIRD_PARTY_NOTICES.md \
             SECURITY.md \
             SHA256SUMS.txt \
-            "${CLOBBER_FLAG[@]}"
+            ${CLOBBER_FLAG[@]+"${CLOBBER_FLAG[@]}"}
           for f in checksums/SHA256SUMS-*.txt; do
             base="$(basename "$f")"
             if [ "$base" != "SHA256SUMS-metadata.txt" ]; then
@@ -1141,3 +1146,13 @@ jobs:
           subject-path: |
             Multi-Writer-sbom.spdx.json
             SHA256SUMS.txt
+
+      - name: Publish Immutable GitHub Release (Lock Draft with All Verified Assets)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare-release.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$RELEASE_TAG" --draft=false
+          echo "Published immutable GitHub Release $RELEASE_TAG with all verified platform assets, SBOM, and SHA256SUMS.txt."
