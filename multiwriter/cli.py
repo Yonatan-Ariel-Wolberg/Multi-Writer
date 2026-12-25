@@ -5112,12 +5112,12 @@ def build_parser() -> argparse.ArgumentParser:
 def format_cli_help_summary() -> str:
     """Return a concise, uncluttered help summary covering the 6 core daily workflows."""
     return (
-        "Multi-Writer CLI — Offline Academic & Publishing Suite (MIT · 32 Unique Modules)\n\n"
+        "Multi-Writer CLI -- Offline Academic & Publishing Suite (MIT | 32 Unique Modules)\n\n"
         "CORE DAILY COMMANDS (6 Essential Workflows):\n"
         "  multiwriter thesis <input-dir|zip|tex|docx> --out-dir <dir> [--pdf] [--docx] [--split] [--figures-dir <d>] [--tables-dir <d>] [--texmf-dir <d>]\n"
         "      Compile LaTeX, Overleaf .zip, or .docx into PDF + Word DOCX + split chapters (TeXAtelier)\n\n"
         "  multiwriter dual <input> -o <out-dir> [--pdf-engine auto|latex|tectonic|builtin]\n"
-        "      Compile PDF and Word DOCX side-by-side with automated numerical parity certification (TeXAtelier · CodexPage)\n\n"
+        "      Compile PDF and Word DOCX side-by-side with automated numerical parity certification (TeXAtelier | CodexPage)\n\n"
         "  multiwriter table <input> --formats tex,csv,md --out <stem>\n"
         "      Export publication Booktabs .tex, .csv, .md, and native Word tables (Tabularium)\n\n"
         "  multiwriter chart <input> --kind <kind> -o <out.svg> [--pdf <out.pdf>] [--png <out.png>]\n"

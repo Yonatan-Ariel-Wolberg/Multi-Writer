@@ -6,6 +6,7 @@ Grouped CLI --help/--help-all & Wave O Empirical Fixes
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -34,6 +36,22 @@ from multiwriter.cli import (
     format_cli_help_summary,
     main as cli_main,
 )
+
+
+@contextlib.contextmanager
+def _unprivileged_cli_ctx():
+    """On elevated Windows CI runners (runneradmin), simulate an unprivileged Windows
+    user strictly for in-process functional subcommand tests without weakening production
+    `enforce_rootless_unprivileged()`.
+    """
+    if os.name == "nt":
+        from multi_writer.core import doctor as _doctor_mod
+
+        if _doctor_mod._is_windows_admin_default():
+            with mock.patch.object(_doctor_mod, "_is_windows_admin_default", return_value=False):
+                yield
+            return
+    yield
 
 
 HEY_HO_37_MODULE_NAMES = frozenset({
@@ -171,7 +189,7 @@ class TestCalmCliHelpAndWaveOFixes(unittest.TestCase):
             conn.close()
 
             buf = io.StringIO()
-            with redirect_stdout(buf):
+            with _unprivileged_cli_ctx(), redirect_stdout(buf):
                 rc_ok = cli_main([
                     "sql",
                     db_path,
@@ -189,7 +207,7 @@ class TestCalmCliHelpAndWaveOFixes(unittest.TestCase):
             self.assertEqual(data["rows"][1][4], "n/a")
 
             buf_bad = io.StringIO()
-            with redirect_stdout(buf_bad):
+            with _unprivileged_cli_ctx(), redirect_stdout(buf_bad):
                 rc_bad = cli_main([
                     "sql",
                     db_path,
@@ -204,7 +222,7 @@ class TestCalmCliHelpAndWaveOFixes(unittest.TestCase):
             sa_svg = os.path.join(td, "sa.svg")
             sa_pdf = os.path.join(td, "sa.pdf")
             buf1 = io.StringIO()
-            with redirect_stdout(buf1):
+            with _unprivileged_cli_ctx(), redirect_stdout(buf1):
                 rc1 = cli_main([
                     "smartart",
                     "--layout",
@@ -238,7 +256,7 @@ class TestCalmCliHelpAndWaveOFixes(unittest.TestCase):
             mm_svg = os.path.join(td, "mm.svg")
             mm_pdf = os.path.join(td, "mm.pdf")
             buf2 = io.StringIO()
-            with redirect_stdout(buf2):
+            with _unprivileged_cli_ctx(), redirect_stdout(buf2):
                 rc2 = cli_main([
                     "mermaid",
                     "--code",
