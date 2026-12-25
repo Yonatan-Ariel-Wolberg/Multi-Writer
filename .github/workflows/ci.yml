@@ -38,7 +38,7 @@ jobs:
           cache: 'pip'
 
       - name: Set up Node.js (JS syntax verification)
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
 
