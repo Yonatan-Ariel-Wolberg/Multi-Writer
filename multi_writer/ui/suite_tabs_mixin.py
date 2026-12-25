@@ -2,18 +2,18 @@
 Multi-Writer — Studio Shell: Suite Tabs & Tool-Wiring Mixin
 ==============================================================================
 Module:       multi_writer.ui.suite_tabs_mixin
-Layer:        Desktop UI — SlideCraft / LabBench / QueryForge / QuillBinder /
-              ChronoDiff / CipherGate / ShieldScan / CareKit Shell Mixin
+Layer:        Desktop UI — PodiumStage / KernelPad / StrataSQL / BookSpine /
+              DeltaTrace / KeystoneLock / SentinelScan / HealthBeacon Shell Mixin
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`os`, `re`); `multi_writer.core.logging_utils`,
               `multi_writer.ui.{headless_qt,theme}`; lazy feature modules
 
 Purpose:
     Keeps `multi_writer/ui/main_window.py` strictly modular (< 4,500 LOC) by
-    encapsulating SlideCraft, LabBench, QueryForge, QuillBinder `.scriv` I/O,
-    ChronoDiff local Git, OmniSync encrypted LAN sync, 6-locale i18n/RTL,
-    accessibility audits, TabulaPress complex table builder, VectorPlot SVG
-    annotator, PressForge PDF/A-2b preflight, CipherGate vaults, ShieldScan
+    encapsulating PodiumStage, KernelPad, StrataSQL, BookSpine `.scriv` I/O,
+    DeltaTrace local Git, MirrorLink encrypted LAN sync, 6-locale i18n/RTL,
+    accessibility audits, Tabularium complex table builder, ChromaPlot SVG
+    annotator, Bookwright PDF/A-2b preflight, KeystoneLock vaults, SentinelScan
     privacy scans, offline TTS, and plugin manager wiring.
 
 Security & Rootless Invariants:
@@ -331,14 +331,14 @@ class _InsertImageDialog(QDialog):
 
 
 class _ProjectPasswordGateDialog(QDialog):
-    """CipherGate Project Password Gate control dialog (Set / Lock / Unlock / Change / Remove)."""
+    """KeystoneLock Project Password Gate control dialog (Set / Lock / Unlock / Change / Remove)."""
 
     def __init__(self, host_window: Any, parent: Any = None) -> None:
         super().__init__(parent or host_window)
         self._host_window = host_window
         self.last_result: Optional[Dict[str, Any]] = None
         self.setObjectName("ProjectPasswordGateDialog")
-        self.setWindowTitle("CipherGate — Project Password Gate (PBKDF2-SHA256)")
+        self.setWindowTitle("KeystoneLock — Project Password Gate (PBKDF2-SHA256)")
         self.resize(540, 300)
 
         root = QVBoxLayout(self)
@@ -456,7 +456,7 @@ class _ProjectPasswordGateDialog(QDialog):
 
 
 class _MultiWriterDoctorDialog(QDialog):
-    """CareKit offline Multi-Writer System Doctor & Self-Troubleshooter dialog (lazy-imports doctor.py)."""
+    """HealthBeacon offline Multi-Writer System Doctor & Self-Troubleshooter dialog (lazy-imports doctor.py)."""
 
     def __init__(self, host_window: Any, project_dir: Optional[str] = None, parent: Any = None) -> None:
         super().__init__(parent or host_window)
@@ -464,7 +464,7 @@ class _MultiWriterDoctorDialog(QDialog):
         self._project_dir = project_dir
         self.last_report: Optional[Dict[str, Any]] = None
         self.setObjectName("MultiWriterDoctorDialog")
-        self.setWindowTitle("CareKit — Multi-Writer System Doctor & Offline Troubleshooter")
+        self.setWindowTitle("HealthBeacon — Multi-Writer System Doctor & Offline Troubleshooter")
         self.resize(620, 420)
 
         root = QVBoxLayout(self)
@@ -2013,6 +2013,92 @@ class SuiteTabsMixin:
             except Exception as exc:
                 log_suppressed(_logger, "Could not mount Focus Preset selector on statusBar", exc)
 
+        self._init_tools_drawer_button()
+
+    def _init_tools_drawer_button(self) -> None:
+        """Mount a calm '+ Tools' opt-in module drawer button so hidden modules open in one click."""
+        if getattr(self, "tools_drawer_btn", None) is not None:
+            return
+        try:
+            btn = QPushButton("+ Tools ▾", self)
+            btn.setObjectName("toolsDrawerButton")
+            btn.setToolTip(
+                "Reveal and open any specialist studio module on demand without switching to Full Suite"
+            )
+            menu = QMenu(btn)
+            groups = (
+                (
+                    "Publishing & Slides",
+                    (
+                        ("Word (DOCX)", "CodexPage — Paginated Word & ODT (.docx)"),
+                        ("Slide Studio", "PodiumStage — Slides & Beamer (.pptx)"),
+                        ("Asset Shelf", "Tabularium & ChromaPlot — Tables & Figures Shelf"),
+                    ),
+                ),
+                (
+                    "Fiction, Binder & Narrative",
+                    (
+                        ("Scrivenings", "BookSpine — Composite Manuscript View"),
+                        ("Corkboard", "BookSpine — Corkboard Index Cards"),
+                        ("Outliner", "BookSpine — Structural Outliner"),
+                        ("Timeline", "ThreadLine — 2D Plotlines & Chronology"),
+                        ("Characters", "PersonaIndex — Character & World Bible"),
+                    ),
+                ),
+                (
+                    "Notebooks, ETL & Versioning",
+                    (
+                        ("Notebook Studio", "KernelPad — Offline Python/R/SQL Notebooks"),
+                        ("Diff Viewer", "DeltaTrace — Visual Manuscript Diff"),
+                        ("Git Collab", "DeltaTrace — Local Git History & Merge"),
+                    ),
+                ),
+            )
+            for heading, items in groups:
+                sub = menu.addMenu(heading)
+                for tab_canonical, label in items:
+                    act = QAction(label, self)
+                    act.triggered.connect(
+                        lambda _c=False, tname=tab_canonical: self.reveal_and_activate_tab(tname)
+                    )
+                    sub.addAction(act)
+            btn.setMenu(menu)
+            self.tools_drawer_btn: Any = btn
+            self._tools_drawer_menu: Any = menu
+            if callable(getattr(self, "statusBar", None)):
+                sb = self.statusBar()
+                if sb is not None and hasattr(sb, "addPermanentWidget"):
+                    sb.addPermanentWidget(btn)
+        except Exception as exc:
+            log_suppressed(_logger, "Could not mount + Tools drawer button", exc)
+            self.tools_drawer_btn = None
+
+    def reveal_and_activate_tab(self, canonical_tab_name: str) -> bool:
+        """Reveal a single hidden studio tab on demand and activate it without leaving Focus Mode."""
+        tabs = getattr(self, "tabs", None)
+        if tabs is None or not callable(getattr(tabs, "count", None)):
+            return False
+        from .focus_presets import _build_reverse_i18n_tab_map, _get_cached_orig_tabs, _resolve_tab_canonical_and_live, _set_tab_visible_safe
+
+        target_norm = str(canonical_tab_name or "").strip().lower()
+        cached_orig = _get_cached_orig_tabs(tabs)
+        rev = _build_reverse_i18n_tab_map()
+        for idx in range(int(tabs.count())):
+            canon, live = _resolve_tab_canonical_and_live(tabs, idx, cached_orig, rev)
+            if canon.lower() == target_norm or live.lower() == target_norm:
+                prev_sw = getattr(self, "_switching_workspace", False)
+                if hasattr(self, "_switching_workspace"):
+                    self._switching_workspace = True
+                try:
+                    _set_tab_visible_safe(tabs, idx, True)
+                    if callable(getattr(tabs, "setCurrentIndex", None)):
+                        tabs.setCurrentIndex(idx)
+                finally:
+                    if hasattr(self, "_switching_workspace"):
+                        self._switching_workspace = prev_sw
+                return True
+        return False
+
     def _on_focus_preset_combo_changed(self, *_args: Any) -> None:
         if getattr(self, "_syncing_focus_preset_combo", False):
             return
@@ -2591,9 +2677,25 @@ class SuiteTabsMixin:
                 "callback": lambda: self.open_shortcut_cheatsheet(),
             },
             {
+                "id": "preset:academic_focus",
+                "category": "Focus Preset",
+                "label": "Focus Preset: Academic Focus (4 Calm Tabs)",
+                "shortcut": "",
+                "keywords": "focus preset academic focus calm 4 tabs latex markdown data references default",
+                "callback": lambda: self.apply_focus_preset("academic_focus", persist=True),
+            },
+            {
+                "id": "preset:zen_writer",
+                "category": "Focus Preset",
+                "label": "Focus Preset: Zen Writer (Distraction-Free)",
+                "shortcut": "",
+                "keywords": "focus preset zen writer distraction free single tab markdown calm",
+                "callback": lambda: self.apply_focus_preset("zen_writer", persist=True),
+            },
+            {
                 "id": "preset:academic_latex",
                 "category": "Focus Preset",
-                "label": "Focus Preset: Academic & LaTeX",
+                "label": "Focus Preset: Academic & TeXAtelier",
                 "shortcut": "",
                 "keywords": "focus preset academic latex thesis references bibtex data diff",
                 "callback": lambda: self.apply_focus_preset("academic_latex", persist=True),
@@ -2601,23 +2703,23 @@ class SuiteTabsMixin:
             {
                 "id": "preset:novel_scrivener",
                 "category": "Focus Preset",
-                "label": "Focus Preset: Novel & Scrivener",
+                "label": "Focus Preset: Fiction & BookSpine",
                 "shortcut": "",
-                "keywords": "focus preset novel scrivener fiction scrivenings corkboard outliner timeline characters",
+                "keywords": "focus preset novel fiction bookspine scrivenings corkboard outliner timeline characters",
                 "callback": lambda: self.apply_focus_preset("novel_scrivener", persist=True),
             },
             {
                 "id": "preset:data_sql_notebooks",
                 "category": "Focus Preset",
-                "label": "Focus Preset: Data, SQL & Notebooks",
+                "label": "Focus Preset: Data, StrataSQL & KernelPad",
                 "shortcut": "",
-                "keywords": "focus preset data sql sqlite notebooks jupyter python slides analytics",
+                "keywords": "focus preset data sql sqlite notebooks kernelpad python slides analytics",
                 "callback": lambda: self.apply_focus_preset("data_sql_notebooks", persist=True),
             },
             {
                 "id": "preset:office_suite",
                 "category": "Focus Preset",
-                "label": "Focus Preset: Office Suite",
+                "label": "Focus Preset: CodexPage & PodiumStage",
                 "shortcut": "",
                 "keywords": "focus preset office word docx slides pptx data spreadsheets diff",
                 "callback": lambda: self.apply_focus_preset("office_suite", persist=True),
@@ -2625,9 +2727,9 @@ class SuiteTabsMixin:
             {
                 "id": "preset:full_studio",
                 "category": "Focus Preset",
-                "label": "Focus Preset: Full Studio (All Tabs)",
+                "label": "Focus Preset: Full Suite (All 14 Tabs)",
                 "shortcut": "",
-                "keywords": "focus preset full studio all tabs show everything reset",
+                "keywords": "focus preset full suite studio all tabs show everything reset",
                 "callback": lambda: self.apply_focus_preset("full_studio", persist=True),
             },
         ]
@@ -3938,7 +4040,7 @@ class SuiteTabsMixin:
             return {"ok": False, "error": "ProjectPasswordGate module is not installed in this environment."}
         try:
             res = ProjectPasswordGate.lock_gate(root, password=password)
-            self._on_suite_status_message("Project locked via CipherGate")
+            self._on_suite_status_message("Project locked via KeystoneLock")
             return res if isinstance(res, dict) else {"ok": bool(res), "locked": True, "message": "Project locked."}
         except Exception as exc:
             log_suppressed(_logger, f"ProjectPasswordGate.lock_gate failed for {root!r}", exc)

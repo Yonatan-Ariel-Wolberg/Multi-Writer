@@ -1,5 +1,5 @@
 r"""
-Multi-Writer — Typeset Studio: Inline LaTeX Math Run Extractor & Unicode Engine
+Multi-Writer — TeXAtelier: Inline LaTeX Math Run Extractor & Unicode Engine
 ==============================================================================
 Module:       multiwriter.parser.math_extractor
 Layer:        Dual-Engine Compiler — Inline Math Parser

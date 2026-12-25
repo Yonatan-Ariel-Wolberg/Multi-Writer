@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — TabulaPress & Folio Canvas: Booktabs OpenXML Table Formatter
+Multi-Writer — Tabularium & CodexPage: Booktabs OpenXML Table Formatter
 ==============================================================================
 Module:       multiwriter.docx_engine.table_formatter
-Layer:        Dual-Engine Compiler — TabulaPress OOXML Tables
+Layer:        Dual-Engine Compiler — Tabularium OOXML Tables
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`re`); `python-docx`,
               `multiwriter.docx_engine.styles`, `multiwriter.parser.latex_ast`

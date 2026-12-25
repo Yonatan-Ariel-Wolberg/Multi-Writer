@@ -1,5 +1,5 @@
 """
-Multi-Writer — InkFlow & Typeset Studio: Clean-Room Offline Syntax Highlighter
+Multi-Writer — VellumMark & TeXAtelier: Clean-Room Offline Syntax Highlighter
 ==============================================================================
 Module:       multi_writer.utils.syntax_highlighter
 Layer:        Utilities — Cross-Editor Syntax & Code-Block Export Engine
@@ -8,8 +8,8 @@ Dependencies: Python stdlib only (zero external packages, zero CDNs)
 
 Purpose:
     Provides deterministic lexical tokenization and 10 pt monospace code-block
-    rendering across InkFlow (`.md`), Typeset Studio (`.tex`), Folio Canvas
-    (`.docx`), PressForge (`.epub` XHTML5), and SlideCraft (offline HTML5).
+    rendering across VellumMark (`.md`), TeXAtelier (`.tex`), CodexPage
+    (`.docx`), Bookwright (`.epub` XHTML5), and PodiumStage (offline HTML5).
 
 Security & Rootless Invariants:
     - Lossless tokenization invariant: concatenating `text` across all

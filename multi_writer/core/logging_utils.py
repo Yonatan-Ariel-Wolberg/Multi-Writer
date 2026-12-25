@@ -1,15 +1,15 @@
 """
-Multi-Writer — CareKit: Rootless Structured Local Rotating Logger
+Multi-Writer — HealthBeacon: Rootless Structured Local Rotating Logger
 ==============================================================================
 Module:       multi_writer.core.logging_utils
-Layer:        Core — CareKit Telemetry-Free Logging
+Layer:        Core — HealthBeacon Telemetry-Free Logging
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (logging, os, sys, tempfile)
 
 Purpose:
     Provides Multi-Writer's centralized rotating local file logger and
     `log_suppressed()` helper so recoverable exceptions across persistence, UI,
-    export, and LocalMuse layers are recorded cleanly instead of failing silently.
+    export, and ScribeMind layers are recorded cleanly instead of failing silently.
 
 Security & Rootless Invariants:
     - Strictly rootless user-writable paths (`%LOCALAPPDATA%\\Multi-Writer\\logs`,

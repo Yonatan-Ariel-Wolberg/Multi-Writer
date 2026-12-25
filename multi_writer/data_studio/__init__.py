@@ -2,17 +2,17 @@
 Multi-Writer — Data Studio Package Root & Lazy Public API
 ==============================================================================
 Module:       multi_writer.data_studio
-Layer:        Data Studio — GridCalc / LabBench / QueryForge / DataLoom /
-              StatLens / VectorPlot / FlowSketch / TabulaPress / MetricBoard
+Layer:        Data Studio — CellMatrix / KernelPad / StrataSQL / NodeStream /
+              InferLab / ChromaPlot / Schematica / Tabularium / ScoreGlass
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (submodules loaded lazily via PEP 562)
 
 Purpose:
     Public entry point for Multi-Writer's offline Data Studio subsystem
-    (GridCalc multi-sheet `.xlsx`/`.csv`/`.tsv` workbooks, VectorPlot
-    publication figures, FlowSketch diagrams, TabulaPress Booktabs tables,
-    MetricBoard reactive dashboards, DataLoom visual DAG pipelines, StatLens
-    statistical/optimization engines, QueryForge SQLite, and LabBench
+    (CellMatrix multi-sheet `.xlsx`/`.csv`/`.tsv` workbooks, ChromaPlot
+    publication figures, Schematica diagrams, Tabularium Booktabs tables,
+    ScoreGlass reactive dashboards, NodeStream visual DAG pipelines, InferLab
+    statistical/optimization engines, StrataSQL SQLite, and KernelPad
     notebooks). Eagerly exposes only the lightweight tabular core while
     deferring heavy analytical, plotting, and Qt GUI imports via PEP 562.
 

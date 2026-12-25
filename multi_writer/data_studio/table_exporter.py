@@ -1,23 +1,23 @@
 """
-Multi-Writer — TabulaPress: Publication Multi-Tier Booktabs Table Exporter
+Multi-Writer — Tabularium: Publication Multi-Tier Booktabs Table Exporter
 ==============================================================================
 Module:       multi_writer.data_studio.table_exporter
-Layer:        Data Studio — TabulaPress
+Layer:        Data Studio — Tabularium
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; `multi_writer.data_studio.xlsx_export`;
               optional `python-docx` for `.docx` export
 
 Purpose:
     Converts `TabularDataset` tables into publication-grade multi-tier outputs
-    across Typeset Studio LaTeX (`booktabs`/`threeparttable`/`longtable`),
-    Folio Canvas ISO/IEC 29500 `.docx`, HTML5, InkFlow Markdown, GridCalc
+    across TeXAtelier LaTeX (`booktabs`/`threeparttable`/`longtable`),
+    CodexPage ISO/IEC 29500 `.docx`, HTML5, VellumMark Markdown, CellMatrix
     `.xlsx`, and RFC-compliant `.csv`/`.tsv`, supporting merged header groups,
     panel banners, auto-bold best columns, row highlights, and table notes.
 
 Security & Rootless Invariants:
     - Single-pass compiled-regex `escape_latex` avoids double-escaping;
       emits ISO/IEC 29500 fixed-layout DXA grids (`w:tblHeader`/`w:cantSplit`)
-      and commits `.xlsx` outputs atomically via SafeLedger.
+      and commits `.xlsx` outputs atomically via AnchorWAL.
 
 Key Exports:
     - `TableFormatSpec`, `TableExporter`

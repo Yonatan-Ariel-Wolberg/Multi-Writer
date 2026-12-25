@@ -1,14 +1,14 @@
 """
-Multi-Writer — QuillBinder: Hierarchical Project Binder Tree Widget
+Multi-Writer — BookSpine: Hierarchical Project Binder Tree Widget
 ==============================================================================
 Module:       multi_writer.scrivener.binder
-Layer:        Narrative — QuillBinder Workspace UI (`.scriv` Compatible)
+Layer:        Narrative — BookSpine Workspace UI (`.scriv` Compatible)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
               `multi_writer.core.{project,chronology}`
 
 Purpose:
-    Implements QuillBinder's hierarchical manuscript Binder tree
+    Implements BookSpine's hierarchical manuscript Binder tree
     (`BinderTreeWidget`) with drag-and-drop reparenting, Smart/Static
     Collections filtering, document Split/Merge, bulk Status/Label updates,
     and Trash origin tracking with 1-click Restore and Empty Trash.

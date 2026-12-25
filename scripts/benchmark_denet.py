@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — CareKit: Computational Performance & Memory Telemetry CLI
+Multi-Writer — HealthBeacon: Computational Performance & Memory Telemetry CLI
 ==============================================================================
 Module:       scripts/benchmark_denet.py
-Layer:        Packaging & Verification — CareKit Benchmarks
+Layer:        Packaging & Verification — HealthBeacon Benchmarks
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (subprocess, tracemalloc, json, optional resource);
               optional `denet` CLI
 
 Purpose:
     Executes Multi-Writer's 7 computational benchmark stages (cold import,
-    ProsePulse/StyleGuard, knowledge graph, multi-format export, StatLens
-    biostatistics, CiteVault BibTeX disambiguation, and 15-iteration heap
+    CadenceMeter/Orthograph, knowledge graph, multi-format export, InferLab
+    biostatistics, BiblioDesk BibTeX disambiguation, and 15-iteration heap
     stability) in isolated child processes and emits JSON or Markdown summaries.
 
 Security & Rootless Invariants:

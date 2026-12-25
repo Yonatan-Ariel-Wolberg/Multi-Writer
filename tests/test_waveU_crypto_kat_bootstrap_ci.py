@@ -9,7 +9,7 @@ Comprehensive test coverage for:
      - RFC 8439 §2.1.1 (Quarter Round), §2.3.2 (ChaCha20 block), §2.4.2
        (ChaCha20 encryption), §2.5.2 (Poly1305), §2.6.2 (Poly1305 key gen),
        and §2.8.2 (AEAD_CHACHA20_POLY1305)
-  2. CipherGate Vault v2 AEAD (`MWVAULT2`):
+  2. KeystoneLock Vault v2 AEAD (`MWVAULT2`):
      - Pure-Python stdlib RFC 8439 ChaCha20-Poly1305 + optional OpenSSL AES-256-GCM
      - OWASP 600,000-iteration PBKDF2-HMAC-SHA256 default + Scrypt support
      - Exhaustive single-bit tamper rejection across EVERY region (header,
@@ -64,7 +64,7 @@ from multi_writer.security import (
     VAULT_V2_MAGIC,
     ChaCha20Poly1305,
     ChaCha20Poly1305Error,
-    CipherGate,
+    KeystoneLock,
     VaultV2,
     aead_chacha20_poly1305_decrypt,
     aead_chacha20_poly1305_encrypt,
@@ -318,7 +318,7 @@ class TestVaultV2AEADAndBackwardCompatibility(unittest.TestCase):
     def test_vault_v2_owasp_600k_default_and_fresh_csprng_nonces(self) -> None:
         self.assertEqual(VaultV2.PBKDF2_ITERATIONS, 600_000)
         payload = b"OWASP 600k PBKDF2-HMAC-SHA256 + RFC 8439 ChaCha20-Poly1305 AEAD payload"
-        blob1 = CipherGate.encrypt_bytes(payload, "WaveU!StrongPassphrase#2026", cipher="chacha20-poly1305")
+        blob1 = KeystoneLock.encrypt_bytes(payload, "WaveU!StrongPassphrase#2026", cipher="chacha20-poly1305")
         hdr1 = VaultV2.inspect_header(blob1)
         self.assertEqual(hdr1["magic"], "MWVAULT2")
         self.assertEqual(hdr1["version"], 2)
@@ -841,7 +841,7 @@ class TestCrossOSLifecycleCIAndWaveUConstraints(unittest.TestCase):
             "multiwriter --help",
             "multiwriter doctor --json",
             "test_waveU_crypto_kat_bootstrap_ci.py",
-            "CipherGate",
+            "KeystoneLock",
             "QT_QPA_PLATFORM",
             "PySide6.QtWidgets",
             "uninstall.sh --yes",

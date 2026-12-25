@@ -1,8 +1,8 @@
 """
-Multi-Writer — CareKit & ShieldScan: Zero-Telemetry Ops & Offline License Engine
+Multi-Writer — HealthBeacon & SentinelScan: Zero-Telemetry Ops & Offline License Engine
 ==============================================================================
 Module:       multi_writer.core.commercial_ops
-Layer:        Core — CareKit / ShieldScan
+Layer:        Core — HealthBeacon / SentinelScan
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (base64, datetime, hashlib, hmac, importlib.metadata,
               io, json, os, platform, re, sys, zipfile);
@@ -12,7 +12,7 @@ Purpose:
     Provides two 100% offline, zero-telemetry operational primitives for
     institutional and commercial deployments:
       1. `export_sanitized_diagnostics_zip()`: collects anonymized runtime
-         metadata, scrubs every payload through ShieldScan's
+         metadata, scrubs every payload through SentinelScan's
          `PrivacyPreflightScanner` (zero PHI, zero personal filesystem paths,
          zero Luhn-valid IDs, zero credentials), and writes an atomic ZIP with
          a SHA-256 `MANIFEST.json`.

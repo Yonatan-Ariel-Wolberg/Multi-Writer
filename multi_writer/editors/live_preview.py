@@ -1,15 +1,15 @@
 """
-Multi-Writer — InkFlow: Offline Markdown, LaTeX Math & FlowSketch Live Preview
+Multi-Writer — VellumMark: Offline Markdown, LaTeX Math & Schematica Live Preview
 ==============================================================================
 Module:       multi_writer.editors.live_preview
-Layer:        Editors — InkFlow Live Preview Engine
+Layer:        Editors — VellumMark Live Preview Engine
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (os, re, html); optional `markdown`;
               `multi_writer.core.security`, `multi_writer.editors.latex_math`
 
 Purpose:
-    Renders InkFlow Markdown manuscripts with embedded LaTeX equations,
-    `[@citekey]` CiteVault badges, and FlowSketch/Mermaid diagrams into
+    Renders VellumMark Markdown manuscripts with embedded LaTeX equations,
+    `[@citekey]` BiblioDesk badges, and Schematica/Mermaid diagrams into
     self-contained zero-network HTML for Qt preview panes.
 
 Security & Rootless Invariants:

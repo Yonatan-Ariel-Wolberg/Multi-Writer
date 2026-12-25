@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — CareKit & ShieldScan: Deterministic Modular Web Studio Bundler
+Multi-Writer — HealthBeacon & SentinelScan: Deterministic Modular Web Studio Bundler
 ==============================================================================
 Module:       scripts/build_web_studio.py
 Layer:        Packaging & Build — Offline Web Studio Bundler

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — CareKit: Cross-Platform Application Icon Generator
+Multi-Writer — HealthBeacon: Cross-Platform Application Icon Generator
 ==============================================================================
 Module:       scripts/generate_icons.py
-Layer:        Packaging & Assets — CareKit
+Layer:        Packaging & Assets — HealthBeacon
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (os); Pillow (`PIL.Image`, `PIL.ImageDraw`)
 

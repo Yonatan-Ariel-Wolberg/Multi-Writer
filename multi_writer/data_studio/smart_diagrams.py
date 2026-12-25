@@ -1,8 +1,8 @@
 """
-Multi-Writer — FlowSketch: Pure-MIT Vector Smart Diagrams Engine
+Multi-Writer — Schematica: Pure-MIT Vector Smart Diagrams Engine
 ==============================================================================
 Module:       multi_writer.data_studio.smart_diagrams
-Layer:        Data Studio — FlowSketch Diagrams
+Layer:        Data Studio — Schematica Diagrams
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (dataclasses, io, math, os, re, struct, tempfile,
               typing, xml.etree.ElementTree, xml.sax.saxutils, zlib);
@@ -12,7 +12,7 @@ Purpose:
     Generates 100% offline vector SVG Smart Diagrams across 7 canonical
     families (`process_chevron`, `cycle`, `hierarchy`, `pyramid`, `venn`,
     `matrix_2x2`, `timeline`) with Okabe-Ito palettes, 600-DPI `pHYs` PNG
-    export, and native `<asvg:svgBlip>` SlideCraft (`.pptx`) / Folio Canvas
+    export, and native `<asvg:svgBlip>` PodiumStage (`.pptx`) / CodexPage
     (`.docx`) embedding helpers.
 
 Security & Rootless Invariants:

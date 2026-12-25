@@ -1,8 +1,8 @@
 """
-Multi-Writer — QuillBinder: `.scriv` / `.scrivx` & RTF Bidirectional I/O Engine
+Multi-Writer — BookSpine: `.scriv` / `.scrivx` & RTF Bidirectional I/O Engine
 ==============================================================================
 Module:       multi_writer.core.scrivener_io
-Layer:        Core — QuillBinder (`.scriv` / `.rtf` Compatibility)
+Layer:        Core — BookSpine (`.scriv` / `.rtf` Compatibility)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only; optional `defusedxml` for hardened XML parse
 

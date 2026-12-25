@@ -1,8 +1,8 @@
 """
-Multi-Writer — StyleGuard: Offline Spellcheck Compatibility Re-Export
+Multi-Writer — Orthograph: Offline Spellcheck Compatibility Re-Export
 ==============================================================================
 Module:       multi_writer.analysis.spellcheck
-Layer:        Analysis — StyleGuard
+Layer:        Analysis — Orthograph
 License:      MIT — Commercial-Safe, Rootless Open Source
 
 Purpose:

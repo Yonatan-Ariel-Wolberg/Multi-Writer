@@ -1,8 +1,8 @@
 """
-Multi-Writer — CastBook: `.yw7`/`.yw8` Bidirectional XML I/O & Continuity Engine
+Multi-Writer — PersonaIndex: `.yw7`/`.yw8` Bidirectional XML I/O & Continuity Engine
 ==============================================================================
 Module:       multi_writer.core.ywriter_io
-Layer:        Core — CastBook (`.yw7`/`.yw8` Compatibility)
+Layer:        Core — PersonaIndex (`.yw7`/`.yw8` Compatibility)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only; optional `defusedxml` for hardened XML parse
 
@@ -16,7 +16,7 @@ Security & Rootless Invariants:
     - Prefers `defusedxml` and otherwise rejects `<!DOCTYPE`/`<!ENTITY`
       fail-closed to block XXE and entity-expansion attacks.
     - Export and continuity audits are read-only on `project` and write `.yw7`/
-      `.yw8` outputs atomically via SafeLedger `atomic_write`.
+      `.yw8` outputs atomically via AnchorWAL `atomic_write`.
 
 Key Exports:
     - `YWriterIO`

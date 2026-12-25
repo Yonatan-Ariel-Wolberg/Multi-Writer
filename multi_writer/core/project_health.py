@@ -1,17 +1,17 @@
 """
-Multi-Writer — CareKit & SafeLedger: Read-Only Project Health Self-Check
+Multi-Writer — HealthBeacon & AnchorWAL: Read-Only Project Health Self-Check
 ==============================================================================
 Module:       multi_writer.core.project_health
-Layer:        Core — CareKit / SafeLedger Diagnostics
+Layer:        Core — HealthBeacon / AnchorWAL Diagnostics
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (os, re, pathlib); `multi_writer.core.{recovery,
               knowledge_graph}`, `multi_writer.export.dual_engine`
 
 Purpose:
     Performs a fast, strictly read-only integrity audit of a Multi-Writer
-    project covering QuillBinder backing files, orphaned files, advisory locks,
-    pending SafeLedger recovery drafts, snapshot footprint, unresolved
-    `[[Wikilinks]]`, missing CiteVault citation keys, local TeX/Typst engine
+    project covering BookSpine backing files, orphaned files, advisory locks,
+    pending AnchorWAL recovery drafts, snapshot footprint, unresolved
+    `[[Wikilinks]]`, missing BiblioDesk citation keys, local TeX/Typst engine
     readiness, and Strict Air-Gap status.
 
 Security & Rootless Invariants:

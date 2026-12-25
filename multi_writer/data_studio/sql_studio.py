@@ -1,14 +1,14 @@
 """
-Multi-Writer — QueryForge: Offline Read-Only SQLite Browser & SQL Panel
+Multi-Writer — StrataSQL: Offline Read-Only SQLite Browser & SQL Panel
 ==============================================================================
 Module:       multi_writer.data_studio.sql_studio
-Layer:        Data Studio — QueryForge (`.sqlite`/`.db`)
+Layer:        Data Studio — StrataSQL (`.sqlite`/`.db`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`sqlite3`, `pathlib`, `time`, `re`);
               optional LGPLv3 `PySide6` via `ui.qt_compat`; optional `duckdb`
 
 Purpose:
-    Provides QueryForge's offline SQL workspace (`OfflineSqlEngine`,
+    Provides StrataSQL's offline SQL workspace (`OfflineSqlEngine`,
     `SqlStudioPanel`) over external SQLite databases and in-memory
     `TabularDataset` tables, supporting JOINs, recursive CTEs, window
     functions, `EXPLAIN QUERY PLAN`, and optional read-only Parquet attachment.
@@ -1155,6 +1155,12 @@ _SQL_REPEAT_AMP_OP_RE = re.compile(
     re.IGNORECASE,
 )
 _SQL_SUBSTR_FN_RE = re.compile(r"\bsubstr(?:ing)?\s*\(", re.IGNORECASE)
+# Strictly bounded scalar numeric printf/format (e.g. printf('%.4f', col)): literal format
+# string containing ONLY numeric specifiers (no %s/%c/%q/%Q/*) and width <= 16 cannot amplify strings.
+_SQL_SAFE_SCALAR_NUM_PRINTF_RE = re.compile(
+    r"\b(?:printf|format)\s*\(\s*'(?:[^'%\\]|%%|%[-+ #0]?(?:[1-9]|1[0-6])?(?:\.[0-9]{1,2})?[diufFeEgGxXo])+'\s*,",
+    re.IGNORECASE,
+)
 _SQL_FROM_CLAUSE_END_RE = re.compile(
     r"(?:WHERE|GROUP|HAVING|ORDER|LIMIT|UNION|INTERSECT|EXCEPT|WINDOW|"
     r"LEFT|RIGHT|INNER|OUTER|CROSS|NATURAL|JOIN|ON|USING)\b",
@@ -2480,16 +2486,24 @@ def _check_recursive_cte_amplification(sql: str, *, cleaned: Optional[str] = Non
                     )
 
     # 2. Subquery / single-SELECT amplification check (even without WITH), including column-aliasing propagation
-    if _SQL_REPEAT_AMP_OP_RE.search(cleaned):
-        has_any_gen = bool(_SQL_AMP_GENERATOR_RE.search(cleaned))
+    # Neutralize strictly scalar numeric printf/format (e.g. printf('%.4f', col)) so normal tabular
+    # rounding alongside CASE WHEN does not false-positive as a string-amplification bomb.
+    amp_cleaned = cleaned
+    if _SQL_SAFE_SCALAR_NUM_PRINTF_RE.search(sql):
+        amp_cleaned = _strip_sql_single_quotes_and_comments(
+            _SQL_SAFE_SCALAR_NUM_PRINTF_RE.sub("round(", sql)
+        )
+    amp_n = len(amp_cleaned)
+    if _SQL_REPEAT_AMP_OP_RE.search(amp_cleaned):
+        has_any_gen = bool(_SQL_AMP_GENERATOR_RE.search(amp_cleaned))
         select_proj_lists: List[List[str]] = []
-        for m_sel in re.finditer(r"\bSELECT(?:\s+(?:DISTINCT|ALL))?\b", cleaned, re.IGNORECASE):
+        for m_sel in re.finditer(r"\bSELECT(?:\s+(?:DISTINCT|ALL))?\b", amp_cleaned, re.IGNORECASE):
             start = m_sel.end()
             depth = 0
             i = start
-            end_idx = n
-            while i < n:
-                ch = cleaned[i]
+            end_idx = amp_n
+            while i < amp_n:
+                ch = amp_cleaned[i]
                 if ch == "(":
                     depth += 1
                     i += 1
@@ -2502,12 +2516,12 @@ def _check_recursive_cte_amplification(sql: str, *, cleaned: Optional[str] = Non
                     i += 1
                     continue
                 if depth == 0:
-                    m_end = _KW_FROM_END_RE.match(cleaned, i)
-                    if m_end and (i == 0 or not (cleaned[i - 1].isalnum() or cleaned[i - 1] == "_")):
+                    m_end = _KW_FROM_END_RE.match(amp_cleaned, i)
+                    if m_end and (i == 0 or not (amp_cleaned[i - 1].isalnum() or amp_cleaned[i - 1] == "_")):
                         end_idx = i
                         break
                 i += 1
-            select_proj_lists.append(_split_top_level_commas(cleaned[start:end_idx]))
+            select_proj_lists.append(_split_top_level_commas(amp_cleaned[start:end_idx]))
 
         # Harvest duplicated column aliases from innermost -> outermost SELECTs (e.g. SELECT s AS a, s AS b, ...)
         subq_dup_aliases: set = set(global_dup_aliases)
@@ -2544,7 +2558,7 @@ def _check_recursive_cte_amplification(sql: str, *, cleaned: Optional[str] = Non
                     )
 
         # Also inspect non-SELECT clauses (WHERE, HAVING, ORDER BY, GROUP BY, ON) with alias propagation
-        for clause_kind, chunk in _extract_clause_amp_segments(cleaned):
+        for clause_kind, chunk in _extract_clause_amp_segments(amp_cleaned):
             if clause_kind == "select":
                 continue
             cl_mult = _max_expr_repeat_multiplier(chunk, dup_aliases=subq_dup_aliases)

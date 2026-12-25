@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — Folio Canvas: Native ISO/IEC 29500 `.docx` Builder (DocxBuilder)
+Multi-Writer — CodexPage: Native ISO/IEC 29500 `.docx` Builder (DocxBuilder)
 ==============================================================================
 Module:       multiwriter.docx_engine.builder
-Layer:        Dual-Engine Compiler — Folio Canvas OOXML Builder
+Layer:        Dual-Engine Compiler — CodexPage OOXML Builder
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`hashlib`, `os`, `re`, `subprocess`, `tempfile`);
               `python-docx`, Pillow, optional local Ghostscript (`gs`),
@@ -11,11 +11,11 @@ Dependencies: Python stdlib (`hashlib`, `os`, `re`, `subprocess`, `tempfile`);
 
 Purpose:
     Synthesizes publication-ready ISO/IEC 29500 `.docx` manuscripts from
-    parsed Typeset Studio LaTeX ASTs: native heading outlines, clickable
-    bookmarks/cross-references, TabulaPress Booktabs tables with auto-landscape
+    parsed TeXAtelier LaTeX ASTs: native heading outlines, clickable
+    bookmarks/cross-references, Tabularium Booktabs tables with auto-landscape
     rotation, 300-DPI vector figures & TikZ diagrams, native `<m:oMathPara>` /
     `<m:eqArr>` OMML display equations, syntax-highlighted code frames,
-    native TOC/LOF/LOT fields, and Harvard-sorted CiteVault bibliographies.
+    native TOC/LOF/LOT fields, and Harvard-sorted BiblioDesk bibliographies.
 
 Security & Rootless Invariants:
     - Enforces `<w:widowControl/>`, `<w:keepNext/>`, `<w:cantSplit/>`, and

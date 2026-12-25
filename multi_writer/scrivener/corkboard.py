@@ -1,14 +1,14 @@
 """
-Multi-Writer — QuillBinder: Index Card Corkboard View
+Multi-Writer — BookSpine: Index Card Corkboard View
 ==============================================================================
 Module:       multi_writer.scrivener.corkboard
-Layer:        Narrative — QuillBinder Corkboard UI
+Layer:        Narrative — BookSpine Corkboard UI
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
               `multi_writer.core.project`
 
 Purpose:
-    Renders child QuillBinder items of a selected folder as interactive visual
+    Renders child BookSpine items of a selected folder as interactive visual
     index cards (`IndexCardWidget`) inside a zoomable grid (`CorkboardView`)
     with inline synopsis editing, status stamps, label filtering, and
     drag-and-drop reordering synchronized to Binder order.

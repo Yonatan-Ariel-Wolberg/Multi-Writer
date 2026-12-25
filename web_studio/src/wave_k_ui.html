@@ -1,19 +1,19 @@
 <!-- @PART:WAVE_K_MD_TOOLBAR -->
-                        <select id="web-md-font-family-select" class="word-select" aria-label="InkFlow SIL OFL Font Family" title="SIL OFL 1.1 Commercial-Safe Font Picker (incl. Noto Rashi Hebrew, Gveret Levin Ktav &amp; Solitreo)" onchange="applyWebDocumentFont(this.value, true)" style="max-width:165px; font-size:0.76rem;"></select>
+                        <select id="web-md-font-family-select" class="word-select" aria-label="VellumMark SIL OFL Font Family" title="SIL OFL 1.1 Commercial-Safe Font Picker (incl. Noto Rashi Hebrew, Gveret Levin Ktav &amp; Solitreo)" onchange="applyWebDocumentFont(this.value, true)" style="max-width:165px; font-size:0.76rem;"></select>
                         <button type="button" id="btn-md-inline-code" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="insertWebInlineCode('markdown')" title="Wrap selection as Inline Code (`code`)">&lt;/&gt; Inline Code</button>
                         <button type="button" id="btn-md-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('markdown')" title="Insert 10 pt Code Block (searchable 38-language picker)">{ } Code Block</button>
                         <button type="button" id="btn-md-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('markdown')" title="Open Unified 509-Symbol 14-Category Symbol Picker (inserts Unicode in Markdown)">Ω Symbols (500+)</button>
                         <button type="button" id="btn-md-smart-diagrams" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSmartDiagramModal('markdown')" title="Pure-MIT Smart Diagrams SVG Generator (7 diagram families)">⬡ Smart Diagrams</button>
-                        <button type="button" id="btn-md-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('markdown')" title="StyleGuard Offline Grammar, 5 Regional English Variants (en-GB Default) &amp; AI Watermark Humaniser">✓ StyleGuard</button>
+                        <button type="button" id="btn-md-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('markdown')" title="Orthograph Offline Grammar, 5 Regional English Variants (en-GB Default) &amp; AI Watermark Humaniser">✓ Orthograph</button>
 <!-- @END:WAVE_K_MD_TOOLBAR -->
 
 <!-- @PART:WAVE_K_LATEX_TOOLBAR -->
-                        <select id="web-latex-font-family-select" class="word-select" aria-label="Typeset Studio SIL OFL Font Family" title="SIL OFL 1.1 Commercial-Safe Font Picker (incl. Noto Rashi Hebrew, Gveret Levin Ktav &amp; Solitreo)" onchange="applyWebDocumentFont(this.value, true)" style="max-width:165px; font-size:0.76rem;"></select>
+                        <select id="web-latex-font-family-select" class="word-select" aria-label="TeXAtelier SIL OFL Font Family" title="SIL OFL 1.1 Commercial-Safe Font Picker (incl. Noto Rashi Hebrew, Gveret Levin Ktav &amp; Solitreo)" onchange="applyWebDocumentFont(this.value, true)" style="max-width:165px; font-size:0.76rem;"></select>
                         <button type="button" id="btn-latex-inline-code" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="insertWebInlineCode('latex')" title="Insert LaTeX Inline Code (\texttt{...})">&lt;/&gt; Inline Code</button>
                         <button type="button" id="btn-latex-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('latex')" title="Insert LaTeX 10 pt lstlisting Code Block (\fontsize{10}{12}\selectfont)">{ } Code Block</button>
                         <button type="button" id="btn-latex-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('latex')" title="Open Unified 509-Symbol 14-Category Symbol Picker (inserts \latex commands)">Ω Symbols (500+)</button>
                         <button type="button" id="btn-latex-smart-diagrams" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSmartDiagramModal('latex')" title="Pure-MIT Smart Diagrams SVG Generator (7 diagram families)">⬡ Smart Diagrams</button>
-                        <button type="button" id="btn-latex-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('latex')" title="StyleGuard Offline Grammar, Delimiters, 5 English Variants &amp; Watermark Audit">✓ StyleGuard</button>
+                        <button type="button" id="btn-latex-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('latex')" title="Orthograph Offline Grammar, Delimiters, 5 English Variants &amp; Watermark Audit">✓ Orthograph</button>
 <!-- @END:WAVE_K_LATEX_TOOLBAR -->
 
 <!-- @PART:WAVE_K_DOCX_TOOLBAR -->
@@ -27,7 +27,7 @@
                         <button type="button" id="btn-docx-code-block" class="copy-btn wk-toolbar-btn-code" style="padding:4px 9px; font-size:0.78rem;" onclick="openCodeBlockPickerModal('docx')" title="Insert 10 pt Code Block (w:sz w:val=20 in .docx)">{ } Code Block</button>
                         <button type="button" id="btn-docx-symbol-picker" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSymbolPickerModal('docx')" title="Open Unified 350+ 12-Category Symbol Picker (inserts Unicode in Word)">Ω Symbols (350+)</button>
                         <button type="button" id="btn-docx-smart-diagrams" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openSmartDiagramModal('docx')" title="Pure-MIT Smart Diagrams SVG Generator">⬡ Smart Diagrams</button>
-                        <button type="button" id="btn-docx-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('docx')" title="StyleGuard Offline Grammar, 5 Regional English Variants (en-GB Default) &amp; AI Watermark Humaniser">✓ StyleGuard</button>
+                        <button type="button" id="btn-docx-grammar-check" class="copy-btn" style="padding:4px 9px; font-size:0.78rem;" onclick="openGrammarCheckerModal('docx')" title="Orthograph Offline Grammar, 5 Regional English Variants (en-GB Default) &amp; AI Watermark Humaniser">✓ Orthograph</button>
 <!-- @END:WAVE_K_DOCX_TOOLBAR -->
 
 <!-- @PART:WAVE_K_DATASTUDIO_CAPTIONS -->
@@ -116,7 +116,7 @@
             <div class="web-mm-header">
                 <div>
                     <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">Ω Unified Cross-Editor Symbol Picker (<span id="wk-symbol-total-count">509</span> Symbols · 14 Categories)</h3>
-                    <div style="font-size:0.78rem; color:var(--text-muted);">Search by name, LaTeX macro, Hebrew/Niqqud, or category. Automatically inserts <code>\latex</code> in Typeset Studio and Unicode glyphs in InkFlow &amp; Folio Canvas!</div>
+                    <div style="font-size:0.78rem; color:var(--text-muted);">Search by name, LaTeX macro, Hebrew/Niqqud, or category. Automatically inserts <code>\latex</code> in TeXAtelier and Unicode glyphs in VellumMark &amp; CodexPage!</div>
                 </div>
                 <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeSymbolPickerModal()">✕ Close</button>
             </div>
@@ -197,12 +197,12 @@ Clinical Sign-Out</textarea>
         </div>
     </div>
 
-    <!-- Wave K: StyleGuard Offline Grammar, 5 Regional English Variants & AI Signature/Watermark Humaniser Modal -->
-    <div class="web-mm-backdrop" id="web-grammar-checker-backdrop" role="dialog" aria-modal="true" aria-label="StyleGuard Offline Grammar, Dialect and AI Watermark Humaniser" onclick="if (event.target === this) closeGrammarCheckerModal();">
+    <!-- Wave K: Orthograph Offline Grammar, 5 Regional English Variants & AI Signature/Watermark Humaniser Modal -->
+    <div class="web-mm-backdrop" id="web-grammar-checker-backdrop" role="dialog" aria-modal="true" aria-label="Orthograph Offline Grammar, Dialect and AI Watermark Humaniser" onclick="if (event.target === this) closeGrammarCheckerModal();">
         <div class="web-mm-modal" style="max-width:960px;">
             <div class="web-mm-header">
                 <div>
-                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">✓ StyleGuard — Offline Grammar, 5 Regional English Variants &amp; AI Watermark Humaniser</h3>
+                    <h3 style="margin:0; font-size:1.05rem; color:var(--text-strong);">✓ Orthograph — Offline Grammar, 5 Regional English Variants &amp; AI Watermark Humaniser</h3>
                     <div style="font-size:0.78rem; color:var(--text-muted);">100% client-side rules for <code>a</code>/<code>an</code> phonetics, homophones, balanced delimiters, <code>en-GB</code> (UK default) / <code>en-US</code> / <code>en-IN</code> / <code>en-AU</code> / <code>en-ZA</code> spelling locks, invisible Unicode watermarks, and UK-English Humaniser CriticMarkup.</div>
                 </div>
                 <button type="button" class="copy-btn" style="padding:4px 10px;" onclick="closeGrammarCheckerModal()">✕ Close</button>

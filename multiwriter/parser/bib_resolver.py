@@ -1,8 +1,8 @@
 """
-Multi-Writer — CiteVault & Typeset Studio: BibTeX/BibLaTeX Harvard Resolver
+Multi-Writer — BiblioDesk & TeXAtelier: BibTeX/BibLaTeX Harvard Resolver
 ==============================================================================
 Module:       multiwriter.parser.bib_resolver
-Layer:        Dual-Engine Compiler — CiteVault Bibliographic Parser
+Layer:        Dual-Engine Compiler — BiblioDesk Bibliographic Parser
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (`collections`, `functools`, `itertools`,
               `os`, `re`)

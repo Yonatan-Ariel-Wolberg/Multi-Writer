@@ -1,15 +1,15 @@
 """
-Multi-Writer — ChronoDiff: Hardened Local-First Visual Git Panel
+Multi-Writer — DeltaTrace: Hardened Local-First Visual Git Panel
 ==============================================================================
 Module:       multi_writer.ui.git_collab_panel
-Layer:        Desktop UI — ChronoDiff Local Git Integration
+Layer:        Desktop UI — DeltaTrace Local Git Integration
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`subprocess`, `os`, `re`, `html`, `difflib`,
               `dataclasses`); `multi_writer.core.{logging_utils,security,i18n}`;
               `multi_writer.ui.{headless_qt,qt_compat,theme,accessibility}`
 
 Purpose:
-    Provides ChronoDiff's strictly local Git engine (`LocalGitService`) and
+    Provides DeltaTrace's strictly local Git engine (`LocalGitService`) and
     visual 3-theme collaboration panel (`GitCollabPanel`) supporting local
     `init`, `status`, `diff`, `stage`, `unstage`, `commit`, `log`, branching,
     and revert with color-coded diff previews.

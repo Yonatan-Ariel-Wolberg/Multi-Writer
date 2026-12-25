@@ -1,22 +1,22 @@
 """
-Multi-Writer — CiteVault: Reference Library & Citation Audit Tab UI
+Multi-Writer — BiblioDesk: Reference Library & Citation Audit Tab UI
 ==============================================================================
 Module:       multi_writer.references.ui_tab
-Layer:        References — CiteVault Workspace UI (`.bib`/`.ris`/`.sqlite`)
+Layer:        References — BiblioDesk Workspace UI (`.bib`/`.ris`/`.sqlite`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
               `multi_writer.references.manager`
 
 Purpose:
-    Implements CiteVault's Reference Library tab (`ReferenceLibraryTab`) with
+    Implements BiblioDesk's Reference Library tab (`ReferenceLibraryTab`) with
     live search, multi-style CSL previews, editable BibTeX inspection,
-    project-wide citation auditing, PageLens PDF annotation extraction, and
+    project-wide citation auditing, PaperScope PDF annotation extraction, and
     strictly opt-in DOI/PMID/arXiv/ISBN metadata lookup.
 
 Security & Rootless Invariants:
     - Air-gap safe by default: `chk_allow_network` starts unchecked and both
       UI handlers and `fetch_identifier_metadata` require explicit opt-in.
-    - LGPLv3 `PySide6`-first via `qt_compat` with headless stubs, SafeLedger
+    - LGPLv3 `PySide6`-first via `qt_compat` with headless stubs, AnchorWAL
       atomic library saves, and 3-theme editorial parity.
 
 Key Exports:

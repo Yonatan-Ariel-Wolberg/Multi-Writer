@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — CareKit: Local CI Workflow Runner via nektos/act (Rootless)
+# Multi-Writer — HealthBeacon: Local CI Workflow Runner via nektos/act (Rootless)
 # ==============================================================================
 # Script:       scripts/run_ci_act.sh
-# Layer / Role: Local CI & Verification — CareKit
+# Layer / Role: Local CI & Verification — HealthBeacon
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: bash, nektos/act, rootless Podman socket (preferred) or Docker
 #

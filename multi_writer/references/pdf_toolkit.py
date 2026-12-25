@@ -1,8 +1,8 @@
 """
-Multi-Writer — PageLens: Commercially-Safe Pure-Python PDF Toolkit & Annotator
+Multi-Writer — PaperScope: Commercially-Safe Pure-Python PDF Toolkit & Annotator
 ==============================================================================
 Module:       multi_writer.references.pdf_toolkit
-Layer:        References — PageLens <-> CiteVault / ShieldScan
+Layer:        References — PaperScope <-> BiblioDesk / SentinelScan
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (zlib, re, io, os, json, math, uuid, datetime,
               dataclasses, typing); multi_writer.core.{logging_utils,recovery,security};
@@ -11,7 +11,7 @@ Dependencies: Python stdlib only (zlib, re, io, os, json, math, uuid, datetime,
 Purpose:
     Provides a 100% offline, rootless, commercially-safe pure-Python PDF
     manipulation, annotation, watermarking, and POPIA/blind-review metadata
-    scrubbing engine for Multi-Writer's PageLens toolkit:
+    scrubbing engine for Multi-Writer's PaperScope toolkit:
       1. `merge_pdfs` — Merges 2+ PDFs into a single multi-page PDF with
          collision-free sequential object-ID renumbering.
       2. `split_pdf` & `split_pdf_into_chunks` — Extracts 1-indexed page
@@ -20,7 +20,7 @@ Purpose:
          ISO 32000 `/Rotate` angles (`0`, `90`, `180`, `270`).
       4. `add_pdf_annotations` & `extract_pdf_annotations` — Emits and exports
          ISO 32000 `/Annots` sticky notes (`/Text`) and highlights (`/Highlight`
-         with `/QuadPoints` and `/C` RGB) to JSON, Markdown, and CiteVault.
+         with `/QuadPoints` and `/C` RGB) to JSON, Markdown, and BiblioDesk.
       5. `stamp_pdf` — Overlays diagonal watermarks, running headers, footers,
          and `"Page X of Y"` numbering without corrupting existing streams.
       6. `edit_pdf_metadata` & `scrub_pdf_metadata` — Updates `/Info` or
@@ -152,7 +152,7 @@ except ImportError as _pypdf_exc:
 
 
 class PdfToolkitError(ValueError):
-    """Structured fail-closed exception raised by PageLens PDF Toolkit operations."""
+    """Structured fail-closed exception raised by PaperScope PDF Toolkit operations."""
 
     def __init__(
         self,
@@ -201,9 +201,9 @@ class PdfValidationError(PdfToolkitError):
 
 
 def get_toolkit_capabilities() -> Dict[str, Any]:
-    """Return commercial-safety and runtime backend metadata for PageLens."""
+    """Return commercial-safety and runtime backend metadata for PaperScope."""
     return {
-        "name": "PageLens PDF Toolkit",
+        "name": "PaperScope PDF Toolkit",
         "license": "MIT",
         "engine": "pure_python_stdlib",
         "pypdf_interop_available": PYPDF_AVAILABLE,
@@ -2231,7 +2231,7 @@ def _normalize_rgb_color(color: Any, default_name: str = "yellow") -> Tuple[floa
 
 
 def _nearest_citevault_color_name(rgb: Optional[Sequence[float]]) -> str:
-    """Map an RGB `[r, g, b]` triple to the nearest CiteVault/PageLens highlight colour name."""
+    """Map an RGB `[r, g, b]` triple to the nearest BiblioDesk/PaperScope highlight colour name."""
     if not rgb or len(rgb) != 3:
         return "yellow"
     r, g, b = float(rgb[0]), float(rgb[1]), float(rgb[2])
@@ -2466,7 +2466,7 @@ def reorder_delete_rotate_pages(
 
 @dataclass
 class PdfAnnotation:
-    """Structured ISO 32000 annotation record (PageLens <-> CiteVault compatible)."""
+    """Structured ISO 32000 annotation record (PaperScope <-> BiblioDesk compatible)."""
 
     page: int
     subtype: str = "Text"  # "Text" | "Highlight"
@@ -2711,7 +2711,7 @@ def add_pdf_annotations(
                 adict["QuadPoints"] = list(spec["quad_points"])
                 adict["CA"] = 0.45
 
-            # Optional PageLens <-> CiteVault provenance metadata (ISO 32000 second-class keys)
+            # Optional PaperScope <-> BiblioDesk provenance metadata (ISO 32000 second-class keys)
             if spec["citekey"]:
                 adict["MWCiteKey"] = PdfString.from_text(spec["citekey"])
             if spec["quote"]:
@@ -2763,7 +2763,7 @@ def extract_pdf_annotations(
 ) -> List[Dict[str, Any]]:
     """
     Read and extract ISO 32000 `/Annots` annotations from all pages of a PDF
-    into structured dictionaries compatible with PageLens and CiteVault.
+    into structured dictionaries compatible with PaperScope and BiblioDesk.
     """
     doc = _parse_pdf_document(pdf_bytes, label="extract_pdf_annotations input")
     pages = doc.get_pages()
@@ -2829,7 +2829,7 @@ def annotations_to_citevault_highlights(
     default_citekey: str = "",
 ) -> List[Dict[str, Any]]:
     """
-    Convert extracted PageLens PDF annotations into CiteVault / `LocalPdfDocument`
+    Convert extracted PaperScope PDF annotations into BiblioDesk / `LocalPdfDocument`
     highlight sidecar schema (`id`, `citekey`, `page`, `quote`, `note`, `color`, `created_at`).
     """
     out: List[Dict[str, Any]] = []
@@ -2863,7 +2863,7 @@ def export_annotations_json(
     citekey: str = "",
     indent: int = 2,
 ) -> str:
-    """Export PDF annotations to a PageLens <-> CiteVault JSON string."""
+    """Export PDF annotations to a PaperScope <-> BiblioDesk JSON string."""
     if isinstance(annotations_or_pdf, (bytes, bytearray)):
         annots = extract_pdf_annotations(annotations_or_pdf)
     else:

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — CareKit: Linux / Unix Standalone Binary Build Script (--onedir)
+# Multi-Writer — HealthBeacon: Linux / Unix Standalone Binary Build Script (--onedir)
 # ==============================================================================
 # Script:       build_unix.sh
-# Layer / Role: Packaging & Distribution — CareKit Unix Builder
+# Layer / Role: Packaging & Distribution — HealthBeacon Unix Builder
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: bash, python3 (>= 3.9), pip, pyinstaller, requirements.lock
 #
@@ -11,7 +11,7 @@
 #   Packages the Linux/Unix standalone Multi-Writer executable in a PyInstaller
 #   `--onedir` layout bundling offline UI assets, multi-resolution icons,
 #   `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, `licenses/`, dynamic
-#   markdown/pybtex/plotly data, and the dual-engine Typeset Studio <-> Folio
+#   markdown/pybtex/plotly data, and the dual-engine TeXAtelier <-> Folio
 #   Canvas compiler (`multiwriter`).
 #
 # Security & Rootless Invariants:

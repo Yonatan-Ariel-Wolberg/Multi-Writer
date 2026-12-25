@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — CareKit: Desktop Studio Convenience Launcher
+Multi-Writer — HealthBeacon: Desktop Studio Convenience Launcher
 ==============================================================================
 Module:       run.py
-Layer:        Packaging & Scripts — CareKit Launcher
+Layer:        Packaging & Scripts — HealthBeacon Launcher
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (sys, os); delegates to `multi_writer.app`
 

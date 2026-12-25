@@ -1,8 +1,8 @@
 """
-Multi-Writer — VectorPlot: Matplotlib & Seaborn Publication Figure Engine
+Multi-Writer — ChromaPlot: Matplotlib & Seaborn Publication Figure Engine
 ==============================================================================
 Module:       multi_writer.data_studio.publication_plotter
-Layer:        Data Studio — VectorPlot Publication Graphics
+Layer:        Data Studio — ChromaPlot Publication Graphics
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: `matplotlib` (PSF/BSD), `numpy` (BSD-3); optional `seaborn`,
               `scipy`, `pandas` (BSD-3)

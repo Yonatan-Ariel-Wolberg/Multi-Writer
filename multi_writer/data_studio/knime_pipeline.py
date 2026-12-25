@@ -1,13 +1,13 @@
 """
-Multi-Writer — DataLoom: Visual DAG Data Cleaning & ETL Pipeline Engine
+Multi-Writer — NodeStream: Visual DAG Data Cleaning & ETL Pipeline Engine
 ==============================================================================
 Module:       multi_writer.data_studio.knime_pipeline
-Layer:        Data Studio — DataLoom ETL Engine
+Layer:        Data Studio — NodeStream ETL Engine
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only
 
 Purpose:
-    Implements DataLoom's modular Directed Acyclic Graph (DAG) workflow engine
+    Implements NodeStream's modular Directed Acyclic Graph (DAG) workflow engine
     (`KnimePipeline`, `PipelineNode`) with reproducible data-prep and modeling
     nodes: CSV ingestion, row/column filtering, formulas, normalization,
     group-by aggregation, joins, pivots, imputation, deduplication, regex

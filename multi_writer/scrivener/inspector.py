@@ -1,17 +1,17 @@
 """
-Multi-Writer — QuillBinder & CastBook: 6-Tab Inspector Dock Panel
+Multi-Writer — BookSpine & PersonaIndex: 6-Tab Inspector Dock Panel
 ==============================================================================
 Module:       multi_writer.scrivener.inspector
-Layer:        Narrative — QuillBinder / CastBook Inspector UI
+Layer:        Narrative — BookSpine / PersonaIndex Inspector UI
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
               `multi_writer.core.{project,chronology}`
 
 Purpose:
     Implements the 6-tab right-hand Inspector dock (`InspectorPanel`) for the
-    active QuillBinder item: Synopsis & Notes, Status/Label/Targets, CastBook
+    active BookSpine item: Synopsis & Notes, Status/Label/Targets, PersonaIndex
     dramatic & chronometry metadata, Document Bookmarks, 4-Stage Summary
-    Progression, and versioned ChronoDiff Snapshots.
+    Progression, and versioned DeltaTrace Snapshots.
 
 Security & Rootless Invariants:
     - LGPLv3 `PySide6`-first via `qt_compat` with headless stubs; blocks

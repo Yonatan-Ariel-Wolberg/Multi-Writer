@@ -1,8 +1,8 @@
 """
-Multi-Writer — CipherGate & ShieldScan Unified Security Package
+Multi-Writer — KeystoneLock & SentinelScan Unified Security Package
 ==============================================================================
 Module:       multi_writer.security
-Layer:        Security — CipherGate Vault v2 AEAD, RFC 8439, & Legacy v1 API
+Layer:        Security — KeystoneLock Vault v2 AEAD, RFC 8439, & Legacy v1 API
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; `multi_writer.core.{security,vault_privacy}`;
               optional `cryptography` for OpenSSL-backed AES-256-GCM / Scrypt
@@ -19,7 +19,7 @@ Purpose:
         RFC 8439 ChaCha20-Poly1305 AEAD, with 100% backward-compatible reading
         and decryption of Vault v1 (`MWVAULT1`), `MWV1`, `MWFB`, and
         `ProjectPasswordGate` archives.
-      - Re-exports core ShieldScan & CipherGate primitives (`ProjectVault`,
+      - Re-exports core SentinelScan & KeystoneLock primitives (`ProjectVault`,
         `ProjectPasswordGate`, `VaultEncryption`, `StrictAirGapPolicy`,
         `PathSecurity`, `HTMLSanitizer`, `IntegrityAuditor`,
         `PrivacyPreflightScanner`, `hkdf_extract`, `hkdf_expand`, `hkdf_sha256`,
@@ -79,8 +79,9 @@ from .vault_v2 import (
     VaultV2,
 )
 
-# Canonical CipherGate alias pointing to the v2 AEAD-capable vault engine
+# Canonical KeystoneLock alias pointing to the v2 AEAD-capable vault engine
 # (seamlessly reads and decrypts v2 MWVAULT2, v1 MWVAULT1, MWV1, and MWFB).
+KeystoneLock = VaultV2
 CipherGate = VaultV2
 ProjectGate = ProjectPasswordGate
 
@@ -107,9 +108,9 @@ __all__ = [
     "VAULT_V2_HEADER_SIZE",
     "VaultV2",
     "CipherGateV2",
-    "CipherGate",
+    "KeystoneLock",
     "ProjectGate",
-    # Re-exported v1 & ShieldScan primitives
+    # Re-exported v1 & SentinelScan primitives
     "HKDF_SHA256_HASH_LEN",
     "HKDF_SHA256_MAX_LEN",
     "hkdf_extract",

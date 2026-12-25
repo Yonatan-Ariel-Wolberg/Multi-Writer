@@ -1,5 +1,5 @@
 """
-Multi-Writer — CipherGate & CareKit: Local Plugin SDK with SHA-256 Trust Gate
+Multi-Writer — KeystoneLock & HealthBeacon: Local Plugin SDK with SHA-256 Trust Gate
 ==============================================================================
 Module:       multi_writer.core.plugin_sdk
 Layer:        Core — Extensibility & Trust Gate

@@ -1,17 +1,17 @@
 """
-Multi-Writer — CastBook: Character & World-Building Dossier Studio Tab
+Multi-Writer — PersonaIndex: Character & World-Building Dossier Studio Tab
 ==============================================================================
 Module:       multi_writer.scrivener.characters
-Layer:        Narrative — CastBook Workspace UI
+Layer:        Narrative — PersonaIndex Workspace UI
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
               `multi_writer.core.project`
 
 Purpose:
-    Provides CastBook's Character & Location Dossier Studio tab
+    Provides PersonaIndex's Character & Location Dossier Studio tab
     (`CharacterDossierTab`) for editing structured dossiers, narrative roles,
     goals, internal flaws, biographies, and relationships backed by Markdown
-    QuillBinder items (`character` and `location` types).
+    BookSpine items (`character` and `location` types).
 
 Security & Rootless Invariants:
     - LGPLv3 `PySide6`-first via `qt_compat` with headless stubs, clean widget

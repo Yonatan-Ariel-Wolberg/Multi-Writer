@@ -38,7 +38,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
 
-      - name: Set up Node.js (Web Studio FlowSketch & Wave N2 runtime check)
+      - name: Set up Node.js (Web Studio Schematica & Wave N2 runtime check)
         uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -52,7 +52,7 @@ jobs:
         run: |
           python -m unittest tests/test_crypto_vectors.py tests/test_waveU_crypto_kat_bootstrap_ci.py tests/test_waveN2_crossos_web.py tests/test_waveN_ui_wizards_web.py -v
 
-      - name: Run CareKit Optional Runtime Guide & Rootless Bootstrapper Smoke Check
+      - name: Run HealthBeacon Optional Runtime Guide & Rootless Bootstrapper Smoke Check
         run: |
           python -m multi_writer.core.doctor --guide --json
           python -m multi_writer.ops.bootstrap detect --json
@@ -103,15 +103,15 @@ jobs:
           test -f "$LIVE_HOME/.local/share/applications/multi-writer.desktop"
           test -x "$PREFIX/.venv/bin/multiwriter"
 
-          # 2. Headless CLI smoke + CipherGate v2 AEAD & RFC 8439 KAT + optional PySide6 offscreen smoke
+          # 2. Headless CLI smoke + KeystoneLock v2 AEAD & RFC 8439 KAT + optional PySide6 offscreen smoke
           "$PREFIX/.venv/bin/multiwriter" --help >/dev/null
           "$PREFIX/.venv/bin/multiwriter" doctor --json >/dev/null
           "$PREFIX/.venv/bin/python" -m unittest "$GITHUB_WORKSPACE/tests/test_waveU_crypto_kat_bootstrap_ci.py" -v
           "$PREFIX/.venv/bin/python" - <<'PYEOF'
           import os, sys
           os.environ["QT_QPA_PLATFORM"] = "offscreen"
-          from multi_writer.security import CipherGate, VaultV2
-          blob = CipherGate.encrypt_bytes(b"linux-lifecycle-aead-v2", "LifeCycle!Pass2026", cipher="chacha20-poly1305", iterations=10_000)
+          from multi_writer.security import KeystoneLock, VaultV2
+          blob = KeystoneLock.encrypt_bytes(b"linux-lifecycle-aead-v2", "LifeCycle!Pass2026", cipher="chacha20-poly1305", iterations=10_000)
           assert VaultV2.decrypt_bytes(blob, "LifeCycle!Pass2026") == b"linux-lifecycle-aead-v2"
           try:
               from PySide6.QtWidgets import QApplication
@@ -165,15 +165,15 @@ jobs:
           test -x "$LIVE_HOME/.local/bin/uninstall-multi-writer"
           test -x "$PREFIX/.venv/bin/multiwriter"
 
-          # 2. Headless CLI smoke + CipherGate v2 AEAD & RFC 8439 KAT + optional PySide6 offscreen smoke
+          # 2. Headless CLI smoke + KeystoneLock v2 AEAD & RFC 8439 KAT + optional PySide6 offscreen smoke
           "$PREFIX/.venv/bin/multiwriter" --help >/dev/null
           "$PREFIX/.venv/bin/multiwriter" doctor --json >/dev/null
           "$PREFIX/.venv/bin/python" -m unittest "$GITHUB_WORKSPACE/tests/test_waveU_crypto_kat_bootstrap_ci.py" -v
           "$PREFIX/.venv/bin/python" - <<'PYEOF'
           import os
           os.environ["QT_QPA_PLATFORM"] = "offscreen"
-          from multi_writer.security import CipherGate, VaultV2
-          blob = CipherGate.encrypt_bytes(b"macos-lifecycle-aead-v2", "LifeCycle!Pass2026", cipher="chacha20-poly1305", iterations=10_000)
+          from multi_writer.security import KeystoneLock, VaultV2
+          blob = KeystoneLock.encrypt_bytes(b"macos-lifecycle-aead-v2", "LifeCycle!Pass2026", cipher="chacha20-poly1305", iterations=10_000)
           assert VaultV2.decrypt_bytes(blob, "LifeCycle!Pass2026") == b"macos-lifecycle-aead-v2"
           try:
               from PySide6.QtWidgets import QApplication
@@ -228,7 +228,7 @@ jobs:
           $HkcuUninstall = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Multi-Writer"
           if (-not (Test-Path -LiteralPath $HkcuUninstall)) { throw "Missing expected HKCU uninstall key at $HkcuUninstall" }
 
-          # 2. Headless CLI smoke + Rootless Guard proof + CipherGate v2 AEAD & RFC 8439 KAT + PySide6 offscreen smoke
+          # 2. Headless CLI smoke + Rootless Guard proof + KeystoneLock v2 AEAD & RFC 8439 KAT + PySide6 offscreen smoke
           & $VenvCli --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "multiwriter --help failed" }
           $IsWinAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -257,8 +257,8 @@ jobs:
           $SmokeCode = @'
           import os
           os.environ["QT_QPA_PLATFORM"] = "offscreen"
-          from multi_writer.security import CipherGate, VaultV2
-          blob = CipherGate.encrypt_bytes(b"windows-lifecycle-aead-v2", "LifeCycle!Pass2026", cipher="chacha20-poly1305", iterations=10_000)
+          from multi_writer.security import KeystoneLock, VaultV2
+          blob = KeystoneLock.encrypt_bytes(b"windows-lifecycle-aead-v2", "LifeCycle!Pass2026", cipher="chacha20-poly1305", iterations=10_000)
           assert VaultV2.decrypt_bytes(blob, "LifeCycle!Pass2026") == b"windows-lifecycle-aead-v2"
           try:
               from PySide6.QtWidgets import QApplication
@@ -269,7 +269,7 @@ jobs:
               print("PySide6 offscreen smoke: SKIPPED (optional GUI extra not installed)")
           '@
           & $VenvPy -c $SmokeCode
-          if ($LASTEXITCODE -ne 0) { throw "Windows CipherGate / PySide6 offscreen smoke failed" }
+          if ($LASTEXITCODE -ne 0) { throw "Windows KeystoneLock / PySide6 offscreen smoke failed" }
 
           # 3. Real rootless Windows uninstall + strict 0-leftover assertion (binaries, shortcuts, HKCU keys)
           ./uninstall.ps1 -Yes -Prefix "$Prefix"

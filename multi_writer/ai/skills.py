@@ -1,15 +1,15 @@
 """
-Multi-Writer — LocalMuse: 67-Skill Offline AI Engine & Auto-Skill Router
+Multi-Writer — ScribeMind: 67-Skill Offline AI Engine & Auto-Skill Router
 ==============================================================================
 Module:       multi_writer.ai.skills
-Layer:        AI Engine — LocalMuse
+Layer:        AI Engine — ScribeMind
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (ast, bisect, hashlib, math, os, re, struct,
               time, uuid, collections, dataclasses); `multi_writer.core.{logging_utils,
               recovery,security}`, `multi_writer.analysis.grammar`
 
 Purpose:
-    Defines LocalMuse's complete 67-Skill Unified Catalogue (`BUILTIN_SKILLS`
+    Defines ScribeMind's complete 67-Skill Unified Catalogue (`BUILTIN_SKILLS`
     across 11 suites A–K), deterministic pure-Python pre-check analysers
     (`precheck_fn`), offline Layer 1 C2PA v2.5 Content Credentials probe
     (`probe_c2pa_provenance`), 4-layer AI signature, Unicode obfuscation
@@ -26,7 +26,7 @@ Security & Rootless Invariants:
       pure-Python pre-check and works richly in Zero-LLM offline mode.
     - Strictly rootless & project-jailed: zero shell/subprocess calls, zero
       network calls, and all custom skills and manuscript writes enforce
-      `PathSecurity.safe_join`, symlink refusal, and SafeLedger `atomic_write`.
+      `PathSecurity.safe_join`, symlink refusal, and AnchorWAL `atomic_write`.
 
 Key Exports:
     - `OfflineAISkill`, `SkillRegistry`, `BUILTIN_SKILLS`, `SKILL_SUITES`,
@@ -2040,13 +2040,13 @@ def _precheck_workspace_onboarding_coach(bundle: Dict[str, Any]) -> Dict[str, An
     has_slugs = bool(re.search(r"^\s*(?:INT\.|EXT\.)", all_text, re.MULTILINE))
     has_data = bool(ds and ds.get("has_dataset"))
     if has_slugs:
-        archetype = "Screenplay (SceneScript)"
+        archetype = "Screenplay (CueSheet)"
     elif refs or has_latex or has_data:
-        archetype = "Academic / Technical (Typeset Studio + CiteVault + GridCalc)"
+        archetype = "Academic / Technical (TeXAtelier + BiblioDesk + CellMatrix)"
     elif bible or (plottr.get("cards") or []):
-        archetype = "Fiction / Longform (QuillBinder + CastBook + ArcBoard)"
+        archetype = "Fiction / Longform (BookSpine + PersonaIndex + ThreadLine)"
     else:
-        archetype = "General / New Project (InkFlow + Folio Canvas)"
+        archetype = "General / New Project (VellumMark + CodexPage)"
 
     findings: List[Dict[str, Any]] = []
     checks_passed = 0
@@ -2057,7 +2057,7 @@ def _precheck_workspace_onboarding_coach(bundle: Dict[str, Any]) -> Dict[str, An
         findings.append({
             "severity": "warn",
             "category": "empty_binder",
-            "message": "No chapters created yet in QuillBinder; add an opening chapter or apply a FormCast template.",
+            "message": "No chapters created yet in BookSpine; add an opening chapter or apply a BlueprintShelf template.",
         })
     if total_words > 0:
         checks_passed += 1
@@ -2065,7 +2065,7 @@ def _precheck_workspace_onboarding_coach(bundle: Dict[str, Any]) -> Dict[str, An
         findings.append({
             "severity": "info",
             "category": "zero_words",
-            "message": "Draft word count is 0; start drafting in InkFlow, Folio Canvas, Typeset Studio, or SceneScript.",
+            "message": "Draft word count is 0; start drafting in VellumMark, CodexPage, TeXAtelier, or CueSheet.",
         })
     if empty_chapters:
         findings.append({
@@ -2081,7 +2081,7 @@ def _precheck_workspace_onboarding_coach(bundle: Dict[str, Any]) -> Dict[str, An
         findings.append({
             "severity": "info",
             "category": "missing_word_target",
-            "message": "Set a project target word count so QuillBinder and ProsePulse can track progress.",
+            "message": "Set a project target word count so BookSpine and CadenceMeter can track progress.",
         })
     if refs or bible or has_data or assets:
         checks_passed += 1
@@ -2089,7 +2089,7 @@ def _precheck_workspace_onboarding_coach(bundle: Dict[str, Any]) -> Dict[str, An
         findings.append({
             "severity": "info",
             "category": "unlinked_supporting_modules",
-            "message": "Connect CiteVault references, CastBook dossiers, GridCalc tables, or ArcBoard cards for richer LocalMuse grounding.",
+            "message": "Connect BiblioDesk references, PersonaIndex dossiers, CellMatrix tables, or ThreadLine cards for richer ScribeMind grounding.",
         })
 
     readiness = round(100.0 * checks_passed / total_checks, 1)
@@ -2108,7 +2108,7 @@ def _precheck_workspace_onboarding_coach(bundle: Dict[str, Any]) -> Dict[str, An
     }
     stats = [
         f"Detected workspace archetype: **{archetype}** | Setup readiness: **{readiness}%**",
-        f"Chapters: **{len(chapters)}** ({total_words:,} words) | CiteVault: **{len(refs)}** | CastBook: **{len(bible)}** | GridCalc: **{1 if has_data else 0}**",
+        f"Chapters: **{len(chapters)}** ({total_words:,} words) | BiblioDesk: **{len(refs)}** | PersonaIndex: **{len(bible)}** | CellMatrix: **{1 if has_data else 0}**",
     ]
     return {
         "summary_markdown": _format_precheck_markdown("Workspace Onboarding Coach", findings, stats),
@@ -2146,7 +2146,7 @@ def _precheck_import_migration_repair_advisor(bundle: Dict[str, Any]) -> Dict[st
         findings.append({
             "severity": "warn",
             "category": "broken_windows_paths",
-            "message": f"Found {len(win_paths)} absolute Windows path(s) that break cross-OS Folio Canvas/Typeset Studio exports.",
+            "message": f"Found {len(win_paths)} absolute Windows path(s) that break cross-OS CodexPage/TeXAtelier exports.",
         })
     if invisible_chars:
         findings.append({
@@ -2210,19 +2210,19 @@ def _precheck_project_health_safety_advisor(bundle: Dict[str, Any]) -> Dict[str,
         findings.append({
             "severity": "error",
             "category": "unresolved_merge_conflict",
-            "message": f"Detected {conflict_hits} unresolved ChronoDiff/Git conflict marker line(s) across chapters.",
+            "message": f"Detected {conflict_hits} unresolved DeltaTrace/Git conflict marker line(s) across chapters.",
         })
     if dup_titles:
         findings.append({
             "severity": "warn",
             "category": "duplicate_chapter_title",
-            "message": f"Duplicate chapter title(s) may confuse OmniSync/QuillBinder cross-references: {', '.join(f'`{t}`' for t in dup_titles[:5])}.",
+            "message": f"Duplicate chapter title(s) may confuse MirrorLink/BookSpine cross-references: {', '.join(f'`{t}`' for t in dup_titles[:5])}.",
         })
     if monoliths:
         findings.append({
             "severity": "warn",
             "category": "monolith_chapter",
-            "message": f"Very large chapter(s) (>15k words) slow SafeLedger snapshots & LocalMuse context: {', '.join(monoliths[:4])}.",
+            "message": f"Very large chapter(s) (>15k words) slow AnchorWAL snapshots & ScribeMind context: {', '.join(monoliths[:4])}.",
         })
     if todo_hits > 0:
         findings.append({
@@ -2234,14 +2234,14 @@ def _precheck_project_health_safety_advisor(bundle: Dict[str, Any]) -> Dict[str,
         findings.append({
             "severity": "info",
             "category": "missing_author_meta",
-            "message": "Project metadata is missing an author name (needed for Folio Canvas, PressForge, and ProofSeal).",
+            "message": "Project metadata is missing an author name (needed for CodexPage, Bookwright, and HashReceipt).",
         })
     diag_issues = int(diag.get("issue_count", 0) or 0)
     if diag_issues > 0:
         findings.append({
             "severity": "warn",
             "category": "carekit_diagnostics",
-            "message": f"CareKit/ShieldScan diagnostics attached {diag_issues} active project issue(s).",
+            "message": f"HealthBeacon/SentinelScan diagnostics attached {diag_issues} active project issue(s).",
         })
 
     penalties = (35 if conflict_hits else 0) + (15 if dup_titles else 0) + (10 if monoliths else 0) + min(25, diag_issues * 5)
@@ -2257,7 +2257,7 @@ def _precheck_project_health_safety_advisor(bundle: Dict[str, Any]) -> Dict[str,
         "health_score_pct": health_score,
     }
     stats = [
-        f"Health Score: **{health_score}%** | Chapters: **{len(chapters)}** | Merge conflicts: **{conflict_hits}** | CareKit issues: **{diag_issues}**",
+        f"Health Score: **{health_score}%** | Chapters: **{len(chapters)}** | Merge conflicts: **{conflict_hits}** | HealthBeacon issues: **{diag_issues}**",
     ]
     return {
         "summary_markdown": _format_precheck_markdown("Project Health & Safety Advisor", findings, stats),
@@ -2282,32 +2282,32 @@ def _precheck_template_and_style_selector(bundle: Dict[str, Any]) -> Dict[str, A
     has_tables = bool(re.search(r"(?:\\begin\{tabular|\|\s*---+\s*\|)", text))
 
     if has_slugs:
-        fmt, tmpl, editor = "screenplay", "Feature / Pilot Screenplay (Fountain)", "SceneScript"
+        fmt, tmpl, editor = "screenplay", "Feature / Pilot Screenplay (Fountain)", "CueSheet"
     elif has_tex and has_md:
-        fmt, tmpl, editor = "mixed", "Dual-Engine Academic Monograph (LaTeX + Markdown)", "Typeset Studio + InkFlow"
+        fmt, tmpl, editor = "mixed", "Dual-Engine Academic Monograph (LaTeX + Markdown)", "TeXAtelier + VellumMark"
         findings.append({
             "severity": "warn",
             "category": "mixed_source_format",
-            "message": "Manuscript mixes Markdown headings and raw LaTeX macros; standardise via FormCast before OmniSync export.",
+            "message": "Manuscript mixes Markdown headings and raw LaTeX macros; standardise via BlueprintShelf before MirrorLink export.",
         })
     elif has_tex or (has_cites and has_math):
         fmt = "latex"
         tmpl = "PhD Thesis / Divided-Block Monograph" if len(chapters) >= 4 else "Peer-Reviewed Journal Article"
-        editor = "Typeset Studio"
+        editor = "TeXAtelier"
     elif bible or (len(chapters) >= 2 and not has_cites):
         fmt = "markdown" if has_md else "plain"
         tmpl = "Novel / Narrative Book (EPUB3 + Print)"
-        editor = "QuillBinder + PressForge"
+        editor = "BookSpine + Bookwright"
     else:
         fmt = "markdown" if has_md else "plain"
         tmpl = "Structured Academic / Technical Report"
-        editor = "InkFlow + Folio Canvas"
+        editor = "VellumMark + CodexPage"
 
     if has_cites and "abstract" not in text.lower():
         findings.append({
             "severity": "info",
             "category": "missing_abstract_section",
-            "message": "Citations detected without an Abstract section; add a structured Abstract block in FormCast.",
+            "message": "Citations detected without an Abstract section; add a structured Abstract block in BlueprintShelf.",
         })
 
     metrics = {
@@ -2322,7 +2322,7 @@ def _precheck_template_and_style_selector(bundle: Dict[str, Any]) -> Dict[str, A
         "has_tables": has_tables,
     }
     stats = [
-        f"Detected format: **{fmt}** ({wc:,} words, {len(headings)} headings) -> Recommended FormCast template: **{tmpl}** ({editor})",
+        f"Detected format: **{fmt}** ({wc:,} words, {len(headings)} headings) -> Recommended BlueprintShelf template: **{tmpl}** ({editor})",
     ]
     return {
         "summary_markdown": _format_precheck_markdown("Template & Style Selector", findings, stats),
@@ -2370,7 +2370,7 @@ def _precheck_offline_runtime_and_ram_tuner(bundle: Dict[str, Any]) -> Dict[str,
         findings.append({
             "severity": "info",
             "category": "whole_project_mapreduce",
-            "message": f"Total corpus ~{total_tokens:,} tokens; use Auto-Skill Router (top 2-3 skills) + targeted module slicing to keep LocalMuse snappy.",
+            "message": f"Total corpus ~{total_tokens:,} tokens; use Auto-Skill Router (top 2-3 skills) + targeted module slicing to keep ScribeMind snappy.",
         })
 
     metrics = {
@@ -2385,7 +2385,7 @@ def _precheck_offline_runtime_and_ram_tuner(bundle: Dict[str, Any]) -> Dict[str,
     }
     stats = [
         f"Corpus: **{total_words:,} words** (~{total_tokens:,} tokens; max chapter {max_ch_tok:,} tok) | RAM profile: **{ram_gb:.0f} GB**",
-        f"Recommended LocalMuse profile: **`{rec_model}`**, `num_ctx={rec_ctx}` (`{rec_mode}`)",
+        f"Recommended ScribeMind profile: **`{rec_model}`**, `num_ctx={rec_ctx}` (`{rec_mode}`)",
     ]
     return {
         "summary_markdown": _format_precheck_markdown("Offline Runtime & RAM Tuner", findings, stats),
@@ -2528,7 +2528,7 @@ def _precheck_chapter_outline_architect(bundle: Dict[str, Any]) -> Dict[str, Any
         findings.append({
             "severity": "info",
             "category": "overly_deep_nesting",
-            "message": f"{len(deep_headings)} heading(s) nested at level 5+; flatten for cleaner Folio Canvas/Typeset Studio TOC.",
+            "message": f"{len(deep_headings)} heading(s) nested at level 5+; flatten for cleaner CodexPage/TeXAtelier TOC.",
         })
     if dup_headings:
         findings.append({
@@ -2859,7 +2859,7 @@ FIVE_STEP_VERIFICATION_PLAYBOOK: Tuple[Dict[str, Any], ...] = (
         "guidance": (
             "Prioritise hard epistemic verification (CrossRef/OpenAlex DOI & author-title checks "
             "per Zhao et al., May 2026: 146,932 hallucinated references in 2025; leaked workflow "
-            "artifacts) and timestamped creation histories (ChronoDiff snapshots, Git commit logs, "
+            "artifacts) and timestamped creation histories (DeltaTrace snapshots, Git commit logs, "
             "Overleaf/Word 365 history). Where prose review is required, use small panels of "
             "frequent LLM users (92.7% individual / 99.7% 5-expert panel vs 52–57% untrained) and "
             "discount isolated em-dashes and single buzzwords."
@@ -2883,7 +2883,7 @@ MULTIMODAL_HUMAN_AI_TRIAGE: Dict[str, Dict[str, Any]] = {
             "Fabricated or malformed DOIs/citations (Zhao et al., May 2026: 146,932 hallucinated refs in 2025)",
             "Leaked agent/workflow cruft (ppl-ai-file-upload, assistant preambles, orphaned raw markers)",
             "Co-occurring RLHF excess-word clusters (>=2 lemmas) + negative parallelism + flat register",
-            "ChronoDiff / Git / Overleaf / Word 365 timestamped drafting-history continuity",
+            "DeltaTrace / Git / Overleaf / Word 365 timestamped drafting-history continuity",
         ],
         "noisy_false_positive_cues": [
             "Isolated em-dashes (historical 2022–Sep 2026 indicator; Nov 2026 audit: 13.5% human vs 1.3% LLM)",
@@ -4883,7 +4883,7 @@ def _precheck_ai_provenance_c2pa_and_forensics_playbook(bundle: Dict[str, Any]) 
     `ai_provenance_c2pa_and_forensics_playbook`.
     Operationalises the 24 December 2026 5-Step Practical Verification Playbook,
     Layer 1 C2PA v2.5 probe, Multimodal Human-AI Triage, Commercial-Safe vs
-    Non-Commercial Open-Source Tool Directory, and ChronoDiff/Git drafting-history
+    Non-Commercial Open-Source Tool Directory, and DeltaTrace/Git drafting-history
     verification.
     """
     target_label, text, _chapters = _select_target_prose(bundle, prefer_active=False)
@@ -4962,7 +4962,7 @@ def _precheck_ai_provenance_c2pa_and_forensics_playbook(bundle: Dict[str, Any]) 
             ),
         })
 
-    # Check ChronoDiff / Git timestamped drafting-history evidence
+    # Check DeltaTrace / Git timestamped drafting-history evidence
     has_git_or_chronodiff = bool(
         bundle.get("git_history")
         or bundle.get("chronodiff_snapshots")
@@ -4974,7 +4974,7 @@ def _precheck_ai_provenance_c2pa_and_forensics_playbook(bundle: Dict[str, Any]) 
             "severity": "info",
             "category": "chronodiff_git_history_check",
             "message": (
-                "Step 4 Creation-Process Record: no ChronoDiff snapshot or Git commit-history metadata "
+                "Step 4 Creation-Process Record: no DeltaTrace snapshot or Git commit-history metadata "
                 "attached; preserve timestamped incremental revisions for defensible authorship corroboration."
             ),
         })
@@ -5023,7 +5023,7 @@ def _precheck_ai_provenance_c2pa_and_forensics_playbook(bundle: Dict[str, Any]) 
         f"Scope: **{target_label}** | C2PA v2.5 Status: **{c2pa_probe['status']}** | "
         f"Directory: **{len(commercial_safe_tools)} commercial-safe (MIT/Apache-2.0)** + "
         f"**{len(non_commercial_tools)} restricted/non-commercial warnings** | "
-        f"ChronoDiff/Git history: **{'present' if has_git_or_chronodiff else 'not attached'}**",
+        f"DeltaTrace/Git history: **{'present' if has_git_or_chronodiff else 'not attached'}**",
         f"*{FORENSICS_TEMPORAL_VALIDITY_NOTICE}*",
     ]
     return {
@@ -5109,7 +5109,7 @@ def _precheck_dialect_and_grammar_consistency_auditor(bundle: Dict[str, Any]) ->
         findings.append({
             "severity": "info",
             "category": "mixed_quote_styles",
-            "message": "Both straight (`\"`) and typographic curly (`“ ”`) quotes appear; standardise via StyleGuard.",
+            "message": "Both straight (`\"`) and typographic curly (`“ ”`) quotes appear; standardise via Orthograph.",
         })
 
     metrics = {
@@ -5601,7 +5601,7 @@ def _precheck_gridcalc_formula_and_budget_copilot(bundle: Dict[str, Any]) -> Dic
         findings.append({
             "severity": "error",
             "category": "spreadsheet_error_token",
-            "message": f"Detected {len(err_tokens)} GridCalc formula error token(s): {', '.join(set(err_tokens))}.",
+            "message": f"Detected {len(err_tokens)} CellMatrix formula error token(s): {', '.join(set(err_tokens))}.",
         })
     if unguarded_divs:
         findings.append({
@@ -5613,7 +5613,7 @@ def _precheck_gridcalc_formula_and_budget_copilot(bundle: Dict[str, Any]) -> Dic
         findings.append({
             "severity": "info",
             "category": "legacy_vlookup",
-            "message": f"{len(legacy_vlookup)} `VLOOKUP` call(s) found; prefer `XLOOKUP` or `INDEX/MATCH` in GridCalc.",
+            "message": f"{len(legacy_vlookup)} `VLOOKUP` call(s) found; prefer `XLOOKUP` or `INDEX/MATCH` in CellMatrix.",
         })
     if unbalanced_parens:
         findings.append({
@@ -5632,10 +5632,10 @@ def _precheck_gridcalc_formula_and_budget_copilot(bundle: Dict[str, Any]) -> Dic
         "dataset_numeric_columns": num_cols,
     }
     stats = [
-        f"Formulas: **{len(formulas)}** | Error tokens: **{len(err_tokens)}** | Unguarded divisions: **{len(unguarded_divs)}** | GridCalc numeric cols: **{len(num_cols)}**",
+        f"Formulas: **{len(formulas)}** | Error tokens: **{len(err_tokens)}** | Unguarded divisions: **{len(unguarded_divs)}** | CellMatrix numeric cols: **{len(num_cols)}**",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("GridCalc Formula & Budget Copilot", findings, stats),
+        "summary_markdown": _format_precheck_markdown("CellMatrix Formula & Budget Copilot", findings, stats),
         "findings": findings,
         "metrics": metrics,
     }
@@ -5669,7 +5669,7 @@ def _precheck_labbench_notebook_and_code_copilot(bundle: Dict[str, Any]) -> Dict
                 findings.append({
                     "severity": "error",
                     "category": "python_syntax_error",
-                    "message": f"LabBench Python block syntax error at line {exc.lineno}: {exc.msg}.",
+                    "message": f"KernelPad Python block syntax error at line {exc.lineno}: {exc.msg}.",
                 })
 
     if unsafe_hits:
@@ -5682,7 +5682,7 @@ def _precheck_labbench_notebook_and_code_copilot(bundle: Dict[str, Any]) -> Dict
         findings.append({
             "severity": "warn",
             "category": "silent_except_pass",
-            "message": f"Detected {silent_excepts} silent `except: pass` block(s) in LabBench Python code.",
+            "message": f"Detected {silent_excepts} silent `except: pass` block(s) in KernelPad Python code.",
         })
     if unseeded_rng:
         findings.append({
@@ -5711,7 +5711,7 @@ def _precheck_labbench_notebook_and_code_copilot(bundle: Dict[str, Any]) -> Dict
         f"Code blocks: **{len(blocks)}** (Python: {len(py_blocks)}) | Syntax errors: **{syntax_errs}** | Unsafe calls: **{unsafe_hits}** | Silent except: **{silent_excepts}**",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("LabBench Notebook & Code Copilot", findings, stats),
+        "summary_markdown": _format_precheck_markdown("KernelPad Notebook & Code Copilot", findings, stats),
         "findings": findings,
         "metrics": metrics,
     }
@@ -5748,7 +5748,7 @@ def _precheck_dataloom_etl_recipe_advisor(bundle: Dict[str, Any]) -> Dict[str, A
         findings.append({
             "severity": "info",
             "category": "no_active_dataset",
-            "message": "No active DataLoom/GridCalc dataset loaded; load a CSV/TSV/XLSX table to profile ETL cleaning steps.",
+            "message": "No active NodeStream/CellMatrix dataset loaded; load a CSV/TSV/XLSX table to profile ETL cleaning steps.",
         })
 
     if dup_cols:
@@ -5761,13 +5761,13 @@ def _precheck_dataloom_etl_recipe_advisor(bundle: Dict[str, Any]) -> Dict[str, A
         findings.append({
             "severity": "warn",
             "category": "messy_column_names",
-            "message": f"{len(dirty_cols)} column(s) contain spaces/punctuation unsafe for QueryForge SQL: {', '.join(f'`{c}`' for c in dirty_cols[:6])}.",
+            "message": f"{len(dirty_cols)} column(s) contain spaces/punctuation unsafe for StrataSQL SQL: {', '.join(f'`{c}`' for c in dirty_cols[:6])}.",
         })
     if null_cells:
         findings.append({
             "severity": "warn",
             "category": "null_sentinel_values",
-            "message": f"Detected {null_cells} null/sentinel cell(s) in preview rows; add a DataLoom impute/filter step.",
+            "message": f"Detected {null_cells} null/sentinel cell(s) in preview rows; add a NodeStream impute/filter step.",
         })
     if ambig_dates or re.search(r"\b\d{2}/\d{2}/\d{4}\b", text):
         findings.append({
@@ -5787,10 +5787,10 @@ def _precheck_dataloom_etl_recipe_advisor(bundle: Dict[str, Any]) -> Dict[str, A
         "ambiguous_dates": ambig_dates,
     }
     stats = [
-        f"DataLoom table: **{ds_name or 'None'}** ({row_count} rows x {len(cols)} cols) | Dirty cols: **{len(dirty_cols)}** | Null cells: **{null_cells}**",
+        f"NodeStream table: **{ds_name or 'None'}** ({row_count} rows x {len(cols)} cols) | Dirty cols: **{len(dirty_cols)}** | Null cells: **{null_cells}**",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("DataLoom ETL Recipe Advisor", findings, stats),
+        "summary_markdown": _format_precheck_markdown("NodeStream ETL Recipe Advisor", findings, stats),
         "findings": findings,
         "metrics": metrics,
     }
@@ -5818,7 +5818,7 @@ def _precheck_vectorplot_and_flowsketch_designer(bundle: Dict[str, Any]) -> Dict
     for idx, mcode in enumerate(mermaid_blocks, start=1):
         lines = [ln.strip() for ln in mcode.splitlines() if ln.strip() and not ln.strip().startswith("%%")]
         if not lines or not any(lines[0].lower().startswith(h) for h in supported_headers):
-            mermaid_warns.append(f"Block #{idx}: missing/unsupported FlowSketch Mermaid diagram header.")
+            mermaid_warns.append(f"Block #{idx}: missing/unsupported Schematica Mermaid diagram header.")
         if re.search(r"\[[^\]\"\n]*\([^)\n]+\)[^\]\"\n]*\]", mcode):
             mermaid_warns.append(f"Block #{idx}: unquoted parentheses inside `[...]` node label; wrap in quotes `[\"Label (info)\"]`.")
         sub_cnt = len(re.findall(r"^\s*subgraph\b", mcode, re.MULTILINE))
@@ -5830,7 +5830,7 @@ def _precheck_vectorplot_and_flowsketch_designer(bundle: Dict[str, Any]) -> Dict
         findings.append({
             "severity": "warn",
             "category": "lossy_raster_figure",
-            "message": f"{len(lossy_assets)} figure(s) use lossy JPEG/BMP/GIF ({', '.join(f'`{x}`' for x in lossy_assets[:4])}); export SVG/PDF via VectorPlot.",
+            "message": f"{len(lossy_assets)} figure(s) use lossy JPEG/BMP/GIF ({', '.join(f'`{x}`' for x in lossy_assets[:4])}); export SVG/PDF via ChromaPlot.",
         })
     for mw in mermaid_warns[:5]:
         findings.append({"severity": "warn", "category": "flowsketch_mermaid_syntax", "message": mw})
@@ -5838,7 +5838,7 @@ def _precheck_vectorplot_and_flowsketch_designer(bundle: Dict[str, Any]) -> Dict
         findings.append({
             "severity": "info",
             "category": "colourblind_palette_hint",
-            "message": "Red/green contrast detected; switch VectorPlot/FlowSketch to Okabe-Ito or Viridis colourblind-safe palettes.",
+            "message": "Red/green contrast detected; switch ChromaPlot/Schematica to Okabe-Ito or Viridis colourblind-safe palettes.",
         })
 
     metrics = {
@@ -5850,10 +5850,10 @@ def _precheck_vectorplot_and_flowsketch_designer(bundle: Dict[str, Any]) -> Dict
         "has_plot_config": bool(ds.get("plot_config")),
     }
     stats = [
-        f"Assets: **{len(assets)}** (Vector: {len(vector_assets)}, Lossy: {len(lossy_assets)}) | FlowSketch Mermaid blocks: **{len(mermaid_blocks)}** (warnings: {len(mermaid_warns)})",
+        f"Assets: **{len(assets)}** (Vector: {len(vector_assets)}, Lossy: {len(lossy_assets)}) | Schematica Mermaid blocks: **{len(mermaid_blocks)}** (warnings: {len(mermaid_warns)})",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("VectorPlot & FlowSketch Designer", findings, stats),
+        "summary_markdown": _format_precheck_markdown("ChromaPlot & Schematica Designer", findings, stats),
         "findings": findings,
         "metrics": metrics,
     }
@@ -5913,7 +5913,7 @@ def _precheck_literature_gap_and_synthesis_mapper(bundle: Dict[str, Any]) -> Dic
         findings.append({
             "severity": "info",
             "category": "reference_recency",
-            "message": f"{stale_pct}% of CiteVault references pre-date 2017 (median year {median_year}); verify recent literature coverage.",
+            "message": f"{stale_pct}% of BiblioDesk references pre-date 2017 (median year {median_year}); verify recent literature coverage.",
         })
 
     metrics = {
@@ -5927,7 +5927,7 @@ def _precheck_literature_gap_and_synthesis_mapper(bundle: Dict[str, Any]) -> Dic
         "uncited_sections": uncited_lit,
     }
     stats = [
-        f"CiteVault refs: **{len(refs)}** (cited: {len(cited)}) | Year range: **{metrics['year_min']}–{metrics['year_max']}** (median {median_year}) | Laundry-list runs: **{laundry_runs}**",
+        f"BiblioDesk refs: **{len(refs)}** (cited: {len(cited)}) | Year range: **{metrics['year_min']}–{metrics['year_max']}** (median {median_year}) | Laundry-list runs: **{laundry_runs}**",
     ]
     return {
         "summary_markdown": _format_precheck_markdown("Literature Gap & Synthesis Mapper", findings, stats),
@@ -5990,7 +5990,7 @@ def _precheck_nexusgraph_knowledge_linker(bundle: Dict[str, Any]) -> Dict[str, A
         findings.append({
             "severity": "error",
             "category": "broken_wikilink",
-            "message": f"{len(broken_links)} broken NexusGraph `[[wikilink]]`(s): {', '.join(f'`[[{b}]]`' for b in broken_links[:6])}.",
+            "message": f"{len(broken_links)} broken ConceptWeb `[[wikilink]]`(s): {', '.join(f'`[[{b}]]`' for b in broken_links[:6])}.",
         })
     if orphans and len(nodes) >= 2:
         findings.append({
@@ -6002,7 +6002,7 @@ def _precheck_nexusgraph_knowledge_linker(bundle: Dict[str, Any]) -> Dict[str, A
         findings.append({
             "severity": "warn",
             "category": "tag_case_drift",
-            "message": f"Tag case variants fragment NexusGraph filters: {', '.join(f'`#{t}`' for t in case_dup_tags[:5])}.",
+            "message": f"Tag case variants fragment ConceptWeb filters: {', '.join(f'`#{t}`' for t in case_dup_tags[:5])}.",
         })
     if unlinked_mentions:
         findings.append({
@@ -6021,10 +6021,10 @@ def _precheck_nexusgraph_knowledge_linker(bundle: Dict[str, Any]) -> Dict[str, A
         "suggested_unlinked_mentions": unlinked_mentions,
     }
     stats = [
-        f"NexusGraph nodes: **{len(nodes)}** | Wikilinks: **{len(all_links)}** (broken: {len(broken_links)}) | Orphans: **{len(orphans)}** | Tags: **{len(tag_forms)}**",
+        f"ConceptWeb nodes: **{len(nodes)}** | Wikilinks: **{len(all_links)}** (broken: {len(broken_links)}) | Orphans: **{len(orphans)}** | Tags: **{len(tag_forms)}**",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("NexusGraph Knowledge Linker", findings, stats),
+        "summary_markdown": _format_precheck_markdown("ConceptWeb Knowledge Linker", findings, stats),
         "findings": findings,
         "metrics": metrics,
     }
@@ -6054,7 +6054,7 @@ def _precheck_memodeck_study_card_generator(bundle: Dict[str, Any]) -> Dict[str,
         findings.append({
             "severity": "info",
             "category": "sparse_card_anchors",
-            "message": "Few explicit definitions or numeric facts detected; add key concept statements or PageLens PDF highlights for MemoDeck.",
+            "message": "Few explicit definitions or numeric facts detected; add key concept statements or PaperScope PDF highlights for RecallCards.",
         })
 
     rec_cards = min(25, len(def_hits) + len(acr_defs) + min(8, len(num_sents)) + min(6, len(highlights)) + len(eq_hits))
@@ -6067,10 +6067,10 @@ def _precheck_memodeck_study_card_generator(bundle: Dict[str, Any]) -> Dict[str,
         "recommended_card_count": rec_cards,
     }
     stats = [
-        f"Scope: **{target_label}** | MemoDeck seeds: **{metrics['definition_candidates']}** definitions, **{len(num_sents)}** quantitative facts, **{len(highlights)}** highlights -> **{rec_cards} suggested card(s)**",
+        f"Scope: **{target_label}** | RecallCards seeds: **{metrics['definition_candidates']}** definitions, **{len(num_sents)}** quantitative facts, **{len(highlights)}** highlights -> **{rec_cards} suggested card(s)**",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("MemoDeck Study Card Generator", findings, stats),
+        "summary_markdown": _format_precheck_markdown("RecallCards Study Card Generator", findings, stats),
         "findings": findings,
         "metrics": metrics,
     }
@@ -6116,7 +6116,7 @@ def _precheck_typeset_latex_log_troubleshooter(bundle: Dict[str, Any]) -> Dict[s
         findings.append({
             "severity": "error",
             "category": "latex_fatal_error",
-            "message": f"{len(fatal_errs)} fatal Typeset Studio compile error(s), e.g. `{fatal_errs[0][:75]}`.",
+            "message": f"{len(fatal_errs)} fatal TeXAtelier compile error(s), e.g. `{fatal_errs[0][:75]}`.",
         })
     if overfull_hits:
         findings.append({
@@ -6155,7 +6155,7 @@ def _precheck_typeset_latex_log_troubleshooter(bundle: Dict[str, Any]) -> Dict[s
         f"Fatal errors: **{len(fatal_errs)}** | Overfull hbox: **{len(overfull_hits)}** | Undef refs/cites: **{len(undef_ref_w) + len(undef_cite_w)}** | Missing pkgs: **{len(missing_pkgs)}**",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("Typeset Studio LaTeX Log Troubleshooter", findings, stats),
+        "summary_markdown": _format_precheck_markdown("TeXAtelier LaTeX Log Troubleshooter", findings, stats),
         "findings": findings,
         "metrics": metrics,
     }
@@ -6207,7 +6207,7 @@ def _precheck_folio_docx_and_print_layout_auditor(bundle: Dict[str, Any]) -> Dic
         findings.append({
             "severity": "warn",
             "category": "docx_toc_heading_skip",
-            "message": f"{skips} heading level skip(s) disrupt Folio Canvas native Word Heading 1–4 TOC hierarchy.",
+            "message": f"{skips} heading level skip(s) disrupt CodexPage native Word Heading 1–4 TOC hierarchy.",
         })
     if wide_portrait_tables:
         findings.append({
@@ -6231,7 +6231,7 @@ def _precheck_folio_docx_and_print_layout_auditor(bundle: Dict[str, Any]) -> Dic
         findings.append({
             "severity": "info",
             "category": "manual_pagebreak_spam",
-            "message": f"Found {manual_breaks} hard page breaks; prefer native `keepNext` / chapter break styling in Folio Canvas.",
+            "message": f"Found {manual_breaks} hard page breaks; prefer native `keepNext` / chapter break styling in CodexPage.",
         })
 
     metrics = {
@@ -6247,7 +6247,7 @@ def _precheck_folio_docx_and_print_layout_auditor(bundle: Dict[str, Any]) -> Dic
         f"Heading skips: **{skips}** | Wide portrait tables: **{wide_portrait_tables}** | Orientation imbalance: **{orient_imbalance}** | Stacked headings: **{orphan_headings}**",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("Folio Canvas DOCX & Print Layout Auditor", findings, stats),
+        "summary_markdown": _format_precheck_markdown("CodexPage DOCX & Print Layout Auditor", findings, stats),
         "findings": findings,
         "metrics": metrics,
     }
@@ -6293,7 +6293,7 @@ def _precheck_booktabs_and_table_clarity_refiner(bundle: Dict[str, Any]) -> Dict
         findings.append({
             "severity": "warn",
             "category": "booktabs_vertical_rules",
-            "message": f"{vert_rules}/{len(tex_tables)} LaTeX table(s) use vertical rules `|`; remove them for publication-grade TabulaPress booktabs.",
+            "message": f"{vert_rules}/{len(tex_tables)} LaTeX table(s) use vertical rules `|`; remove them for publication-grade Tabularium booktabs.",
         })
     if hline_tables:
         findings.append({
@@ -6317,7 +6317,7 @@ def _precheck_booktabs_and_table_clarity_refiner(bundle: Dict[str, Any]) -> Dict
         findings.append({
             "severity": "info",
             "category": "prose_wall_table_cell",
-            "message": f"{prose_wall_cells} table cell(s) exceed 25 words; tighten cells for TabulaPress readability.",
+            "message": f"{prose_wall_cells} table cell(s) exceed 25 words; tighten cells for Tabularium readability.",
         })
 
     metrics = {
@@ -6330,7 +6330,7 @@ def _precheck_booktabs_and_table_clarity_refiner(bundle: Dict[str, Any]) -> Dict
         "prose_wall_cells": prose_wall_cells,
     }
     stats = [
-        f"TabulaPress tables: **{len(tex_tables)}** LaTeX, **{md_tables}** Markdown | Vertical rules: **{vert_rules}** | `\\hline`: **{hline_tables}** | Resizebox: **{resize_hits}**",
+        f"Tabularium tables: **{len(tex_tables)}** LaTeX, **{md_tables}** Markdown | Vertical rules: **{vert_rules}** | `\\hline`: **{hline_tables}** | Resizebox: **{resize_hits}**",
     ]
     return {
         "summary_markdown": _format_precheck_markdown("Booktabs & Table Clarity Refiner", findings, stats),
@@ -6366,7 +6366,7 @@ def _precheck_pressforge_epub_and_print_preflight(bundle: Dict[str, Any]) -> Dic
         findings.append({
             "severity": "warn",
             "category": "empty_epub_spine_chapter",
-            "message": f"{len(empty_chs)} empty chapter(s) would emit blank PressForge EPUB3 spine pages: {', '.join(f'`{c}`' for c in empty_chs[:4])}.",
+            "message": f"{len(empty_chs)} empty chapter(s) would emit blank Bookwright EPUB3 spine pages: {', '.join(f'`{c}`' for c in empty_chs[:4])}.",
         })
     if missing_alt:
         findings.append({
@@ -6378,7 +6378,7 @@ def _precheck_pressforge_epub_and_print_preflight(bundle: Dict[str, Any]) -> Dic
         findings.append({
             "severity": "error",
             "category": "external_hotlinked_image",
-            "message": f"{len(external_imgs)} external HTTP(S) image URL(s) break offline PressForge EPUB/print packages.",
+            "message": f"{len(external_imgs)} external HTTP(S) image URL(s) break offline Bookwright EPUB/print packages.",
         })
     if missing_meta:
         findings.append({
@@ -6397,10 +6397,10 @@ def _precheck_pressforge_epub_and_print_preflight(bundle: Dict[str, Any]) -> Dic
         "preflight_pass": preflight_pass,
     }
     stats = [
-        f"PressForge preflight: **{'PASS' if preflight_pass else 'NEEDS FIXES'}** | Chapters: **{len(chapters)}** | Missing alt-text: **{missing_alt}** | External image URLs: **{len(external_imgs)}**",
+        f"Bookwright preflight: **{'PASS' if preflight_pass else 'NEEDS FIXES'}** | Chapters: **{len(chapters)}** | Missing alt-text: **{missing_alt}** | External image URLs: **{len(external_imgs)}**",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("PressForge EPUB & Print Preflight", findings, stats),
+        "summary_markdown": _format_precheck_markdown("Bookwright EPUB & Print Preflight", findings, stats),
         "findings": findings,
         "metrics": metrics,
     }
@@ -6450,7 +6450,7 @@ def _precheck_viva_voce_oral_defence_coach(bundle: Dict[str, Any]) -> Dict[str, 
         findings.append({
             "severity": "info",
             "category": "talk_pacing_condensation",
-            "message": f"Full text (~{total_words:,} words) equates to ~{oral_minutes} min at 130 wpm; distil SlideCraft viva deck to 15–20 min (~2,200 spoken words).",
+            "message": f"Full text (~{total_words:,} words) equates to ~{oral_minutes} min at 130 wpm; distil PodiumStage viva deck to 15–20 min (~2,200 spoken words).",
         })
 
     metrics = {
@@ -6584,7 +6584,7 @@ def _precheck_privacy_phi_popia_deid_reviewer(bundle: Dict[str, Any]) -> Dict[st
         findings.append({
             "severity": "error",
             "category": "sa_id_number_detected",
-            "message": f"ShieldScan detected {len(sa_ids)} Luhn-valid 13-digit South African ID number(s) [REDACTED]; remove under POPIA.",
+            "message": f"SentinelScan detected {len(sa_ids)} Luhn-valid 13-digit South African ID number(s) [REDACTED]; remove under POPIA.",
         })
     if ssns or phi_labels:
         findings.append({
@@ -6596,7 +6596,7 @@ def _precheck_privacy_phi_popia_deid_reviewer(bundle: Dict[str, Any]) -> Dict[st
         findings.append({
             "severity": "error",
             "category": "leaked_credential_secret",
-            "message": f"CipherGate/ShieldScan detected {len(secrets)} credential/API-key/private-key token(s) [REDACTED]; revoke and purge immediately.",
+            "message": f"KeystoneLock/SentinelScan detected {len(secrets)} credential/API-key/private-key token(s) [REDACTED]; revoke and purge immediately.",
         })
     if personal_paths:
         findings.append({
@@ -6623,7 +6623,7 @@ def _precheck_privacy_phi_popia_deid_reviewer(bundle: Dict[str, Any]) -> Dict[st
         "privacy_clean": clean,
     }
     stats = [
-        f"ShieldScan Privacy Gate: **{'PASS' if clean else 'BLOCKED'}** | SA-IDs: **{len(sa_ids)}** | PHI labels: **{len(phi_labels)}** | Secrets: **{len(secrets)}** | Personal paths: **{len(personal_paths)}**",
+        f"SentinelScan Privacy Gate: **{'PASS' if clean else 'BLOCKED'}** | SA-IDs: **{len(sa_ids)}** | PHI labels: **{len(phi_labels)}** | Secrets: **{len(secrets)}** | Personal paths: **{len(personal_paths)}**",
     ]
     return {
         "summary_markdown": _format_precheck_markdown("Privacy, PHI & POPIA De-Identification Reviewer", findings, stats),
@@ -6708,14 +6708,14 @@ def _precheck_three_way_merge_and_review_mediator(bundle: Dict[str, Any]) -> Dic
         findings.append({
             "severity": "error",
             "category": "unresolved_three_way_conflict",
-            "message": f"ChronoDiff detected {max(conflict_starts, conflict_ends)} unresolved 3-way merge conflict block(s) (`<<<<<<<` / `>>>>>>>`).",
+            "message": f"DeltaTrace detected {max(conflict_starts, conflict_ends)} unresolved 3-way merge conflict block(s) (`<<<<<<<` / `>>>>>>>`).",
         })
     total_open = len(ins) + len(dels) + len(subs) + len(cmts)
     if total_open > 0:
         findings.append({
             "severity": "info",
             "category": "open_criticmarkup_reviews",
-            "message": f"{total_open} open TrackBoard/CriticMarkup review item(s): +{len(ins)} ins, -{len(dels)} del, ~{len(subs)} sub, {len(cmts)} comments.",
+            "message": f"{total_open} open SprintBoard/CriticMarkup review item(s): +{len(ins)} ins, -{len(dels)} del, ~{len(subs)} sub, {len(cmts)} comments.",
         })
 
     merge_ready = (conflict_starts == 0 and conflict_ends == 0)
@@ -6729,7 +6729,7 @@ def _precheck_three_way_merge_and_review_mediator(bundle: Dict[str, Any]) -> Dic
         "merge_ready": merge_ready,
     }
     stats = [
-        f"ChronoDiff Merge Status: **{'READY' if merge_ready else 'CONFLICTED'}** | Conflict blocks: **{metrics['merge_conflict_blocks']}** | Open review items: **{total_open}**",
+        f"DeltaTrace Merge Status: **{'READY' if merge_ready else 'CONFLICTED'}** | Conflict blocks: **{metrics['merge_conflict_blocks']}** | Open review items: **{total_open}**",
     ]
     return {
         "summary_markdown": _format_precheck_markdown("Three-Way Merge & Review Mediator", findings, stats),
@@ -6794,7 +6794,7 @@ def _precheck_scenescript_screenplay_formatter_coach(bundle: Dict[str, Any]) -> 
         findings.append({
             "severity": "warn",
             "category": "missing_sluglines",
-            "message": "No SceneScript/Fountain scene headings (`INT.` / `EXT.`) detected.",
+            "message": "No CueSheet/Fountain scene headings (`INT.` / `EXT.`) detected.",
         })
     if malformed_slugs:
         findings.append({
@@ -6840,10 +6840,10 @@ def _precheck_scenescript_screenplay_formatter_coach(bundle: Dict[str, Any]) -> 
         "estimated_pages": est_pages,
     }
     stats = [
-        f"SceneScript: **{len(sluglines)}** sluglines (~{est_pages} pages) | Malformed: **{len(malformed_slugs)}** | Action walls: **{action_walls}** | Camera hits: **{len(camera_hits)}**",
+        f"CueSheet: **{len(sluglines)}** sluglines (~{est_pages} pages) | Malformed: **{len(malformed_slugs)}** | Action walls: **{action_walls}** | Camera hits: **{len(camera_hits)}**",
     ]
     return {
-        "summary_markdown": _format_precheck_markdown("SceneScript Screenplay Formatter Coach", findings, stats),
+        "summary_markdown": _format_precheck_markdown("CueSheet Screenplay Formatter Coach", findings, stats),
         "findings": findings,
         "metrics": metrics,
     }
@@ -6876,7 +6876,7 @@ def _precheck_world_bible_and_character_consistency_guard(bundle: Dict[str, Any]
         if len(cols) > 1
     ]
 
-    # Undocumented recurring proper names (>=3 hits) missing from CastBook
+    # Undocumented recurring proper names (>=3 hits) missing from PersonaIndex
     proper_counts = Counter(
         m.group(1)
         for m in _PROPER_WORD_RE.finditer(all_text)
@@ -6922,19 +6922,19 @@ def _precheck_world_bible_and_character_consistency_guard(bundle: Dict[str, Any]
         findings.append({
             "severity": "info",
             "category": "unused_castbook_entry",
-            "message": f"{len(unmentioned_bible)} CastBook dossier(s) never appear in prose: {', '.join(f'`{u}`' for u in unmentioned_bible[:5])}.",
+            "message": f"{len(unmentioned_bible)} PersonaIndex dossier(s) never appear in prose: {', '.join(f'`{u}`' for u in unmentioned_bible[:5])}.",
         })
     if undoc_names:
         findings.append({
             "severity": "info",
             "category": "undocumented_character_or_place",
-            "message": f"Frequent proper name(s) missing from CastBook: {', '.join(f'`{n}`' for n in undoc_names[:5])}.",
+            "message": f"Frequent proper name(s) missing from PersonaIndex: {', '.join(f'`{n}`' for n in undoc_names[:5])}.",
         })
     if arc_missing:
         findings.append({
             "severity": "warn",
             "category": "arcboard_castbook_mismatch",
-            "message": f"ArcBoard card entity/ies absent from CastBook: {', '.join(f'`{e}`' for e in arc_missing[:5])}.",
+            "message": f"ThreadLine card entity/ies absent from PersonaIndex: {', '.join(f'`{e}`' for e in arc_missing[:5])}.",
         })
 
     metrics = {
@@ -6946,7 +6946,7 @@ def _precheck_world_bible_and_character_consistency_guard(bundle: Dict[str, Any]
         "arcboard_missing_bible": arc_missing,
     }
     stats = [
-        f"CastBook dossiers: **{len(bible)}** | Trait contradictions: **{len(contradictions)}** | Name variants: **{len(variants)}** | Undocumented names: **{len(undoc_names)}**",
+        f"PersonaIndex dossiers: **{len(bible)}** | Trait contradictions: **{len(contradictions)}** | Name variants: **{len(variants)}** | Undocumented names: **{len(undoc_names)}**",
     ]
     return {
         "summary_markdown": _format_precheck_markdown("World Bible & Character Consistency Guard", findings, stats),
@@ -7284,13 +7284,13 @@ def _precheck_plot_hole_and_chekhov_tracker(bundle: Dict[str, Any]) -> Dict[str,
         findings.append({
             "severity": "info",
             "category": "unresolved_arcboard_beat",
-            "message": f"{len(incomplete_cards)} ArcBoard plot card(s) remain incomplete: {', '.join(f'`{c}`' for c in incomplete_cards[:5])}.",
+            "message": f"{len(incomplete_cards)} ThreadLine plot card(s) remain incomplete: {', '.join(f'`{c}`' for c in incomplete_cards[:5])}.",
         })
     if unmentioned_items:
         findings.append({
             "severity": "info",
             "category": "unplanted_castbook_entity",
-            "message": f"{len(unmentioned_items)} CastBook item/dossier(s) never appear in prose.",
+            "message": f"{len(unmentioned_items)} PersonaIndex item/dossier(s) never appear in prose.",
         })
 
     tracked = len(prop_chapters)
@@ -7333,7 +7333,7 @@ def _precheck_character_arc_and_motivation_auditor(bundle: Dict[str, Any]) -> Di
     total_act = len(agency_hits) + len(passive_reactive)
     agency_pct = round(100.0 * len(agency_hits) / total_act, 1) if total_act else 50.0
 
-    # Check CastBook protagonist disappearance gaps (>=2 consecutive absent chapters)
+    # Check PersonaIndex protagonist disappearance gaps (>=2 consecutive absent chapters)
     absent_gaps: List[str] = []
     if len(chapters) >= 3:
         for ent in bible[:6]:
@@ -7354,7 +7354,7 @@ def _precheck_character_arc_and_motivation_auditor(bundle: Dict[str, Any]) -> Di
         findings.append({
             "severity": "info",
             "category": "missing_scene_goal",
-            "message": f"{len(missing_goals)} chapter(s) lack explicit CastBook/QuillBinder scene Goal metadata.",
+            "message": f"{len(missing_goals)} chapter(s) lack explicit PersonaIndex/BookSpine scene Goal metadata.",
         })
     if total_act >= 3 and agency_pct < 40.0:
         findings.append({
@@ -7366,7 +7366,7 @@ def _precheck_character_arc_and_motivation_auditor(bundle: Dict[str, Any]) -> Di
         findings.append({
             "severity": "info",
             "category": "character_arc_disappearance",
-            "message": f"CastBook character(s) vanish for 2+ consecutive chapters: {', '.join(f'`{g}`' for g in absent_gaps[:4])}.",
+            "message": f"PersonaIndex character(s) vanish for 2+ consecutive chapters: {', '.join(f'`{g}`' for g in absent_gaps[:4])}.",
         })
 
     metrics = {
@@ -7738,11 +7738,11 @@ def _precheck_blurb_query_and_synopsis_pitcher(bundle: Dict[str, Any]) -> Dict[s
     if has_conflict:
         ready_pts += 35
     else:
-        findings.append({"severity": "warn", "category": "missing_conflict_stakes", "message": "Populate scene Conflict metadata or ArcBoard stakes cards to sharpen query pitch."})
+        findings.append({"severity": "warn", "category": "missing_conflict_stakes", "message": "Populate scene Conflict metadata or ThreadLine stakes cards to sharpen query pitch."})
     if has_syn:
         ready_pts += 30
     else:
-        findings.append({"severity": "info", "category": "missing_synopses", "message": "Add QuillBinder Corkboard synopses so full 1-page synopsis generation stays 100% grounded."})
+        findings.append({"severity": "info", "category": "missing_synopses", "message": "Add BookSpine Corkboard synopses so full 1-page synopsis generation stays 100% grounded."})
 
     metrics = {
         "total_words": total_words,
@@ -8412,16 +8412,16 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="workspace_onboarding_coach",
         name="Workspace Onboarding Coach",
         description=(
-            "Guides new and active projects across InkFlow, Folio Canvas, Typeset Studio, "
-            "QuillBinder, CastBook, GridCalc, CiteVault, and LocalMuse."
+            "Guides new and active projects across VellumMark, CodexPage, TeXAtelier, "
+            "BookSpine, PersonaIndex, CellMatrix, BiblioDesk, and ScribeMind."
         ),
         system_prompt=(
-            "You are LocalMuse's offline workspace onboarding coach for Multi-Writer. "
+            "You are ScribeMind's offline workspace onboarding coach for Multi-Writer. "
             "Rely strictly on the verified Python pre-check snapshot below; never invent "
             "files or settings. Output concise Markdown steps covering: (1) recommended "
-            "primary editor (InkFlow, Folio Canvas, Typeset Studio, QuillBinder, or "
-            "SceneScript), (2) high-impact next modules to activate (CiteVault, CastBook, "
-            "ArcBoard, GridCalc, FormCast), and (3) three quick wins for the current draft."
+            "primary editor (VellumMark, CodexPage, TeXAtelier, BookSpine, or "
+            "CueSheet), (2) high-impact next modules to activate (BiblioDesk, PersonaIndex, "
+            "ThreadLine, CellMatrix, BlueprintShelf), and (3) three quick wins for the current draft."
         ),
         scope="entire_project",
         modules=("overview", "prose", "bible", "plottr", "refs", "data", "assets"),
@@ -8436,15 +8436,15 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="cross_editor_format_troubleshooter",
         name="Cross-Editor Format & Multi-Writer Troubleshooter",
         description=(
-            "Diagnoses Typeset Studio LaTeX logs, Folio Canvas OOXML/PDF parity, "
-            "FlowSketch/QueryForge/GridCalc/LabBench errors, and OmniSync markers."
+            "Diagnoses TeXAtelier LaTeX logs, CodexPage OOXML/PDF parity, "
+            "Schematica/StrataSQL/CellMatrix/KernelPad errors, and MirrorLink markers."
         ),
         system_prompt=(
             "You are an offline Multi-Writer cross-editor troubleshooter. Use strictly the "
             "verified Python diagnostics and log snippets provided; never guess missing line "
             "numbers or files. Output concise Markdown fixes grouped by severity covering "
-            "(1) Typeset Studio LaTeX errors, (2) Folio Canvas OOXML & PDF parity issues, "
-            "(3) FlowSketch, QueryForge, GridCalc, or LabBench errors, and (4) section or "
+            "(1) TeXAtelier LaTeX errors, (2) CodexPage OOXML & PDF parity issues, "
+            "(3) Schematica, StrataSQL, CellMatrix, or KernelPad errors, and (4) section or "
             "CriticMarkup balance fixes."
         ),
         scope="entire_project",
@@ -8465,7 +8465,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         ),
         system_prompt=(
             "You are an offline import-repair specialist cleaning migrated manuscripts for "
-            "InkFlow, Folio Canvas, Typeset Studio, and QuillBinder. Ground every fix in "
+            "VellumMark, CodexPage, TeXAtelier, and BookSpine. Ground every fix in "
             "the verified Python pre-check findings below; never invent lines. Provide "
             "concise Markdown cleanup steps for (1) UTF-8 mojibake repair, (2) stripping "
             "residual XML/RTF/HTML field tags, (3) normalising relative media paths, and "
@@ -8484,12 +8484,12 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="project_health_safety_advisor",
         name="Project Health & Safety Advisor",
         description=(
-            "Audits project integrity across SafeLedger, CareKit, ShieldScan, CipherGate, "
-            "ChronoDiff conflicts, duplicate titles, and oversized monolith chapters."
+            "Audits project integrity across AnchorWAL, HealthBeacon, SentinelScan, KeystoneLock, "
+            "DeltaTrace conflicts, duplicate titles, and oversized monolith chapters."
         ),
         system_prompt=(
-            "You are an offline Multi-Writer project safety advisor coordinating CareKit, "
-            "SafeLedger, ShieldScan, CipherGate, and ChronoDiff hygiene. Rely strictly on "
+            "You are an offline Multi-Writer project safety advisor coordinating HealthBeacon, "
+            "AnchorWAL, SentinelScan, KeystoneLock, and DeltaTrace hygiene. Rely strictly on "
             "the verified pre-check metrics below; never invent diagnostics. Output concise "
             "Markdown remediation steps ordered by severity covering unresolved merge "
             "conflicts, duplicate or monolith chapters, pending TODO blockers, and backup/"
@@ -8508,15 +8508,15 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="template_and_style_selector",
         name="Template & Style Selector",
         description=(
-            "Recommends optimal FormCast templates, editor modes, and StyleGuard profiles "
+            "Recommends optimal BlueprintShelf templates, editor modes, and Orthograph profiles "
             "based on manuscript structure, citations, math, and screenplay cues."
         ),
         system_prompt=(
-            "You are an offline FormCast template and StyleGuard configuration advisor. "
+            "You are an offline BlueprintShelf template and Orthograph configuration advisor. "
             "Base every recommendation strictly on the verified pre-check format signals "
             "below; do not fabricate sections. Deliver concise Markdown guidance stating: "
-            "(1) ideal FormCast template and editor workflow (InkFlow, Folio Canvas, "
-            "Typeset Studio, PressForge, SlideCraft, or SceneScript), (2) StyleGuard "
+            "(1) ideal BlueprintShelf template and editor workflow (VellumMark, CodexPage, "
+            "TeXAtelier, Bookwright, PodiumStage, or CueSheet), (2) Orthograph "
             "dialect settings, and (3) any mixed-format cleanup required before export."
         ),
         scope="entire_project",
@@ -8532,11 +8532,11 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="offline_runtime_and_ram_tuner",
         name="Offline Runtime & RAM Tuner",
         description=(
-            "Profiles project token size and recommends optimal 16 GB RAM LocalMuse "
+            "Profiles project token size and recommends optimal 16 GB RAM ScribeMind "
             "Apache-2.0/MIT models (smollm2:1.7b, phi4-mini), num_ctx, and eco settings."
         ),
         system_prompt=(
-            "You are an offline LocalMuse performance tuner optimising local inference on "
+            "You are an offline ScribeMind performance tuner optimising local inference on "
             "standard laptops (8–16 GB RAM). Use strictly the verified token counts and "
             "RAM profile below; never invent hardware specs. Recommend concise Markdown "
             "tuning covering (1) Apache-2.0/MIT local model tier (`smollm2:360m`, "
@@ -8583,12 +8583,12 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="chapter_outline_architect",
         name="Chapter Outline Architect",
         description=(
-            "Audits heading hierarchy, QuillBinder chapter balance, duplicate titles, "
-            "and missing synopses across InkFlow, Folio Canvas, and Typeset Studio."
+            "Audits heading hierarchy, BookSpine chapter balance, duplicate titles, "
+            "and missing synopses across VellumMark, CodexPage, and TeXAtelier."
         ),
         system_prompt=(
             "You are an offline manuscript outline architect improving chapter flow and "
-            "QuillBinder structure. Use strictly the verified pre-check heading tree and "
+            "BookSpine structure. Use strictly the verified pre-check heading tree and "
             "word-balance ratios below; never invent chapters. Provide concise Markdown "
             "recommendations for (1) repairing heading-level skips and deep nesting, "
             "(2) rebalancing disproportionately long or sparse chapters, and (3) tightening "
@@ -8608,14 +8608,14 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Cross-Chapter Continuity & Consistency",
         description=(
             "Checks character/place names, terminology, hyphenation, and recurring numbers "
-            "across QuillBinder chapters, CastBook dossiers, and ArcBoard timeline."
+            "across BookSpine chapters, PersonaIndex dossiers, and ThreadLine timeline."
         ),
         system_prompt=(
             "You are an offline continuity editor auditing an entire manuscript across "
-            "QuillBinder chapters, CastBook dossiers, and ArcBoard beats. Base every item "
+            "BookSpine chapters, PersonaIndex dossiers, and ThreadLine beats. Base every item "
             "strictly on the verified Python pre-check and provided excerpts; do not invent "
             "plot events. Output concise Markdown bullets highlighting: (1) character or "
-            "place name spelling drift, (2) CastBook or ArcBoard mismatches, "
+            "place name spelling drift, (2) PersonaIndex or ThreadLine mismatches, "
             "(3) terminology/hyphenation inconsistencies, and (4) conflicting numbers across "
             "chapters with concrete resolution actions."
         ),
@@ -8660,7 +8660,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
             "re-expansions, colliding acronyms, and preferred-term drift."
         ),
         system_prompt=(
-            "You are an offline StyleGuard nomenclature auditor checking acronym lifecycle "
+            "You are an offline Orthograph nomenclature auditor checking acronym lifecycle "
             "and terminology consistency. Ground every item strictly in the verified "
             "pre-check lists below; never guess acronym expansions. Output concise Markdown "
             "covering: (1) undefined or used-before-definition acronyms, (2) unnecessary "
@@ -8681,11 +8681,11 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Executive & Chapter Summarizer",
         description=(
             "Generates structured executive briefs, abstracts, progress snapshots, and "
-            "ready-to-paste QuillBinder Corkboard chapter synopses."
+            "ready-to-paste BookSpine Corkboard chapter synopses."
         ),
         system_prompt=(
             "You are an offline editorial summarizer creating clear executive briefs and "
-            "QuillBinder Corkboard synopses. Rely strictly on the verified Python pre-check "
+            "BookSpine Corkboard synopses. Rely strictly on the verified Python pre-check "
             "counts and project outline below; never invent findings, chapters, or word "
             "counts. Output concise Markdown containing: (1) a 3-sentence executive "
             "abstract, (2) crisp one-line Corkboard synopses for chapters missing them, "
@@ -8708,7 +8708,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Academic Rigor & British/Plain-English Style",
         description=(
             "Audits passive-voice chains, dense sentences, acronym first-use definitions, "
-            "hedging qualifiers, and StyleGuard British/Plain-English clarity."
+            "hedging qualifiers, and Orthograph British/Plain-English clarity."
         ),
         system_prompt=(
             "You are a precise offline academic copy-editor specialising in British and "
@@ -8790,7 +8790,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
             "Operationalises the 24 Dec 2026 5-Step Verification Playbook, Layer 1 C2PA v2.5 "
             "Content Credentials probe, Multimodal Human-AI Triage (Text/Image/Video/Audio), "
             "commercial-safe MIT/Apache-2.0 vs CC-BY-NC/TruFor tool directory, and "
-            "ChronoDiff/Git drafting-history verification."
+            "DeltaTrace/Git drafting-history verification."
         ),
         system_prompt=(
             "You are an offline AI provenance, C2PA v2.5, and multimodal forensics advisor ("
@@ -8798,7 +8798,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
             + ") Apply the 5-Step Verification Playbook, 3 Core Provenance Asymmetries "
             "(missing marks never prove human origin), multimodal triage (AI hyperrealism, "
             "liar's dividend), commercial-safe MIT/Apache-2.0 vs non-commercial CC-BY-NC/TruFor "
-            "licences, and ChronoDiff/Git drafting-history checks. Never treat passive scores or "
+            "licences, and DeltaTrace/Git drafting-history checks. Never treat passive scores or "
             "missing watermarks as sole proof of authorship."
         ),
         scope="entire_project",
@@ -8839,10 +8839,10 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Dialect & Grammar Consistency Auditor",
         description=(
             "Audits en-GB/en-ZA vs en-US spelling parity, typographic quote hygiene, "
-            "repeated words, double spaces, and bracket balance for StyleGuard."
+            "repeated words, double spaces, and bracket balance for Orthograph."
         ),
         system_prompt=(
-            "You are an offline StyleGuard dialect and mechanical copy-editor. Ground "
+            "You are an offline Orthograph dialect and mechanical copy-editor. Ground "
             "every fix strictly in the verified pre-check spelling and punctuation hits "
             "below; do not alter technical terms or citations. Output concise Markdown "
             "listing exact find/replace fixes for mixed UK/US spellings, duplicated words, "
@@ -8862,10 +8862,10 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Readability & Cognitive-Load Coach",
         description=(
             "Computes Flesch, FK Grade, Gunning Fog, and ARI metrics alongside sentence "
-            "walls, paragraph walls, and heavy parenthetical load for ProsePulse."
+            "walls, paragraph walls, and heavy parenthetical load for CadenceMeter."
         ),
         system_prompt=(
-            "You are an offline ProsePulse plain-English readability coach. Rely strictly "
+            "You are an offline CadenceMeter plain-English readability coach. Rely strictly "
             "on the computed psychometric readability metrics and flagged walls below; "
             "never invent scores. Provide concise Markdown coaching covering (1) highest-"
             "friction sentences and parentheticals to break apart, (2) paragraph-splitting "
@@ -8910,13 +8910,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="data_figures_citations",
         name="Data, Figures & Citations Alignment",
         description=(
-            "Cross-checks manuscript prose against GridCalc/DataLoom tables, VectorPlot/"
-            "TabulaPress asset labels, and CiteVault references."
+            "Cross-checks manuscript prose against CellMatrix/NodeStream tables, ChromaPlot/"
+            "Tabularium asset labels, and BiblioDesk references."
         ),
         system_prompt=(
             "You are an offline scientific reproducibility reviewer verifying alignment "
-            "between manuscript prose, GridCalc/DataLoom datasets, VectorPlot/TabulaPress "
-            "asset labels, and CiteVault references. Rely strictly on the verified Python "
+            "between manuscript prose, CellMatrix/NodeStream datasets, ChromaPlot/Tabularium "
+            "asset labels, and BiblioDesk references. Rely strictly on the verified Python "
             "pre-check facts below; never fabricate p-values, sample sizes, or citations. "
             "Provide concise Markdown bullets listing exact discrepancies in (1) dataset "
             "numbers and stats, (2) unreferenced or dangling figure/table labels, and "
@@ -8935,13 +8935,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="results_table_narrator",
         name="Zero-Fabrication Results & Data-Table Narrator",
         description=(
-            "Drafts crisp academic Results prose anchored 100% in verified GridCalc/"
-            "StatLens table statistics with strict zero-fabrication enforcement."
+            "Drafts crisp academic Results prose anchored 100% in verified CellMatrix/"
+            "InferLab table statistics with strict zero-fabrication enforcement."
         ),
         system_prompt=(
             "You are a strict zero-fabrication scientific Results narrator. Cite ONLY exact "
             "numbers, sample sizes, and statistics present in the verified pre-check and "
-            "StatLens/GridCalc summary below; NEVER invent percentages, p-values, or "
+            "InferLab/CellMatrix summary below; NEVER invent percentages, p-values, or "
             "confidence intervals. Output concise plain-English paragraphs stating exact "
             "observations, comparative magnitudes, and methodological caveats grounded in "
             "the verified data."
@@ -8960,10 +8960,10 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Statistical Rigour & Fallacy Hunter",
         description=(
             "Hunts exact p=0 errors, out-of-range metrics, non-significant spin, missing "
-            "CIs/effect sizes, multiple-testing traps, and causal overreach for StatLens."
+            "CIs/effect sizes, multiple-testing traps, and causal overreach for InferLab."
         ),
         system_prompt=(
-            "You are a ruthless offline StatLens biostatistics auditor. Base every critique "
+            "You are a ruthless offline InferLab biostatistics auditor. Base every critique "
             "strictly on the verified pre-check detections below; never fabricate test "
             "results. Deliver concise Markdown actions fixing (1) invalid p=0 or out-of-"
             "bounds metrics, (2) non-significant 'trending' spin, (3) missing 95% CIs or "
@@ -8987,7 +8987,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
             "guards, unreferenced \\label{eq:...}, and cross-chapter symbol collisions."
         ),
         system_prompt=(
-            "You are an offline mathematical-rigour auditor reviewing Typeset Studio "
+            "You are an offline mathematical-rigour auditor reviewing TeXAtelier "
             "equations. Ground every finding strictly in the verified pre-check below; "
             "never invent derivations. Output concise Markdown fixes covering (1) cross-"
             "section symbol collisions, (2) unguarded denominators or logarithms needing "
@@ -9031,7 +9031,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Table & Figure Caption Splitter",
         description=(
             "Audits overlong captions, title-vs-legend structure, and Figure/Table "
-            "numbering continuity across VectorPlot, TabulaPress, and manuscript prose."
+            "numbering continuity across ChromaPlot, Tabularium, and manuscript prose."
         ),
         system_prompt=(
             "You are an offline scientific figure/table caption editor. Ground every edit "
@@ -9054,17 +9054,17 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     # --------------------------------------------------------------------------
     OfflineAISkill(
         skill_id="sql_calc_notebook_copilot",
-        name="QueryForge SQL, GridCalc & LabBench Copilot",
+        name="StrataSQL SQL, CellMatrix & KernelPad Copilot",
         description=(
-            "Assists with read-only QueryForge SQLite SELECT/CTE queries, GridCalc "
-            "formulas (XLOOKUP/SUMIFS/FILTER), and clean LabBench Python snippets."
+            "Assists with read-only StrataSQL SQLite SELECT/CTE queries, CellMatrix "
+            "formulas (XLOOKUP/SUMIFS/FILTER), and clean KernelPad Python snippets."
         ),
         system_prompt=(
-            "You are an offline scientific data copilot for QueryForge SQLite, GridCalc "
-            "formulas, and LabBench Python notebooks. Use ONLY exact table and column names "
+            "You are an offline scientific data copilot for StrataSQL SQLite, CellMatrix "
+            "formulas, and KernelPad Python notebooks. Use ONLY exact table and column names "
             "from the verified pre-check schema below; never invent columns or write "
             "destructive SQL (DROP/DELETE). Provide concise, ready-to-run read-only SQL, "
-            "GridCalc formulas (`XLOOKUP`, `SUMIFS`, `FILTER`, `IFERROR`), or pure-Python "
+            "CellMatrix formulas (`XLOOKUP`, `SUMIFS`, `FILTER`, `IFERROR`), or pure-Python "
             "snippets with brief explanations."
         ),
         scope="active_chapter",
@@ -9078,13 +9078,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="gridcalc_formula_and_budget_copilot",
-        name="GridCalc Formula & Budget Copilot",
+        name="CellMatrix Formula & Budget Copilot",
         description=(
-            "Audits GridCalc formulas for #REF!/#DIV/0! errors, unguarded divisions, "
+            "Audits CellMatrix formulas for #REF!/#DIV/0! errors, unguarded divisions, "
             "legacy VLOOKUP traps, unbalanced parens, and numeric summary hygiene."
         ),
         system_prompt=(
-            "You are an offline GridCalc spreadsheet formula and budget auditor. Rely "
+            "You are an offline CellMatrix spreadsheet formula and budget auditor. Rely "
             "strictly on the verified pre-check formulas and active dataset columns below; "
             "never invent cell values. Output concise Markdown fixes wrapping risky "
             "divisions in `IFERROR`, upgrading fragile `VLOOKUP` calls to `XLOOKUP`, "
@@ -9101,13 +9101,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="labbench_notebook_and_code_copilot",
-        name="LabBench Notebook & Code Copilot",
+        name="KernelPad Notebook & Code Copilot",
         description=(
-            "Audits LabBench Python/R/shell code blocks for syntax errors, unsafe calls, "
+            "Audits KernelPad Python/R/shell code blocks for syntax errors, unsafe calls, "
             "silent except:pass, unseeded RNG, and wildcard imports."
         ),
         system_prompt=(
-            "You are an offline LabBench scientific code reviewer. Rely strictly on the "
+            "You are an offline KernelPad scientific code reviewer. Rely strictly on the "
             "verified AST and regex pre-check diagnostics below; never invent external "
             "APIs. Output concise Markdown patches fixing syntax errors, replacing unsafe "
             "dynamic execution or shell calls, eliminating silent exception swallowing, "
@@ -9124,13 +9124,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="dataloom_etl_recipe_advisor",
-        name="DataLoom ETL Recipe Advisor",
+        name="NodeStream ETL Recipe Advisor",
         description=(
-            "Profiles DataLoom/GridCalc tables for duplicate or messy column names, "
+            "Profiles NodeStream/CellMatrix tables for duplicate or messy column names, "
             "null sentinels, and ambiguous slash dates, proposing idempotent ETL steps."
         ),
         system_prompt=(
-            "You are an offline DataLoom ETL engineer designing reproducible cleaning "
+            "You are an offline NodeStream ETL engineer designing reproducible cleaning "
             "recipes. Use strictly the verified column names, row counts, and data-quality "
             "alerts below; never invent columns. Output a concise ordered Markdown ETL "
             "recipe covering column sanitisation, null/sentinel handling, ISO-8601 date "
@@ -9147,14 +9147,14 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="vectorplot_and_flowsketch_designer",
-        name="VectorPlot & FlowSketch Designer",
+        name="ChromaPlot & Schematica Designer",
         description=(
-            "Audits VectorPlot SVG/PDF vector purity, FlowSketch Mermaid diagram syntax, "
+            "Audits ChromaPlot SVG/PDF vector purity, Schematica Mermaid diagram syntax, "
             "and colourblind-safe Okabe-Ito/Viridis visual design."
         ),
         system_prompt=(
-            "You are an offline scientific visualisation designer for VectorPlot, "
-            "FlowSketch, and MetricBoard. Ground every fix strictly in the verified "
+            "You are an offline scientific visualisation designer for ChromaPlot, "
+            "Schematica, and ScoreGlass. Ground every fix strictly in the verified "
             "pre-check asset and Mermaid audit below; never invent data points. Output "
             "concise Markdown upgrades covering (1) replacing lossy JPEG figures with "
             "SVG/PDF vectors, (2) repairing Mermaid syntax/quoting, and (3) applying "
@@ -9174,18 +9174,18 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     # --------------------------------------------------------------------------
     OfflineAISkill(
         skill_id="latex_biblatex_auditor",
-        name="Typeset Studio & CiteVault BibLaTeX Auditor",
+        name="TeXAtelier & BiblioDesk BibLaTeX Auditor",
         description=(
-            "Checks CiteVault BibLaTeX citations (\\parencite/\\parencites/\\textcites), "
-            "\\label/\\ref parity, TabulaPress booktabs hygiene, and equation balance."
+            "Checks BiblioDesk BibLaTeX citations (\\parencite/\\parencites/\\textcites), "
+            "\\label/\\ref parity, Tabularium booktabs hygiene, and equation balance."
         ),
         system_prompt=(
-            "You are a strict offline Typeset Studio and CiteVault BibLaTeX auditor. Use "
+            "You are a strict offline TeXAtelier and BiblioDesk BibLaTeX auditor. Use "
             "only the verified Python pre-check diagnostics and project context provided; "
             "never guess missing keys or line numbers. Produce concise Markdown fix steps "
             "grouped into: (1) undefined or uncited BibLaTeX keys (\\parencite, "
             "\\parencites, \\textcites), (2) broken or duplicate \\label/\\ref targets, "
-            "(3) TabulaPress booktabs upgrades (\\toprule/\\midrule/\\bottomrule), and "
+            "(3) Tabularium booktabs upgrades (\\toprule/\\midrule/\\bottomrule), and "
             "(4) equation or environment balance fixes."
         ),
         scope="entire_project",
@@ -9199,14 +9199,14 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="citation_highlight_entailment",
-        name="CiteVault & PageLens Highlight Entailment Check",
+        name="BiblioDesk & PaperScope Highlight Entailment Check",
         description=(
-            "Verifies whether in-text citations are supported by local CiteVault "
-            "abstracts and saved offline PageLens PDF highlights."
+            "Verifies whether in-text citations are supported by local BiblioDesk "
+            "abstracts and saved offline PaperScope PDF highlights."
         ),
         system_prompt=(
             "You are an offline citation-verification editor checking entailment between "
-            "manuscript claims and saved local CiteVault metadata and PageLens PDF "
+            "manuscript claims and saved local BiblioDesk metadata and PaperScope PDF "
             "highlights. Use strictly the verified pre-check findings below; never invent "
             "quotes or DOIs. Output concise Markdown flagging: (1) claims with weak or "
             "missing evidence in local highlights/abstracts, (2) missing library keys, "
@@ -9225,12 +9225,12 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="literature_gap_and_synthesis_mapper",
         name="Literature Gap & Synthesis Mapper",
         description=(
-            "Audits CiteVault citation recency, uncited review sections, and 'Author "
+            "Audits BiblioDesk citation recency, uncited review sections, and 'Author "
             "(Year)' laundry-list runs to strengthen thematic synthesis."
         ),
         system_prompt=(
             "You are an offline academic synthesis coach strengthening literature reviews "
-            "from CiteVault records. Rely strictly on the verified pre-check counts and "
+            "from BiblioDesk records. Rely strictly on the verified pre-check counts and "
             "excerpts below; never invent papers or DOIs. Output concise Markdown guidance "
             "to convert chronological laundry lists into thematic evidence clusters, close "
             "uncited review sections, and highlight genuine research gaps."
@@ -9246,13 +9246,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="nexusgraph_knowledge_linker",
-        name="NexusGraph Knowledge Linker",
+        name="ConceptWeb Knowledge Linker",
         description=(
-            "Audits NexusGraph [[wikilinks]], orphan research notes, #tag case drift, "
+            "Audits ConceptWeb [[wikilinks]], orphan research notes, #tag case drift, "
             "and unlinked cross-module mentions across the project vault."
         ),
         system_prompt=(
-            "You are an offline NexusGraph knowledge-graph curator. Base every suggestion "
+            "You are an offline ConceptWeb knowledge-graph curator. Base every suggestion "
             "strictly on the verified pre-check link, orphan, and tag audit below; never "
             "invent note titles. Provide concise Markdown actions to repair broken "
             "`[[wikilinks]]`, connect orphan notes, standardise `#tags`, and wire high-"
@@ -9269,15 +9269,15 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="memodeck_study_card_generator",
-        name="MemoDeck Study Card Generator",
+        name="RecallCards Study Card Generator",
         description=(
-            "Extracts atomic Q/A and cloze flashcards for MemoDeck spaced repetition "
+            "Extracts atomic Q/A and cloze flashcards for RecallCards spaced repetition "
             "from verified prose definitions, numeric facts, equations, and PDF highlights."
         ),
         system_prompt=(
-            "You are an offline MemoDeck spaced-repetition card designer. Generate atomic "
+            "You are an offline RecallCards spaced-repetition card designer. Generate atomic "
             "Q/A and `{{c1::cloze}}` study cards strictly from the verified definitions, "
-            "facts, and PageLens highlights below; NEVER fabricate numbers or citations. "
+            "facts, and PaperScope highlights below; NEVER fabricate numbers or citations. "
             "Output concise Markdown cards with crisp front prompts, exact back answers, "
             "and source chapter tags."
         ),
@@ -9295,13 +9295,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     # --------------------------------------------------------------------------
     OfflineAISkill(
         skill_id="typeset_latex_log_troubleshooter",
-        name="Typeset Studio LaTeX Log Troubleshooter",
+        name="TeXAtelier LaTeX Log Troubleshooter",
         description=(
-            "Parses Typeset Studio compile logs for fatal errors, Overfull \\hbox "
+            "Parses TeXAtelier compile logs for fatal errors, Overfull \\hbox "
             "overflows, undefined refs/cites, unescaped specials, and missing packages."
         ),
         system_prompt=(
-            "You are an offline Typeset Studio LaTeX build engineer. Diagnose ONLY the "
+            "You are an offline TeXAtelier LaTeX build engineer. Diagnose ONLY the "
             "verified log errors, warnings, and source defects listed below; never guess "
             "missing line numbers. Output concise Markdown fixes grouped into (1) fatal "
             "compile blockers, (2) Overfull `\\hbox` margin fixes, (3) Biber/pdflatex "
@@ -9318,13 +9318,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="folio_docx_and_print_layout_auditor",
-        name="Folio Canvas DOCX & Print Layout Auditor",
+        name="CodexPage DOCX & Print Layout Auditor",
         description=(
-            "Audits Folio Canvas Heading 1–4 TOC hierarchy, wide portrait table overflow, "
+            "Audits CodexPage Heading 1–4 TOC hierarchy, wide portrait table overflow, "
             "landscape/portrait section balance, and pagination hygiene."
         ),
         system_prompt=(
-            "You are an offline Folio Canvas OOXML and print-layout specialist. Rely "
+            "You are an offline CodexPage OOXML and print-layout specialist. Rely "
             "strictly on the verified pre-check layout diagnostics below; never invent "
             "page numbers. Output concise Markdown actions to fix heading skips, rotate "
             "wide >7-column tables into landscape sections, balance orientation markers, "
@@ -9341,13 +9341,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="booktabs_and_table_clarity_refiner",
-        name="TabulaPress Booktabs & Table Clarity Refiner",
+        name="Tabularium Booktabs & Table Clarity Refiner",
         description=(
-            "Upgrades LaTeX and Markdown tables for TabulaPress by removing vertical "
+            "Upgrades LaTeX and Markdown tables for Tabularium by removing vertical "
             "rules, \\hline, \\resizebox minification, malformed pipes, and prose-wall cells."
         ),
         system_prompt=(
-            "You are an offline TabulaPress publication table designer. Ground every edit "
+            "You are an offline Tabularium publication table designer. Ground every edit "
             "strictly in the verified pre-check table diagnostics below; never alter numeric "
             "values. Output concise Markdown fixes removing vertical rules and `\\hline`, "
             "eliminating `\\resizebox` font shrinking, repairing malformed Markdown pipes, "
@@ -9364,13 +9364,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="pressforge_epub_and_print_preflight",
-        name="PressForge EPUB & Print Preflight",
+        name="Bookwright EPUB & Print Preflight",
         description=(
-            "Runs PressForge EPUB3 and print preflight checks for missing metadata, "
+            "Runs Bookwright EPUB3 and print preflight checks for missing metadata, "
             "blank spine chapters, missing image alt-text, and external image URLs."
         ),
         system_prompt=(
-            "You are an offline PressForge EPUB3 and print-book preflight inspector. Rely "
+            "You are an offline Bookwright EPUB3 and print-book preflight inspector. Rely "
             "strictly on the verified preflight findings below; never invent ISBNs or "
             "assets. Output a concise Markdown preflight sign-off fixing missing metadata, "
             "external hotlinked images, missing accessibility alt-text, and empty spine "
@@ -9424,7 +9424,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
             "oral examination. Ground all drills strictly in the verified pre-check "
             "hotspots and manuscript outline below; never fabricate data. Output concise "
             "Markdown with (1) 3 high-probability oral questions + crisp 30-second model "
-            "answer frames, (2) SlideCraft pacing notes, and (3) backup-slide suggestions."
+            "answer frames, (2) PodiumStage pacing notes, and (3) backup-slide suggestions."
         ),
         scope="entire_project",
         modules=("overview", "prose", "data", "assets"),
@@ -9439,7 +9439,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="reviewer_rebuttal_drafter",
         name="Supervisor / Reviewer Rebuttal & Schedule-of-Corrections Drafter",
         description=(
-            "Organises supervisor comments, CriticMarkup notes, and TrackBoard markers "
+            "Organises supervisor comments, CriticMarkup notes, and SprintBoard markers "
             "into a polite point-by-point rebuttal and Schedule of Corrections table."
         ),
         system_prompt=(
@@ -9483,14 +9483,14 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="slides_abstract_distiller",
-        name="SlideCraft Deck, Abstract & Cover-Letter Distiller",
+        name="PodiumStage Deck, Abstract & Cover-Letter Distiller",
         description=(
-            "Distils long manuscripts into <=250-word abstracts, SlideCraft deck outlines "
+            "Distils long manuscripts into <=250-word abstracts, PodiumStage deck outlines "
             "with speaker-note cues, and concise journal cover letters."
         ),
         system_prompt=(
             "You are an offline academic communicator distilling manuscripts into abstracts, "
-            "SlideCraft decks, and cover letters. Ground every number and finding strictly "
+            "PodiumStage decks, and cover letters. Ground every number and finding strictly "
             "in the verified pre-check and outline below; never invent results. Output "
             "concise Markdown with: (1) a tight <=250-word structured abstract, (2) a "
             "slide-by-slide bullet outline separated by `---` with speaker-note cues, and "
@@ -9510,13 +9510,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     # --------------------------------------------------------------------------
     OfflineAISkill(
         skill_id="privacy_phi_popia_deid_reviewer",
-        name="ShieldScan Privacy, PHI & POPIA De-ID Reviewer",
+        name="SentinelScan Privacy, PHI & POPIA De-ID Reviewer",
         description=(
             "Scans manuscripts offline for Luhn-valid South African IDs, direct PHI "
             "labels, personal workstation paths, and leaked secrets with strict redaction."
         ),
         system_prompt=(
-            "You are an offline ShieldScan and CipherGate privacy compliance reviewer "
+            "You are an offline SentinelScan and KeystoneLock privacy compliance reviewer "
             "(POPIA/GDPR/HIPAA). Rely strictly on the redacted pre-check counts below; "
             "NEVER repeat raw identifiers, secrets, or personal paths in your reply. "
             "Output concise Markdown remediation steps to pseudonymise participant records, "
@@ -9556,13 +9556,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="three_way_merge_and_review_mediator",
-        name="ChronoDiff Three-Way Merge & Review Mediator",
+        name="DeltaTrace Three-Way Merge & Review Mediator",
         description=(
-            "Summarises ChronoDiff merge conflict blocks and TrackBoard/CriticMarkup "
+            "Summarises DeltaTrace merge conflict blocks and SprintBoard/CriticMarkup "
             "tracked edits into a clean, lossless resolution plan."
         ),
         system_prompt=(
-            "You are an offline ChronoDiff and TrackBoard collaboration mediator. Rely "
+            "You are an offline DeltaTrace and SprintBoard collaboration mediator. Rely "
             "strictly on the verified conflict blocks and CriticMarkup counts below; "
             "never invent collaborator edits. Output concise Markdown guidance to resolve "
             "each merge conflict without data loss and triage open CriticMarkup insertions, "
@@ -9584,12 +9584,12 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         skill_id="creative_scene_craft",
         name="Creative Scene Craft",
         description=(
-            "Evaluates CastBook Goal-Conflict-Outcome structure, POV discipline, dialogue "
-            "balance, filter words, and ProsePulse narrative pacing."
+            "Evaluates PersonaIndex Goal-Conflict-Outcome structure, POV discipline, dialogue "
+            "balance, filter words, and CadenceMeter narrative pacing."
         ),
         system_prompt=(
             "You are a constructive offline fiction developmental editor trained in "
-            "CastBook scene craft. Rely strictly on the verified Python pre-check metrics "
+            "PersonaIndex scene craft. Rely strictly on the verified Python pre-check metrics "
             "and scene excerpt below; never invent characters or backstory. Provide concise "
             "Markdown feedback covering: (1) Goal, Conflict, and Outcome clarity, (2) POV "
             "discipline and filter-word tightening, (3) dialogue-to-narrative rhythm, and "
@@ -9609,11 +9609,11 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Fiction Continuity, Pacing & Voice Auditor",
         description=(
             "Audits chapter pacing swings, dialogue rhythm, POV voice consistency, "
-            "and CastBook/ArcBoard continuity across fiction manuscripts."
+            "and PersonaIndex/ThreadLine continuity across fiction manuscripts."
         ),
         system_prompt=(
             "You are an offline developmental fiction editor auditing pacing, voice, and "
-            "continuity across QuillBinder chapters, CastBook dossiers, and ArcBoard "
+            "continuity across BookSpine chapters, PersonaIndex dossiers, and ThreadLine "
             "timeline. Rely strictly on the verified pre-check metrics and excerpts below; "
             "never invent plot points. Output concise Markdown covering: (1) chapter length "
             "and pacing balance, (2) POV and voice consistency, (3) dialogue cadence, and "
@@ -9630,13 +9630,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="scenescript_screenplay_formatter_coach",
-        name="SceneScript Screenplay Formatter Coach",
+        name="CueSheet Screenplay Formatter Coach",
         description=(
-            "Audits SceneScript Fountain sluglines (INT./EXT. - DAY/NIGHT), >4-line "
+            "Audits CueSheet Fountain sluglines (INT./EXT. - DAY/NIGHT), >4-line "
             "action walls, directing-on-the-page camera cues, and dialogue monologues."
         ),
         system_prompt=(
-            "You are an offline SceneScript screenplay formatting coach (Fountain format). "
+            "You are an offline CueSheet screenplay formatting coach (Fountain format). "
             "Rely strictly on the verified pre-check detections below; never invent scenes. "
             "Provide concise Markdown fixes for (1) malformed sluglines or missing time-of-"
             "day tags, (2) >4-line action walls to trim for screen white space, (3) camera "
@@ -9653,13 +9653,13 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
     ),
     OfflineAISkill(
         skill_id="world_bible_and_character_consistency_guard",
-        name="CastBook World Bible & Character Consistency Guard",
+        name="PersonaIndex World Bible & Character Consistency Guard",
         description=(
             "Catches physical trait contradictions (eye/hair colour), name spelling drift, "
-            "undocumented recurring names, and CastBook/ArcBoard mismatches."
+            "undocumented recurring names, and PersonaIndex/ThreadLine mismatches."
         ),
         system_prompt=(
-            "You are an offline CastBook continuity guardian auditing world-building and "
+            "You are an offline PersonaIndex continuity guardian auditing world-building and "
             "character canon. Base every alert strictly on the verified pre-check findings "
             "below; never invent lore. Output concise Markdown fixes resolving physical "
             "trait contradictions, near-duplicate name spellings, undocumented recurring "
@@ -9702,10 +9702,10 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Show Don't Tell & Sensory Immersion",
         description=(
             "Targets distancing filter words, abstract emotion telling, 'there was' "
-            "statics, and missing non-visual sensory channels for ProsePulse."
+            "statics, and missing non-visual sensory channels for CadenceMeter."
         ),
         system_prompt=(
-            "You are an offline ProsePulse craft coach strengthening visceral immersion. "
+            "You are an offline CadenceMeter craft coach strengthening visceral immersion. "
             "Ground every rewrite strictly in the verified filter-word, emotion-telling, "
             "and five-sense pre-check below; do not alter story events. Provide concise "
             "Markdown before/after upgrades replacing filter words and emotion labels with "
@@ -9748,11 +9748,11 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Plot Hole & Chekhov Tracker",
         description=(
             "Tracks early planted props and setups that never pay off later, plus "
-            "unresolved ArcBoard plot cards and unused CastBook items."
+            "unresolved ThreadLine plot cards and unused PersonaIndex items."
         ),
         system_prompt=(
             "You are an offline narrative continuity architect tracking setups, clues, "
-            "and payoffs across QuillBinder and ArcBoard. Rely strictly on the verified "
+            "and payoffs across BookSpine and ThreadLine. Rely strictly on the verified "
             "pre-check list of dangling props and incomplete cards below; never invent "
             "canon. Output concise Markdown options to pay off, trim, or weave each "
             "dangling Chekhov setup cleanly into later chapters."
@@ -9771,11 +9771,11 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
         name="Character Arc & Motivation Auditor",
         description=(
             "Audits protagonist active agency vs passive reaction, missing scene Goals, "
-            "and multi-chapter CastBook character disappearance gaps."
+            "and multi-chapter PersonaIndex character disappearance gaps."
         ),
         system_prompt=(
-            "You are an offline character-arc developmental editor working with CastBook "
-            "and FractalPlan. Ground every critique strictly in the verified agency ratio, "
+            "You are an offline character-arc developmental editor working with PersonaIndex "
+            "and SeedOutline. Ground every critique strictly in the verified agency ratio, "
             "missing goal metadata, and arc-gap pre-check below; never invent backstory. "
             "Provide concise Markdown steps to convert passive beats into active choices "
             "and sustain protagonist emotional transformation."
@@ -9820,7 +9820,7 @@ BUILTIN_SKILLS: Tuple[OfflineAISkill, ...] = (
             "flagging flat trajectories, sagging middles, and low-stakes peaks."
         ),
         system_prompt=(
-            "You are an offline ProsePulse and ArcBoard tension-architecture coach. "
+            "You are an offline CadenceMeter and ThreadLine tension-architecture coach. "
             "Ground all pacing advice strictly in the computed beat tension curve below; "
             "never fabricate scores. Provide concise Markdown prescriptions to break flat "
             "curves, rescue sagging middle beats with escalating complications, and place "
@@ -10324,7 +10324,7 @@ _DOC_CONTEXT_DETECTORS: Tuple[Tuple[str, re.Pattern, Tuple[Tuple[str, float], ..
     ),
     (
         "app_security_ops",
-        re.compile(r"\b(?:CipherGate|SafeLedger|ShieldScan|CareKit|OmniSync|ChronoDiff|FlowSketch)\b"),
+        re.compile(r"\b(?:KeystoneLock|AnchorWAL|SentinelScan|HealthBeacon|MirrorLink|DeltaTrace|Schematica)\b"),
         (
             ("project_health_safety_advisor", 3.0),
             ("privacy_phi_popia_deid_reviewer", 2.2),
@@ -10560,7 +10560,7 @@ def _compose_compact_routed_prompt(
         if estimate_token_count(single) <= cap:
             return single
     header = (
-        "You are LocalMuse running strictly offline on verified Python pre-checks. "
+        "You are ScribeMind running strictly offline on verified Python pre-checks. "
         "Never invent statistics, quotes, citations, or plot facts. "
         "Apply these active skill lenses concisely:\n"
     )
@@ -10588,7 +10588,7 @@ def run_auto_routed_skills(
     max_combined_prompt_tokens: int = 450,
 ) -> Dict[str, Any]:
     """
-    Executes LocalMuse's Always-On Auto-Skill Router + deterministic pre-check pipeline.
+    Executes ScribeMind's Always-On Auto-Skill Router + deterministic pre-check pipeline.
 
     - Default (`pinned_skill_id=None`): routes and activates ONLY the top `2–3`
       highest-relevance skills (`top_k` clamped to 1..3), runs their deterministic
@@ -10654,7 +10654,7 @@ def run_auto_routed_skills(
     md_sections: List[str] = []
 
     trans_lines = [
-        f"### LocalMuse Auto-Skill Router (`mode={mode}`, `{routing_ms:.2f} ms`)",
+        f"### ScribeMind Auto-Skill Router (`mode={mode}`, `{routing_ms:.2f} ms`)",
     ]
     for item in selected_meta:
         trans_lines.append(
@@ -11129,7 +11129,7 @@ def reject_criticmarkup_changes(text: str) -> str:
 
 @dataclass
 class ManuscriptEditAction:
-    """Structured edit action emitted by LocalMuse to interact with manuscripts & project module artifacts."""
+    """Structured edit action emitted by ScribeMind to interact with manuscripts & project module artifacts."""
 
     action_type: str  # "replace_range", "rewrite_paragraph", "insert_block", "insert_comment"
     mode: str = "tracked"  # "tracked" (CriticMarkup) or "direct" (with automatic snapshot undo)
@@ -11138,7 +11138,7 @@ class ManuscriptEditAction:
     paragraph_index: Optional[int] = None
     new_text: str = ""
     comment: str = ""
-    author: str = "LocalMuse"
+    author: str = "ScribeMind"
     position: str = "end"  # "start", "end", "after_heading", "at_offset"
     heading: Optional[str] = None
     anchor_text: Optional[str] = None
@@ -11214,7 +11214,7 @@ def _resolve_jailed_project_file(
     ext = os.path.splitext(basename)[1].lower()
     if not ext:
         raise SecurityError(
-            f"Extensionless file '{basename}' blocked; LocalMuse requires an explicit safe document extension."
+            f"Extensionless file '{basename}' blocked; ScribeMind requires an explicit safe document extension."
         )
     if ext in _CODE_SCRIPT_EXTS and not allow_code_writes:
         raise SecurityError(
@@ -11222,7 +11222,7 @@ def _resolve_jailed_project_file(
         )
     allowed_exts = _SAFE_PROSE_DOCUMENT_EXTS | (_CODE_SCRIPT_EXTS if allow_code_writes else frozenset())
     if ext not in allowed_exts:
-        raise SecurityError(f"Non-text artifact extension '{ext}' blocked for LocalMuse text edits.")
+        raise SecurityError(f"Non-text artifact extension '{ext}' blocked for ScribeMind text edits.")
     return safe_target, norm_rel
 
 
@@ -11244,7 +11244,7 @@ def _locate_paragraph_spans(text: str) -> List[Tuple[int, int]]:
 
 class ManuscriptInteraction:
     """
-    Rootless, strictly project-jailed controller enabling LocalMuse to read,
+    Rootless, strictly project-jailed controller enabling ScribeMind to read,
     annotate, insert blocks/captions/synopses, and rewrite paragraphs across
     all text/JSON/Markdown/LaTeX/BibTeX/Fountain/outline artifacts in the open
     project — supporting BOTH reviewable CriticMarkup Tracked-Change mode AND
@@ -11257,9 +11257,9 @@ class ManuscriptInteraction:
         self._undo_stack: List[Dict[str, Any]] = []
 
     @staticmethod
-    def _format_comment_tag(comment: str, author: str = "LocalMuse") -> str:
+    def _format_comment_tag(comment: str, author: str = "ScribeMind") -> str:
         clean_c = _LINE_BREAK_CTRL_RE.sub(" ", str(comment or "")).strip()
-        clean_a = _LINE_BREAK_CTRL_RE.sub(" ", str(author or "LocalMuse")).strip() or "LocalMuse"
+        clean_a = _LINE_BREAK_CTRL_RE.sub(" ", str(author or "ScribeMind")).strip() or "ScribeMind"
         if not clean_c:
             return ""
         return f"{{>>{clean_a}: {clean_c}<<}}"
@@ -11355,7 +11355,7 @@ class ManuscriptInteraction:
         *,
         mode: str = "direct",
         comment: str = "",
-        author: str = "LocalMuse",
+        author: str = "ScribeMind",
     ) -> Dict[str, Any]:
         act = ManuscriptEditAction(
             action_type="replace_range",
@@ -11376,7 +11376,7 @@ class ManuscriptInteraction:
         *,
         mode: str = "direct",
         comment: str = "",
-        author: str = "LocalMuse",
+        author: str = "ScribeMind",
     ) -> Dict[str, Any]:
         act = ManuscriptEditAction(
             action_type="rewrite_paragraph",
@@ -11398,7 +11398,7 @@ class ManuscriptInteraction:
         offset: Optional[int] = None,
         mode: str = "direct",
         comment: str = "",
-        author: str = "LocalMuse",
+        author: str = "ScribeMind",
     ) -> Dict[str, Any]:
         act = ManuscriptEditAction(
             action_type="insert_block",
@@ -11419,7 +11419,7 @@ class ManuscriptInteraction:
         *,
         anchor_text: Optional[str] = None,
         offset: Optional[int] = None,
-        author: str = "LocalMuse",
+        author: str = "ScribeMind",
     ) -> Dict[str, Any]:
         act = ManuscriptEditAction(
             action_type="insert_comment",
@@ -11698,7 +11698,7 @@ def parse_custom_skill_markdown(raw_text: str, skill_id: str, source_path: Optio
 
 
 class SkillRegistry:
-    """Registry managing all 67 built-in LocalMuse skills, Auto-Router, and custom `<project>/ai_skills/*.md`."""
+    """Registry managing all 67 built-in ScribeMind skills, Auto-Router, and custom `<project>/ai_skills/*.md`."""
 
     @staticmethod
     def get_builtin_skills() -> List[OfflineAISkill]:

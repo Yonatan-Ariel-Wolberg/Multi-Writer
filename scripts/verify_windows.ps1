@@ -1,8 +1,8 @@
 ﻿# ==============================================================================
-# Multi-Writer — CareKit: Windows 10/11 One-Command Self-Certification Verifier
+# Multi-Writer — HealthBeacon: Windows 10/11 One-Command Self-Certification Verifier
 # ==============================================================================
 # Script:       scripts/verify_windows.ps1
-# Layer / Role: Verification & Operations — CareKit / CipherGate / SafeLedger
+# Layer / Role: Verification & Operations — HealthBeacon / KeystoneLock / AnchorWAL
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: Windows PowerShell 5.1+ / PowerShell 7+, Python >= 3.9 stdlib
 #
@@ -10,9 +10,9 @@
 #   Executes an isolated, hermetic 6-check self-certification suite on Windows
 #   and writes a deterministic UTF-8 JSON pass/fail report:
 #     1. Python >= 3.9 runtime + SQLite PRAGMA & PBKDF2 stdlib verification
-#     2. CipherGate (600k PBKDF2-HMAC-SHA256, RFC 5869 HKDF-SHA256 Test Case 1,
+#     2. KeystoneLock (600k PBKDF2-HMAC-SHA256, RFC 5869 HKDF-SHA256 Test Case 1,
 #        ProjectVault roundtrip + 1-bit tamper rejection, ProjectPasswordGate)
-#     3. SafeLedger WAL mid-write crash injection & bit-exact rollback check
+#     3. AnchorWAL WAL mid-write crash injection & bit-exact rollback check
 #     4. install.ps1 -DryRun verification (0 disk writes)
 #     5. uninstall.ps1 -DryRun verification (sentinel preserved untouched)
 #     6. uninstaller_gui.py --cli --dry-run --json contract check
@@ -111,7 +111,7 @@ print(json.dumps({
     }
 
     # ------------------------------------------------------------------
-    # Check 2: CipherGate (600k PBKDF2-HMAC-SHA256 + RFC 5869 HKDF + Tamper)
+    # Check 2: KeystoneLock (600k PBKDF2-HMAC-SHA256 + RFC 5869 HKDF + Tamper)
     # ------------------------------------------------------------------
     if ($PyExe) {
         $cipherCode = @'
@@ -141,7 +141,7 @@ subkeys = derive_domain_subkeys(b"K" * 32, salt=b"S" * 16)
 assert len({subkeys["encryption_key"], subkeys["mac_key"], subkeys["verifier_key"]}) == 3
 
 # Full 600k-iteration vault roundtrip + 1-bit tamper rejection
-payload = b"Multi-Writer Windows CipherGate Self-Certification Payload"
+payload = b"Multi-Writer Windows KeystoneLock Self-Certification Payload"
 blob = ProjectVault.encrypt_bytes(payload, "WinCert!StrongPass2026", iterations=600_000)
 assert ProjectVault.decrypt_bytes(blob, "WinCert!StrongPass2026") == payload
 tampered = bytearray(blob)
@@ -170,14 +170,14 @@ print(json.dumps({"ok": True, "iterations": 600000, "hkdf_rfc5869": True, "tampe
         if ($LASTEXITCODE -eq 0) {
             Add-CheckResult "ciphergate_600k_pbkdf2_hkdf" $true "600k PBKDF2 + RFC 5869 HKDF + AES/EtM tamper check + ProjectPasswordGate passed."
         } else {
-            Add-CheckResult "ciphergate_600k_pbkdf2_hkdf" $false ("CipherGate failed: " + ($out -join " "))
+            Add-CheckResult "ciphergate_600k_pbkdf2_hkdf" $false ("KeystoneLock failed: " + ($out -join " "))
         }
     } else {
         Add-CheckResult "ciphergate_600k_pbkdf2_hkdf" $false "Skipped (Python unavailable)."
     }
 
     # ------------------------------------------------------------------
-    # Check 3: SafeLedger WAL Mid-Write Crash Recovery
+    # Check 3: AnchorWAL WAL Mid-Write Crash Recovery
     # ------------------------------------------------------------------
     if ($PyExe) {
         $walCode = @'
@@ -187,7 +187,7 @@ from multi_writer.core.recovery import WalProjectTransaction, WalTransactionErro
 
 with tempfile.TemporaryDirectory() as td:
     chap = os.path.join(td, "chapter1.md")
-    original = "# SafeLedger Original Manuscript\nVerified baseline content.\n"
+    original = "# AnchorWAL Original Manuscript\nVerified baseline content.\n"
     with open(chap, "w", encoding="utf-8") as fh:
         fh.write(original)
 
@@ -213,7 +213,7 @@ with tempfile.TemporaryDirectory() as td:
         if ($LASTEXITCODE -eq 0) {
             Add-CheckResult "safeledger_wal_crash_recovery" $true "Mid-write crash rolled back cleanly to bit-exact original bytes."
         } else {
-            Add-CheckResult "safeledger_wal_crash_recovery" $false ("SafeLedger WAL test failed: " + ($out -join " "))
+            Add-CheckResult "safeledger_wal_crash_recovery" $false ("AnchorWAL WAL test failed: " + ($out -join " "))
         }
     } else {
         Add-CheckResult "safeledger_wal_crash_recovery" $false "Skipped (Python unavailable)."

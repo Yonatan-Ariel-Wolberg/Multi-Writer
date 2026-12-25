@@ -1,14 +1,14 @@
 """
-Multi-Writer — StyleGuard & ProsePulse: Unified Single-Pass Proofreading Facade
+Multi-Writer — Orthograph & CadenceMeter: Unified Single-Pass Proofreading Facade
 ==============================================================================
 Module:       multi_writer.analysis.writing_quality
-Layer:        Analysis — StyleGuard / ProsePulse
+Layer:        Analysis — Orthograph / CadenceMeter
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; `multi_writer.analysis.{grammar,readability_linter,
               nlp_context,terminology_auditor,stats}`, `multi_writer.editors.spellcheck`
 
 Purpose:
-    Consolidates StyleGuard's five offline editorial analysis engines behind a
+    Consolidates Orthograph's five offline editorial analysis engines behind a
     single deterministic API (`WritingQualityEngine.audit_document`) calibrated
     for `academic_gb`, `academic_us`, and `creative` profiles with overlapping
     issue deduplication into one offset-sorted stream.

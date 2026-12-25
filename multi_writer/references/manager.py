@@ -1,15 +1,15 @@
 """
-Multi-Writer — CiteVault: Offline Reference Manager, Audit & PDF Extractor
+Multi-Writer — BiblioDesk: Offline Reference Manager, Audit & PDF Extractor
 ==============================================================================
 Module:       multi_writer.references.manager
-Layer:        References — CiteVault (`.bib`/`.ris`/`.sqlite` Compatibility)
+Layer:        References — BiblioDesk (`.bib`/`.ris`/`.sqlite` Compatibility)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`os`, `re`, `json`, `sqlite3`, `urllib`,
               `xml.etree`); `multi_writer.core.recovery`; optional `pybtex`,
               `pypdf`
 
 Purpose:
-    Owns CiteVault's headless bibliographic engine: `ReferenceItem` &
+    Owns BiblioDesk's headless bibliographic engine: `ReferenceItem` &
     `ReferenceManager` CRUD, inverted token search, `.bib`/`.ris`/CSL-JSON and
     read-only local SQLite library imports, 7-style citation formatting,
     project-wide citation auditing, PDF annotation extraction, and strictly
@@ -19,7 +19,7 @@ Security & Rootless Invariants:
     - Strict air-gap default: `fetch_identifier_metadata` raises
       `PermissionError` unless `allow_network=True` is explicit, and refuses
       non-HTTPS URLs.
-    - All JSON/BibTeX writes use SafeLedger `atomic_write`; local SQLite
+    - All JSON/BibTeX writes use AnchorWAL `atomic_write`; local SQLite
       imports open strictly via `?mode=ro`; citekey collisions disambiguate
       losslessly via bijective base-26 suffixes.
 

@@ -1,14 +1,14 @@
 """
-Multi-Writer — LabBench: Interactive Offline Notebook Studio UI Tab
+Multi-Writer — KernelPad: Interactive Offline Notebook Studio UI Tab
 ==============================================================================
 Module:       multi_writer.data_studio.notebook_tab
-Layer:        Data Studio — LabBench Workspace UI (`.ipynb`)
+Layer:        Data Studio — KernelPad Workspace UI (`.ipynb`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; `multi_writer.data_studio.notebook_kernel`;
               optional LGPLv3 `PySide6` via `ui.qt_compat`
 
 Purpose:
-    Implements `NotebookStudioTab(QWidget)`, LabBench's offline zero-socket
+    Implements `NotebookStudioTab(QWidget)`, KernelPad's offline zero-socket
     computational notebook workspace uniting interactive Python/R/SQL/Markdown
     cells, a variable/environment inspector pane, and 3-theme editorial styling.
 

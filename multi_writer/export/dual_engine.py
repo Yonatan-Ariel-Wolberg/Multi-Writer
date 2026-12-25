@@ -1,8 +1,8 @@
 """
-Multi-Writer — Typeset Studio & Folio Canvas: Dual-Engine Compiler Facade
+Multi-Writer — TeXAtelier & CodexPage: Dual-Engine Compiler Facade
 ==============================================================================
 Module:       multi_writer.export.dual_engine
-Layer:        Exporters — Typeset Studio <-> Folio Canvas Bridge
+Layer:        Exporters — TeXAtelier <-> CodexPage Bridge
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: `multiwriter.compiler`, `multiwriter.auditor.openxml_compliance`
 

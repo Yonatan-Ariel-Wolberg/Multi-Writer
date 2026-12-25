@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — FlowSketch: Offline Pure-Python Mermaid-to-SVG Compiler
+Multi-Writer — Schematica: Offline Pure-Python Mermaid-to-SVG Compiler
 ==============================================================================
 Module:       multi_writer.export.mermaid_renderer
-Layer:        Exporters — FlowSketch Vector Diagrams
+Layer:        Exporters — Schematica Vector Diagrams
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (`dataclasses`, `hashlib`, `html`, `math`,
               `os`, `re`, `shutil`, `subprocess`, `tempfile`, `typing`,

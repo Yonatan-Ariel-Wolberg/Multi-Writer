@@ -1,14 +1,14 @@
 """
-Wave N2 Comprehensive Verification Suite — FlowSketch SmartArt, OmniSync /
-ChronoDiff Collaboration, Pure-Python OLE2 MS-CFB Reader, and Native PDF 1.4
+Wave N2 Comprehensive Verification Suite — Schematica SmartArt, MirrorLink /
+DeltaTrace Collaboration, Pure-Python OLE2 MS-CFB Reader, and Native PDF 1.4
 ======================================================================
 Tests every Wave N2 deliverable strictly offline using pure Python stdlib:
-  1. FlowSketch SmartArt Visual Gallery (all 9 SVG layouts x 4 palettes,
+  1. Schematica SmartArt Visual Gallery (all 9 SVG layouts x 4 palettes,
      outline parsing, ET.fromstring validity, and strict XSS escaping).
-  2. OmniSync / ChronoDiff Zero-Cloud Multi-Author Collaboration:
+  2. MirrorLink / DeltaTrace Zero-Cloud Multi-Author Collaboration:
      - Paragraph-level 3-way merge (clean auto-merge, convergent edits,
        non-overlapping insertions, and CriticMarkup `{>>CONFLICT ...<<}`).
-     - Signed & optionally encrypted `.mwreview` bundles (ProofSeal SHA-256
+     - Signed & optionally encrypted `.mwreview` bundles (HashReceipt SHA-256
        roundtrip, tamper rejection on manuscript/notes/manifest/extra file,
        encrypted `.mwvault` roundtrip + wrong-password/1-bit-tamper failure).
      - `LanPairingSession` CSPRNG 6-digit PIN, PBKDF2-HMAC-SHA256 session key,
@@ -303,7 +303,7 @@ def _build_synthetic_ole2_cfb(
 
 
 # ==============================================================================
-# 1. FlowSketch SmartArt Visual Gallery
+# 1. Schematica SmartArt Visual Gallery
 # ==============================================================================
 
 
@@ -498,7 +498,7 @@ class TestCollabMergeReviewBundleAndLanPairing(unittest.TestCase):
             comments = [{"id": "c1", "author": "Prof Reviewer", "text": "Clarify threshold.", "line_no": 3}]
             changes = [{"id": "t1", "change_type": "ins", "text": "expanded by co-author", "author": "Prof Reviewer"}]
 
-            # 1. Unencrypted ProofSeal .mwreview roundtrip
+            # 1. Unencrypted HashReceipt .mwreview roundtrip
             bundle_plain = os.path.join(tmp, "review_plain.mwreview")
             exp_info = export_review_bundle(
                 reviewer_md, comments, changes, "Prof Reviewer", bundle_plain, password=None

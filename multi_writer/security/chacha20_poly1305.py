@@ -1,8 +1,8 @@
 """
-Multi-Writer — CipherGate: Pure-Python Stdlib RFC 8439 ChaCha20-Poly1305 AEAD
+Multi-Writer — KeystoneLock: Pure-Python Stdlib RFC 8439 ChaCha20-Poly1305 AEAD
 ==============================================================================
 Module:       multi_writer.security.chacha20_poly1305
-Layer:        Security — CipherGate Authenticated Encryption Primitives
+Layer:        Security — KeystoneLock Authenticated Encryption Primitives
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (`hmac`, `struct`)
 

@@ -1,15 +1,15 @@
 """
-Multi-Writer — ChronoDiff: Visual Side-by-Side Manuscript Diff Viewer
+Multi-Writer — DeltaTrace: Visual Side-by-Side Manuscript Diff Viewer
 ==============================================================================
 Module:       multi_writer.editors.diff_viewer
-Layer:        Editors — ChronoDiff
+Layer:        Editors — DeltaTrace
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`difflib`, `html`, `os`); optional LGPLv3
               `PySide6` via `multi_writer.ui.qt_compat`
 
 Purpose:
     Renders theme-aware (Light / Dark / Book Sepia), side-by-side HTML diffs
-    comparing QuillBinder chapters, snapshots, or external manuscript drafts
+    comparing BookSpine chapters, snapshots, or external manuscript drafts
     with inline word-level change highlighting.
 
 Security & Rootless Invariants:

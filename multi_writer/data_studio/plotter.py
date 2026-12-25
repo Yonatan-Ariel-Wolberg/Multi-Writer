@@ -1,8 +1,8 @@
 """
-Multi-Writer — VectorPlot: Publication SVG & 600-DPI Visual Analytics Plotter
+Multi-Writer — ChromaPlot: Publication SVG & 600-DPI Visual Analytics Plotter
 ==============================================================================
 Module:       multi_writer.data_studio.plotter
-Layer:        Data Studio — VectorPlot
+Layer:        Data Studio — ChromaPlot
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; internal `dataset`, `recovery`, `stat_engine`,
               `table_exporter`; optional `cairosvg`, `rsvg-convert`, Pillow
@@ -11,11 +11,11 @@ Purpose:
     Generates publication-grade offline vector SVG figures and 600-DPI lossless
     PNG exports across 19 chart families (general analytics, biostatistics,
     survival, ROC/PR calibration, faceted small multiples, and A/B/C/D multi-
-    panel grids) plus InkFlow and Typeset Studio figure snippets.
+    panel grids) plus VellumMark and TeXAtelier figure snippets.
 
 Security & Rootless Invariants:
     - Vector-first Okabe-Ito/Viridis SVG with physical-mm dimensioning,
-      exact 600-DPI `pHYs` PNG metadata, SafeLedger atomic writes, escaped
+      exact 600-DPI `pHYs` PNG metadata, AnchorWAL atomic writes, escaped
       LaTeX captions, zero dynamic code evaluation, and zero GUI imports.
 
 Key Exports:

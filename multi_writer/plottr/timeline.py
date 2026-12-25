@@ -1,20 +1,20 @@
 """
-Multi-Writer — ArcBoard: Visual Plot Timeline, Templates & Series Bible Model
+Multi-Writer — ThreadLine: Visual Plot Timeline, Templates & Series Bible Model
 ==============================================================================
 Module:       multi_writer.plottr.timeline
-Layer:        Narrative — ArcBoard Data Model
+Layer:        Narrative — ThreadLine Data Model
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (`html`, `json`, `os`, `uuid`);
               `multi_writer.core.recovery`
 
 Purpose:
-    Owns ArcBoard's headless data model: the 2D Plotline x Story-Beat sparse
+    Owns ThreadLine's headless data model: the 2D Plotline x Story-Beat sparse
     matrix (`PlotTimelineData`), `SceneCard` records, 6 built-in narrative and
     academic structural templates, multi-facet filtering, offline SVG/HTML/
-    Markdown export, QuillBinder sync, and multi-book `SeriesBible` persistence.
+    Markdown export, BookSpine sync, and multi-book `SeriesBible` persistence.
 
 Security & Rootless Invariants:
-    - Pure-stdlib offline persistence via SafeLedger `atomic_write`, HTML-
+    - Pure-stdlib offline persistence via AnchorWAL `atomic_write`, HTML-
       escaped SVG/HTML exports, O(1) sparse matrix lookups, and dual-aliased
       `places`/`locations` fields for backward compatibility.
 

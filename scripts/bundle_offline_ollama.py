@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — LocalMuse & CareKit: Offline Local AI Runtime Bundle Builder
+Multi-Writer — ScribeMind & HealthBeacon: Offline Local AI Runtime Bundle Builder
 ==============================================================================
 Module:       scripts/bundle_offline_ollama.py
-Layer:        Packaging & Supply Chain — LocalMuse / CareKit
+Layer:        Packaging & Supply Chain — ScribeMind / HealthBeacon
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (urllib, hashlib, logging, zipfile, tarfile,
               subprocess, socket, json)

@@ -1,5 +1,5 @@
 """
-Multi-Writer — CareKit Operations & Rootless Runtime Bootstrapping Package
+Multi-Writer — HealthBeacon Operations & Rootless Runtime Bootstrapping Package
 ==============================================================================
 Module:       multi_writer.ops
 Layer:        Operations — Rootless TeX/Typst & Local AI Runtime Bootstrapper

@@ -1,6 +1,6 @@
         /* =====================================================================
-           Wave N: CareKit Setup/Uninstall Wizard, Insert Image, CipherGate
-           Password Lock, ShieldScan Phishing Guard & Offline Doctor Styles
+           Wave N: HealthBeacon Setup/Uninstall Wizard, Insert Image, KeystoneLock
+           Password Lock, SentinelScan Phishing Guard & Offline Doctor Styles
            ===================================================================== */
 
         .wn-modal-backdrop {
@@ -245,7 +245,7 @@
         }
 
         /* =====================================================================
-           Wave N2: FlowSketch SmartArt Visual Gallery Modal (9 Geometric Layouts)
+           Wave N2: Schematica SmartArt Visual Gallery Modal (9 Geometric Layouts)
            ===================================================================== */
 
         .wn-smartart-modal {
@@ -338,7 +338,7 @@
 
         /* =====================================================================
            UK English / AI Signature, Watermark & Humaniser Panel +
-           3-Source Typeset Studio Thesis Compiler Bar
+           3-Source TeXAtelier Thesis Compiler Bar
            ===================================================================== */
 
         .mw-wm-panel {

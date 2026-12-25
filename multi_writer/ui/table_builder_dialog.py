@@ -1,14 +1,14 @@
 r"""
-Multi-Writer — TabulaPress: Visual Complex Table Builder Dialog & Model
+Multi-Writer — Tabularium: Visual Complex Table Builder Dialog & Model
 ==============================================================================
 Module:       multi_writer.ui.table_builder_dialog
-Layer:        Desktop UI — TabulaPress Visual Table Designer
+Layer:        Desktop UI — Tabularium Visual Table Designer
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; optional LGPLv3 `PySide6` via `headless_qt`,
               optional `python-docx`
 
 Purpose:
-    Provides TabulaPress's offline visual designer (`ComplexTableBuilderDialog`)
+    Provides Tabularium's offline visual designer (`ComplexTableBuilderDialog`)
     and pure-Python model (`ComplexTableModel`, `TableCellSpec`) supporting
     multi-column/multi-row merges (`\multicolumn`/`\multirow`/OOXML `gridSpan`
     & `vMerge`), diagonal headers (`\diagbox` / `<w:tl2br/>`), grouped super-

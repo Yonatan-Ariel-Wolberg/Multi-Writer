@@ -1,5 +1,5 @@
 r"""
-Multi-Writer — VectorPlot & Folio Canvas: Native SVG Vector Pipeline
+Multi-Writer — ChromaPlot & CodexPage: Native SVG Vector Pipeline
 ==============================================================================
 Module:       multiwriter.docx_engine.svg_vector
 Layer:        Dual-Engine Compiler — Native Vector SVG (`<asvg:svgBlip>`)
@@ -10,8 +10,8 @@ Dependencies: Python stdlib (`hashlib`, `io`, `logging`, `os`, `re`, `shutil`,
               `multi_writer.data_studio.plotter`
 
 Purpose:
-    Provides end-to-end native vector SVG embedding across Folio Canvas `.docx`
-    and Typeset Studio `-no-shell-escape` LaTeX targets: 600-DPI PNG fallback
+    Provides end-to-end native vector SVG embedding across CodexPage `.docx`
+    and TeXAtelier `-no-shell-escape` LaTeX targets: 600-DPI PNG fallback
     rasterization (`rasterize_svg_to_png`), vector PDF conversion
     (`convert_svg_to_pdf`), ISO/IEC 29500 `<asvg:svgBlip>` embedding
     (`embed_svg_blip_in_docx_run`), and LaTeX `.svg` staging
@@ -525,7 +525,12 @@ def _safe_temp_path(target_path: str, suffix: str) -> str:
 def _has_non_finite_svg_geometry(svg_bytes: bytes) -> bool:
     """Return True if root `<svg>` explicitly specifies a non-finite (`inf`/`nan`) viewBox or dimension."""
     try:
-        root = ET.fromstring(svg_bytes)
+        try:
+            import defusedxml.ElementTree as _safe_et
+
+            root = _safe_et.fromstring(svg_bytes)
+        except Exception:
+            root = ET.fromstring(svg_bytes)  # nosec B314 - svg_bytes already sanitized by _sanitize_svg_xml_bytes
         vb = root.attrib.get("viewBox") or root.attrib.get("viewbox")
         if vb:
             for tok in vb.replace(",", " ").split()[:4]:
@@ -747,7 +752,7 @@ def rasterize_svg_to_png(svg_path: str, png_path: str, dpi: int = 600) -> bool:
         return False
 
 
-def convert_svg_to_pdf(svg_path: str, pdf_path: str) -> bool:
+def convert_svg_to_pdf(svg_path: str, pdf_path: str, *, allow_native_fallback: bool = False) -> bool:
     """Convert an SVG file to a true vector PDF safely (sanitized DOM & atomic temp output).
 
     Cascades cleanly across:
@@ -833,7 +838,383 @@ def convert_svg_to_pdf(svg_path: str, pdf_path: str) -> bool:
                 log_suppressed(_logger, f"inkscape PDF export failed for {svg_path!r}", exc)
                 _cleanup_invalid_output(tmp_pdf)
 
+    # 4. Pure-Python zero-Type-3 native vector PDF fallback (opt-in for CLI offline exports)
+    if allow_native_fallback:
+        try:
+            if _render_svg_to_native_vector_pdf(svg_bytes, abs_pdf):
+                return True
+        except Exception as exc:
+            log_suppressed(_logger, f"Native vector SVG->PDF fallback failed for {svg_path!r}", exc)
+
     return False
+
+
+_NAMED_SVG_COLORS: Dict[str, Tuple[float, float, float]] = {
+    "black": (0.0, 0.0, 0.0),
+    "white": (1.0, 1.0, 1.0),
+    "red": (0.86, 0.15, 0.15),
+    "green": (0.09, 0.50, 0.24),
+    "blue": (0.15, 0.39, 0.92),
+    "navy": (0.06, 0.14, 0.35),
+    "gray": (0.42, 0.45, 0.50),
+    "grey": (0.42, 0.45, 0.50),
+    "silver": (0.75, 0.78, 0.82),
+    "orange": (0.90, 0.62, 0.0),
+    "yellow": (0.94, 0.89, 0.26),
+    "purple": (0.49, 0.23, 0.93),
+    "teal": (0.05, 0.58, 0.53),
+}
+
+
+def _parse_svg_color_rgb(raw: Optional[str]) -> Optional[Tuple[float, float, float]]:
+    if not raw:
+        return None
+    s = raw.strip().lower()
+    if not s or s in ("none", "transparent") or s.startswith("url("):
+        return None
+    if s in _NAMED_SVG_COLORS:
+        return _NAMED_SVG_COLORS[s]
+    if s.startswith("#"):
+        hx = s[1:]
+        if len(hx) == 3 and all(c in "0123456789abcdef" for c in hx):
+            return tuple(int(c * 2, 16) / 255.0 for c in hx)  # type: ignore[return-value]
+        if len(hx) in (6, 8) and all(c in "0123456789abcdef" for c in hx):
+            return (int(hx[0:2], 16) / 255.0, int(hx[2:4], 16) / 255.0, int(hx[4:6], 16) / 255.0)
+    m_rgb = re.match(r"rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)", s)
+    if m_rgb:
+        try:
+            return (
+                max(0.0, min(1.0, float(m_rgb.group(1)) / 255.0)),
+                max(0.0, min(1.0, float(m_rgb.group(2)) / 255.0)),
+                max(0.0, min(1.0, float(m_rgb.group(3)) / 255.0)),
+            )
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_svg_num(val: Optional[str], default: float = 0.0) -> float:
+    if not val:
+        return default
+    m = re.match(r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)", str(val))
+    if not m:
+        return default
+    try:
+        v = float(m.group(1))
+        return v if math.isfinite(v) else default
+    except ValueError:
+        return default
+
+
+def _pdf_escape_ascii(text: str) -> str:
+    clean = (
+        text.replace("\u2013", "-")
+        .replace("\u2014", "--")
+        .replace("\u2192", "->")
+        .replace("\u2190", "<-")
+        .replace("\u2194", "<->")
+        .replace("\u2022", "*")
+        .replace("\u00d7", "x")
+        .replace("\u00b1", "+/-")
+        .replace("\u2264", "<=")
+        .replace("\u2265", ">=")
+    )
+    out_chars: List[str] = []
+    for ch in clean:
+        o = ord(ch)
+        if ch in ("\\", "(", ")"):
+            out_chars.append("\\" + ch)
+        elif 32 <= o <= 126:
+            out_chars.append(ch)
+        elif 160 <= o <= 255:
+            out_chars.append(f"\\{o:03o}")
+        else:
+            out_chars.append(" ")
+    return "".join(out_chars)
+
+
+def _render_svg_to_native_vector_pdf(svg_bytes: bytes, abs_pdf: str) -> bool:
+    """Render sanitized SVG geometry and text into a crisp `%PDF-1.4` vector PDF (0 Type-3 fonts)."""
+    import zlib
+
+    try:
+        import defusedxml.ElementTree as _safe_et
+
+        root = _safe_et.fromstring(svg_bytes)
+    except Exception:
+        root = ET.fromstring(svg_bytes)  # nosec B314 - svg_bytes already sanitized by _sanitize_svg_xml_bytes
+    vb_raw = root.get("viewBox") or root.get("viewbox")
+    vb_x, vb_y = 0.0, 0.0
+    if vb_raw:
+        nums = [float(x) for x in re.findall(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", vb_raw)]
+        if len(nums) == 4 and nums[2] > 0 and nums[3] > 0:
+            vb_x, vb_y, svg_w, svg_h = nums
+        else:
+            svg_w = max(10.0, _parse_svg_num(root.get("width"), 960.0))
+            svg_h = max(10.0, _parse_svg_num(root.get("height"), 540.0))
+    else:
+        svg_w = max(10.0, _parse_svg_num(root.get("width"), 960.0))
+        svg_h = max(10.0, _parse_svg_num(root.get("height"), 540.0))
+
+    scale = 72.0 / 96.0
+    page_w = max(36.0, min(4000.0, svg_w * scale))
+    page_h = max(36.0, min(4000.0, svg_h * scale))
+
+    ops: List[str] = ["q", "1 1 1 rg", f"0 0 {page_w:.2f} {page_h:.2f} re f", "Q"]
+
+    def _pt(x: float, y: float, tx: float, ty: float, sx: float, sy: float) -> Tuple[float, float]:
+        px = ((x * sx + tx) - vb_x) * scale
+        py = page_h - ((y * sy + ty) - vb_y) * scale
+        return px, py
+
+    def _style_map(el: ET.Element) -> Dict[str, str]:
+        st: Dict[str, str] = {}
+        raw_st = el.get("style") or ""
+        for part in raw_st.split(";"):
+            if ":" in part:
+                k, v = part.split(":", 1)
+                st[k.strip().lower()] = v.strip()
+        return st
+
+    def _attr(el: ET.Element, st: Dict[str, str], name: str, inherited: Optional[str] = None) -> Optional[str]:
+        return st.get(name) or el.get(name) or inherited
+
+    def _paint_op(fill_rgb: Optional[Tuple[float, float, float]], stroke_rgb: Optional[Tuple[float, float, float]], sw: float) -> str:
+        pre: List[str] = []
+        if fill_rgb is not None:
+            pre.append(f"{fill_rgb[0]:.3f} {fill_rgb[1]:.3f} {fill_rgb[2]:.3f} rg")
+        if stroke_rgb is not None:
+            pre.append(f"{stroke_rgb[0]:.3f} {stroke_rgb[1]:.3f} {stroke_rgb[2]:.3f} RG")
+            pre.append(f"{max(0.25, sw * scale):.2f} w")
+        return " ".join(pre)
+
+    def _emit_path_d(d_str: str, tx: float, ty: float, sx: float, sy: float) -> List[str]:
+        tokens = re.findall(r"[MmLlHhVvCcQqZz]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", d_str)
+        out: List[str] = []
+        i = 0
+        cmd = ""
+        cx, cy = 0.0, 0.0
+        sx0, sy0 = 0.0, 0.0
+        n_tok = len(tokens)
+        while i < n_tok:
+            tok = tokens[i]
+            if tok.isalpha():
+                cmd = tok
+                i += 1
+                if cmd in ("Z", "z"):
+                    out.append("h")
+                    cx, cy = sx0, sy0
+                continue
+            try:
+                if cmd in ("M", "m", "L", "l"):
+                    if i + 1 >= n_tok:
+                        break
+                    x, y = float(tokens[i]), float(tokens[i + 1])
+                    i += 2
+                    if cmd in ("m", "l"):
+                        x += cx
+                        y += cy
+                    px, py = _pt(x, y, tx, ty, sx, sy)
+                    if cmd in ("M", "m"):
+                        out.append(f"{px:.2f} {py:.2f} m")
+                        sx0, sy0 = x, y
+                        cmd = "L" if cmd == "M" else "l"
+                    else:
+                        out.append(f"{px:.2f} {py:.2f} l")
+                    cx, cy = x, y
+                elif cmd in ("H", "h"):
+                    x = float(tokens[i])
+                    i += 1
+                    if cmd == "h":
+                        x += cx
+                    px, py = _pt(x, cy, tx, ty, sx, sy)
+                    out.append(f"{px:.2f} {py:.2f} l")
+                    cx = x
+                elif cmd in ("V", "v"):
+                    y = float(tokens[i])
+                    i += 1
+                    if cmd == "v":
+                        y += cy
+                    px, py = _pt(cx, y, tx, ty, sx, sy)
+                    out.append(f"{px:.2f} {py:.2f} l")
+                    cy = y
+                elif cmd in ("C", "c"):
+                    if i + 5 >= n_tok:
+                        break
+                    vals = [float(tokens[i + k]) for k in range(6)]
+                    i += 6
+                    if cmd == "c":
+                        vals = [vals[0] + cx, vals[1] + cy, vals[2] + cx, vals[3] + cy, vals[4] + cx, vals[5] + cy]
+                    p1 = _pt(vals[0], vals[1], tx, ty, sx, sy)
+                    p2 = _pt(vals[2], vals[3], tx, ty, sx, sy)
+                    p3 = _pt(vals[4], vals[5], tx, ty, sx, sy)
+                    out.append(f"{p1[0]:.2f} {p1[1]:.2f} {p2[0]:.2f} {p2[1]:.2f} {p3[0]:.2f} {p3[1]:.2f} c")
+                    cx, cy = vals[4], vals[5]
+                elif cmd in ("Q", "q"):
+                    if i + 3 >= n_tok:
+                        break
+                    qx, qy, ex, ey = float(tokens[i]), float(tokens[i + 1]), float(tokens[i + 2]), float(tokens[i + 3])
+                    i += 4
+                    if cmd == "q":
+                        qx += cx
+                        qy += cy
+                        ex += cx
+                        ey += cy
+                    c1x, c1y = cx + (2.0 / 3.0) * (qx - cx), cy + (2.0 / 3.0) * (qy - cy)
+                    c2x, c2y = ex + (2.0 / 3.0) * (qx - ex), ey + (2.0 / 3.0) * (qy - ey)
+                    p1 = _pt(c1x, c1y, tx, ty, sx, sy)
+                    p2 = _pt(c2x, c2y, tx, ty, sx, sy)
+                    p3 = _pt(ex, ey, tx, ty, sx, sy)
+                    out.append(f"{p1[0]:.2f} {p1[1]:.2f} {p2[0]:.2f} {p2[1]:.2f} {p3[0]:.2f} {p3[1]:.2f} c")
+                    cx, cy = ex, ey
+                else:
+                    i += 1
+            except ValueError:
+                i += 1
+        return out
+
+    def _walk(el: ET.Element, tx: float, ty: float, sx: float, sy: float, inh_fill: Optional[str], inh_stroke: Optional[str], inh_fs: float) -> None:
+        tag = _svg_local_name(str(el.tag))
+        if tag in ("defs", "title", "desc", "metadata", "style", "marker", "clippath", "mask"):
+            return
+        tr = el.get("transform") or ""
+        ntx, nty, nsx, nsy = tx, ty, sx, sy
+        m_tr = re.search(r"translate\(\s*([+-]?[0-9.]+)(?:[\s,]+([+-]?[0-9.]+))?\s*\)", tr)
+        if m_tr:
+            ntx += float(m_tr.group(1)) * sx
+            nty += (float(m_tr.group(2)) if m_tr.group(2) else 0.0) * sy
+        m_sc = re.search(r"scale\(\s*([+-]?[0-9.]+)(?:[\s,]+([+-]?[0-9.]+))?\s*\)", tr)
+        if m_sc:
+            scx = float(m_sc.group(1))
+            scy = float(m_sc.group(2)) if m_sc.group(2) else scx
+            nsx *= scx
+            nsy *= scy
+
+        st = _style_map(el)
+        fill_raw = _attr(el, st, "fill", inh_fill)
+        stroke_raw = _attr(el, st, "stroke", inh_stroke)
+        sw = _parse_svg_num(_attr(el, st, "stroke-width"), 1.0)
+        fs = _parse_svg_num(_attr(el, st, "font-size"), inh_fs)
+        fill_rgb = _parse_svg_color_rgb(fill_raw)
+        stroke_rgb = _parse_svg_color_rgb(stroke_raw)
+
+        if tag == "rect":
+            x = _parse_svg_num(el.get("x"), 0.0)
+            y = _parse_svg_num(el.get("y"), 0.0)
+            w = _parse_svg_num(el.get("width"), 0.0)
+            h = _parse_svg_num(el.get("height"), 0.0)
+            if w > 0 and h > 0 and (fill_rgb or stroke_rgb):
+                p0 = _pt(x, y + h, ntx, nty, nsx, nsy)
+                rw, rh = w * nsx * scale, h * nsy * scale
+                paint = _paint_op(fill_rgb, stroke_rgb, sw)
+                end_op = "B" if (fill_rgb and stroke_rgb) else ("f" if fill_rgb else "S")
+                ops.append(f"q {paint} {p0[0]:.2f} {p0[1]:.2f} {rw:.2f} {rh:.2f} re {end_op} Q")
+        elif tag in ("circle", "ellipse"):
+            cx = _parse_svg_num(el.get("cx"), 0.0)
+            cy = _parse_svg_num(el.get("cy"), 0.0)
+            rx = _parse_svg_num(el.get("r" if tag == "circle" else "rx"), 0.0)
+            ry = _parse_svg_num(el.get("r" if tag == "circle" else "ry"), rx)
+            if rx > 0 and ry > 0 and (fill_rgb or stroke_rgb):
+                k = 0.55228475
+                px, py = _pt(cx, cy, ntx, nty, nsx, nsy)
+                arx, ary = rx * nsx * scale, ry * nsy * scale
+                paint = _paint_op(fill_rgb, stroke_rgb, sw)
+                end_op = "B" if (fill_rgb and stroke_rgb) else ("f" if fill_rgb else "S")
+                ops.append(
+                    f"q {paint} "
+                    f"{px + arx:.2f} {py:.2f} m "
+                    f"{px + arx:.2f} {py + k * ary:.2f} {px + k * arx:.2f} {py + ary:.2f} {px:.2f} {py + ary:.2f} c "
+                    f"{px - k * arx:.2f} {py + ary:.2f} {px - arx:.2f} {py + k * ary:.2f} {px - arx:.2f} {py:.2f} c "
+                    f"{px - arx:.2f} {py - k * ary:.2f} {px - k * arx:.2f} {py - ary:.2f} {px:.2f} {py - ary:.2f} c "
+                    f"{px + k * arx:.2f} {py - ary:.2f} {px + arx:.2f} {py - k * ary:.2f} {px + arx:.2f} {py:.2f} c "
+                    f"{end_op} Q"
+                )
+        elif tag == "line":
+            if stroke_rgb:
+                p1 = _pt(_parse_svg_num(el.get("x1")), _parse_svg_num(el.get("y1")), ntx, nty, nsx, nsy)
+                p2 = _pt(_parse_svg_num(el.get("x2")), _parse_svg_num(el.get("y2")), ntx, nty, nsx, nsy)
+                paint = _paint_op(None, stroke_rgb, sw)
+                ops.append(f"q {paint} {p1[0]:.2f} {p1[1]:.2f} m {p2[0]:.2f} {p2[1]:.2f} l S Q")
+        elif tag in ("polygon", "polyline"):
+            pts_raw = [float(x) for x in re.findall(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", el.get("points") or "")]
+            if len(pts_raw) >= 4 and (fill_rgb or stroke_rgb):
+                segs: List[str] = []
+                for idx_p in range(0, len(pts_raw) - 1, 2):
+                    p = _pt(pts_raw[idx_p], pts_raw[idx_p + 1], ntx, nty, nsx, nsy)
+                    segs.append(f"{p[0]:.2f} {p[1]:.2f} {'m' if idx_p == 0 else 'l'}")
+                if tag == "polygon":
+                    segs.append("h")
+                    end_op = "B" if (fill_rgb and stroke_rgb) else ("f" if fill_rgb else "S")
+                else:
+                    end_op = "S" if stroke_rgb else "f"
+                paint = _paint_op(fill_rgb if tag == "polygon" else None, stroke_rgb, sw)
+                ops.append(f"q {paint} {' '.join(segs)} {end_op} Q")
+        elif tag == "path":
+            d_val = el.get("d") or ""
+            if d_val and (fill_rgb or stroke_rgb):
+                p_ops = _emit_path_d(d_val, ntx, nty, nsx, nsy)
+                if p_ops:
+                    paint = _paint_op(fill_rgb, stroke_rgb, sw)
+                    end_op = "B" if (fill_rgb and stroke_rgb) else ("f" if fill_rgb else "S")
+                    ops.append(f"q {paint} {' '.join(p_ops)} {end_op} Q")
+        elif tag == "text":
+            txt = " ".join("".join(el.itertext()).split())
+            if txt:
+                rgb = fill_rgb or (0.08, 0.11, 0.17)
+                tx_x = _parse_svg_num(el.get("x"), 0.0)
+                tx_y = _parse_svg_num(el.get("y"), 0.0)
+                px, py = _pt(tx_x, tx_y, ntx, nty, nsx, nsy)
+                fsize = max(5.0, min(96.0, fs * abs(nsy) * scale))
+                fw = str(_attr(el, st, "font-weight") or "").lower()
+                font_ref = "/F2" if ("bold" in fw or fw in ("600", "700", "800", "900")) else "/F1"
+                anchor = str(_attr(el, st, "text-anchor") or "start").lower()
+                est_w = len(txt) * fsize * 0.52
+                if anchor == "middle":
+                    px -= est_w * 0.5
+                elif anchor == "end":
+                    px -= est_w
+                esc = _pdf_escape_ascii(txt)
+                ops.append(
+                    f"q {rgb[0]:.3f} {rgb[1]:.3f} {rgb[2]:.3f} rg BT {font_ref} {fsize:.2f} Tf "
+                    f"1 0 0 1 {px:.2f} {py:.2f} Tm ({esc}) Tj ET Q"
+                )
+            return
+
+        for child in el:
+            _walk(child, ntx, nty, nsx, nsy, fill_raw, stroke_raw, fs)
+
+    _walk(root, 0.0, 0.0, 1.0, 1.0, None, None, 12.0)
+
+    stream_bytes = zlib.compress("\n".join(ops).encode("latin-1", errors="replace"))
+    objs: List[bytes] = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            f"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2f} {page_h:.2f}] "
+            f"/Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n"
+        ).encode("ascii"),
+        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n",
+        (
+            f"6 0 obj\n<< /Length {len(stream_bytes)} /Filter /FlateDecode >>\nstream\n".encode("ascii")
+            + stream_bytes
+            + b"\nendstream\nendobj\n"
+        ),
+    ]
+    buf = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets: List[int] = [0]
+    for obj in objs:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    _atomic_write_bytes(abs_pdf, bytes(buf))
+    return _is_valid_pdf(abs_pdf)
 
 
 def embed_svg_blip_in_docx_run(

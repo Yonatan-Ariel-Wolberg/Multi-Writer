@@ -8,12 +8,12 @@ Dependencies: Python stdlib only (subpackages loaded lazily on demand)
 
 Purpose:
     Top-level package marker for the Multi-Writer offline academic, technical,
-    and creative writing studio uniting InkFlow, Folio Canvas, Typeset Studio,
-    QuillBinder, SlideCraft, PressForge, SceneScript, FormCast, ArcBoard,
-    FractalPlan, CastBook, ProsePulse, GridCalc, LabBench, QueryForge, DataLoom,
-    StatLens, VectorPlot, FlowSketch, TabulaPress, MetricBoard, CiteVault,
-    PageLens, StyleGuard, LocalMuse, Atlas Explorer, OmniSync, ChronoDiff,
-    CipherGate, SafeLedger, ShieldScan, and CareKit.
+    and creative writing studio uniting VellumMark, CodexPage, TeXAtelier,
+    BookSpine, PodiumStage, Bookwright, CueSheet, BlueprintShelf, ThreadLine,
+    SeedOutline, PersonaIndex, CadenceMeter, CellMatrix, KernelPad, StrataSQL, NodeStream,
+    InferLab, ChromaPlot, Schematica, Tabularium, ScoreGlass, BiblioDesk,
+    PaperScope, Orthograph, ScribeMind, FileCompass, MirrorLink, DeltaTrace,
+    KeystoneLock, AnchorWAL, SentinelScan, and HealthBeacon.
 
 Security & Rootless Invariants:
     - Zero eager GUI, network, or scientific imports at package load time so

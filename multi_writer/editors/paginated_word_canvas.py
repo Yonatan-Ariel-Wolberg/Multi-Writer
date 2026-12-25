@@ -1,15 +1,15 @@
 """
-Multi-Writer — Folio Canvas: Interactive Paginated Print-Layout Canvas
+Multi-Writer — CodexPage: Interactive Paginated Print-Layout Canvas
 ==============================================================================
 Module:       multi_writer.editors.paginated_word_canvas
-Layer:        Editors — Folio Canvas Print Layout (`.docx`/`.odt`)
+Layer:        Editors — CodexPage Print Layout (`.docx`/`.odt`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (html, math, re, typing);
               `multi_writer.core.security`, `multi_writer.export.docx_export`,
               `multi_writer.ui.{headless_qt,qt_compat,theme}`
 
 Purpose:
-    Provides Folio Canvas's 100% offline paginated print-layout canvas
+    Provides CodexPage's 100% offline paginated print-layout canvas
     (`PaginatedWordCanvas`) and HTML/CSS generator (`build_paginated_word_html`)
     rendering physical A4 and US Letter sheets with drop-shadow page breaks,
     interactive cm/in margin rulers, Roman/Arabic `Page X of Y` headers/footers,

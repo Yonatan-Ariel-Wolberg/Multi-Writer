@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Multi-Writer — The Ultimate Offline Academic & Creative Writing Studio</title>
-    <meta name="description" content="100% Offline writing studio uniting Overleaf (LaTeX/Markdown), Scrivener (Binder & Corkboard), Microsoft Word (DOCX), Zotero/Mendeley (BibTeX), and Plottr (Timeline Matrix).">
+    <meta name="description" content="100% Offline, air-gapped studio for LaTeX theses, native Word (.docx), publication tables, vector figures, SQLite analytics, and offline AI across 32 unique modules.">
     <link id="dynamic-favicon" rel="icon" type="image/png" href="icon.png">
     <link rel="apple-touch-icon" href="icon.png">
     <link rel="manifest" href="manifest.json">
@@ -69,7 +69,7 @@
             unicode-bidi: isolate;
         }
 
-        /* LocalMuse 65-Skill Always-On Auto-Router Inspector Panel */
+        /* ScribeMind 65-Skill Always-On Auto-Router Inspector Panel */
         .lm-runtime-strip {
             display: flex;
             flex-direction: column;
@@ -298,7 +298,7 @@
             max-width: 152px;
         }
 
-        /* Modern Gemini / Claude / ChatGPT / Grok-Style LocalMuse Workspace */
+        /* Modern Gemini / Claude / ChatGPT / Grok-Style ScribeMind Workspace */
         .mw-lm-shell {
             display: flex;
             flex-direction: column;
@@ -616,7 +616,7 @@
             background: var(--primary-hover);
         }
 
-        /* 3-Tab ? Help Modal (Ask LocalMuse Help + 33-Prompt Cookbook & Builder + Shortcuts) */
+        /* 3-Tab ? Help Modal (Ask ScribeMind Help + 33-Prompt Cookbook & Builder + Shortcuts) */
         .mw-help-tabs {
             display: flex;
             gap: 6px;
@@ -4167,9 +4167,7 @@
             <span data-i18n="hero_badge">100% Offline Desktop • Zero Tracking • Offline-Ready Web PWA</span>
         </div>
         <h1 data-i18n="hero_title">The All-in-One Offline Studio for Serious<br>Academic & Creative Authors</h1>
-        <p data-i18n="hero_subtitle">
-            Harmonises the live LaTeX power of <b>Overleaf</b> &amp; <b>TeXstudio</b>, the manuscript structure of <b>Scrivener</b>, <b>Manuskript</b> &amp; <b>yWriter 7/8</b>, the narrative matrix of <b>Plottr</b>, native <b>Microsoft Word (.docx)</b> &amp; <b>LibreOffice Writer (.odt)</b>, and the visual analytics of <b>LibreOffice Calc</b>, <b>Apache Superset</b>, <b>Plotly</b>, <b>R Shiny</b> &amp; <b>KNIME</b> pipelines into one blazingly fast, completely air-gapped desktop studio.
-        </p>
+        <p data-i18n="hero_subtitle">Write in Markdown, LaTeX, or Word (.docx), build publication tables and vector figures, query SQLite databases, and run offline AI in one calm, air-gapped studio across 32 unique modules.</p>
 
         <!-- Automated Smart Download Area -->
         <div class="smart-download-container">
@@ -4181,7 +4179,7 @@
                 <span id="smart-btn-icon">🪟</span>
                 <span id="smart-btn-text">Download for Windows (Setup Wizard)</span>
             </a>
-            <div class="smart-btn-sub" id="smart-btn-sub">Multi-Writer v1.4.0 • Verified Build • 64-bit</div>
+            <div class="smart-btn-sub" id="smart-btn-sub">Verified Native Desktop Build • 64-bit</div>
 
             <!-- Interactive Bundle Edition Switcher (Lean Desktop vs All-in-One Offline AI) -->
             <div id="mw-edition-bar" role="group" aria-label="Download edition" style="display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; margin:14px 0 6px;">
@@ -4201,88 +4199,97 @@
                 <span class="platform-chip" data-platform="android" role="button" tabindex="0" onclick="switchPlatform('android')" onkeydown="handleKeyActivate(event, () => switchPlatform('android'))">🤖 Android</span>
             </div>
 
-            <!-- Automated 1-Line Terminal Install / Clean Uninstall Toggle -->
-            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:20px;">
-                <div role="group" aria-label="Terminal action mode" style="display:inline-flex; gap:8px; flex-wrap:wrap;">
-                    <button type="button" class="platform-chip active" id="mode-install-btn" onclick="switchTerminalMode('install')">⚡ 1-Line Install</button>
-                    <button type="button" class="platform-chip" id="mode-uninstall-btn" onclick="switchTerminalMode('uninstall')">🧹 Clean Uninstall</button>
-                    <button type="button" class="platform-chip" id="btn-open-setup-wizard" onclick="openSetupUninstallWizardModal('install')" data-i18n="wn_wizard_btn">🧙 CareKit Setup &amp; Uninstall Wizard</button>
+            <!-- Automated 1-Line Terminal Install / Clean Uninstall Toggle (Collapsible for Calm Hero) -->
+            <details class="mw-calm-details" style="margin-top:16px; text-align:left;">
+                <summary>Or install / uninstall from terminal, Setup Wizard &amp; SHA-256 verification</summary>
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+                    <div role="group" aria-label="Terminal action mode" style="display:inline-flex; gap:8px; flex-wrap:wrap;">
+                        <button type="button" class="platform-chip active" id="mode-install-btn" onclick="switchTerminalMode('install')">⚡ 1-Line Install</button>
+                        <button type="button" class="platform-chip" id="mode-uninstall-btn" onclick="switchTerminalMode('uninstall')">🧹 Clean Uninstall</button>
+                        <button type="button" class="platform-chip" id="btn-open-setup-wizard" onclick="openSetupUninstallWizardModal('install')" data-i18n="wn_wizard_btn">🧙 HealthBeacon Setup &amp; Uninstall Wizard</button>
+                    </div>
+                    <span id="terminal-safety-note" style="font-size:0.78rem; color:var(--text-muted);">
+                        Manuscripts in <code>Documents/Multi-Writer Projects</code> are kept safe on uninstall.
+                    </span>
                 </div>
-                <span id="terminal-safety-note" style="font-size:0.78rem; color:var(--text-muted);">
-                    Manuscripts in <code>Documents/Multi-Writer Projects</code> are kept safe on uninstall.
-                </span>
-            </div>
 
-            <!-- Automated 1-Line Terminal Installers / Uninstallers -->
-            <div class="terminal-box" id="terminal-box" style="margin-top:10px;">
-                <div class="terminal-code" id="terminal-cmd">
-                    irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
+                <!-- Automated 1-Line Terminal Installers / Uninstallers -->
+                <div class="terminal-box" id="terminal-box" style="margin-top:10px;">
+                    <div class="terminal-code" id="terminal-cmd">
+                        irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex
+                    </div>
+                    <button class="copy-btn" id="copy-terminal-btn" onclick="copyTerminalCmd()" data-i18n="copy_command">Copy Command</button>
                 </div>
-                <button class="copy-btn" id="copy-terminal-btn" onclick="copyTerminalCmd()" data-i18n="copy_command">Copy Command</button>
-            </div>
+            </details>
         </div>
     </section>
 
     <!-- Full Interactive Desktop UI Preview Showcase -->
     <section class="container container-wide" id="playground">
-        <div id="playground-intro-header" style="text-align: center; margin-bottom: 20px;">
-            <h2 style="font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px; color: var(--text-strong);" data-i18n="showcase_heading">Full Interactive Desktop UI Preview</h2>
-            <p style="color: var(--text-muted); font-size: 1.02rem; max-width: 780px; margin: 0 auto;">Explore the real Multi-Writer Desktop Studio right in your browser — <strong>Warm Paper Light</strong> and <strong>Minimalist Chrome</strong> by default, with every writing, planning, citation, data, and offline AI tool 1 click or <code>Ctrl+K</code> away.</p>
-        </div>
-
-        <!-- Instant Showcase Presets Bar -->
-        <div class="preview-controls-bar" role="group" aria-label="Desktop UI Preview Presets">
-            <button type="button" id="preset-minimalist-btn" class="preview-pill-btn active" onclick="setPreviewMinimalist(true)">◌ Minimalist Chrome</button>
-            <button type="button" id="preset-fullchrome-btn" class="preview-pill-btn" onclick="setPreviewMinimalist(false)">⊞ Full Studio Chrome</button>
-            <button type="button" class="preview-pill-btn" onclick="applyWebTheme('light', true)">☀ Warm Paper</button>
-            <button type="button" class="preview-pill-btn" onclick="applyWebTheme('dark', true)">☾ Midnight Slate</button>
-            <button type="button" class="preview-pill-btn" onclick="applyWebTheme('sepia', true)">▤ Book Sepia</button>
-            <button type="button" class="preview-pill-btn" onclick="togglePreviewInspector()">◨ Offline AI &amp; Inspector</button>
-            <button type="button" class="preview-pill-btn" onclick="openWebCommandPalette()">⌘K Command Palette</button>
+        <div id="playground-intro-header" style="text-align: center; margin-bottom: 16px;">
+            <h2 style="font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 6px; color: var(--text-strong);" data-i18n="showcase_heading">Full Interactive Desktop UI Preview</h2>
+            <p style="color: var(--text-muted); font-size: 0.98rem; max-width: 720px; margin: 0 auto;">Opens cleanly into <strong>Academic Focus Mode</strong> (4 core tabs). Reveal any specialist module in 1 click via <strong>+ Tools ▾</strong> or <code>Ctrl+K</code>.</p>
         </div>
 
         <!-- Wave I: Workspace Focus Presets Pill Bar & Distraction-Free Focus Controls -->
         <div class="wi-focus-presets-bar" id="web-focus-presets-bar" role="toolbar" aria-label="Workspace Focus Presets">
             <div class="wi-focus-presets-group" role="group" aria-label="Workspace Focus Modes">
-                <span class="wi-focus-label" data-i18n="wi_focus_label">Workspace Focus:</span>
-                <button type="button" id="focus-preset-academic_latex" class="wi-focus-pill" data-focus-preset="academic_latex" aria-pressed="false" onclick="applyWebFocusPreset('academic_latex')" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</button>
-                <button type="button" id="focus-preset-novel_scrivener" class="wi-focus-pill" data-focus-preset="novel_scrivener" aria-pressed="false" onclick="applyWebFocusPreset('novel_scrivener')" data-i18n="wi_preset_novel_scrivener">Novel &amp; Scrivener</button>
-                <button type="button" id="focus-preset-data_sql_notebooks" class="wi-focus-pill" data-focus-preset="data_sql_notebooks" aria-pressed="false" onclick="applyWebFocusPreset('data_sql_notebooks')" data-i18n="wi_preset_data_sql_notebooks">Data, SQL &amp; Notebooks</button>
-                <button type="button" id="focus-preset-office_suite" class="wi-focus-pill" data-focus-preset="office_suite" aria-pressed="false" onclick="applyWebFocusPreset('office_suite')" data-i18n="wi_preset_office_suite">Office Suite</button>
-                <button type="button" id="focus-preset-full_studio" class="wi-focus-pill active" data-focus-preset="full_studio" aria-pressed="true" onclick="applyWebFocusPreset('full_studio')" data-i18n="wi_preset_full_studio">Full Studio</button>
+                <span class="wi-focus-label" data-i18n="wi_focus_label">Workspace:</span>
+                <button type="button" id="focus-preset-academic_focus" class="wi-focus-pill active" data-focus-preset="academic_focus" aria-pressed="true" onclick="applyWebFocusPreset('academic_focus')" title="Calm 4-tab academic workspace (Write, LaTeX, Data &amp; Figures, References)" data-i18n="wi_preset_academic_focus">Academic Focus</button>
+                <button type="button" id="focus-preset-zen_writer" class="wi-focus-pill" data-focus-preset="zen_writer" aria-pressed="false" onclick="applyWebFocusPreset('zen_writer')" title="Distraction-free single-tab editor" data-i18n="wi_preset_zen_writer">Zen Writer</button>
+                <button type="button" id="focus-preset-academic_latex" class="wi-focus-pill" data-focus-preset="academic_latex" aria-pressed="false" onclick="applyWebFocusPreset('academic_latex')" data-i18n="wi_preset_academic_latex">Academic+</button>
+                <button type="button" id="focus-preset-novel_scrivener" class="wi-focus-pill" data-focus-preset="novel_scrivener" aria-pressed="false" onclick="applyWebFocusPreset('novel_scrivener')" data-i18n="wi_preset_novel_scrivener">Fiction &amp; BookSpine</button>
+                <button type="button" id="focus-preset-data_sql_notebooks" class="wi-focus-pill" data-focus-preset="data_sql_notebooks" aria-pressed="false" onclick="applyWebFocusPreset('data_sql_notebooks')" data-i18n="wi_preset_data_sql_notebooks">Data &amp; KernelPad</button>
+                <button type="button" id="focus-preset-office_suite" class="wi-focus-pill" data-focus-preset="office_suite" aria-pressed="false" onclick="applyWebFocusPreset('office_suite')" data-i18n="wi_preset_office_suite">CodexPage &amp; Decks</button>
+                <button type="button" id="focus-preset-full_studio" class="wi-focus-pill" data-focus-preset="full_studio" aria-pressed="false" onclick="applyWebFocusPreset('full_studio')" data-i18n="wi_preset_full_studio">Full Suite</button>
             </div>
             <div class="wi-focus-utilities">
-                <span class="wi-focus-count-badge" id="web-focus-preset-count" title="Visible Studio Modules">14/14</span>
+                <span class="wi-focus-count-badge" id="web-focus-preset-count" title="Visible Studio Modules">4/14</span>
                 <button type="button" id="btn-web-fullscreen-focus" class="wi-action-pill" aria-pressed="false" onclick="toggleWebFullScreenFocus()" title="Collapse Hero banner &amp; expand Studio into distraction-free focus mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
                 <button type="button" id="btn-web-welcome-hub" class="wi-action-pill" onclick="openWebWelcomeHub()" title="Open Quick-Start Focus Launcher &amp; Starter Templates" data-i18n="wi_quick_start_btn">Quick-Start</button>
-                <button type="button" id="btn-web-shortcuts-help" class="wi-action-pill" onclick="openWebShortcutCheatSheet()" title="Ask LocalMuse AI Help, 36-Prompt Cookbook &amp; Keyboard Shortcuts (Press ? outside text inputs)" data-i18n="wi_shortcuts_btn">? Help</button>
+                <button type="button" id="btn-web-shortcuts-help" class="wi-action-pill" onclick="openWebShortcutCheatSheet()" title="Ask ScribeMind AI Help, 36-Prompt Cookbook &amp; Keyboard Shortcuts (Press ? outside text inputs)" data-i18n="wi_shortcuts_btn">? Help</button>
             </div>
         </div>
 
-        <!-- Wave I: Calm Quick-Start Welcome Strip -->
-        <div class="wi-quickstart-strip" id="web-quickstart-strip" role="region" aria-label="Quick-Start Templates and Offline Readiness">
-            <div class="wi-quickstart-strip-left">
-                <span class="wi-offline-pill"><span class="wi-offline-dot" aria-hidden="true"></span><span data-i18n="wi_welcome_offline_ready">100% Offline Ready · Zero CDN · Local Auto-Save</span></span>
-                <div class="wi-strip-quick-links">
-                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('phd_thesis')" data-i18n="wi_tpl_phd_thesis">PhD Thesis</button>
-                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('journal_manuscript')" data-i18n="wi_tpl_journal_ms">Journal Manuscript</button>
-                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('novel_chapter')" data-i18n="wi_tpl_novel_ch">Novel Chapter</button>
-                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('data_sql_analysis')" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</button>
-                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('slide_deck')" data-i18n="wi_tpl_slide_deck">Slide Deck</button>
+        <!-- Secondary Display Options & Starter Templates (Collapsed by Default for Calm Chrome) -->
+        <details class="mw-studio-extra-bar">
+            <summary>Quick-start templates, chrome density &amp; theme controls</summary>
+            <!-- Instant Showcase Presets Bar -->
+            <div class="preview-controls-bar" role="group" aria-label="Desktop UI Preview Presets" style="margin-bottom:8px;">
+                <button type="button" id="preset-minimalist-btn" class="preview-pill-btn active" onclick="setPreviewMinimalist(true)">◌ Minimalist Chrome</button>
+                <button type="button" id="preset-fullchrome-btn" class="preview-pill-btn" onclick="setPreviewMinimalist(false)">⊞ Full Studio Chrome</button>
+                <button type="button" class="preview-pill-btn" onclick="applyWebTheme('light', true)">☀ Warm Paper</button>
+                <button type="button" class="preview-pill-btn" onclick="applyWebTheme('dark', true)">☾ Midnight Slate</button>
+                <button type="button" class="preview-pill-btn" onclick="applyWebTheme('sepia', true)">▤ Book Sepia</button>
+                <button type="button" class="preview-pill-btn" onclick="togglePreviewInspector()">◨ Offline AI &amp; Inspector</button>
+                <button type="button" class="preview-pill-btn" onclick="openWebCommandPalette()">⌘K Command Palette</button>
+            </div>
+
+            <!-- Wave I: Calm Quick-Start Welcome Strip -->
+            <div class="wi-quickstart-strip" id="web-quickstart-strip" role="region" aria-label="Quick-Start Templates and Offline Readiness">
+                <div class="wi-quickstart-strip-left">
+                    <span class="wi-offline-pill"><span class="wi-offline-dot" aria-hidden="true"></span><span data-i18n="wi_welcome_offline_ready">100% Offline Ready · Zero CDN · Local Auto-Save</span></span>
+                    <div class="wi-strip-quick-links">
+                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('phd_thesis')" data-i18n="wi_tpl_phd_thesis">PhD Thesis</button>
+                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('journal_manuscript')" data-i18n="wi_tpl_journal_ms">Journal Manuscript</button>
+                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('novel_chapter')" data-i18n="wi_tpl_novel_ch">Novel Chapter</button>
+                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('data_sql_analysis')" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</button>
+                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('slide_deck')" data-i18n="wi_tpl_slide_deck">Slide Deck</button>
+                    </div>
+                </div>
+                <div style="display:inline-flex; align-items:center; gap:6px;">
+                    <button type="button" class="wi-tpl-chip" onclick="openWebWelcomeHub()" data-i18n="wi_quick_start_btn">Quick-Start</button>
+                    <button type="button" class="wi-tpl-chip" onclick="dismissWebQuickStartStrip(true)" data-i18n="wi_welcome_dismiss">Dismiss</button>
                 </div>
             </div>
-            <div style="display:inline-flex; align-items:center; gap:6px;">
-                <button type="button" class="wi-tpl-chip" onclick="openWebWelcomeHub()" data-i18n="wi_quick_start_btn">Quick-Start</button>
-                <button type="button" class="wi-tpl-chip" onclick="dismissWebQuickStartStrip(true)" data-i18n="wi_welcome_dismiss">Dismiss</button>
-            </div>
-        </div>
+        </details>
 
         <div class="studio-preview is-minimalist" id="desktop-studio-preview">
-            <!-- Wave N CipherGate Client-Side Lock Overlay -->
-            <div class="wn-studio-lock-overlay" id="wn-studio-lock-overlay" role="dialog" aria-modal="true" aria-label="CipherGate Workspace Lock">
+            <!-- Wave N KeystoneLock Client-Side Lock Overlay -->
+            <div class="wn-studio-lock-overlay" id="wn-studio-lock-overlay" role="dialog" aria-modal="true" aria-label="KeystoneLock Workspace Lock">
                 <div class="wn-lock-card">
                     <div style="font-size:1.8rem;">🔒</div>
-                    <h3 style="margin:0; color:var(--text-strong);">CipherGate Workspace Locked</h3>
+                    <h3 style="margin:0; color:var(--text-strong);">KeystoneLock Workspace Locked</h3>
                     <p style="margin:0; font-size:0.82rem; color:var(--text-muted);">Protected client-side with PBKDF2-SHA256 (zero plaintext stored).</p>
                     <input type="password" id="wn-overlay-pw-input" class="wn-input" placeholder="Enter project password to unlock..." onkeydown="if(event.key==='Enter') wnUnlockFromOverlay()">
                     <div id="wn-overlay-err" style="font-size:0.76rem; color:#e11d48; min-height:16px;"></div>
@@ -4304,20 +4311,20 @@
                     <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json" style="display:none" onchange="handleLocalFileInputChange(event)">
                     <input type="file" id="wn-image-file-input" accept="image/*" style="display:none" onchange="handleWebInsertImageFileChange(event)">
                     <button type="button" class="studio-io-btn mobile-drawer-btn" id="btn-mobile-drawer-toggle" onclick="toggleMobileBinderDrawer()" aria-label="Toggle mobile binder drawer">☰ Binder</button>
-                    <button type="button" class="studio-io-btn" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="Atlas Explorer — Open Project Files &amp; Nested Directory Tree (Ctrl+Alt+E)" aria-label="Project Files" data-i18n="m2_topbar_files">🗂 Project Files</button>
+                    <button type="button" class="studio-io-btn" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="FileCompass — Open Project Files &amp; Nested Directory Tree (Ctrl+Alt+E)" aria-label="Project Files" data-i18n="m2_topbar_files">🗂 Project Files</button>
                     <button type="button" class="studio-io-btn" id="studio-cmd-trigger" onclick="openWebCommandPalette()" title="Open Universal Command Palette (Ctrl+K)" data-i18n="cmd_palette">⌘K Commands</button>
                     <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk" data-i18n="open_file">📂 Open File</button>
                     <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk" data-i18n="save_file">💾 Save File</button>
                     <button type="button" class="studio-io-btn" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save large offline project snapshot to browser IndexedDB (with localStorage fallback)" aria-label="Save snapshot to IndexedDB">🗄️ IndexedDB Save</button>
-                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="ShieldScan — Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, PAT/SUBJ/MRN/SAMPLE/CASE IDs, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
-                    <button type="button" class="studio-io-btn" id="btn-phishing-scan" onclick="openPhishingScannerModal()" title="ShieldScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner" aria-label="Scan for phishing links" data-i18n="wn_shieldscan_btn">🎣 ShieldScan</button>
-                    <button type="button" class="studio-io-btn" id="btn-project-password-gate" onclick="openProjectPasswordGateModal()" title="CipherGate — PBKDF2-SHA256 Project Password Gate" aria-label="Project Password Gate" data-i18n="wn_ciphergate_btn">🔒 CipherGate</button>
-                    <button type="button" class="studio-io-btn" id="btn-web-doctor" onclick="openOfflineDoctorModal()" title="CareKit — Offline System Doctor &amp; Troubleshooter" aria-label="CareKit Offline Doctor" data-i18n="wn_doctor_btn">🩺 CareKit Doctor</button>
-                    <button type="button" class="studio-io-btn" id="btn-flowsketch-smartart" onclick="openFlowSketchSmartArtModal()" title="FlowSketch — SmartArt Visual Gallery (9 Geometric Vector Layouts)" aria-label="FlowSketch SmartArt Gallery">✦ FlowSketch SmartArt</button>
+                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="SentinelScan — Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, PAT/SUBJ/MRN/SAMPLE/CASE IDs, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
+                    <button type="button" class="studio-io-btn" id="btn-phishing-scan" onclick="openPhishingScannerModal()" title="SentinelScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner" aria-label="Scan for phishing links" data-i18n="wn_shieldscan_btn">🎣 SentinelScan</button>
+                    <button type="button" class="studio-io-btn" id="btn-project-password-gate" onclick="openProjectPasswordGateModal()" title="KeystoneLock — PBKDF2-SHA256 Project Password Gate" aria-label="Project Password Gate" data-i18n="wn_ciphergate_btn">🔒 KeystoneLock</button>
+                    <button type="button" class="studio-io-btn" id="btn-web-doctor" onclick="openOfflineDoctorModal()" title="HealthBeacon — Offline System Doctor &amp; Troubleshooter" aria-label="HealthBeacon Offline Doctor" data-i18n="wn_doctor_btn">🩺 HealthBeacon Doctor</button>
+                    <button type="button" class="studio-io-btn" id="btn-flowsketch-smartart" onclick="openFlowSketchSmartArtModal()" title="Schematica — SmartArt Visual Gallery (9 Geometric Vector Layouts)" aria-label="Schematica SmartArt Gallery">✦ Schematica SmartArt</button>
                     <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
                     <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
                     <button type="button" class="studio-io-btn" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" title="Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
-                    <button type="button" class="studio-io-btn" id="studio-shortcuts-btn" onclick="openWebShortcutCheatSheet()" title="Ask LocalMuse AI Help, 36-Prompt Cookbook &amp; Keyboard Shortcuts (?)" aria-label="Open LocalMuse AI Help and Keyboard Shortcuts">? Help</button>
+                    <button type="button" class="studio-io-btn" id="studio-shortcuts-btn" onclick="openWebShortcutCheatSheet()" title="Ask ScribeMind AI Help, 36-Prompt Cookbook &amp; Keyboard Shortcuts (?)" aria-label="Open ScribeMind AI Help and Keyboard Shortcuts">? Help</button>
                     <button type="button" class="studio-io-btn" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts &amp; demo content to defaults" aria-label="Reset demo content to defaults" data-i18n="reset_demo">↺ Reset Demo</button>
                 </div>
             </div>
@@ -4501,20 +4508,44 @@
 
                     <!-- Grouped Workspace Sub-Tabs (Proprietary Module Taxonomy; format badges in tooltips) -->
                     <div class="studio-tabs" role="tablist" aria-label="Multi-Writer Studio Modules">
-                        <button class="studio-tab-btn active" data-ws="write" data-tab="editor" role="tab" aria-selected="true" title="InkFlow — Live Markdown &amp; Math (.md)" onclick="showStudioTab('editor')">InkFlow</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="latex" role="tab" aria-selected="false" title="Typeset Studio — LaTeX Typesetting &amp; Multi-File Projects (.tex / .zip)" onclick="showStudioTab('latex')">Typeset Studio</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="docx" role="tab" aria-selected="false" title="Folio Canvas — Paginated Word &amp; LibreOffice Layout (.docx / .odt)" onclick="showStudioTab('docx')">Folio Canvas</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="chapters" role="tab" aria-selected="false" title="CastBook — Story Bible, Scenes &amp; Chapters (.scriv)" onclick="showStudioTab('chapters')">CastBook</button>
-                        <button class="studio-tab-btn" data-ws="write" data-tab="slides" role="tab" aria-selected="false" title="SlideCraft — Presentation Decks &amp; Speaker Notes (.pptx / Beamer)" onclick="showStudioTab('slides')">SlideCraft</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="corkboard" role="tab" aria-selected="false" title="QuillBinder — Corkboard &amp; Binder Index Cards (.scriv)" onclick="showStudioTab('corkboard')">QuillBinder</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="plottr" role="tab" aria-selected="false" title="ArcBoard — 2D Plotlines &amp; Narrative Timeline" onclick="showStudioTab('plottr')">ArcBoard</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="snowflake" role="tab" aria-selected="false" title="FractalPlan — 10-Step Story Architecture Wizard" onclick="showStudioTab('snowflake')">FractalPlan</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="cite" data-tab="zotero" role="tab" aria-selected="false" title="CiteVault — Offline Reference &amp; Citation Manager (.bib / .ris)" onclick="showStudioTab('zotero')">CiteVault</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="datastudio" role="tab" aria-selected="false" title="GridCalc, QueryForge &amp; VectorPlot — Spreadsheets, SQL &amp; Charts (.xlsx / .csv)" onclick="showStudioTab('datastudio')">GridCalc &amp; VectorPlot</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="notebook" role="tab" aria-selected="false" title="LabBench — Offline Python/R/SQL Notebook Studio (.ipynb)" onclick="showStudioTab('notebook')">LabBench</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="knime" role="tab" aria-selected="false" title="DataLoom — Visual ETL &amp; Analytical DAG Pipeline" onclick="showStudioTab('knime')">DataLoom</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="assetshelf" role="tab" aria-selected="false" title="TabulaPress &amp; VectorPlot — Figures &amp; Booktabs Tables Shelf" onclick="showStudioTab('assetshelf')">TabulaPress Shelf</button>
-                        <button class="studio-tab-btn ws-hidden" data-ws="review" data-tab="diff" role="tab" aria-selected="false" title="ChronoDiff — Local Git, Visual Diff &amp; Snapshots" onclick="showStudioTab('diff')">ChronoDiff</button>
+                        <button class="studio-tab-btn active" data-ws="write" data-tab="editor" role="tab" aria-selected="true" title="VellumMark — Live Markdown &amp; Math (.md)" onclick="showStudioTab('editor')">VellumMark</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="latex" role="tab" aria-selected="false" title="TeXAtelier — LaTeX Typesetting &amp; Multi-File Projects (.tex / .zip)" onclick="showStudioTab('latex')">TeXAtelier</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="docx" role="tab" aria-selected="false" title="CodexPage — Paginated Word &amp; LibreOffice Layout (.docx / .odt)" onclick="showStudioTab('docx')">CodexPage</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="chapters" role="tab" aria-selected="false" title="PersonaIndex — Story Bible, Scenes &amp; Chapters (.scriv)" onclick="showStudioTab('chapters')">PersonaIndex</button>
+                        <button class="studio-tab-btn" data-ws="write" data-tab="slides" role="tab" aria-selected="false" title="PodiumStage — Presentation Decks &amp; Speaker Notes (.pptx / Beamer)" onclick="showStudioTab('slides')">PodiumStage</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="corkboard" role="tab" aria-selected="false" title="BookSpine — Corkboard &amp; Binder Index Cards (.scriv)" onclick="showStudioTab('corkboard')">BookSpine</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="plottr" role="tab" aria-selected="false" title="ThreadLine — 2D Plotlines &amp; Narrative Timeline" onclick="showStudioTab('plottr')">ThreadLine</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="plan" data-tab="snowflake" role="tab" aria-selected="false" title="SeedOutline — 10-Step Story Architecture Wizard" onclick="showStudioTab('snowflake')">SeedOutline</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="cite" data-tab="zotero" role="tab" aria-selected="false" title="BiblioDesk — Offline Reference &amp; Citation Manager (.bib / .ris)" onclick="showStudioTab('zotero')">BiblioDesk</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="datastudio" role="tab" aria-selected="false" title="CellMatrix, StrataSQL &amp; ChromaPlot — Spreadsheets, SQL &amp; Charts (.xlsx / .csv)" onclick="showStudioTab('datastudio')">CellMatrix &amp; ChromaPlot</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="notebook" role="tab" aria-selected="false" title="KernelPad — Offline Python/R/SQL Notebook Studio (.ipynb)" onclick="showStudioTab('notebook')">KernelPad</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="knime" role="tab" aria-selected="false" title="NodeStream — Visual ETL &amp; Analytical DAG Pipeline" onclick="showStudioTab('knime')">NodeStream</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="data" data-tab="assetshelf" role="tab" aria-selected="false" title="Tabularium &amp; ChromaPlot — Figures &amp; Booktabs Tables Shelf" onclick="showStudioTab('assetshelf')">Tabularium Shelf</button>
+                        <button class="studio-tab-btn ws-hidden" data-ws="review" data-tab="diff" role="tab" aria-selected="false" title="DeltaTrace — Local Git, Visual Diff &amp; Snapshots" onclick="showStudioTab('diff')">DeltaTrace</button>
+                        <div class="mw-tools-drawer-wrap">
+                            <button type="button" id="btn-mw-tools-drawer" class="mw-tools-drawer-btn" aria-expanded="false" aria-controls="mw-tools-drawer-popover" onclick="toggleWebToolsDrawer(event)" title="Reveal specialist modules on demand without leaving Focus Mode">+ Tools ▾</button>
+                            <div id="mw-tools-drawer-popover" class="mw-tools-drawer-popover" role="menu" aria-label="Specialist Studio Modules">
+                                <div class="mw-tools-group">
+                                    <div class="mw-tools-heading">Publishing &amp; Slides</div>
+                                    <button type="button" class="mw-tools-item" onclick="openToolFromWebDrawer('docx')"><span>CodexPage — Word &amp; ODT Layout</span><span>.docx</span></button>
+                                    <button type="button" class="mw-tools-item" onclick="openToolFromWebDrawer('slides')"><span>PodiumStage — Slides &amp; Beamer</span><span>.pptx</span></button>
+                                    <button type="button" class="mw-tools-item" onclick="openToolFromWebDrawer('assetshelf')"><span>Tabularium — Tables &amp; Figures Shelf</span><span>Booktabs</span></button>
+                                </div>
+                                <div class="mw-tools-group">
+                                    <div class="mw-tools-heading">Fiction &amp; Narrative</div>
+                                    <button type="button" class="mw-tools-item" onclick="openToolFromWebDrawer('chapters')"><span>PersonaIndex — Story Bible &amp; Scenes</span><span>.yw7</span></button>
+                                    <button type="button" class="mw-tools-item" onclick="openToolFromWebDrawer('corkboard')"><span>BookSpine — Corkboard &amp; Cards</span><span>.scriv</span></button>
+                                    <button type="button" class="mw-tools-item" onclick="openToolFromWebDrawer('plottr')"><span>ThreadLine — 2D Plotlines</span><span>Timeline</span></button>
+                                    <button type="button" class="mw-tools-item" onclick="openToolFromWebDrawer('snowflake')"><span>SeedOutline — 10-Step Architecture</span><span>Outline</span></button>
+                                </div>
+                                <div class="mw-tools-group">
+                                    <div class="mw-tools-heading">Notebooks, ETL &amp; Versioning</div>
+                                    <button type="button" class="mw-tools-item" onclick="openToolFromWebDrawer('notebook')"><span>KernelPad — Python/R/SQL Notebooks</span><span>.ipynb</span></button>
+                                    <button type="button" class="mw-tools-item" onclick="openToolFromWebDrawer('knime')"><span>NodeStream — Visual ETL DAG</span><span>Pipeline</span></button>
+                                    <button type="button" class="mw-tools-item" onclick="openToolFromWebDrawer('diff')"><span>DeltaTrace — Visual Diff &amp; Git</span><span>Diff</span></button>
+                                </div>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- 2-Zone Shared + Dynamic Contextual Module Taskbar (Zero inline onclick=) -->
@@ -4525,8 +4556,8 @@
                             <button type="button" class="mw-tb-btn" data-tb-action="redo" title="Redo in active editor (Ctrl+Y)">↪ Redo</button>
                             <button type="button" class="mw-tb-btn" data-tb-action="palette" title="Universal Command Palette (Ctrl+K)">⌘K Palette</button>
                             <button type="button" class="mw-tb-btn" data-tb-action="export_active" title="Export deliverable for active module">⬇ Export Active</button>
-                            <button type="button" class="mw-tb-btn mw-tb-ai" data-tb-action="localmuse" title="Open LocalMuse AI Workspace (67 Skills)">✦ LocalMuse AI</button>
-                            <button type="button" class="mw-tb-btn" data-tb-action="help" title="Ask LocalMuse Help, 36-Prompt Cookbook &amp; Shortcuts (?)">? Help</button>
+                            <button type="button" class="mw-tb-btn mw-tb-ai" data-tb-action="localmuse" title="Open ScribeMind AI Workspace (67 Skills)">✦ ScribeMind AI</button>
+                            <button type="button" class="mw-tb-btn" data-tb-action="help" title="Ask ScribeMind Help, 36-Prompt Cookbook &amp; Shortcuts (?)">? Help</button>
                         </div>
                         <div class="mw-taskbar-divider" aria-hidden="true"></div>
                         <div id="web-taskbar-context" class="mw-taskbar-context" role="group" aria-label="Contextual Module Controls" data-active-module="editor"></div>
@@ -4544,7 +4575,7 @@
                         <button type="button" id="btn-md-pagenum-break" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertPageNumberDirective('roman', 1, 'markdown')" title="Insert per-section page numbering directive (/pagenumber)">🔢 Page Numbering</button>
                         <button type="button" id="btn-md-table-builder" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openComplexTableBuilderModal('markdown')" title="Open Visual Complex Table Builder (merge/split, \diagbox, footnotes)">▦ Table Builder</button>
                         <button type="button" id="btn-md-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('markdown')" title="Insert Image / Picture from file with Short LOF Header &amp; Caption" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
-                        <button type="button" id="btn-md-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('markdown')" title="Open FlowSketch SmartArt Visual Gallery (9 Geometric Vector Layouts)">✦ SmartArt</button>
+                        <button type="button" id="btn-md-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('markdown')" title="Open Schematica SmartArt Visual Gallery (9 Geometric Vector Layouts)">✦ SmartArt</button>
                         <button type="button" id="btn-md-svg-annotator" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openSvgAnnotatorModal('mermaid')" title="Open Interactive Offline SVG Figure Annotator">🎨 SVG Annotator</button>
 <!-- {{WAVE_K_MD_TOOLBAR}} -->
                         <span class="slash-cmd-hint" title="Type /landscape, /portrait, /pagenumber, or /mermaid then press Enter or Tab">Slash: /landscape · /portrait · /pagenumber · /mermaid</span>
@@ -4601,7 +4632,7 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{equation}\n  T = \\frac{\\hbar c^3}{8\\pi G M k_B}\n\\label{eq:hawking}\n\\end{equation}\n')">∑ Equation</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSnippet('\n\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{diagram.png}\n  \\caption{Simulation Results}\n  \\label{fig:sim}\n\\end{figure}\n')">🖼️ Figure</button>
                         <button type="button" id="btn-latex-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('latex')" title="Insert Image / Picture from file with \caption[LOF]{Full Caption}" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
-                        <button type="button" id="btn-latex-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('latex')" title="Open FlowSketch SmartArt Visual Gallery for Typeset Studio">✦ SmartArt</button>
+                        <button type="button" id="btn-latex-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('latex')" title="Open Schematica SmartArt Visual Gallery for TeXAtelier">✦ SmartArt</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertLatexSubfiguresSnippet()">⊞ Subfigures</button>
                         <button type="button" id="btn-latex-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'latex')" title="Insert pdflscape \begin{landscape} section (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-latex-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'latex')" title="Insert \end{landscape} return to portrait (/portrait)">↕ Portrait</button>
@@ -4650,7 +4681,7 @@ Edit this live markdown text to test real-time preview rendering!</textarea>
                         <span class="platform-chip" style="padding:2px 7px; font-size:0.78rem;" onclick="insertLatexSnippet('\\ge')">≥</span>
                     </div>
 
-                    <!-- 3-Source Thesis Compiler (Typeset Studio <-> multiwriter thesis CLI Parity) -->
+                    <!-- 3-Source Thesis Compiler (TeXAtelier <-> multiwriter thesis CLI Parity) -->
                     <div id="mw-thesis-compiler-bar" class="mw-thesis-bar" role="region" aria-label="3-Source Thesis Compiler and CLI Parity Controls">
                         <div class="mw-thesis-row">
                             <span style="font-weight:800; color:var(--text-strong);">🎓 3-Source Thesis Compiler</span>
@@ -4784,7 +4815,7 @@ As established in quantum field theory \cite{hawking1974}, the Hawking temperatu
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n1. ', '')">1. Number</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n| Metric | Baseline | Proposed |\n| :--- | :--- | :--- |\n| Latency | 45ms | 12ms |\n', '')">▦ Table</button>
                         <button type="button" id="btn-docx-insert-image" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openWebInsertImageModal('docx')" title="Insert Image / Picture from file with Short LOF Header &amp; Caption" data-i18n="wn_insert_image_btn">🖼 Insert Image</button>
-                        <button type="button" id="btn-docx-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('docx')" title="Open FlowSketch SmartArt Visual Gallery for Folio Canvas">✦ SmartArt</button>
+                        <button type="button" id="btn-docx-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openFlowSketchSmartArtModal('docx')" title="Open Schematica SmartArt Visual Gallery for CodexPage">✦ SmartArt</button>
                         <button class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertDocxTag('\n\n---pagebreak---\n\n', '')">✂ Page Break</button>
                         <button type="button" id="btn-docx-landscape-break" class="section-break-btn" onclick="insertSectionBreak('landscape', 'docx')" title="Insert Landscape Page Section Break (/landscape)">⇄ Landscape</button>
                         <button type="button" id="btn-docx-portrait-break" class="section-break-btn portrait-btn" onclick="insertSectionBreak('portrait', 'docx')" title="Insert Portrait Page Section Break (/portrait)">↕ Portrait</button>
@@ -5553,7 +5584,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                         </select>
 <!-- {{WAVE_K_SLIDES_CONTROLS}} -->
                         <button type="button" id="btn-export-web-pptx" class="copy-btn" style="padding:4px 10px; font-size:0.78rem; background:var(--primary-soft); border:1px solid var(--primary-border); color:var(--primary); font-weight:600;" onclick="exportWebSlidesPptx()">⬇ Export .pptx</button>
-                        <button type="button" id="btn-slides-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="openFlowSketchSmartArtModal('slides')" title="Insert FlowSketch SmartArt Vector Diagram into SlideCraft">✦ SmartArt</button>
+                        <button type="button" id="btn-slides-smartart" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="openFlowSketchSmartArtModal('slides')" title="Insert Schematica SmartArt Vector Diagram into PodiumStage">✦ SmartArt</button>
                         <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.78rem;" onclick="pushWebSlidesToMarkdown()">📝 Push to Markdown</button>
                         <span id="web-slide-counter" style="font-size:0.76rem; color:var(--text-muted); margin-left:auto;">Slide 1 / 1</span>
                     </div>
@@ -5640,22 +5671,22 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                     </div>
                     <div class="inspector-pane" id="insp-pane-ai">
                         <div class="inspector-card mw-lm-shell">
-                            <!-- Clean Minimalist LocalMuse Header -->
+                            <!-- Clean Minimalist ScribeMind Header -->
                             <div class="mw-lm-header">
                                 <div style="display:flex; align-items:center; gap:5px; min-width:0;">
-                                    <span style="font-weight:800; color:var(--text-strong); font-size:0.84rem;">✦ LocalMuse</span>
+                                    <span style="font-weight:800; color:var(--text-strong); font-size:0.84rem;">✦ ScribeMind</span>
                                     <span class="lm-pill lm-pill-primary" id="lm-skill-count-badge">67 Skills · A–K</span>
                                 </div>
                                 <div class="mw-lm-header-actions">
                                     <button type="button" id="mw-lm-btn-watermarks" class="mw-lm-icon-btn" data-lm-ui="open_watermark_panel" title="Open Zero-LLM 4-Layer AI Forensics, C2PA v2.5 &amp; UK-English Humaniser Panel">🛡 Forensics</button>
                                     <button type="button" id="mw-lm-btn-skills-drawer" class="mw-lm-icon-btn" data-lm-ui="toggle_skills" title="Auto-Route / Pin any of 67 Skills">⚙ Skills</button>
-                                    <button type="button" id="mw-lm-btn-new-chat" class="mw-lm-icon-btn" data-lm-ui="new_chat" title="Start a clean LocalMuse conversation">＋ New</button>
+                                    <button type="button" id="mw-lm-btn-new-chat" class="mw-lm-icon-btn" data-lm-ui="new_chat" title="Start a clean ScribeMind conversation">＋ New</button>
                                 </div>
                             </div>
 
                             <!-- On-Demand Collapsible 67-Skill Picker & Auto-Route Drawer (keeps main canvas clean) -->
                             <div id="mw-lm-skills-drawer" class="mw-lm-skills-drawer" hidden>
-                                <select id="lm-suite-filter" class="lm-select" aria-label="Filter LocalMuse Suites A to K">
+                                <select id="lm-suite-filter" class="lm-select" aria-label="Filter ScribeMind Suites A to K">
                                     <option value="ALL">All Suites A–K (67 Skills · Always-On Auto-Router)</option>
                                     <option value="A">Suite A — App Mastery &amp; Runtime (6)</option>
                                     <option value="B">Suite B — Architecture &amp; Coherence (6)</option>
@@ -5669,10 +5700,10 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                                     <option value="J">Suite J — Fiction &amp; Screenplay Craft (14)</option>
                                     <option value="K">Suite K — Domain-Specialist Coaches (5)</option>
                                 </select>
-                                <select id="lm-skill-pin-select" class="lm-select" aria-label="Auto-Route or Pin any of 67 LocalMuse Skills">
+                                <select id="lm-skill-pin-select" class="lm-select" aria-label="Auto-Route or Pin any of 67 ScribeMind Skills">
                                     <option value="">✨ Auto-Route (Always-On · Top-3 of 67 Skills)</option>
                                 </select>
-                                <div id="lm-routed-chips" class="lm-routed-chips" aria-label="Auto-Routed LocalMuse Skills"></div>
+                                <div id="lm-routed-chips" class="lm-routed-chips" aria-label="Auto-Routed ScribeMind Skills"></div>
                             </div>
 
                             <!-- Clean Conversational Canvas (Empty-State Starter Cards + Thread) -->
@@ -5695,7 +5726,7 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                                         </button>
                                         <button type="button" class="mw-lm-starter-card" data-lm-starter="Scan draft for POPIA privacy IDs, personal paths, and leaked secrets">
                                             <span class="mw-lm-starter-title">🛡 POPIA &amp; Privacy</span>
-                                            <span class="mw-lm-starter-desc">Zero-leak pre-export ShieldScan</span>
+                                            <span class="mw-lm-starter-desc">Zero-leak pre-export SentinelScan</span>
                                         </button>
                                     </div>
                                 </div>
@@ -5719,21 +5750,21 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                             </div>
 
                             <!-- Live / Slash-Command Popup (36 Prompts Suites A-K) -->
-                            <div id="mw-lm-slash-menu" class="mw-lm-slash-menu" role="listbox" aria-label="LocalMuse 36-Prompt Slash Cookbook" hidden></div>
+                            <div id="mw-lm-slash-menu" class="mw-lm-slash-menu" role="listbox" aria-label="ScribeMind 36-Prompt Slash Cookbook" hidden></div>
 
                             <!-- Elevated Rounded Bottom Pill Composer -->
                             <div id="mw-lm-pill-composer" class="mw-lm-pill-composer">
                                 <div id="mw-lm-context-chips" class="mw-lm-context-chips" aria-label="Attached Module Context"></div>
                                 <div id="mw-lm-context-popover" class="mw-lm-context-popover" hidden></div>
-                                <textarea id="lm-prompt-input" class="mw-lm-pill-textarea" rows="2" placeholder="Ask LocalMuse anything... Type / for 36-prompt Cookbook (Enter sends, Shift+Enter newline)"></textarea>
+                                <textarea id="lm-prompt-input" class="mw-lm-pill-textarea" rows="2" placeholder="Ask ScribeMind anything... Type / for 36-prompt Cookbook (Enter sends, Shift+Enter newline)"></textarea>
                                 <div class="mw-lm-pill-bar">
                                     <div class="mw-lm-pill-tools">
-                                        <button type="button" id="mw-lm-btn-context" class="mw-lm-icon-btn" data-lm-ui="toggle_context" title="Attach Module Context (InkFlow, Folio Canvas, Typeset, GridCalc, CiteVault, QuillBinder)">＋ Context</button>
+                                        <button type="button" id="mw-lm-btn-context" class="mw-lm-icon-btn" data-lm-ui="toggle_context" title="Attach Module Context (VellumMark, CodexPage, Typeset, CellMatrix, BiblioDesk, BookSpine)">＋ Context</button>
                                         <button type="button" id="mw-lm-btn-build" class="mw-lm-icon-btn" data-lm-ui="toggle_builder" title="Toggle Inline Dynamic Prompt Builder">✦ Build</button>
                                         <button type="button" id="mw-lm-btn-slash" class="mw-lm-icon-btn" data-lm-ui="toggle_slash" title="Open 36-Prompt Suites A–K Cookbook">/ Cookbook</button>
                                         <span class="lm-pill lm-pill-active" id="lm-runtime-status" title="Desktop Offline Cascade: mistral.rs -> Ollama (Turbo-Eco q8_0: smollm2:1.7b / phi4-mini) -> Zero-LLM">● Zero-LLM · q8_0</span>
                                     </div>
-                                    <button type="button" id="lm-btn-run-auto" class="mw-lm-send-circle" data-lm-ui="send_prompt" title="Send prompt to LocalMuse Auto-Router (Enter)" aria-label="Send prompt to LocalMuse">↑</button>
+                                    <button type="button" id="lm-btn-run-auto" class="mw-lm-send-circle" data-lm-ui="send_prompt" title="Send prompt to ScribeMind Auto-Router (Enter)" aria-label="Send prompt to ScribeMind">↑</button>
                                 </div>
                             </div>
 
@@ -6067,24 +6098,32 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
 
                 <div class="wi-welcome-section-title" data-i18n="wi_welcome_step_presets">1. Choose Workspace Focus</div>
                 <div class="wi-welcome-grid">
+                    <button type="button" class="wi-welcome-card active" data-welcome-preset="academic_focus" onclick="launchWebQuickStartPreset('academic_focus')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_academic_focus">Academic Focus</span>
+                        <span class="wi-welcome-card-desc">4 calm tabs: VellumMark, TeXAtelier, CellMatrix &amp; BiblioDesk</span>
+                    </button>
+                    <button type="button" class="wi-welcome-card" data-welcome-preset="zen_writer" onclick="launchWebQuickStartPreset('zen_writer')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_zen_writer">Zen Writer</span>
+                        <span class="wi-welcome-card-desc">Distraction-free single-tab VellumMark editor</span>
+                    </button>
                     <button type="button" class="wi-welcome-card" data-welcome-preset="academic_latex" onclick="launchWebQuickStartPreset('academic_latex')">
-                        <span class="wi-welcome-card-title" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</span>
-                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_academic">LaTeX, Markdown, Zotero, Data Studio, Assets &amp; Diff</span>
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_academic_latex">Academic+</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_academic">TeXAtelier, VellumMark, BiblioDesk, CellMatrix, Tabularium &amp; DeltaTrace</span>
                     </button>
                     <button type="button" class="wi-welcome-card" data-welcome-preset="novel_scrivener" onclick="launchWebQuickStartPreset('novel_scrivener')">
-                        <span class="wi-welcome-card-title" data-i18n="wi_preset_novel_scrivener">Novel &amp; Scrivener</span>
-                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_novel">Scrivenings, Corkboard, Plottr Timeline, Snowflake &amp; Diff</span>
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_novel_scrivener">Fiction &amp; BookSpine</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_novel">BookSpine, Corkboard, ThreadLine, SeedOutline &amp; DeltaTrace</span>
                     </button>
                     <button type="button" class="wi-welcome-card" data-welcome-preset="data_sql_notebooks" onclick="launchWebQuickStartPreset('data_sql_notebooks')">
-                        <span class="wi-welcome-card-title" data-i18n="wi_preset_data_sql_notebooks">Data, SQL &amp; Notebooks</span>
-                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_data">Data Studio, SQL, Notebook (.ipynb), KNIME &amp; Assets</span>
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_data_sql_notebooks">Data &amp; KernelPad</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_data">CellMatrix, StrataSQL, KernelPad (.ipynb), NodeStream &amp; Tabularium</span>
                     </button>
                     <button type="button" class="wi-welcome-card" data-welcome-preset="office_suite" onclick="launchWebQuickStartPreset('office_suite')">
-                        <span class="wi-welcome-card-title" data-i18n="wi_preset_office_suite">Office Suite</span>
-                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_office">Word (.docx), Slides (.pptx), Data Studio, Markdown &amp; Diff</span>
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_office_suite">CodexPage &amp; Decks</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_office">CodexPage (.docx), PodiumStage (.pptx), CellMatrix, VellumMark &amp; DeltaTrace</span>
                     </button>
-                    <button type="button" class="wi-welcome-card active" data-welcome-preset="full_studio" onclick="launchWebQuickStartPreset('full_studio')">
-                        <span class="wi-welcome-card-title" data-i18n="wi_preset_full_studio">Full Studio</span>
+                    <button type="button" class="wi-welcome-card" data-welcome-preset="full_studio" onclick="launchWebQuickStartPreset('full_studio')">
+                        <span class="wi-welcome-card-title" data-i18n="wi_preset_full_studio">Full Suite</span>
                         <span class="wi-welcome-card-desc" data-i18n="wi_preset_desc_full">All 14 integrated writing, planning, data &amp; review modules</span>
                     </button>
                 </div>
@@ -6093,23 +6132,23 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 <div class="wi-tpl-grid">
                     <button type="button" id="wi-launch-tpl-phd" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('phd_thesis')">
                         <span class="wi-welcome-card-title" data-i18n="wi_tpl_phd_thesis">PhD Thesis</span>
-                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_academic_latex">Academic+</span>
                     </button>
                     <button type="button" id="wi-launch-tpl-journal" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('journal_manuscript')">
                         <span class="wi-welcome-card-title" data-i18n="wi_tpl_journal_ms">Journal Manuscript</span>
-                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_academic_latex">Academic &amp; LaTeX</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_academic_latex">Academic+</span>
                     </button>
                     <button type="button" id="wi-launch-tpl-novel" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('novel_chapter')">
                         <span class="wi-welcome-card-title" data-i18n="wi_tpl_novel_ch">Novel Chapter</span>
-                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_novel_scrivener">Novel &amp; Scrivener</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_novel_scrivener">Fiction &amp; BookSpine</span>
                     </button>
                     <button type="button" id="wi-launch-tpl-data" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('data_sql_analysis')">
                         <span class="wi-welcome-card-title" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</span>
-                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_data_sql_notebooks">Data, SQL &amp; Notebooks</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_data_sql_notebooks">Data &amp; KernelPad</span>
                     </button>
                     <button type="button" id="wi-launch-tpl-slides" class="wi-tpl-btn" onclick="launchWebQuickStartTemplate('slide_deck')">
                         <span class="wi-welcome-card-title" data-i18n="wi_tpl_slide_deck">Slide Deck</span>
-                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_office_suite">Office Suite</span>
+                        <span class="wi-welcome-card-desc" data-i18n="wi_preset_office_suite">CodexPage &amp; Decks</span>
                     </button>
                 </div>
             </div>
@@ -6120,12 +6159,12 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
         </div>
     </div>
 
-    <!-- 3-Tab LocalMuse AI Help, 36-Prompt Cookbook & Builder, and Keyboard Shortcuts Modal (?) -->
-    <div class="web-mm-backdrop" id="web-shortcuts-backdrop" role="dialog" aria-modal="true" aria-label="LocalMuse AI Help, Prompt Cookbook and Keyboard Shortcuts">
+    <!-- 3-Tab ScribeMind AI Help, 36-Prompt Cookbook & Builder, and Keyboard Shortcuts Modal (?) -->
+    <div class="web-mm-backdrop" id="web-shortcuts-backdrop" role="dialog" aria-modal="true" aria-label="ScribeMind AI Help, Prompt Cookbook and Keyboard Shortcuts">
         <div class="web-mm-modal" style="max-width:980px;">
             <div class="web-mm-header">
                 <div>
-                    <h3 style="margin:0; font-size:1.08rem; color:var(--text-strong);" data-i18n="wi_shortcuts_title">LocalMuse AI Help, Prompt Cookbook &amp; Shortcuts</h3>
+                    <h3 style="margin:0; font-size:1.08rem; color:var(--text-strong);" data-i18n="wi_shortcuts_title">ScribeMind AI Help, Prompt Cookbook &amp; Shortcuts</h3>
                     <div style="font-size:0.79rem; color:var(--text-muted);" data-i18n="wi_shortcuts_subtitle">Press ? anywhere outside text fields to toggle this 3-tab guide. 100% Offline · Suite A App Mastery + 36 Prompts (A–K).</div>
                 </div>
                 <button type="button" class="copy-btn" style="padding:4px 10px;" data-mw-help-close="1" data-i18n="modal_close">Close</button>
@@ -6133,28 +6172,28 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
             <div class="web-mm-body">
                 <!-- 3-Tab Bar (Delegated click via data-mw-help-tab) -->
                 <div class="mw-help-tabs" id="mw-help-tabs-bar" role="tablist" aria-label="Help Modal Sections">
-                    <button type="button" class="mw-help-tab-btn active" id="mw-help-tab-btn-help" role="tab" aria-selected="true" data-mw-help-tab="help">✦ Ask LocalMuse Help</button>
+                    <button type="button" class="mw-help-tab-btn active" id="mw-help-tab-btn-help" role="tab" aria-selected="true" data-mw-help-tab="help">✦ Ask ScribeMind Help</button>
                     <button type="button" class="mw-help-tab-btn" id="mw-help-tab-btn-cookbook" role="tab" aria-selected="false" data-mw-help-tab="cookbook">📚 Prompt Cookbook (36) &amp; Builder</button>
                     <button type="button" class="mw-help-tab-btn" id="mw-help-tab-btn-shortcuts" role="tab" aria-selected="false" data-mw-help-tab="shortcuts">⌨ Keyboard Shortcuts</button>
                 </div>
 
-                <!-- Tab 1: Ask LocalMuse Help (Suite A App Mastery + 1-Click Jump-to-Module) -->
+                <!-- Tab 1: Ask ScribeMind Help (Suite A App Mastery + 1-Click Jump-to-Module) -->
                 <div id="mw-help-pane-help" class="mw-help-pane" role="tabpanel" aria-labelledby="mw-help-tab-btn-help">
                     <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
-                        <span class="lm-pill lm-pill-primary">Powered by LocalMuse Suite A (App Mastery) + 67-Skill Auto-Router</span>
+                        <span class="lm-pill lm-pill-primary">Powered by ScribeMind Suite A (App Mastery) + 67-Skill Auto-Router</span>
                         <span class="lm-pill lm-pill-active">● 100% Offline Zero-LLM Instant Guidance</span>
                     </div>
                     <div class="mw-help-ask-row">
-                        <input type="text" id="mw-help-ai-input" class="wi-shortcut-search-input" style="flex:1;" placeholder="How do I...? (e.g. insert equations &amp; LOF/LOT, use Gveret Levin Ktav Hebrew, export DOCX/PDF, password-lock)" aria-label="Ask LocalMuse Help">
-                        <button type="button" id="mw-btn-help-ai-ask" class="copy-btn" style="padding:6px 14px; background:var(--primary); color:#ffffff; border-color:var(--primary); font-weight:700;" data-mw-help-ask="1">Ask LocalMuse</button>
+                        <input type="text" id="mw-help-ai-input" class="wi-shortcut-search-input" style="flex:1;" placeholder="How do I...? (e.g. insert equations &amp; LOF/LOT, use Gveret Levin Ktav Hebrew, export DOCX/PDF, password-lock)" aria-label="Ask ScribeMind Help">
+                        <button type="button" id="mw-btn-help-ai-ask" class="copy-btn" style="padding:6px 14px; background:var(--primary); color:#ffffff; border-color:var(--primary); font-weight:700;" data-mw-help-ask="1">Ask ScribeMind</button>
                     </div>
                     <div id="mw-help-quick-chips" class="mw-help-chips" role="group" aria-label="Quick Help Questions">
                         <button type="button" class="mw-help-chip" data-mw-help-q="How do I insert equations, booktabs tables, and LOF/LOT short captions?">Insert equation &amp; LOF/LOT</button>
                         <button type="button" class="mw-help-chip" data-mw-help-q="How do I write with Cursive Hebrew Ktav (Gveret Levin), Solitreo, or Noto Rashi Hebrew?">Use Cursive Hebrew Ktav / Rashi</button>
                         <button type="button" class="mw-help-chip" data-mw-help-q="How do I export my manuscript to Word (.docx), PDF, Overleaf LaTeX, or PowerPoint?">Export Word / PDF / Overleaf</button>
-                        <button type="button" class="mw-help-chip" data-mw-help-q="How do I password-lock my project with CipherGate and run a ShieldScan POPIA privacy check?">Password-lock &amp; POPIA Scan</button>
+                        <button type="button" class="mw-help-chip" data-mw-help-q="How do I password-lock my project with KeystoneLock and run a SentinelScan POPIA privacy check?">Password-lock &amp; POPIA Scan</button>
                         <button type="button" class="mw-help-chip" data-mw-help-q="How do I configure local offline AI with mistral.rs or Ollama Turbo-Eco q8_0 on 16 GB RAM?">Set up local AI (mistral.rs / Ollama)</button>
-                        <button type="button" class="mw-help-chip" data-mw-help-q="How do I troubleshoot LaTeX compile errors, import mojibake, or run CareKit Doctor?">Troubleshoot &amp; CareKit Doctor</button>
+                        <button type="button" class="mw-help-chip" data-mw-help-q="How do I troubleshoot LaTeX compile errors, import mojibake, or run HealthBeacon Doctor?">Troubleshoot &amp; HealthBeacon Doctor</button>
                     </div>
                     <div id="mw-help-ai-skills" class="lm-routed-chips" aria-label="Routed Help Skills"></div>
                     <div id="mw-help-ai-answer" class="mw-help-answer-card"></div>
@@ -6175,7 +6214,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                             <span style="font-weight:800; font-size:0.84rem; color:var(--text-strong);">✦ Dynamic Prompt Constructor (Goal × Scope × Tone × Output)</span>
                             <div style="display:flex; gap:6px;">
                                 <button type="button" id="mw-btn-help-builder-copy" class="copy-btn" style="padding:4px 10px; font-size:0.76rem;" data-mw-help-builder="copy">📋 Copy Prompt</button>
-                                <button type="button" id="mw-btn-help-builder-run" class="copy-btn" style="padding:4px 12px; font-size:0.76rem; background:var(--primary); color:#ffffff; border-color:var(--primary); font-weight:700;" data-mw-help-builder="run">▶ Run in LocalMuse</button>
+                                <button type="button" id="mw-btn-help-builder-run" class="copy-btn" style="padding:4px 12px; font-size:0.76rem; background:var(--primary); color:#ffffff; border-color:var(--primary); font-weight:700;" data-mw-help-builder="run">▶ Run in ScribeMind</button>
                             </div>
                         </div>
                         <div class="mw-help-builder-grid">
@@ -6209,18 +6248,18 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 </div>
             </div>
             <div class="web-mm-footer">
-                <span style="font-size:0.75rem; color:var(--text-muted);">Ctrl+K Command Palette, LocalMuse 67-Skill Auto-Router &amp; 1-Click Full Studio are always available offline.</span>
+                <span style="font-size:0.75rem; color:var(--text-muted);">Ctrl+K Command Palette, ScribeMind 67-Skill Auto-Router &amp; 1-Click Full Studio are always available offline.</span>
                 <button type="button" class="copy-btn" style="padding:4px 10px;" data-mw-help-close="1" data-i18n="modal_done">Done</button>
             </div>
         </div>
     </div>
 
-    <!-- Wave N Modal 1: CareKit Interactive Setup & Graceful Uninstall Wizard -->
+    <!-- Wave N Modal 1: HealthBeacon Interactive Setup & Graceful Uninstall Wizard -->
     <div id="wn-wizard-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-wizard-modal-title">
         <div class="wn-modal">
             <div class="wn-modal-header">
                 <div>
-                    <h3 id="wn-wizard-modal-title" class="wn-modal-title" data-i18n="wn_wizard_title">CareKit Interactive Setup &amp; Graceful Uninstall Wizard</h3>
+                    <h3 id="wn-wizard-modal-title" class="wn-modal-title" data-i18n="wn_wizard_title">HealthBeacon Interactive Setup &amp; Graceful Uninstall Wizard</h3>
                     <div class="wn-modal-subtitle">100% Zero-GPL · Rootless · Fail-Closed SHA-256 · Manuscript-Safe</div>
                 </div>
                 <button type="button" class="copy-btn" onclick="closeSetupUninstallWizardModal()" data-i18n="modal_close">Close</button>
@@ -6273,7 +6312,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
             <div class="wn-modal-header">
                 <div>
                     <h3 id="wn-img-modal-title" class="wn-modal-title" data-i18n="wn_insert_image_title">Insert Image / Picture with LOF Header &amp; Caption</h3>
-                    <div class="wn-modal-subtitle">Embeds safely into InkFlow (Markdown), Typeset Studio (LaTeX), or Folio Canvas (Word)</div>
+                    <div class="wn-modal-subtitle">Embeds safely into VellumMark (Markdown), TeXAtelier (LaTeX), or CodexPage (Word)</div>
                 </div>
                 <button type="button" class="copy-btn" onclick="closeWebInsertImageModal()" data-i18n="modal_close">Close</button>
             </div>
@@ -6281,9 +6320,9 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                     <button type="button" id="wn-img-pick-btn" class="copy-btn" onclick="triggerWebInsertImagePicker()">📂 Choose Image File...</button>
                     <select id="wn-img-target-select" class="word-select" aria-label="Target Editor Format">
-                        <option value="markdown">InkFlow (Markdown + LOF)</option>
-                        <option value="latex">Typeset Studio (LaTeX \figure)</option>
-                        <option value="docx">Folio Canvas (Word)</option>
+                        <option value="markdown">VellumMark (Markdown + LOF)</option>
+                        <option value="latex">TeXAtelier (LaTeX \figure)</option>
+                        <option value="docx">CodexPage (Word)</option>
                     </select>
                 </div>
                 <div id="wn-img-preview-box" class="wn-img-preview-box">
@@ -6311,18 +6350,18 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
         </div>
     </div>
 
-    <!-- Wave N Modal 3: CipherGate Project Password Gate Modal -->
+    <!-- Wave N Modal 3: KeystoneLock Project Password Gate Modal -->
     <div id="wn-password-gate-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-gate-modal-title">
         <div class="wn-modal">
             <div class="wn-modal-header">
                 <div>
-                    <h3 id="wn-gate-modal-title" class="wn-modal-title" data-i18n="wn_ciphergate_title">CipherGate — Project Password Gate (PBKDF2-SHA256)</h3>
+                    <h3 id="wn-gate-modal-title" class="wn-modal-title" data-i18n="wn_ciphergate_title">KeystoneLock — Project Password Gate (PBKDF2-SHA256)</h3>
                     <div class="wn-modal-subtitle">Client-side Web Crypto PBKDF2-SHA256 (600,000 iterations) · Zero plaintext stored</div>
                 </div>
                 <button type="button" class="copy-btn" onclick="closeProjectPasswordGateModal()" data-i18n="modal_close">Close</button>
             </div>
             <div class="wn-modal-body">
-                <div id="wn-gate-status-lbl" class="wn-safety-banner">CipherGate is not enabled yet.</div>
+                <div id="wn-gate-status-lbl" class="wn-safety-banner">KeystoneLock is not enabled yet.</div>
                 <div class="wn-form-grid">
                     <div class="wn-field">
                         <label for="wn-gate-pw-input">Current / New Password (min 6 chars)</label>
@@ -6348,12 +6387,12 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
         </div>
     </div>
 
-    <!-- Wave N Modal 4: ShieldScan Anti-Scammer Phishing Scanner Modal -->
+    <!-- Wave N Modal 4: SentinelScan Anti-Scammer Phishing Scanner Modal -->
     <div id="wn-phishing-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-phishing-modal-title">
         <div class="wn-modal">
             <div class="wn-modal-header">
                 <div>
-                    <h3 id="wn-phishing-modal-title" class="wn-modal-title" data-i18n="wn_shieldscan_title">ShieldScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner</h3>
+                    <h3 id="wn-phishing-modal-title" class="wn-modal-title" data-i18n="wn_shieldscan_title">SentinelScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner</h3>
                     <div class="wn-modal-subtitle">Detects mismatched visible/target URLs, Punycode/homographs, @-credentials, IP literals &amp; dangerous schemes</div>
                 </div>
                 <button type="button" class="copy-btn" onclick="closePhishingScannerModal()" data-i18n="modal_close">Close</button>
@@ -6369,12 +6408,12 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
         </div>
     </div>
 
-    <!-- Wave N Modal 5: CareKit Offline System Doctor Modal -->
+    <!-- Wave N Modal 5: HealthBeacon Offline System Doctor Modal -->
     <div id="wn-doctor-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-doctor-modal-title">
         <div class="wn-modal">
             <div class="wn-modal-header">
                 <div>
-                    <h3 id="wn-doctor-modal-title" class="wn-modal-title" data-i18n="wn_doctor_title">CareKit Offline Self-Troubleshooter &amp; System Doctor</h3>
+                    <h3 id="wn-doctor-modal-title" class="wn-modal-title" data-i18n="wn_doctor_title">HealthBeacon Offline Self-Troubleshooter &amp; System Doctor</h3>
                     <div class="wn-modal-subtitle">Inspects storage, PBKDF2 Web Crypto, IndexedDB, PWA Service Worker &amp; Zero-CDN purity offline</div>
                 </div>
                 <button type="button" class="copy-btn" onclick="closeOfflineDoctorModal()" data-i18n="modal_close">Close</button>
@@ -6393,13 +6432,13 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
         </div>
     </div>
 
-    <!-- Wave N2 Modal 6: FlowSketch SmartArt Visual Gallery Modal (9 Geometric Layouts) -->
+    <!-- Wave N2 Modal 6: Schematica SmartArt Visual Gallery Modal (9 Geometric Layouts) -->
     <div id="wn-smartart-modal" class="wn-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wn-smartart-modal-title">
         <div class="wn-modal wn-smartart-modal">
             <div class="wn-modal-header">
                 <div>
-                    <h3 id="wn-smartart-modal-title" class="wn-modal-title">FlowSketch — SmartArt Visual Gallery (9 Geometric Vector Layouts)</h3>
-                    <div class="wn-modal-subtitle">100% offline pure-SVG diagrams · 4 publication palettes · 1-click insert into InkFlow, Folio Canvas, Typeset Studio &amp; SlideCraft</div>
+                    <h3 id="wn-smartart-modal-title" class="wn-modal-title">Schematica — SmartArt Visual Gallery (9 Geometric Vector Layouts)</h3>
+                    <div class="wn-modal-subtitle">100% offline pure-SVG diagrams · 4 publication palettes · 1-click insert into VellumMark, CodexPage, TeXAtelier &amp; PodiumStage</div>
                 </div>
                 <button type="button" class="copy-btn" onclick="closeFlowSketchSmartArtModal()" data-i18n="modal_close">Close</button>
             </div>
@@ -6424,10 +6463,10 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                             <div class="wn-field">
                                 <label for="wn-smartart-target-select">Insert Target</label>
                                 <select id="wn-smartart-target-select" class="wn-input" onchange="renderFlowSketchSmartArtPreview()">
-                                    <option value="markdown">InkFlow (Markdown)</option>
-                                    <option value="docx">Folio Canvas (Word)</option>
-                                    <option value="latex">Typeset Studio (LaTeX)</option>
-                                    <option value="slides">SlideCraft (Slides)</option>
+                                    <option value="markdown">VellumMark (Markdown)</option>
+                                    <option value="docx">CodexPage (Word)</option>
+                                    <option value="latex">TeXAtelier (LaTeX)</option>
+                                    <option value="slides">PodiumStage (Slides)</option>
                                 </select>
                             </div>
                         </div>
@@ -6474,6 +6513,8 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 <div class="test-progress-fill" id="test-progress"></div>
             </div>
 
+            <details class="mw-calm-details" id="mw-test-list-details">
+                <summary>Show all 86 browser architectural verification checks</summary>
             <div id="test-list">
                 <div class="test-item-row" id="test-row-1">
                     <span>test_vault_encryption_roundtrip (AES-256-GCM zero-leakage PBKDF2)</span>
@@ -6741,7 +6782,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                     <span class="test-status-badge status-pending" id="badge-75">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-76">
-                    <span>test_waveN_zotero_onclick_xss_ipynb_html_sanitizer_and_6locale_i18n (Zotero attribute quoting fix, LabBench .ipynb text/html XSS sanitization &amp; 6-locale Wave N i18n)</span>
+                    <span>test_waveN_zotero_onclick_xss_ipynb_html_sanitizer_and_6locale_i18n (Zotero attribute quoting fix, KernelPad .ipynb text/html XSS sanitization &amp; 6-locale Wave N i18n)</span>
                     <span class="test-status-badge status-pending" id="badge-76">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-77">
@@ -6753,15 +6794,15 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                     <span class="test-status-badge status-pending" id="badge-78">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-79">
-                    <span>test_waveN2_flowsketch_svg_xss_escaping_and_data_uri (Strict XML/XSS escaping blocking script/event/URI injection in FlowSketch SmartArt SVG &amp; base64 URI)</span>
+                    <span>test_waveN2_flowsketch_svg_xss_escaping_and_data_uri (Strict XML/XSS escaping blocking script/event/URI injection in Schematica SmartArt SVG &amp; base64 URI)</span>
                     <span class="test-status-badge status-pending" id="badge-79">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-80">
-                    <span>test_waveN2_flowsketch_insert_into_4_studio_targets (1-click FlowSketch SVG insertion into InkFlow, Folio Canvas, Typeset Studio &amp; SlideCraft)</span>
+                    <span>test_waveN2_flowsketch_insert_into_4_studio_targets (1-click Schematica SVG insertion into VellumMark, CodexPage, TeXAtelier &amp; PodiumStage)</span>
                     <span class="test-status-badge status-pending" id="badge-80">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-81">
-                    <span>test_waveN2_flowsketch_modal_gallery_and_preview_sync (Interactive FlowSketch modal state, layout switcher, 2/3-set Venn adaptation &amp; live SVG stage)</span>
+                    <span>test_waveN2_flowsketch_modal_gallery_and_preview_sync (Interactive Schematica modal state, layout switcher, 2/3-set Venn adaptation &amp; live SVG stage)</span>
                     <span class="test-status-badge status-pending" id="badge-81">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-82">
@@ -6769,7 +6810,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                     <span class="test-status-badge status-pending" id="badge-82">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-83">
-                    <span>test_localmuse_67_skills_and_auto_router (Complete 67-Skill LocalMuse Suites A–K catalogue incl. C2PA v2.5 Forensics Playbook, AI Watermark Auditor, 14 Fiction/Screenplay &amp; 5 Domain Coaches + deterministic auto-routing)</span>
+                    <span>test_localmuse_67_skills_and_auto_router (Complete 67-Skill ScribeMind Suites A–K catalogue incl. C2PA v2.5 Forensics Playbook, AI Watermark Auditor, 14 Fiction/Screenplay &amp; 5 Domain Coaches + deterministic auto-routing)</span>
                     <span class="test-status-badge status-pending" id="badge-83">PENDING</span>
                 </div>
                 <div class="test-item-row" id="test-row-84">
@@ -6785,6 +6826,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                     <span class="test-status-badge status-pending" id="badge-86">PENDING</span>
                 </div>
             </div>
+            </details>
         </div>
     </section>
 
@@ -6817,15 +6859,18 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
             <div class="download-card">
                 <div class="card-icon">🍎</div>
                 <h3 class="card-title">macOS</h3>
-                <p class="card-desc">macOS 12+ (Monterey–Sequoia/26+, Apple Silicon &amp; Intel)<br>Standalone Application bundle (.app, LGPLv3 PySide6) with native .icns icon. Drag to Trash or run 1-line clean uninstaller.</p>
+                <p class="card-desc">macOS 12+ (Monterey–Sequoia/26+, Apple Silicon &amp; Intel)<br>Standalone Application bundle (.app, LGPLv3 PySide6 6.8 LTS) with native .icns icon. Drag to Trash or run 1-line clean uninstaller.</p>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS.zip" class="btn-card-dl" style="margin-bottom: 10px;">
                     <span>⬇️</span> Download for macOS Apple Silicon (.zip)
                 </a>
                 <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS-Intel.zip" class="btn-card-dl" style="margin-bottom: 10px;">
                     <span>⬇️</span> Download for macOS Intel x86_64 (.zip)
                 </a>
-                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS-OfflineAI.zip" class="btn-card-dl" style="background: var(--emerald-soft); border-color: var(--emerald); color: var(--emerald-text);">
-                    <span>🤖</span> All-in-One Offline AI Bundle (SmolLM2 1.7B • Apache-2.0 • .zip)
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS-OfflineAI.zip" class="btn-card-dl" style="margin-bottom: 10px; background: var(--emerald-soft); border-color: var(--emerald); color: var(--emerald-text);">
+                    <span>🤖</span> Apple Silicon All-in-One Offline AI (.zip)
+                </a>
+                <a href="https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest/download/Multi-Writer-macOS-Intel-OfflineAI.zip" class="btn-card-dl" style="background: var(--emerald-soft); border-color: var(--emerald); color: var(--emerald-text);">
+                    <span>🤖</span> Intel x86_64 All-in-One Offline AI (.zip)
                 </a>
                 <button type="button" class="copy-btn" style="margin:12px 0 0; width:100%;" onclick="copyLiteralCmd('curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash', this)">🧹 Copy macOS Uninstall Command</button>
             </div>
@@ -6870,15 +6915,13 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
     </section>
 
     <!-- Security, Verification & Immutability Section -->
-    <section class="container" id="security-verification" style="margin-bottom: 72px;">
-        <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 20px; padding: 34px 30px; box-shadow: var(--shadow-soft);">
-            <div style="text-align: center; margin-bottom: 28px;">
-                <div class="hero-badge" style="margin-bottom: 12px;">
-                    <span class="pulse-dot"></span> Verifiable Supply-Chain Security &amp; Immutable Releases
-                </div>
-                <h2 style="font-size: 2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px; color: var(--text-strong);" data-i18n="sec_heading">Security, Verification &amp; Immutability</h2>
-                <p style="color: var(--text-muted); font-size: 0.98rem; max-width: 820px; margin: 0 auto;">
-                    Every official release is scanned, attested, and cryptographically verifiable before a single binary runs on your machine.
+    <section class="container" id="security-verification" style="margin-bottom: 36px;">
+        <details class="mw-calm-details">
+            <summary><span data-i18n="sec_heading">Security, Verification &amp; Immutability</span></summary>
+        <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px; padding: 24px 22px; box-shadow: var(--shadow-soft);">
+            <div style="text-align: center; margin-bottom: 22px;">
+                <p style="color: var(--text-muted); font-size: 0.96rem; max-width: 780px; margin: 0 auto;">
+                    Every official release is malware-scanned with ClamAV, shipped with an SPDX 2.3 SBOM, and signed with SLSA build provenance.
                 </p>
             </div>
 
@@ -6923,17 +6966,16 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 </a>
             </div>
         </div>
+        </details>
     </section>
 
     <!-- Architecture Section -->
-    <section class="container" id="architecture" style="margin-bottom: 80px;">
-        <div style="text-align: center; margin-bottom: 40px;">
-            <div class="hero-badge" style="margin-bottom: 14px;">
-                <span class="pulse-dot"></span> LGPLv3 / MIT / Apache-2.0 Commercial-Ready Architecture
-            </div>
-            <h2 style="font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px; color: var(--text-strong);" data-i18n="arch_heading">Commercial-Ready Dual-Engine Core &amp; Next-Gen Cross-Platform Stack</h2>
-            <p style="color: var(--text-muted); font-size: 1.05rem; max-width: 860px; margin: 0 auto;">
-                100% commercial-ready licensing: MIT-licensed Python dual-engine &amp; CLI, dynamically linked <strong>LGPLv3 PySide6</strong> desktop GUI (with <code>THIRD_PARTY_NOTICES.md</code> compliance and optional legacy GPLv3 PyQt6 dev fallback excluded from releases), pure <strong>Apache-2.0</strong> offline AI weights, and a 100% permissive MIT/Apache-2.0 Tauri v2 + C++20/Rust + TypeScript architecture in <code>nextgen/</code>.
+    <section class="container" id="architecture" style="margin-bottom: 36px;">
+        <details class="mw-calm-details">
+            <summary><span data-i18n="arch_heading">Commercial-Ready Dual-Engine Core &amp; Next-Gen Cross-Platform Stack</span></summary>
+        <div style="text-align: center; margin-bottom: 24px;">
+            <p style="color: var(--text-muted); font-size: 0.98rem; max-width: 820px; margin: 0 auto;">
+                MIT Python dual-engine &amp; CLI, dynamically linked <strong>LGPLv3 PySide6</strong> desktop GUI, pure <strong>Apache-2.0</strong> offline AI weights, and a permissive Tauri v2 / Rust core in <code>nextgen/</code>.
             </p>
         </div>
 
@@ -6971,15 +7013,13 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 </p>
             </div>
         </div>
+        </details>
     </section>
 
     <!-- Features Section -->
-    <section class="container" id="features">
-        <div style="text-align: center; margin-bottom: 50px;">
-            <h2 style="font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 8px;" data-i18n="feat_heading">Comprehensive Studio Capabilities</h2>
-            <p style="color: var(--text-muted); font-size: 1.05rem;">Engineered from first principles for total focus, privacy, and speed across academic and creative workflows.</p>
-        </div>
-
+    <section class="container" id="features" style="margin-bottom: 48px;">
+        <details class="mw-calm-details">
+            <summary><span data-i18n="feat_heading">Comprehensive Studio Capabilities</span></summary>
         <div class="features-grid">
             <div class="feature-box">
                 <span class="feature-icon">📄</span>
@@ -7095,6 +7135,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 <p class="feature-desc">PBKDF2 + AES-256-GCM encrypted document vaults, Figures &amp; Tables Asset Shelf sidebar for 1-click document insertion into LaTeX, DOCX, and Markdown, write-ahead transaction crash journals, and 100% air-gapped security with zero telemetry.</p>
             </div>
         </div>
+        </details>
     </section>
 
     <!-- Footer -->
@@ -10066,7 +10107,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 sub: "Multi-Writer v1.4.0 • Windows 10 / 11 64-bit (AMD/Intel native & Win 11 ARM64 via Prism) • Graphical Wizard .exe",
                 url: `${releaseBase}/Multi-Writer-Setup.exe`,
                 aiLabel: "Download Windows All-in-One Offline AI (.zip)",
-                aiSub: "Windows 10 / 11 64-bit • Pre-packed portable Ollama + SmolLM2 1.7B (Apache-2.0)",
+                aiSub: "Windows 10 / 11 64-bit • Pre-packed portable Ollama + SmolLM2 1.7B Q4_K_M (Apache-2.0)",
                 aiUrl: `${releaseBase}/Multi-Writer-Windows-OfflineAI.zip`,
                 cmd: "irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.ps1 | iex",
                 uninstallCmd: "irm https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.ps1 | iex",
@@ -10078,8 +10119,8 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 label: "Download for macOS Apple Silicon (.zip)",
                 sub: "Multi-Writer v1.4.0 • macOS 12+ (Monterey–Sequoia/26+, Apple Silicon ARM64) (.app Bundle)",
                 url: `${releaseBase}/Multi-Writer-macOS.zip`,
-                aiLabel: "Download macOS All-in-One Offline AI (.zip)",
-                aiSub: "macOS 12+ (Monterey–Sequoia/26+) • Pre-packed portable Ollama + SmolLM2 1.7B (Apache-2.0)",
+                aiLabel: "Download macOS Apple Silicon Offline AI (.zip)",
+                aiSub: "macOS 12+ (Monterey–Sequoia/26+) • Pre-packed portable Ollama + SmolLM2 1.7B Q4_K_M (Apache-2.0)",
                 aiUrl: `${releaseBase}/Multi-Writer-macOS-OfflineAI.zip`,
                 cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
                 uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",
@@ -10089,11 +10130,11 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 name: "macOS (Intel x86_64)",
                 icon: "🍎",
                 label: "Download for macOS Intel x86_64 (.zip)",
-                sub: "macOS 12+ (Monterey–Sequoia/26+, Intel x86_64) • Standalone .app Bundle (.zip)",
+                sub: "Multi-Writer v1.4.0 • macOS 12+ (Monterey–Sequoia/26+, Intel x86_64) • Standalone .app Bundle (.zip)",
                 url: `${releaseBase}/Multi-Writer-macOS-Intel.zip`,
-                aiLabel: "Download macOS All-in-One Offline AI (.zip)",
-                aiSub: "macOS 12+ (Monterey–Sequoia/26+) • Pre-packed portable Ollama + SmolLM2 1.7B (Apache-2.0)",
-                aiUrl: `${releaseBase}/Multi-Writer-macOS-OfflineAI.zip`,
+                aiLabel: "Download macOS Intel Offline AI (.zip)",
+                aiSub: "macOS 12+ (Monterey–Sequoia/26+, Intel x86_64) • Pre-packed portable Ollama + SmolLM2 1.7B Q4_K_M (Apache-2.0)",
+                aiUrl: `${releaseBase}/Multi-Writer-macOS-Intel-OfflineAI.zip`,
                 cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
                 uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",
                 isMobilePwa: false
@@ -10105,7 +10146,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
                 sub: "Multi-Writer v1.4.0 • Ubuntu, Debian, Fedora, Arch (64-bit) • Desktop launcher script",
                 url: `${releaseBase}/Multi-Writer-Linux.tar.gz`,
                 aiLabel: "Download Linux All-in-One Offline AI (.tar.gz)",
-                aiSub: "Linux 64-bit • Pre-packed portable Ollama + SmolLM2 1.7B (Apache-2.0)",
+                aiSub: "Linux 64-bit • Pre-packed portable Ollama + SmolLM2 1.7B Q4_K_M (Apache-2.0)",
                 aiUrl: `${releaseBase}/Multi-Writer-Linux-OfflineAI.tar.gz`,
                 cmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash",
                 uninstallCmd: "curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh | bash",
@@ -11252,7 +11293,7 @@ b Highlighted row denotes the calibrated ensemble model.</textarea>
         }
 
         const WEB_COMMAND_PALETTE_ITEMS = [
-            { id: "ai-localmuse-router", cat: "AI", label: "LocalMuse: Open 65-Skill Always-On Auto-Router (Suites A–K)", run: () => { togglePreviewInspector(true); showInspectorPane("ai", document.querySelector(".inspector-tab-btn[onclick*=\"'ai'\"]")); const inp = document.getElementById("lm-prompt-input"); if (inp && typeof inp.focus === "function") inp.focus(); } },
+            { id: "ai-localmuse-router", cat: "AI", label: "ScribeMind: Open 65-Skill Always-On Auto-Router (Suites A–K)", run: () => { togglePreviewInspector(true); showInspectorPane("ai", document.querySelector(".inspector-tab-btn[onclick*=\"'ai'\"]")); const inp = document.getElementById("lm-prompt-input"); if (inp && typeof inp.focus === "function") inp.focus(); } },
             { id: "ai-terminology", cat: "Review", label: "Audit UK/US Spelling & Acronyms (Live)", run: () => { togglePreviewInspector(true); showInspectorPane("ai", document.querySelector(".inspector-tab-btn[onclick*=\"'ai'\"]")); runPreviewOfflineAi("terminology"); } },
             { id: "ws-editor", cat: "Write", label: "Markdown Editor & Live Viewer", run: () => showStudioTab("editor") },
             { id: "ws-latex", cat: "Write", label: "LaTeX / Overleaf Studio & KaTeX Viewer", run: () => showStudioTab("latex") },

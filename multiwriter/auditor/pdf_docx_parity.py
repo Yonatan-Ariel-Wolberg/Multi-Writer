@@ -1,5 +1,5 @@
 """
-Multi-Writer — Typeset Studio & Folio Canvas: PDF <-> `.docx` Parity Auditor
+Multi-Writer — TeXAtelier & CodexPage: PDF <-> `.docx` Parity Auditor
 ==============================================================================
 Module:       multiwriter.auditor.pdf_docx_parity
 Layer:        Dual-Engine Compiler — Cross-Modal Parity Certification
@@ -8,7 +8,7 @@ Dependencies: Python stdlib (`os`, `re`, `zipfile`, `xml.etree.ElementTree`);
               `pypdf` (BSD-3)
 
 Purpose:
-    Cross-audits a compiled Typeset Studio PDF against its paired Folio Canvas
+    Cross-audits a compiled TeXAtelier PDF against its paired CodexPage
     `.docx` to certify structural, textual, numerical, and typographic parity
     across word counts, figure/table numbers, equations, and raw LaTeX leakage.
 

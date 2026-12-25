@@ -9,8 +9,8 @@ Dependencies: `multi_writer.ui.{headless_qt,theme}`
 Purpose:
     Provides `CommandPaletteDialog`, the progressive-disclosure fuzzy-search
     launcher (`Ctrl+K`) indexing all Multi-Writer workspaces, editors,
-    planning/review/LocalMuse tools, exporters, themes, CipherGate locks, and
-    QuillBinder documents.
+    planning/review/ScribeMind tools, exporters, themes, KeystoneLock locks, and
+    BookSpine documents.
 
 Security & Rootless Invariants:
     - 100% offline, LGPLv3 `PySide6`-first via `headless_qt` stubs, and

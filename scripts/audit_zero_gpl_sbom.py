@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — ShieldScan & CareKit: Zero-GPL CycloneDX 1.5 SBOM Auditor
+Multi-Writer — SentinelScan & HealthBeacon: Zero-GPL CycloneDX 1.5 SBOM Auditor
 ==============================================================================
 Module:       scripts/audit_zero_gpl_sbom.py
-Layer:        Packaging & CI Security — ShieldScan / CareKit
+Layer:        Packaging & CI Security — SentinelScan / HealthBeacon
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python 3.9+ stdlib only (argparse, ast, datetime, glob, json,
               os, pathlib, re, sys, uuid, importlib.metadata)

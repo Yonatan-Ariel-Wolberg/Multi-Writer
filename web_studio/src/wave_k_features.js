@@ -2,8 +2,8 @@
  * Multi-Writer Web Studio — Cross-Editor Typography, Symbols, Diagrams & Style
  * ============================================================================
  * Module:       web_studio/src/wave_k_features.js
- * Layer / Role: Web Studio (InkFlow / Typeset Studio / Folio Canvas /
- *               FlowSketch / VectorPlot / SlideCraft / StyleGuard)
+ * Layer / Role: Web Studio (VellumMark / TeXAtelier / CodexPage /
+ *               Schematica / ChromaPlot / PodiumStage / Orthograph)
  * License:      MIT — Commercial-Safe, Rootless Open Source
  * Dependencies: Browser ES2020+, `web_studio/src/wave_k_catalogs.js` (zero CDNs)
  *
@@ -11,9 +11,9 @@
  *   Implements interactive pickers and offline engines across the Web Studio:
  *   38-language 10 pt code blocks & inline code, SIL OFL font & 8–72 pt scale
  *   controls (including Hebrew, Rashi, Ktav Yad & Solitreo), 509-symbol
- *   14-category picker, VectorPlot / TabulaPress LOF/LOT caption generators,
- *   FlowSketch vector diagram generators, StyleGuard offline grammar/spelling
- *   checks, and SlideCraft transition controls.
+ *   14-category picker, ChromaPlot / Tabularium LOF/LOT caption generators,
+ *   Schematica vector diagram generators, Orthograph offline grammar/spelling
+ *   checks, and PodiumStage transition controls.
  *
  * Security & Rootless Invariants:
  *   - Strictly offline: zero external network requests, zero dynamic code

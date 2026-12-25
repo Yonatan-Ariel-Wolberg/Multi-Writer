@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — Typeset Studio: Multi-File LaTeX Project Loader & Zip-Bomb Guard
+Multi-Writer — TeXAtelier: Multi-File LaTeX Project Loader & Zip-Bomb Guard
 ==============================================================================
 Module:       multiwriter.parser.overleaf_project
-Layer:        Dual-Engine Compiler — Typeset Studio Project Loader (`.tex`/`.zip`)
+Layer:        Dual-Engine Compiler — TeXAtelier Project Loader (`.tex`/`.zip`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`os`, `re`, `stat`, `zipfile`, `tempfile`,
               `dataclasses`); `multiwriter.parser.bib_resolver`

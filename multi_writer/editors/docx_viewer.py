@@ -1,8 +1,8 @@
 """
-Multi-Writer — Folio Canvas: Editor Compatibility Re-Export Shim
+Multi-Writer — CodexPage: Editor Compatibility Re-Export Shim
 ==============================================================================
 Module:       multi_writer.editors.docx_viewer
-Layer:        Editors — Folio Canvas Compatibility Shim
+Layer:        Editors — CodexPage Compatibility Shim
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: `multi_writer.editors.docx_editor`
 

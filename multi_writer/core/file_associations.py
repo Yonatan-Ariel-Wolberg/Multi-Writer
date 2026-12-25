@@ -1,8 +1,8 @@
 """
-Multi-Writer — CareKit: Rootless User-Space OS File Association Generators
+Multi-Writer — HealthBeacon: Rootless User-Space OS File Association Generators
 ==============================================================================
 Module:       multi_writer.core.file_associations
-Layer:        Core — CareKit OS Integration
+Layer:        Core — HealthBeacon OS Integration
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (os, xml.sax.saxutils, dataclasses, subprocess,
               shutil); `multi_writer.core.{logging_utils,recovery}`

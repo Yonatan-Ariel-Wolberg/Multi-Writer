@@ -66,7 +66,7 @@ multiwriter tex-cache import --bundle tex_cache_bundle.tar.gz --target ~/.local/
 
 ---
 
-## 2. Desktop Studio Launcher & `CareKit` Doctor CLI
+## 2. Desktop Studio Launcher & `HealthBeacon` Doctor CLI
 
 ### 2.1 Desktop Launcher (`multi-writer` / `run.py`)
 Registered as `multi-writer = "multi_writer.app:main"`:
@@ -76,7 +76,7 @@ python3 run.py [project_dir]
 ```
 Uses `PySide6` (LGPLv3) via `multi_writer.ui.qt_compat`. For headless/CI inspection, set `QT_QPA_PLATFORM=offscreen`.
 
-### 2.2 `CareKit` Offline System Doctor (`multi_writer.core.doctor`)
+### 2.2 `HealthBeacon` Offline System Doctor (`multi_writer.core.doctor`)
 ```bash
 python3 -m multi_writer.core.doctor [--guide] [--json] [--project-dir DIR] [--no-ollama]
 ```
@@ -134,7 +134,7 @@ bash install_linux_desktop.sh [--uninstall]
 | `scripts/bundle_tex_engines.py` | `python3 scripts/bundle_tex_engines.py [--engines tectonic,typst] [--target-dir DIR] [--platform {linux,macos,windows}] [--download \| --from-local DIR] [--checksums-file FILE] [--dry-run] [--print-plan]` — Stages pinned Tectonic/Typst binaries with fail-closed SHA-256 verification. |
 | `scripts/benchmark_denet.py` | `python3 scripts/benchmark_denet.py [--quick] [--markdown-summary] [--out-json FILE] [--thesis-dir DIR] [--denet-bin PATH]` — Runs performance/memory telemetry using `denet` or stdlib `resource`+`tracemalloc`. |
 | `scripts/verify_lockfile.py` | `python3 scripts/verify_lockfile.py [--lockfile requirements.lock] [--requirements requirements.txt] [--python-versions 3.9,3.10,3.11,3.12]` — Validates pinned dependency lockfile consistency. |
-| `scripts/verify_macos.sh` | `bash scripts/verify_macos.sh [--dry-run] [--simulate-os darwin] [--report FILE]` — 6-check macOS self-certification (Python/stdlib crypto, install/uninstall dry-run, `CipherGate`, `SafeLedger` WAL crash recovery, `uninstaller_gui.py --json`). |
+| `scripts/verify_macos.sh` | `bash scripts/verify_macos.sh [--dry-run] [--simulate-os darwin] [--report FILE]` — 6-check macOS self-certification (Python/stdlib crypto, install/uninstall dry-run, `KeystoneLock`, `AnchorWAL` WAL crash recovery, `uninstaller_gui.py --json`). |
 | `scripts/verify_windows.ps1` | `powershell -ExecutionPolicy Bypass -File scripts/verify_windows.ps1 [-ReportPath FILE] [-Python PATH]` — 6-check Windows 10/11 self-certification producing JSON report. |
 | `scripts/run_local_ci.sh` | `bash scripts/run_local_ci.sh` (plus `run_ci_act.sh` and `run_ci_apptainer.sh`) — Runs the offline CI test, SBOM, and parity suite locally. |
 
@@ -142,7 +142,7 @@ bash install_linux_desktop.sh [--uninstall]
 
 ## 5. Programmatic Python API Cookbook
 
-### 5.1 Bidirectional Multiline `<m:eqArr>` OMML Equations (`Typeset Studio` / `Folio Canvas`)
+### 5.1 Bidirectional Multiline `<m:eqArr>` OMML Equations (`TeXAtelier` / `CodexPage`)
 ```python
 from multiwriter.docx_engine.omml_converter import (
     build_display_equation_omml_plan,
@@ -167,7 +167,7 @@ omml_xml = latex_to_omml_xml(multiline_tex, display=True)
 recovered_latex = omml_to_latex(omml_xml)
 ```
 
-### 5.2 `PageLens` Pure-Python PDF Toolkit
+### 5.2 `PaperScope` Pure-Python PDF Toolkit
 ```python
 from multi_writer.references.pdf_toolkit import (
     add_pdf_annotations,
@@ -196,7 +196,7 @@ stamped = stamp_pdf(annotated, watermark="DRAFT", header="Confidential Review", 
 clean_blind = scrub_pdf_metadata(edit_pdf_metadata(stamped, {"Title": "Blinded Submission"}))
 ```
 
-### 5.3 `VectorPlot` Multi-Scale Physical Presets (Business Card → ISO A0 Poster)
+### 5.3 `ChromaPlot` Multi-Scale Physical Presets (Business Card → ISO A0 Poster)
 ```python
 from multi_writer.data_studio.vector_scale_presets import (
     audit_svg_optical_legibility,
@@ -217,7 +217,7 @@ dpi_report = check_effective_raster_dpi("figure_panel.png", placed_width_mm=85.0
 print(dpi_report.status, dpi_report.min_effective_dpi)
 ```
 
-### 5.4 `FlowSketch` 9-Layout Native SVG SmartArt
+### 5.4 `Schematica` 9-Layout Native SVG SmartArt
 ```python
 from multi_writer.export.flowsketch_smartart import (
     list_smartart_layouts,
@@ -229,7 +229,7 @@ items = parse_smartart_outline("- Ingest: Raw data QC\n- Model: Cross-validation
 svg = render_smartart_svg(layout="chevron_process", items=items, palette="okabe_ito", title="Analysis Pipeline")
 ```
 
-### 5.5 `LocalMuse` — 65-Skill Auto-Router, 16 GB Turbo-Eco & Project-Jailed Edits
+### 5.5 `ScribeMind` — 65-Skill Auto-Router, 16 GB Turbo-Eco & Project-Jailed Edits
 ```python
 from multi_writer.ai.offline_ai import (
     LocalAIConfig,
@@ -266,7 +266,7 @@ engine = OfflineAIEngine(LocalAIConfig())
 selected = engine.select_auto_backend()
 ```
 
-### 5.6 `FormCast` 50 Templates & Mail Merge
+### 5.6 `BlueprintShelf` 50 Templates & Mail Merge
 ```python
 from multi_writer.core.template_library import TemplateLibrary
 from multi_writer.export.docx_export import render_mail_merge
@@ -277,7 +277,7 @@ tpl = lib.get_template("journal_oxford_bioinformatics")
 merged_text = render_mail_merge("Dear {{recipient}}, submission {{id}} is ready.", {"recipient": "Dr. Nkosi", "id": "MS-2027"})
 ```
 
-### 5.7 `CipherGate`, `SafeLedger`, `ShieldScan`, `CareKit` & `OmniSync`
+### 5.7 `KeystoneLock`, `AnchorWAL`, `SentinelScan`, `HealthBeacon` & `MirrorLink`
 ```python
 from multi_writer.core.vault_privacy import (
     PrivacyPreflightScanner,
@@ -293,19 +293,19 @@ from multi_writer.core.collab_merge import three_way_merge_markdown
 # Enforce unprivileged user-space execution
 rootless_status = enforce_rootless_unprivileged(raise_on_privileged=True)
 
-# CipherGate: 600,000 PBKDF2 + AES-256-GCM .mwvault encryption & RFC 5869 HKDF
+# KeystoneLock: 600,000 PBKDF2 + AES-256-GCM .mwvault encryption & RFC 5869 HKDF
 vault = ProjectVault()
 blob = vault.encrypt_bytes(b"Confidential manuscript payload", passphrase="correct-horse-battery-staple-99")
 plain = vault.decrypt_bytes(blob, passphrase="correct-horse-battery-staple-99")
 
-# SafeLedger: atomic multi-file WAL transaction with automatic rollback on exception
+# AnchorWAL: atomic multi-file WAL transaction with automatic rollback on exception
 with WalProjectTransaction(project_dir) as tx:
     tx.write_text("chapters/ch1.md", "# Chapter 1\nVerified content.\n")
 
-# ShieldScan: pre-export privacy & phishing scan
+# SentinelScan: pre-export privacy & phishing scan
 privacy_hits = PrivacyPreflightScanner().scan_text(draft_text)
 link_warnings = scan_phishing_and_scam_links(draft_text)
 
-# OmniSync: 3-way Markdown merge
+# MirrorLink: 3-way Markdown merge
 merge_res = three_way_merge_markdown(base_md, ours_md, theirs_md)
 ```

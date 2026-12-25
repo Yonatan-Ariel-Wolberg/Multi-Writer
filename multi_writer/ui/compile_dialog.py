@@ -1,17 +1,17 @@
 """
-Multi-Writer — PressForge & Typeset Studio: Multi-Format Manuscript Compiler UI
+Multi-Writer — Bookwright & TeXAtelier: Multi-Format Manuscript Compiler UI
 ==============================================================================
 Module:       multi_writer.ui.compile_dialog
-Layer:        Desktop UI — PressForge / Typeset Studio / Folio Canvas Compiler
+Layer:        Desktop UI — Bookwright / TeXAtelier / CodexPage Compiler
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`os`, `re`); `multi_writer.{core,export,editors}`;
               optional LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Assembles selected QuillBinder chapters in exact Binder order and compiles
-    them to Folio Canvas `.docx`, Typeset Studio `.tex`/`.zip`, Dual-Engine
-    Parity PDF + `.docx`, PressForge `.epub`, SceneScript `.fountain` PDF,
-    SlideCraft Beamer/HTML5, Typst `.typ`, InkFlow `.md`, or offline HTML.
+    Assembles selected BookSpine chapters in exact Binder order and compiles
+    them to CodexPage `.docx`, TeXAtelier `.tex`/`.zip`, Dual-Engine
+    Parity PDF + `.docx`, Bookwright `.epub`, CueSheet `.fountain` PDF,
+    PodiumStage Beamer/HTML5, Typst `.typ`, VellumMark `.md`, or offline HTML.
 
 Security & Rootless Invariants:
     - Keeps `{python}`/`{r}` code-chunk execution strictly opt-in

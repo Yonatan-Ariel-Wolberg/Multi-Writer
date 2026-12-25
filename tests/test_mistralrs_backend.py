@@ -12,7 +12,7 @@ Verifies:
   4. Auto-detection priority (`mistral_rs` -> `ollama` -> `zero_llm_offline`), explicit
      preference overrides, transparent `OfflineAIManager` / `generate_with_auto_backend`
      routing, and graceful fallback to `run_zero_llm_editorial_audit` when both ports are closed.
-  5. CareKit commercially-safe rootless (zero-sudo) runtime recommendations documenting
+  5. HealthBeacon commercially-safe rootless (zero-sudo) runtime recommendations documenting
      `mistral.rs` (MIT/Apache-2.0) alongside Ollama and Zero-LLM mode.
   6. Strict AST & policy hygiene (stdlib only, 0 Qt GPL bindings, 0 eval/exec,
      0 silent `except: pass`, 0 clinical accession tokens).
@@ -599,11 +599,11 @@ class TestMistralRsLiveLoopbackRoundTripAndAutoDetect(unittest.TestCase):
         self.assertIn("99.5%", audit["numeric_grounding"]["ungrounded_numbers"])
         self.assertGreaterEqual(audit["readability_and_style"]["cliche_count"], 2)
         self.assertGreaterEqual(audit["uncited_claim_count"], 1)
-        self.assertIn("LocalMuse Zero-LLM Editorial Audit", res["text"])
+        self.assertIn("ScribeMind Zero-LLM Editorial Audit", res["text"])
 
 
 class TestCareKitMistralRsRecommendationsAndHygiene(unittest.TestCase):
-    """Verifies CareKit rootless runtime recommendations and strict code/policy guardrails."""
+    """Verifies HealthBeacon rootless runtime recommendations and strict code/policy guardrails."""
 
     def test_carekit_recommendations_document_mistralrs_and_ollama_zero_sudo(self):
         self.assertIn("mistral_rs", CAREKIT_AI_RUNTIME_RECOMMENDATIONS)

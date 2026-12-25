@@ -1,7 +1,7 @@
 # Multi-Writer v1.4.0
 
 > **Offline-First Academic, Scientific, Technical & Creative Writing Studio and Dual-Engine LaTeX PDF ↔ Native ISO/IEC 29500 `.docx` Framework**
-> *32 proprietary offline modules, 65 auto-routed `LocalMuse` AI skills, 50 `FormCast` templates, 536/506 cross-editor symbols (including Hebrew, Niqqud & Rashi script), 9 `FlowSketch` SmartArt layouts, 7 `VectorPlot` physical print presets (Business Card → ISO A0 Poster), pure-Python `PageLens` PDF Toolkit, bidirectional multiline `<m:eqArr>` OMML equations, and 100% rootless user-space security.*
+> *32 proprietary offline modules, 65 auto-routed `ScribeMind` AI skills, 50 `BlueprintShelf` templates, 536/506 cross-editor symbols (including Hebrew, Niqqud & Rashi script), 9 `Schematica` SmartArt layouts, 7 `ChromaPlot` physical print presets (Business Card → ISO A0 Poster), pure-Python `PaperScope` PDF Toolkit, bidirectional multiline `<m:eqArr>` OMML equations, and 100% rootless user-space security.*
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![Tests: 1,110/1,110 PASS](https://img.shields.io/badge/Tests-1%2C110%2F1%2C110%20PASS-brightgreen.svg)](#testing--verification)
@@ -18,11 +18,11 @@ Multi-Writer is a **100% offline-first, air-gapped, strictly rootless** writing,
 
 | Document | Scope |
 |---|---|
-| **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | System architecture, 3-pillar layout (`multiwriter/`, `multi_writer/`, `web_studio/`), Dual-Engine & multiline `<m:eqArr>` OMML pipeline, `OmniSync` & `SafeLedger` WAL design, `LocalMuse` Turbo-Eco architecture, and honest `nextgen/` prototype status |
-| **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** | End-to-end author manual: rootless installation & clean uninstall, Focus Presets & themes, writing/narrative/data/research/AI workflows, Hebrew/Niqqud/Rashi picker, `FlowSketch` SmartArt, `VectorPlot` Business Card → ISO A0, and `PageLens` PDF Toolkit |
-| **[docs/MODULES_REFERENCE.md](docs/MODULES_REFERENCE.md)** | Complete encyclopedia of all **32** proprietary modules mapped to live source paths, all **65** `LocalMuse` skills (Suites A–K), all **50** `FormCast` templates, all **15** symbol categories & **4** SIL OFL Hebrew fonts, **9** `FlowSketch` layouts, and **7** `VectorPlot` media |
+| **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** | System architecture, 3-pillar layout (`multiwriter/`, `multi_writer/`, `web_studio/`), Dual-Engine & multiline `<m:eqArr>` OMML pipeline, `MirrorLink` & `AnchorWAL` WAL design, `ScribeMind` Turbo-Eco architecture, and honest `nextgen/` prototype status |
+| **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)** | End-to-end author manual: rootless installation & clean uninstall, Focus Presets & themes, writing/narrative/data/research/AI workflows, Hebrew/Niqqud/Rashi picker, `Schematica` SmartArt, `ChromaPlot` Business Card → ISO A0, and `PaperScope` PDF Toolkit |
+| **[docs/MODULES_REFERENCE.md](docs/MODULES_REFERENCE.md)** | Complete encyclopedia of all **32** proprietary modules mapped to live source paths, all **65** `ScribeMind` skills (Suites A–K), all **50** `BlueprintShelf` templates, all **15** symbol categories & **4** SIL OFL Hebrew fonts, **9** `Schematica` layouts, and **7** `ChromaPlot` media |
 | **[docs/CLI_AND_API_REFERENCE.md](docs/CLI_AND_API_REFERENCE.md)** | Full CLI flag reference (`multiwriter`, `multi-writer`, `doctor`, installers, uninstallers, build/audit scripts) and programmatic Python API cookbook |
-| **[docs/SECURITY_ROOTLESS_AND_TROUBLESHOOTING.md](docs/SECURITY_ROOTLESS_AND_TROUBLESHOOTING.md)** | Rootless enforcement, `CipherGate`, `SafeLedger`, `ShieldScan`, `CareKit` (`MW-E001`–`MW-E020`), supply-chain verification, and operational troubleshooting |
+| **[docs/SECURITY_ROOTLESS_AND_TROUBLESHOOTING.md](docs/SECURITY_ROOTLESS_AND_TROUBLESHOOTING.md)** | Rootless enforcement, `KeystoneLock`, `AnchorWAL`, `SentinelScan`, `HealthBeacon` (`MW-E001`–`MW-E020`), supply-chain verification, and operational troubleshooting |
 | **[docs/CRYPTO_SECURITY_SPEC.md](docs/CRYPTO_SECURITY_SPEC.md)** | Formal cryptographic specification (`MWVAULT1` binary format, 600,000-iteration PBKDF2-HMAC-SHA256, RFC 5869 HKDF-SHA256, AES-256-GCM AEAD, NIST/RFC test vectors, threat model) |
 | **[SECURITY.md](SECURITY.md)** & **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** | Vulnerability disclosure, SLSA/SBOM/ClamAV download verification, and commercial LGPLv3/MIT/Apache-2.0/BSD license attributions |
 
@@ -33,46 +33,46 @@ Multi-Writer is a **100% offline-first, air-gapped, strictly rootless** writing,
 All Multi-Writer capabilities are organized into **32** proprietary modules across five workspaces (file extensions below indicate import/export format compatibility only):
 
 ### 1. Core Writing & Publishing (8 Modules)
-- **`InkFlow`** — Markdown, plain-text, and CriticMarkup drafting with slash commands, typewriter sprint mode, and live preview (`.md`, `.txt`).
-- **`Folio Canvas`** — Rich paginated WYSIWYG editing with styles, section breaks, Roman/Arabic page numbering, tracked changes, and pure-Python legacy OLE2 import (`.docx`, `.odt`, `.rtf`, `.doc`, `.dot`).
-- **`Typeset Studio`** — Multi-file LaTeX editing, syntax/log diagnostics, SyncTeX bidirectional navigation, dual-engine PDF ↔ ISO/IEC 29500 `.docx` compilation, bidirectional multiline `<m:eqArr>` OMML equation parity, and air-gap TeX cache packs (`.tex`, `.ltx`, `.zip`).
-- **`QuillBinder`** — Hierarchical manuscript binder, index-card corkboard, metadata outliner, scrivenings view, smart collections, and project compiler (`.scriv` compatible).
-- **`SlideCraft`** — Presentation deck builder with transitions, speaker notes, pacing estimates, and embedded vector graphics (`.pptx`, Beamer `.tex`, HTML).
-- **`PressForge`** — Reflowable EPUB 3 export and structural validation, PDF/A-2b preflight, zero-TeX native PDF 1.4 writer, and print paperback spine/cover calculator (`.epub`, `.pdf`).
-- **`SceneScript`** — Screenplay and stageplay authoring, Fountain parsing, and scene/beat breakdown (`.fountain`).
-- **`FormCast`** — **50** built-in Fiction & Non-Fiction templates across **5** categories (plus **7** table templates and **7** figure templates) and batch CSV/JSON Mail Merge.
+- **`VellumMark`** — Markdown, plain-text, and CriticMarkup drafting with slash commands, typewriter sprint mode, and live preview (`.md`, `.txt`).
+- **`CodexPage`** — Rich paginated WYSIWYG editing with styles, section breaks, Roman/Arabic page numbering, tracked changes, and pure-Python legacy OLE2 import (`.docx`, `.odt`, `.rtf`, `.doc`, `.dot`).
+- **`TeXAtelier`** — Multi-file LaTeX editing, syntax/log diagnostics, SyncTeX bidirectional navigation, dual-engine PDF ↔ ISO/IEC 29500 `.docx` compilation, bidirectional multiline `<m:eqArr>` OMML equation parity, and air-gap TeX cache packs (`.tex`, `.ltx`, `.zip`).
+- **`BookSpine`** — Hierarchical manuscript binder, index-card corkboard, metadata outliner, scrivenings view, smart collections, and project compiler (`.scriv` compatible).
+- **`PodiumStage`** — Presentation deck builder with transitions, speaker notes, pacing estimates, and embedded vector graphics (`.pptx`, Beamer `.tex`, HTML).
+- **`Bookwright`** — Reflowable EPUB 3 export and structural validation, PDF/A-2b preflight, zero-TeX native PDF 1.4 writer, and print paperback spine/cover calculator (`.epub`, `.pdf`).
+- **`CueSheet`** — Screenplay and stageplay authoring, Fountain parsing, and scene/beat breakdown (`.fountain`).
+- **`BlueprintShelf`** — **50** built-in Fiction & Non-Fiction templates across **5** categories (plus **7** table templates and **7** figure templates) and batch CSV/JSON Mail Merge.
 
 ### 2. Long-Form Narrative & Fiction (4 Modules)
-- **`ArcBoard`** — Multi-track chapter-vs-plotline visual timeline matrix with 6 structural templates (Three-Act, Save the Cat 15-Beat, Hero's Journey 12-Stage, Seven-Point, Story Circle, IMRaD/Thesis Arc) and chronology timeline.
-- **`FractalPlan`** — Guided 10-step iterative narrative architecture wizard from one-sentence premise to scene-level beats.
-- **`CastBook`** — Character dossiers, locations, items, entity occurrence tracking, dialogue attribution, and scene cards (`.yw7` compatible).
-- **`ProsePulse`** — Readability metrics, word-frequency telemetry, tension/pacing curves, writing-log streaks, and deadline scheduler.
+- **`ThreadLine`** — Multi-track chapter-vs-plotline visual timeline matrix with 6 structural templates (Three-Act, Save the Cat 15-Beat, Hero's Journey 12-Stage, Seven-Point, Story Circle, IMRaD/Thesis Arc) and chronology timeline.
+- **`SeedOutline`** — Guided 10-step iterative narrative architecture wizard from one-sentence premise to scene-level beats.
+- **`PersonaIndex`** — Character dossiers, locations, items, entity occurrence tracking, dialogue attribution, and scene cards (`.yw7` compatible).
+- **`CadenceMeter`** — Readability metrics, word-frequency telemetry, tension/pacing curves, writing-log streaks, and deadline scheduler.
 
 ### 3. Data, Computation & Publication Visuals (9 Modules)
-- **`GridCalc`** — Sparse multi-sheet spreadsheet formula engine (AST-sandboxed, zero `eval`/`exec`) with dynamic spill arrays and export (`.xlsx`, `.csv`, `.tsv`).
-- **`LabBench`** — Offline persistent Python and R interactive notebook cells, reactive widgets, step debugger, and SVG + 600-DPI PNG figure capture (`.ipynb`).
-- **`QueryForge`** — Safe read-only SQLite browser, schema inspector, and optional DuckDB Parquet SQL studio (`.sqlite`, `.db`).
-- **`DataLoom`** — Visual DAG data-cleaning and reproducible ETL pipeline builder (joins, filters, normalizers, group-by aggregations, safe math formulas).
-- **`StatLens`** — Non-parametric and parametric hypothesis testing (Mann–Whitney U, Wilcoxon, Kruskal–Wallis, Fisher exact, Clopper–Pearson exact CI, multiple-testing adjustment), IRLS logistic/Poisson regression, matrix algebra, and Simplex LP optimization.
-- **`VectorPlot`** — Multi-panel publication figure composer with **7** physical medium presets spanning **Business Card (`85 × 55 mm`) → ISO A0 Conference Poster (`841 × 1,189 mm`)**, Type-42 vector fonts (zero Type-3 bitmaps), optical legibility auditor, effective raster DPI verifier, and SVG annotation canvas.
-- **`FlowSketch`** — **9** native geometric SVG SmartArt layouts (`chevron_process`, `circular_cycle`, `pyramid`, `inverted_funnel`, `venn_diagram`, `matrix_2x2`, `radial_hub`, `concentric_target`, `pillar_cards`) across **4** accessible palettes, plus **7** smart diagram families and offline Mermaid rendering.
-- **`TabulaPress`** — Publication table builder emitting `booktabs`, `tabularx`, `longtable`, landscape `sidewaystable`, merged cells, and repeating Word `<w:tblHeader/>` / `<w:cantSplit/>` XML.
-- **`MetricBoard`** — Interactive offline multi-chart KPI cards, control slices, and research dashboards.
+- **`CellMatrix`** — Sparse multi-sheet spreadsheet formula engine (AST-sandboxed, zero `eval`/`exec`) with dynamic spill arrays and export (`.xlsx`, `.csv`, `.tsv`).
+- **`KernelPad`** — Offline persistent Python and R interactive notebook cells, reactive widgets, step debugger, and SVG + 600-DPI PNG figure capture (`.ipynb`).
+- **`StrataSQL`** — Safe read-only SQLite browser, schema inspector, and optional DuckDB Parquet SQL studio (`.sqlite`, `.db`).
+- **`NodeStream`** — Visual DAG data-cleaning and reproducible ETL pipeline builder (joins, filters, normalizers, group-by aggregations, safe math formulas).
+- **`InferLab`** — Non-parametric and parametric hypothesis testing (Mann–Whitney U, Wilcoxon, Kruskal–Wallis, Fisher exact, Clopper–Pearson exact CI, multiple-testing adjustment), IRLS logistic/Poisson regression, matrix algebra, and Simplex LP optimization.
+- **`ChromaPlot`** — Multi-panel publication figure composer with **7** physical medium presets spanning **Business Card (`85 × 55 mm`) → ISO A0 Conference Poster (`841 × 1,189 mm`)**, Type-42 vector fonts (zero Type-3 bitmaps), optical legibility auditor, effective raster DPI verifier, and SVG annotation canvas.
+- **`Schematica`** — **9** native geometric SVG SmartArt layouts (`chevron_process`, `circular_cycle`, `pyramid`, `inverted_funnel`, `venn_diagram`, `matrix_2x2`, `radial_hub`, `concentric_target`, `pillar_cards`) across **4** accessible palettes, plus **7** smart diagram families and offline Mermaid rendering.
+- **`Tabularium`** — Publication table builder emitting `booktabs`, `tabularx`, `longtable`, landscape `sidewaystable`, merged cells, and repeating Word `<w:tblHeader/>` / `<w:cantSplit/>` XML.
+- **`ScoreGlass`** — Interactive offline multi-chart KPI cards, control slices, and research dashboards.
 
 ### 4. Research, Language & Offline AI (4 Modules)
-- **`CiteVault`** — Bibliographic reference library, BibTeX/RIS import and Mendeley export cleaning, deduplication, 6 built-in offline CSL styles (`apa`, `nature`, `vancouver`, `ieee`, `chicago`, `harvard`), citation-key auditing, and opt-in metadata lookup (`.bib`, `.ris`, `.sqlite`).
-- **`PageLens`** — Pure-Python commercially-safe PDF Toolkit (`MIT`, zero GPL/AGPL dependencies): merge, split, chunk, reorder/delete/rotate pages, `/Text` & `/Highlight` annotations with `CiteVault` highlight sync, diagonal watermarks & headers/footers/`Page X of Y` stamps, metadata edit & deep privacy scrubbing, plus local PDF reader with optional OCR hook (`.pdf`).
-- **`StyleGuard`** — Offline spelling, grammar, 8-category readability linter, cross-chapter terminology/acronym auditor, and UK/US dialect consistency checks.
-- **`LocalMuse`** — 100% air-gapped, RAM-capped offline AI assistant featuring **65** auto-routed skills across **11 suites (Suites A–K)** + custom per-project `<project>/ai_skills/*.md`, **16 GB RAM Turbo-Eco** (`q8_0` KV cache, `keep_alive=3m`, Flash Attention), 3-tier backend auto-selection (**`mistral.rs`** / **Ollama** / **Zero-LLM** deterministic engine), and full **project-jailed interaction** (CriticMarkup tracked edits + snapshot undo).
+- **`BiblioDesk`** — Bibliographic reference library, BibTeX/RIS import and Mendeley export cleaning, deduplication, 6 built-in offline CSL styles (`apa`, `nature`, `vancouver`, `ieee`, `chicago`, `harvard`), citation-key auditing, and opt-in metadata lookup (`.bib`, `.ris`, `.sqlite`).
+- **`PaperScope`** — Pure-Python commercially-safe PDF Toolkit (`MIT`, zero GPL/AGPL dependencies): merge, split, chunk, reorder/delete/rotate pages, `/Text` & `/Highlight` annotations with `BiblioDesk` highlight sync, diagonal watermarks & headers/footers/`Page X of Y` stamps, metadata edit & deep privacy scrubbing, plus local PDF reader with optional OCR hook (`.pdf`).
+- **`Orthograph`** — Offline spelling, grammar, 8-category readability linter, cross-chapter terminology/acronym auditor, and UK/US dialect consistency checks.
+- **`ScribeMind`** — 100% air-gapped, RAM-capped offline AI assistant featuring **65** auto-routed skills across **11 suites (Suites A–K)** + custom per-project `<project>/ai_skills/*.md`, **16 GB RAM Turbo-Eco** (`q8_0` KV cache, `keep_alive=3m`, Flash Attention), 3-tier backend auto-selection (**`mistral.rs`** / **Ollama** / **Zero-LLM** deterministic engine), and full **project-jailed interaction** (CriticMarkup tracked edits + snapshot undo).
 
 ### 5. Security, Sync, Versioning & Operations (7 Modules)
-- **`Atlas Explorer`** — Path-traversal-jailed nested project file tree with automatic format routing across **26** supported extensions.
-- **`OmniSync`** — Real-time synchronization across `InkFlow`, `Folio Canvas`, `Typeset Studio`, and `QuillBinder`, plus 3-way Markdown merge, tamper-evident `.mwreview` review bundles, and PIN-paired private LAN sync.
-- **`ChronoDiff`** — Side-by-side manuscript diff viewer, rolling snapshots, and hardened local Git integration panel.
-- **`CipherGate`** — **600,000-iteration PBKDF2-HMAC-SHA256** + **RFC 5869 HKDF-SHA256** domain-separated project password lock (`.mw_access.gate.json` with 3-attempt free window & exponential lockout up to 300 s) and `MWVAULT1` AES-256-GCM / stdlib CTR+HMAC `.mwvault` encryption (see [docs/CRYPTO_SECURITY_SPEC.md](docs/CRYPTO_SECURITY_SPEC.md)).
-- **`SafeLedger`** — Write-Ahead Transaction Journal (`.mw_journal.wal.json`), `fsync` + `os.replace` atomic saves, automatic mid-write crash rollback, orphan `.tmp` sweeper, and verified project backups.
-- **`ShieldScan`** — Pre-export privacy/secret/PII scanner (`PrivacyPreflightScanner`), phishing/homograph link detector (`scan_phishing_and_scam_links`), `StrictAirGapPolicy` (`127.0.0.1` loopback-only + discard proxy `http://127.0.0.1:9`), `HTMLSanitizer`, `PathSecurity`, and SHA-256 plugin verification.
-- **`CareKit`** — Offline system doctor (`python3 -m multi_writer.core.doctor`), **20** structured error codes (`MW-E001`–`MW-E020`), rootless privilege refusal guard (`enforce_rootless_unprivileged`), zero-admin optional runtime guide, and guided Install / Uninstall Wizards.
+- **`FileCompass`** — Path-traversal-jailed nested project file tree with automatic format routing across **26** supported extensions.
+- **`MirrorLink`** — Real-time synchronization across `VellumMark`, `CodexPage`, `TeXAtelier`, and `BookSpine`, plus 3-way Markdown merge, tamper-evident `.mwreview` review bundles, and PIN-paired private LAN sync.
+- **`DeltaTrace`** — Side-by-side manuscript diff viewer, rolling snapshots, and hardened local Git integration panel.
+- **`KeystoneLock`** — **600,000-iteration PBKDF2-HMAC-SHA256** + **RFC 5869 HKDF-SHA256** domain-separated project password lock (`.mw_access.gate.json` with 3-attempt free window & exponential lockout up to 300 s) and `MWVAULT1` AES-256-GCM / stdlib CTR+HMAC `.mwvault` encryption (see [docs/CRYPTO_SECURITY_SPEC.md](docs/CRYPTO_SECURITY_SPEC.md)).
+- **`AnchorWAL`** — Write-Ahead Transaction Journal (`.mw_journal.wal.json`), `fsync` + `os.replace` atomic saves, automatic mid-write crash rollback, orphan `.tmp` sweeper, and verified project backups.
+- **`SentinelScan`** — Pre-export privacy/secret/PII scanner (`PrivacyPreflightScanner`), phishing/homograph link detector (`scan_phishing_and_scam_links`), `StrictAirGapPolicy` (`127.0.0.1` loopback-only + discard proxy `http://127.0.0.1:9`), `HTMLSanitizer`, `PathSecurity`, and SHA-256 plugin verification.
+- **`HealthBeacon`** — Offline system doctor (`python3 -m multi_writer.core.doctor`), **20** structured error codes (`MW-E001`–`MW-E020`), rootless privilege refusal guard (`enforce_rootless_unprivileged`), zero-admin optional runtime guide, and guided Install / Uninstall Wizards.
 
 ---
 
@@ -81,21 +81,21 @@ All Multi-Writer capabilities are organized into **32** proprietary modules acro
 | Capability Area | Verified Live Specification |
 |---|---|
 | **Dual-Engine Equation Parity** | Bidirectional inline (`$...$`, `\(...\)`), single-line display (`$$...$$`, `\[...\]`, `equation`), and multiline (`align`, `align*`, `aligned`, `gather`, `gather*`, `split`, `multline`, `flalign`, `subequations`, `cases`, `pmatrix`, `bmatrix`) native Word `<m:eqArr>` + `<m:aln/>` + `<m:oMathPara>` round-trip (`LaTeX ↔ DOCX`) |
-| **`LocalMuse` Offline AI** | **65** built-in auto-routed skills across **11 suites (A–K)** + custom `<project>/ai_skills/*.md`; **16 GB RAM Turbo-Eco** (`kv_cache_type="q8_0"`, `keep_alive="3m"`, `OLLAMA_FLASH_ATTENTION=1`); backends: `mistral.rs` (`127.0.0.1:1234`) → `Ollama` (`127.0.0.1:11434`) → built-in **Zero-LLM** deterministic engine; full project-jailed `ManuscriptInteraction` |
-| **`FormCast` Templates** | **50** templates across **5** categories (18 Journals & Academic, 7 Technical & Manuals, 9 Fiction & Screenwriting, 7 Non-Fiction & Books, 9 Professional & Correspondence) + **7** table & **7** figure templates + CSV/JSON Mail Merge |
+| **`ScribeMind` Offline AI** | **65** built-in auto-routed skills across **11 suites (A–K)** + custom `<project>/ai_skills/*.md`; **16 GB RAM Turbo-Eco** (`kv_cache_type="q8_0"`, `keep_alive="3m"`, `OLLAMA_FLASH_ATTENTION=1`); backends: `mistral.rs` (`127.0.0.1:1234`) → `Ollama` (`127.0.0.1:11434`) → built-in **Zero-LLM** deterministic engine; full project-jailed `ManuscriptInteraction` |
+| **`BlueprintShelf` Templates** | **50** templates across **5** categories (18 Journals & Academic, 7 Technical & Manuals, 9 Fiction & Screenwriting, 7 Non-Fiction & Books, 9 Professional & Correspondence) + **7** table & **7** figure templates + CSV/JSON Mail Merge |
 | **Symbols, Hebrew & Fonts** | **536** Python symbols / **506** Web Studio symbols across **15** categories — including **Hebrew Letters & Punctuation** (32), **Hebrew Vowelisation (Niqqud & Vocalised)** (64), and **Hebrew Rashi Script (27 Letters)** (27) — plus **31** Python / **30** Web Studio SIL OFL 1.1 fonts including **4 SIL OFL Hebrew fonts** (`Noto Rashi Hebrew`, `Noto Serif Hebrew`, `Frank Ruhl Libre`, `Ezra SIL`) |
-| **`FlowSketch` SmartArt & Diagrams** | **9** native geometric SVG SmartArt layouts across **4** palettes (`okabe_ito`, `viridis`, `academic_navy`, `monochrome`) + **7** `SmartDiagramEngine` families + offline Mermaid renderer |
-| **`VectorPlot` Multi-Scale Print** | **7** physical medium presets from **Business Card (`85 × 55 mm`, 3 mm bleed)** to **ISO A0 Poster (`841 × 1,189 mm`, 3 mm bleed)** with SVG physical scaling, crop/bleed marks, optical font/stroke auditing, and pure-stdlib PNG/JPEG/GIF/BMP effective DPI checker |
-| **`PageLens` PDF Toolkit** | 100% pure-Python stdlib (`MIT`, 0 GPL/AGPL libs): merge, split, chunk, reorder/delete/rotate, `/Text` & `/Highlight` annotations (`CiteVault` sync), watermarks/headers/footers/`Page X of Y`, metadata edit & deep privacy scrub, fail-closed `/Encrypt` refusal, `<= 100 MiB` cap |
+| **`Schematica` SmartArt & Diagrams** | **9** native geometric SVG SmartArt layouts across **4** palettes (`okabe_ito`, `viridis`, `academic_navy`, `monochrome`) + **7** `SmartDiagramEngine` families + offline Mermaid renderer |
+| **`ChromaPlot` Multi-Scale Print** | **7** physical medium presets from **Business Card (`85 × 55 mm`, 3 mm bleed)** to **ISO A0 Poster (`841 × 1,189 mm`, 3 mm bleed)** with SVG physical scaling, crop/bleed marks, optical font/stroke auditing, and pure-stdlib PNG/JPEG/GIF/BMP effective DPI checker |
+| **`PaperScope` PDF Toolkit** | 100% pure-Python stdlib (`MIT`, 0 GPL/AGPL libs): merge, split, chunk, reorder/delete/rotate, `/Text` & `/Highlight` annotations (`BiblioDesk` sync), watermarks/headers/footers/`Page X of Y`, metadata edit & deep privacy scrub, fail-closed `/Encrypt` refusal, `<= 100 MiB` cap |
 | **Workspace Ergonomics** | **5** Focus Presets, **3** themes (`light`, `dark`, `sepia`), **6** built-in UI locales (`en`, `es`, `fr`, `de`, `ar`, `he` with RTL), **56** keyboard shortcuts across **7** categories, **26** universal import extensions (incl. pure-Python OLE2 `.doc`/`.dot`) |
-| **Web Studio Offline PWA** | Deterministic zero-CDN single-file build (`scripts/build_web_studio.py` → byte-identical `docs/index.html` & `index.html`, Service Worker `sw.js`, zero `eval`/`new Function`, 100% client-side `CipherGate` & offline tools) |
+| **Web Studio Offline PWA** | Deterministic zero-CDN single-file build (`scripts/build_web_studio.py` → byte-identical `docs/index.html` & `index.html`, Service Worker `sw.js`, zero `eval`/`new Function`, 100% client-side `KeystoneLock` & offline tools) |
 | **Quality & Compliance** | **1,110 / 1,110 PASS** unit & integration tests (`0` failed, `0` errored, `0` skipped); **0** GPL/AGPL/PyQt6 violations across **27** CycloneDX 1.5 SBOM components |
 
 ---
 
 ## Rootless Installation & Clean Uninstall (Zero Admin Privileges)
 
-Multi-Writer is **strictly rootless**: installers write exclusively to user-owned directories (`~/.local`, `~/Applications`, `%LOCALAPPDATA%`), refuse system-wide privilege elevation (`CareKit` enforces `enforce_rootless_unprivileged`), and **fail closed by default** on `SHA256SUMS.txt` verification.
+Multi-Writer is **strictly rootless**: installers write exclusively to user-owned directories (`~/.local`, `~/Applications`, `%LOCALAPPDATA%`), refuse system-wide privilege elevation (`HealthBeacon` enforces `enforce_rootless_unprivileged`), and **fail closed by default** on `SHA256SUMS.txt` verification.
 
 ### 1. Automated Rootless Installers (macOS, Linux & Windows)
 ```bash
@@ -190,14 +190,14 @@ multiwriter tex-cache inspect
 multiwriter tex-cache verify --strict
 ```
 
-### Launch Desktop Studio & `CareKit` System Doctor
+### Launch Desktop Studio & `HealthBeacon` System Doctor
 ```bash
 # Launch Multi-Writer Desktop Studio (optional project directory)
 python3 run.py /path/to/my_project
 # or via installed console script:
 multi-writer /path/to/my_project
 
-# Run offline CareKit diagnostics & zero-admin optional runtime install guide
+# Run offline HealthBeacon diagnostics & zero-admin optional runtime install guide
 python3 -m multi_writer.core.doctor --guide
 ```
 
@@ -224,7 +224,7 @@ Run computational performance & memory telemetry (`denet` when installed, stdlib
 python3 scripts/benchmark_denet.py --quick --markdown-summary
 ```
 
-Run cross-OS self-certification scripts (`CipherGate`, `SafeLedger` WAL crash recovery, dry-run install/uninstall):
+Run cross-OS self-certification scripts (`KeystoneLock`, `AnchorWAL` WAL crash recovery, dry-run install/uninstall):
 ```bash
 # macOS / Linux (supports --simulate-os darwin --dry-run)
 bash scripts/verify_macos.sh --dry-run

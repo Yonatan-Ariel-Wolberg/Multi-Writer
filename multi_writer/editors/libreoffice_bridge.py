@@ -1,8 +1,8 @@
 """
-Multi-Writer — Folio Canvas: Optional Local `soffice` 1:1 Print Preview Bridge
+Multi-Writer — CodexPage: Optional Local `soffice` 1:1 Print Preview Bridge
 ==============================================================================
 Module:       multi_writer.editors.libreoffice_bridge
-Layer:        Editors — Folio Canvas Print-Preview Subprocess Bridge
+Layer:        Editors — CodexPage Print-Preview Subprocess Bridge
 License:      MIT — Commercial-Safe, Rootless Open Source (invokes optional
               user-installed MPLv2 `soffice` strictly as an external subprocess)
 Dependencies: Python stdlib (os, pathlib, re, shutil, subprocess, sys,

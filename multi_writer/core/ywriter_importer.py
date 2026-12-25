@@ -1,8 +1,8 @@
 """
-Multi-Writer — CastBook: `.yw7`/`.yw8` Compatibility Re-Export Shim
+Multi-Writer — PersonaIndex: `.yw7`/`.yw8` Compatibility Re-Export Shim
 ==============================================================================
 Module:       multi_writer.core.ywriter_importer
-Layer:        Core — CastBook (`.yw7`/`.yw8` Compatibility Shim)
+Layer:        Core — PersonaIndex (`.yw7`/`.yw8` Compatibility Shim)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only; delegates to `multi_writer.core.ywriter_io`
 

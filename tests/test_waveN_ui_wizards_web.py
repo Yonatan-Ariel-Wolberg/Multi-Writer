@@ -623,7 +623,7 @@ class TestDesktopUiHardeningWaveN(unittest.TestCase):
             self.assertEqual(res_word["target_mode"], "word")
             self.assertIn("Short Word Title", host.docx_tab.buf)
 
-            # 2. ProjectPasswordGate (CipherGate) end-to-end
+            # 2. ProjectPasswordGate (KeystoneLock) end-to-end
             self.assertFalse(host.is_project_password_gated())
             en = host.set_project_password("WaveN!StrongPass2026")
             self.assertTrue(en.get("ok"), f"enable_gate failed: {en}")
@@ -638,12 +638,12 @@ class TestDesktopUiHardeningWaveN(unittest.TestCase):
             self.assertTrue(rm.get("ok"), f"disable failed: {rm}")
             self.assertFalse(host.is_project_password_gated())
 
-            # 3. MultiWriterDoctor (CareKit)
+            # 3. MultiWriterDoctor (HealthBeacon)
             doc_rep = host.run_system_doctor(project_dir=str(proj_dir), check_ollama=False)
             self.assertIn("checks", doc_rep)
             self.assertGreaterEqual(len(doc_rep["checks"]), 1)
 
-            # 4. Anti-Scammer Phishing Scanner (ShieldScan)
+            # 4. Anti-Scammer Phishing Scanner (SentinelScan)
             bad = host.run_phishing_link_scan(
                 text="See https://user:secret@evil.example/login and http://192.168.1.50/steal",
                 show_dialog=False,
@@ -701,13 +701,13 @@ class TestWebStudioWizardsSecurityAndCI(unittest.TestCase):
             "wn-phishing-modal",
             "wn-doctor-modal",
             "sanitizeNotebookHtmlOutput",
-            "CareKit",
-            "CipherGate",
-            "ShieldScan",
-            "InkFlow",
-            "Typeset Studio",
-            "Folio Canvas",
-            "CiteVault",
+            "HealthBeacon",
+            "KeystoneLock",
+            "SentinelScan",
+            "VellumMark",
+            "TeXAtelier",
+            "CodexPage",
+            "BiblioDesk",
         ):
             self.assertIn(token, html, f"Missing Wave N Web Studio token: {token!r}")
 
@@ -801,7 +801,7 @@ for (let i = 0; i < scripts.length; i++) {
 (async () => {
   const results = {};
 
-  // 1. CareKit Setup & Uninstall Wizard command + script generation with single-quote defense
+  // 1. HealthBeacon Setup & Uninstall Wizard command + script generation with single-quote defense
   const wizSh = ctx.buildWizardCommand({
     os: 'linux', mode: 'install', prefix: "/tmp/O'Brien; rm -rf /", dryRun: true, shortcuts: false, keepConfig: true,
   });
@@ -836,23 +836,23 @@ for (let i = 0; i < scripts.length; i++) {
   }
   results.insertImage = true;
 
-  // 3. CipherGate async Web Crypto PBKDF2-SHA256 lifecycle + zero plaintext storage
+  // 3. KeystoneLock async Web Crypto PBKDF2-SHA256 lifecycle + zero plaintext storage
   const secret = 'WaveN!CipherGate2026';
   const enabled = await ctx.enableWebProjectGate(secret, { iterations: 2048 });
-  if (!enabled.ok || !ctx.getWebProjectGateStatus().enabled) throw new Error('CipherGate enable failed: ' + JSON.stringify(enabled));
-  if (JSON.stringify(store).includes(secret)) throw new Error('CipherGate leaked plaintext password into storage!');
+  if (!enabled.ok || !ctx.getWebProjectGateStatus().enabled) throw new Error('KeystoneLock enable failed: ' + JSON.stringify(enabled));
+  if (JSON.stringify(store).includes(secret)) throw new Error('KeystoneLock leaked plaintext password into storage!');
   ctx.lockWebProjectGate();
   const badUnlock = await ctx.unlockWebProjectGate('WrongPassword!');
-  if (badUnlock.ok) throw new Error('CipherGate accepted wrong password!');
+  if (badUnlock.ok) throw new Error('KeystoneLock accepted wrong password!');
   const goodUnlock = await ctx.unlockWebProjectGate(secret);
-  if (!goodUnlock.ok) throw new Error('CipherGate rejected valid password!');
+  if (!goodUnlock.ok) throw new Error('KeystoneLock rejected valid password!');
   const changed = await ctx.changeWebProjectGatePassword(secret, 'WaveN!NewPass2027', { iterations: 2048 });
-  if (!changed.ok) throw new Error('CipherGate change password failed: ' + JSON.stringify(changed));
+  if (!changed.ok) throw new Error('KeystoneLock change password failed: ' + JSON.stringify(changed));
   const removed = await ctx.disableWebProjectGate('WaveN!NewPass2027');
-  if (!removed.ok || ctx.getWebProjectGateStatus().enabled) throw new Error('CipherGate remove failed');
+  if (!removed.ok || ctx.getWebProjectGateStatus().enabled) throw new Error('KeystoneLock remove failed');
   results.cipherGate = true;
 
-  // 4. ShieldScan 5-vector anti-scammer phishing scanner
+  // 4. SentinelScan 5-vector anti-scammer phishing scanner
   const evilSample = [
     '[https://bank.example.com](https://evil-phish.example/steal)',
     'https://xn--pple-43d.example/login',
@@ -866,7 +866,7 @@ for (let i = 0; i < scripts.length; i++) {
   if (cleanFindings.length !== 0) throw new Error('False positive on clean DOI link');
   results.shieldScan = true;
 
-  // 5. CareKit Offline Doctor
+  // 5. HealthBeacon Offline Doctor
   const docReport = ctx.runWebOfflineDoctor();
   if (!docReport || !Array.isArray(docReport.checks) || docReport.checks.length < 5) {
     throw new Error('Offline doctor checks incomplete');

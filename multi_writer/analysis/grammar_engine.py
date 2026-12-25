@@ -1,14 +1,14 @@
 """
-Multi-Writer — StyleGuard: Pure-MIT Morphological & Syntactic Grammar Engine
+Multi-Writer — Orthograph: Pure-MIT Morphological & Syntactic Grammar Engine
 ==============================================================================
 Module:       multi_writer.analysis.grammar_engine
-Layer:        Analysis — StyleGuard
+Layer:        Analysis — Orthograph
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (bisect, dataclasses, json, re, urllib.error,
               urllib.parse, urllib.request)
 
 Purpose:
-    Implements `OfflineGrammarEngine` and `GrammarIssue`, providing StyleGuard's
+    Implements `OfflineGrammarEngine` and `GrammarIssue`, providing Orthograph's
     100% pure-MIT, offline morphological, syntactic, phonetic, homophone,
     delimiter, dialect-consistency (`en_GB` / `en_US`), and mechanical grammar
     checker with deterministic 1-click `apply_safe_fixes` and an opt-in

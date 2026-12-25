@@ -1,8 +1,8 @@
 """
-Multi-Writer — StatLens: Mathematical Programming & Linear Algebra Engine
+Multi-Writer — InferLab: Mathematical Programming & Linear Algebra Engine
 ==============================================================================
 Module:       multi_writer.data_studio.math_prog
-Layer:        Data Studio — StatLens Numerical Core
+Layer:        Data Studio — InferLab Numerical Core
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (math, dataclasses, typing); optional
               `scipy.optimize.linprog` (HiGHS)
@@ -10,7 +10,7 @@ Dependencies: Python stdlib (math, dataclasses, typing); optional
 Purpose:
     Provides offline linear algebra (`MatrixEngine`), linear programming
     (`SimplexLPSolver`), and nonlinear optimization / root-finding / numerical
-    calculus (`OptimizeEngine`) backing StatLens OLS/HC1/IRLS normal equations,
+    calculus (`OptimizeEngine`) backing InferLab OLS/HC1/IRLS normal equations,
     PCA eigendecomposition, and IRR solvers.
 
 Security & Rootless Invariants:

@@ -1,7 +1,7 @@
 # Multi-Writer Modules Reference
 
 **Version:** `1.4.0`
-**Scope:** Exhaustive verbatim module-to-codebase mapping for all **32** proprietary Multi-Writer modules plus complete live catalogs for **65** `LocalMuse` skills, **50** `FormCast` templates, **536 / 506** symbols & **4** SIL OFL Hebrew fonts, **9** `FlowSketch` SmartArt layouts, **7** `VectorPlot` physical media, `PageLens` PDF Toolkit, and **26** Universal Import extensions.
+**Scope:** Exhaustive verbatim module-to-codebase mapping for all **32** proprietary Multi-Writer modules plus complete live catalogs for **65** `ScribeMind` skills, **50** `BlueprintShelf` templates, **536 / 506** symbols & **4** SIL OFL Hebrew fonts, **9** `Schematica` SmartArt layouts, **7** `ChromaPlot` physical media, `PaperScope` PDF Toolkit, and **26** Universal Import extensions.
 **Related Documents:** [README.md](../README.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [USER_GUIDE.md](USER_GUIDE.md) · [CLI_AND_API_REFERENCE.md](CLI_AND_API_REFERENCE.md)
 
 ---
@@ -14,62 +14,62 @@ Third-party names appear strictly as file-format compatibility badges (`.docx`, 
 
 | Proprietary Module | Format Compatibility | Primary Source Files | Key Classes & Functions |
 |---|---|---|---|
-| **`InkFlow`** | `.md`, `.markdown`, `.txt` | `multi_writer/editors/markdown_editor.py`, `live_preview.py`, `typewriter_mode.py`, `multi_writer/utils/syntax_highlighter.py`, `multi_writer/core/knowledge_graph.py` | `OverleafMarkdownEditor`, `expand_slash_command`, `PreviewRenderer`, `TypewriterSprintTracker`, `TypewriterEditorWidget`, `KnowledgeGraphEngine` (40 highlight languages) |
-| **`Folio Canvas`** | `.docx`, `.dotx`, `.odt`, `.ott`, `.rtf`, `.doc`, `.dot` | `multi_writer/editors/docx_editor.py`, `paginated_word_canvas.py`, `libreoffice_bridge.py`, `multi_writer/export/docx_export.py`, `odt_export.py`, `multi_writer/core/ole2_reader.py` | `DocxEditorTab`, `WordPreviewRenderer`, `PaginatedWordCanvas`, `DocxEngine`, `OdtExporter`, `Ole2CompoundFile`, `extract_ole2_word_text`, `list_tracked_changes`, `extract_docx_comments` |
-| **`Typeset Studio`** | `.tex`, `.ltx`, `.zip`, `.pdf`, `.docx` | `multi_writer/editors/latex_editor.py`, `latex_math.py`, `multiwriter/compiler.py`, `multiwriter/tex_cache_manager.py`, `multiwriter/parser/{overleaf_project,latex_ast,math_extractor,bib_resolver,tikz_renderer}.py`, `multiwriter/docx_engine/{builder,omml_converter,page_layout,styles,svg_vector,table_formatter}.py`, `multiwriter/auditor/{openxml_compliance,pdf_docx_parity}.py` | `LaTeXDiagnosticsEngine`, `OfflinePDFCompiler`, `LaTeXPreambleManager`, `TableCorrectionEngine`, `DocxBuilder`, `build_display_equation_omml_plan`, `latex_equation_to_omml_paras`, `omml_eqarr_rows_to_latex`, `omml_to_latex`, `TexCacheManager`, `compile_overleaf_docx`, `dual_compile_and_certify`, `audit_openxml_compliance`, `audit_pdf_docx_parity` |
-| **`QuillBinder`** | `.scriv`, `.md`, `.txt` | `multi_writer/scrivener/{binder,corkboard,outliner,inspector,scrivenings}.py`, `multi_writer/core/{project,chapter_scene_manager,scrivener_io}.py`, `multi_writer/ui/compile_dialog.py` | `BinderTreeWidget`, `CorkboardView`, `OutlinerView`, `InspectorPanel`, `ScriveningsEngine`, `MultiWriterProject`, `ScrivenerImporter`, `ScrivenerExporter`, `CompileDialog`, `compile_project` |
-| **`SlideCraft`** | `.pptx`, `.potx`, Beamer `.tex`, HTML | `multi_writer/ui/slide_studio_tab.py`, `multi_writer/export/pptx_export.py`, `multi_writer/export/quarto_slides.py` | `SlideDeckStudioTab`, `SlideItem`, `PptxExporter`, `Slide`, `SlideDeckExporter` |
-| **`PressForge`** | `.epub`, `.pdf`, `.typ` | `multi_writer/export/epub_fountain.py`, `pdfa_preflight.py`, `quarto_slides.py`, `exporter.py`, `multi_writer/core/native_pdf_fallback.py` | `Epub3Exporter`, `render_book_device_preview_html`, `convert_to_pdfa2b`, `calculate_paperback_cover_specs`, `run_pdf_visual_preflight`, `TypstExporter`, `markdown_to_native_pdf_bytes`, `write_native_pdf` |
-| **`SceneScript`** | `.fountain` | `multi_writer/export/epub_fountain.py` | `FountainElement`, `FountainDocument`, `FountainParser`, `FountainExporter` |
-| **`FormCast`** | `.md`, `.tex`, `.docx`, `.csv`, `.json` | `multi_writer/core/template_library.py`, `multi_writer/ui/template_gallery_dialog.py`, `multi_writer/editors/docx_editor.py`, `multi_writer/export/docx_export.py` | `TemplateLibrary` (**50** templates), `TableTemplateGallery` (**7**), `FigureTemplateGallery` (**7**), `TemplateGalleryDialog`, `MailMergeDialog`, `render_mail_merge` |
+| **`VellumMark`** | `.md`, `.markdown`, `.txt` | `multi_writer/editors/markdown_editor.py`, `live_preview.py`, `typewriter_mode.py`, `multi_writer/utils/syntax_highlighter.py`, `multi_writer/core/knowledge_graph.py` | `OverleafMarkdownEditor`, `expand_slash_command`, `PreviewRenderer`, `TypewriterSprintTracker`, `TypewriterEditorWidget`, `KnowledgeGraphEngine` (40 highlight languages) |
+| **`CodexPage`** | `.docx`, `.dotx`, `.odt`, `.ott`, `.rtf`, `.doc`, `.dot` | `multi_writer/editors/docx_editor.py`, `paginated_word_canvas.py`, `libreoffice_bridge.py`, `multi_writer/export/docx_export.py`, `odt_export.py`, `multi_writer/core/ole2_reader.py` | `DocxEditorTab`, `WordPreviewRenderer`, `PaginatedWordCanvas`, `DocxEngine`, `OdtExporter`, `Ole2CompoundFile`, `extract_ole2_word_text`, `list_tracked_changes`, `extract_docx_comments` |
+| **`TeXAtelier`** | `.tex`, `.ltx`, `.zip`, `.pdf`, `.docx` | `multi_writer/editors/latex_editor.py`, `latex_math.py`, `multiwriter/compiler.py`, `multiwriter/tex_cache_manager.py`, `multiwriter/parser/{overleaf_project,latex_ast,math_extractor,bib_resolver,tikz_renderer}.py`, `multiwriter/docx_engine/{builder,omml_converter,page_layout,styles,svg_vector,table_formatter}.py`, `multiwriter/auditor/{openxml_compliance,pdf_docx_parity}.py` | `LaTeXDiagnosticsEngine`, `OfflinePDFCompiler`, `LaTeXPreambleManager`, `TableCorrectionEngine`, `DocxBuilder`, `build_display_equation_omml_plan`, `latex_equation_to_omml_paras`, `omml_eqarr_rows_to_latex`, `omml_to_latex`, `TexCacheManager`, `compile_overleaf_docx`, `dual_compile_and_certify`, `audit_openxml_compliance`, `audit_pdf_docx_parity` |
+| **`BookSpine`** | `.scriv`, `.md`, `.txt` | `multi_writer/scrivener/{binder,corkboard,outliner,inspector,scrivenings}.py`, `multi_writer/core/{project,chapter_scene_manager,scrivener_io}.py`, `multi_writer/ui/compile_dialog.py` | `BinderTreeWidget`, `CorkboardView`, `OutlinerView`, `InspectorPanel`, `ScriveningsEngine`, `MultiWriterProject`, `ScrivenerImporter`, `ScrivenerExporter`, `CompileDialog`, `compile_project` |
+| **`PodiumStage`** | `.pptx`, `.potx`, Beamer `.tex`, HTML | `multi_writer/ui/slide_studio_tab.py`, `multi_writer/export/pptx_export.py`, `multi_writer/export/quarto_slides.py` | `SlideDeckStudioTab`, `SlideItem`, `PptxExporter`, `Slide`, `SlideDeckExporter` |
+| **`Bookwright`** | `.epub`, `.pdf`, `.typ` | `multi_writer/export/epub_fountain.py`, `pdfa_preflight.py`, `quarto_slides.py`, `exporter.py`, `multi_writer/core/native_pdf_fallback.py` | `Epub3Exporter`, `render_book_device_preview_html`, `convert_to_pdfa2b`, `calculate_paperback_cover_specs`, `run_pdf_visual_preflight`, `TypstExporter`, `markdown_to_native_pdf_bytes`, `write_native_pdf` |
+| **`CueSheet`** | `.fountain` | `multi_writer/export/epub_fountain.py` | `FountainElement`, `FountainDocument`, `FountainParser`, `FountainExporter` |
+| **`BlueprintShelf`** | `.md`, `.tex`, `.docx`, `.csv`, `.json` | `multi_writer/core/template_library.py`, `multi_writer/ui/template_gallery_dialog.py`, `multi_writer/editors/docx_editor.py`, `multi_writer/export/docx_export.py` | `TemplateLibrary` (**50** templates), `TableTemplateGallery` (**7**), `FigureTemplateGallery` (**7**), `TemplateGalleryDialog`, `MailMergeDialog`, `render_mail_merge` |
 
 ### 1.2 Long-Form Narrative & Fiction (4 Modules)
 
 | Proprietary Module | Format Compatibility | Primary Source Files | Key Classes & Functions |
 |---|---|---|---|
-| **`ArcBoard`** | `.json`, `.md` | `multi_writer/plottr/{timeline,ui_tab}.py`, `multi_writer/core/chronology.py` | `PlotTimelineData`, `Plotline`, `StoryBeatColumn`, `SceneCard`, `SeriesBible`, `PlottrTimelineTab`, `ChronologyEngine`, `TimelineEvent` (6 built-in structural templates) |
-| **`FractalPlan`** | `.json`, `.md` | `multi_writer/core/snowflake_wizard.py`, `multi_writer/ui/studio_dialogs.py` | `SnowflakeWizard`, `SnowflakeCharacter`, `SnowflakeScene`, `SnowflakeWizardDialog` |
-| **`CastBook`** | `.yw7`, `.json` | `multi_writer/core/{entity_bible,ywriter_io}.py`, `multi_writer/scrivener/characters.py`, `multi_writer/analysis/nlp_context.py` | `EntityBible`, `EntityProfile`, `DialogueTracker`, `YWriterIO`, `CharacterDossierTab`, `LocalEntityTracker` |
-| **`ProsePulse`** | `.md`, `.tex`, `.docx` | `multi_writer/analysis/{graphs,stats}.py`, `multi_writer/data_studio/story_analytics.py`, `multi_writer/core/chronology.py` | `ManuscriptAnalytics`, `compute_text_statistics`, `StoryAnalyticsExtractor`, `WritingLogTracker`, `WordFrequencyAnalyzer`, `DeadlineSchedulerDialog` |
+| **`ThreadLine`** | `.json`, `.md` | `multi_writer/plottr/{timeline,ui_tab}.py`, `multi_writer/core/chronology.py` | `PlotTimelineData`, `Plotline`, `StoryBeatColumn`, `SceneCard`, `SeriesBible`, `PlottrTimelineTab`, `ChronologyEngine`, `TimelineEvent` (6 built-in structural templates) |
+| **`SeedOutline`** | `.json`, `.md` | `multi_writer/core/snowflake_wizard.py`, `multi_writer/ui/studio_dialogs.py` | `SnowflakeWizard`, `SnowflakeCharacter`, `SnowflakeScene`, `SnowflakeWizardDialog` |
+| **`PersonaIndex`** | `.yw7`, `.json` | `multi_writer/core/{entity_bible,ywriter_io}.py`, `multi_writer/scrivener/characters.py`, `multi_writer/analysis/nlp_context.py` | `EntityBible`, `EntityProfile`, `DialogueTracker`, `YWriterIO`, `CharacterDossierTab`, `LocalEntityTracker` |
+| **`CadenceMeter`** | `.md`, `.tex`, `.docx` | `multi_writer/analysis/{graphs,stats}.py`, `multi_writer/data_studio/story_analytics.py`, `multi_writer/core/chronology.py` | `ManuscriptAnalytics`, `compute_text_statistics`, `StoryAnalyticsExtractor`, `WritingLogTracker`, `WordFrequencyAnalyzer`, `DeadlineSchedulerDialog` |
 
 ### 1.3 Data, Computation & Publication Visuals (9 Modules)
 
 | Proprietary Module | Format Compatibility | Primary Source Files | Key Classes & Functions |
 |---|---|---|---|
-| **`GridCalc`** | `.xlsx`, `.csv`, `.tsv` | `multi_writer/data_studio/{calc_workbook,dataset,xlsx_export,data_viewer_widget}.py` | `CalcWorkbook`, `CalcSheet`, `CalcCell`, `SpillArray`, `TabularDataset`, `TabularDataLoader`, `safe_eval_arithmetic`, `XlsxExporter`, `DataStudioWidget` |
-| **`LabBench`** | `.ipynb`, `.py`, `.R` | `multi_writer/data_studio/{notebook_kernel,notebook_tab}.py`, `multi_writer/export/quarto_slides.py` | `NotebookDocument`, `NotebookCell`, `PersistentPythonKernel`, `PersistentRKernel`, `NotebookDebugger`, `ReactiveWidgetRegistry`, `mw_slider`, `mw_dropdown`, `mw_checkbox`, `NotebookStudioTab`, `execute_code_chunks` |
-| **`QueryForge`** | `.sqlite`, `.db`, `.parquet` | `multi_writer/data_studio/sql_studio.py` | `OfflineSqlEngine`, `SqlStudioPanel`, `attach_parquet_duckdb` |
-| **`DataLoom`** | `.csv`, `.tsv`, `.xlsx`, `.json` | `multi_writer/data_studio/knime_pipeline.py` | `KnimePipeline`, `PipelineNode`, `CSVReaderNode`, `RowFilterNode`, `ColumnFilterNode`, `MathFormulaNode`, `NormalizerNode`, `GroupByAggregatorNode`, `safe_eval_row_expression` |
-| **`StatLens`** | `.csv`, `.tsv`, `.xlsx`, `.sqlite` | `multi_writer/data_studio/{stat_engine,math_prog}.py` | `StatDistributions`, `BiostatsEngine`, `RLibrary`, `StataEngine`, `ExcelEngine`, `StatisticaEngine`, `mann_whitney_u`, `wilcoxon_signed_rank`, `kruskal_wallis`, `fisher_exact_2x2`, `clopper_pearson_ci`, `adjust_pvalues`, `logistic_regression_irls`, `poisson_regression_irls`, `MatrixEngine`, `SimplexLPSolver`, `OptimizeEngine` |
-| **`VectorPlot`** | `.svg`, `.pdf`, `.png`, `.jpg` | `multi_writer/data_studio/{publication_plotter,vector_scale_presets,plotter,svg_annotator,asset_shelf}.py` | `PublicationPlotterEngine`, `PublicationPlotConfig`, `PanelSpec`, `PHYSICAL_MEDIUM_PRESETS` (**7** media Card → A0), `scale_svg_for_medium`, `audit_svg_optical_legibility`, `check_effective_raster_dpi`, `TableauPlotterEngine`, `SvgAnnotationCanvas`, `SvgAnnotatorWidget`, `ShelfAssetManager` |
-| **`FlowSketch`** | `.svg`, `.png`, `.mmd` | `multi_writer/export/{flowsketch_smartart,mermaid_renderer}.py`, `multi_writer/data_studio/smart_diagrams.py` | `SMARTART_LAYOUT_SPECS` (**9** layouts), `SMARTART_PALETTES` (**4** palettes), `parse_smartart_outline`, `render_smartart_svg`, `SmartDiagramEngine` (**7** families), `MermaidRenderer` |
-| **`TabulaPress`** | `.tex`, `.docx`, `.md`, `.csv` | `multi_writer/data_studio/table_exporter.py`, `multi_writer/ui/table_builder_dialog.py`, `multiwriter/docx_engine/table_formatter.py` | `TableExporter`, `TableFormatSpec`, `ComplexTableModel`, `ComplexTableBuilderDialog`, `format_docx_table` |
-| **`MetricBoard`** | `.html`, `.svg`, `.json` | `multi_writer/data_studio/{dashboard_engine,plotly_engine}.py` | `ReactiveDashboard`, `KpiCard`, `ControlSlice`, `PlotlyEngine` |
+| **`CellMatrix`** | `.xlsx`, `.csv`, `.tsv` | `multi_writer/data_studio/{calc_workbook,dataset,xlsx_export,data_viewer_widget}.py` | `CalcWorkbook`, `CalcSheet`, `CalcCell`, `SpillArray`, `TabularDataset`, `TabularDataLoader`, `safe_eval_arithmetic`, `XlsxExporter`, `DataStudioWidget` |
+| **`KernelPad`** | `.ipynb`, `.py`, `.R` | `multi_writer/data_studio/{notebook_kernel,notebook_tab}.py`, `multi_writer/export/quarto_slides.py` | `NotebookDocument`, `NotebookCell`, `PersistentPythonKernel`, `PersistentRKernel`, `NotebookDebugger`, `ReactiveWidgetRegistry`, `mw_slider`, `mw_dropdown`, `mw_checkbox`, `NotebookStudioTab`, `execute_code_chunks` |
+| **`StrataSQL`** | `.sqlite`, `.db`, `.parquet` | `multi_writer/data_studio/sql_studio.py` | `OfflineSqlEngine`, `SqlStudioPanel`, `attach_parquet_duckdb` |
+| **`NodeStream`** | `.csv`, `.tsv`, `.xlsx`, `.json` | `multi_writer/data_studio/knime_pipeline.py` | `KnimePipeline`, `PipelineNode`, `CSVReaderNode`, `RowFilterNode`, `ColumnFilterNode`, `MathFormulaNode`, `NormalizerNode`, `GroupByAggregatorNode`, `safe_eval_row_expression` |
+| **`InferLab`** | `.csv`, `.tsv`, `.xlsx`, `.sqlite` | `multi_writer/data_studio/{stat_engine,math_prog}.py` | `StatDistributions`, `BiostatsEngine`, `RLibrary`, `StataEngine`, `ExcelEngine`, `StatisticaEngine`, `mann_whitney_u`, `wilcoxon_signed_rank`, `kruskal_wallis`, `fisher_exact_2x2`, `clopper_pearson_ci`, `adjust_pvalues`, `logistic_regression_irls`, `poisson_regression_irls`, `MatrixEngine`, `SimplexLPSolver`, `OptimizeEngine` |
+| **`ChromaPlot`** | `.svg`, `.pdf`, `.png`, `.jpg` | `multi_writer/data_studio/{publication_plotter,vector_scale_presets,plotter,svg_annotator,asset_shelf}.py` | `PublicationPlotterEngine`, `PublicationPlotConfig`, `PanelSpec`, `PHYSICAL_MEDIUM_PRESETS` (**7** media Card → A0), `scale_svg_for_medium`, `audit_svg_optical_legibility`, `check_effective_raster_dpi`, `TableauPlotterEngine`, `SvgAnnotationCanvas`, `SvgAnnotatorWidget`, `ShelfAssetManager` |
+| **`Schematica`** | `.svg`, `.png`, `.mmd` | `multi_writer/export/{flowsketch_smartart,mermaid_renderer}.py`, `multi_writer/data_studio/smart_diagrams.py` | `SMARTART_LAYOUT_SPECS` (**9** layouts), `SMARTART_PALETTES` (**4** palettes), `parse_smartart_outline`, `render_smartart_svg`, `SmartDiagramEngine` (**7** families), `MermaidRenderer` |
+| **`Tabularium`** | `.tex`, `.docx`, `.md`, `.csv` | `multi_writer/data_studio/table_exporter.py`, `multi_writer/ui/table_builder_dialog.py`, `multiwriter/docx_engine/table_formatter.py` | `TableExporter`, `TableFormatSpec`, `ComplexTableModel`, `ComplexTableBuilderDialog`, `format_docx_table` |
+| **`ScoreGlass`** | `.html`, `.svg`, `.json` | `multi_writer/data_studio/{dashboard_engine,plotly_engine}.py` | `ReactiveDashboard`, `KpiCard`, `ControlSlice`, `PlotlyEngine` |
 
 ### 1.4 Research, Language & Offline AI (4 Modules)
 
 | Proprietary Module | Format Compatibility | Primary Source Files | Key Classes & Functions |
 |---|---|---|---|
-| **`CiteVault`** | `.bib`, `.ris`, `.sqlite`, `.json` | `multi_writer/references/{manager,csl_engine,picker,ui_tab}.py` | `ReferenceManager`, `ReferenceItem`, `CollectionNode`, `clean_mendeley_bibtex`, `audit_project_citations`, `OfflineCslEngine` (6 built-in styles), `CitationPickerDialog`, `ReferenceLibraryTab` |
-| **`PageLens`** | `.pdf`, `.json`, `.md` | `multi_writer/references/{pdf_toolkit,pdf_reader}.py` | `merge_pdfs`, `split_pdf`, `split_pdf_into_chunks`, `parse_page_spec`, `reorder_delete_rotate_pages`, `add_pdf_annotations`, `extract_pdf_annotations`, `annotations_to_citevault_highlights`, `stamp_pdf`, `get_pdf_metadata`, `edit_pdf_metadata`, `scrub_pdf_metadata`, `LocalPdfDocument`, `LocalPdfReaderWidget` |
-| **`StyleGuard`** | `.md`, `.tex`, `.docx`, `.txt` | `multi_writer/editors/spellcheck.py`, `multi_writer/analysis/{grammar,grammar_engine,readability_linter,terminology_auditor,writing_quality}.py` | `OfflineSpellChecker`, `OfflineTtsReader`, `OfflineGrammarEngine`, `ReadabilityStyleLinter`, `audit_project_terminology`, `WritingQualityEngine` |
-| **`LocalMuse`** | All project formats + `ai_skills/*.md` | `multi_writer/ai/{offline_ai,skills}.py`, `multi_writer/ui/assistant_pane.py`, `multi_writer/core/offline_dictation.py` | `OfflineAIEngine`, `TurboEcoConfig`, `compute_turbo_eco_profile`, `get_turbo_eco_ollama_env`, `ManagedOllamaRuntime`, `OpenAICompatLoopbackClient`, `OllamaClient`, `ProjectContextBuilder`, `BUILTIN_SKILLS` (**65**), `SKILL_SUITES` (**11**), `route_relevant_skills`, `run_auto_routed_skills`, `ManuscriptInteraction`, `ManuscriptEditAction`, `SkillRegistry`, `OfflineDictationEngine` |
+| **`BiblioDesk`** | `.bib`, `.ris`, `.sqlite`, `.json` | `multi_writer/references/{manager,csl_engine,picker,ui_tab}.py` | `ReferenceManager`, `ReferenceItem`, `CollectionNode`, `clean_mendeley_bibtex`, `audit_project_citations`, `OfflineCslEngine` (6 built-in styles), `CitationPickerDialog`, `ReferenceLibraryTab` |
+| **`PaperScope`** | `.pdf`, `.json`, `.md` | `multi_writer/references/{pdf_toolkit,pdf_reader}.py` | `merge_pdfs`, `split_pdf`, `split_pdf_into_chunks`, `parse_page_spec`, `reorder_delete_rotate_pages`, `add_pdf_annotations`, `extract_pdf_annotations`, `annotations_to_citevault_highlights`, `stamp_pdf`, `get_pdf_metadata`, `edit_pdf_metadata`, `scrub_pdf_metadata`, `LocalPdfDocument`, `LocalPdfReaderWidget` |
+| **`Orthograph`** | `.md`, `.tex`, `.docx`, `.txt` | `multi_writer/editors/spellcheck.py`, `multi_writer/analysis/{grammar,grammar_engine,readability_linter,terminology_auditor,writing_quality}.py` | `OfflineSpellChecker`, `OfflineTtsReader`, `OfflineGrammarEngine`, `ReadabilityStyleLinter`, `audit_project_terminology`, `WritingQualityEngine` |
+| **`ScribeMind`** | All project formats + `ai_skills/*.md` | `multi_writer/ai/{offline_ai,skills}.py`, `multi_writer/ui/assistant_pane.py`, `multi_writer/core/offline_dictation.py` | `OfflineAIEngine`, `TurboEcoConfig`, `compute_turbo_eco_profile`, `get_turbo_eco_ollama_env`, `ManagedOllamaRuntime`, `OpenAICompatLoopbackClient`, `OllamaClient`, `ProjectContextBuilder`, `BUILTIN_SKILLS` (**65**), `SKILL_SUITES` (**11**), `route_relevant_skills`, `run_auto_routed_skills`, `ManuscriptInteraction`, `ManuscriptEditAction`, `SkillRegistry`, `OfflineDictationEngine` |
 
 ### 1.5 Security, Sync, Versioning & Operations (7 Modules)
 
 | Proprietary Module | Format Compatibility | Primary Source Files | Key Classes & Functions |
 |---|---|---|---|
-| **`Atlas Explorer`** | **26** routed file extensions | `multi_writer/ui/project_file_explorer.py`, `multi_writer/core/universal_import.py`, `multi_writer/ui/{project_search,document_outline,command_palette}.py` | `ProjectFileExplorerWidget`, `ProjectFileExplorerDock`, `route_for_extension`, `resolve_safe_path`, `scan_project_tree`, `import_any_input`, `detect_input_format`, `search_project` |
-| **`OmniSync`** | `.mwreview`, `.md`, `.docx`, `.tex` | `multi_writer/ui/document_sync_mixin.py`, `multi_writer/core/{collab_merge,lan_sync,review_comments}.py` | `DocumentSyncMixin`, `three_way_merge_markdown`, `export_review_bundle`, `verify_review_bundle`, `import_and_merge_review_bundle`, `LanSyncServer`, `LanSyncClient`, `ReviewManager` |
-| **`ChronoDiff`** | `.git`, `.md`, `.tex`, `.docx` | `multi_writer/editors/diff_viewer.py`, `multi_writer/ui/git_collab_panel.py` | `ManuscriptDiffViewer`, `LocalGitService`, `GitCollabPanel`, `render_diff_html` |
-| **`CipherGate`** | `.mwvault`, `.mw_access.gate.json` | `multi_writer/core/vault_privacy.py`, `web_studio/src/wave_n_wizards_security.js` | `ProjectVault`, `ProjectPasswordGate`, `hkdf_extract`, `hkdf_expand`, `hkdf_sha256`, `derive_domain_subkeys` |
-| **`SafeLedger`** | `.mw_journal.wal.json`, `.zip` | `multi_writer/core/{recovery,project_backup,project_health}.py` | `WalProjectTransaction`, `CrashRecoveryJournal`, `atomic_write`, `atomic_write_bytes`, `recover_project_wal`, `sweep_orphaned_temp_files`, `create_project_backup`, `verify_project_backup`, `restore_project_backup`, `run_project_health_check` |
-| **`ShieldScan`** | All project & export files | `multi_writer/core/{security,vault_privacy,plugin_sdk,commercial_ops}.py` | `StrictAirGapPolicy`, `HTMLSanitizer`, `PathSecurity`, `PrivacyPreflightScanner`, `scan_phishing_and_scam_links`, `PluginManager`, `OfflineLicenseVerifier`, `export_sanitized_diagnostics_zip` |
-| **`CareKit`** | CLI, GUI Wizards, `.sh`, `.ps1` | `multi_writer/core/{doctor,file_associations,i18n,logging_utils}.py`, `installer_gui.py`, `uninstaller_gui.py`, `install.sh`, `install.ps1`, `uninstall.sh`, `uninstall.ps1` | `MultiWriterDoctor`, `ERROR_CATALOG` (`MW-E001`–`MW-E020`), `enforce_rootless_unprivileged`, `build_optional_runtime_guide`, `OPTIONAL_RUNTIMES` |
+| **`FileCompass`** | **26** routed file extensions | `multi_writer/ui/project_file_explorer.py`, `multi_writer/core/universal_import.py`, `multi_writer/ui/{project_search,document_outline,command_palette}.py` | `ProjectFileExplorerWidget`, `ProjectFileExplorerDock`, `route_for_extension`, `resolve_safe_path`, `scan_project_tree`, `import_any_input`, `detect_input_format`, `search_project` |
+| **`MirrorLink`** | `.mwreview`, `.md`, `.docx`, `.tex` | `multi_writer/ui/document_sync_mixin.py`, `multi_writer/core/{collab_merge,lan_sync,review_comments}.py` | `DocumentSyncMixin`, `three_way_merge_markdown`, `export_review_bundle`, `verify_review_bundle`, `import_and_merge_review_bundle`, `LanSyncServer`, `LanSyncClient`, `ReviewManager` |
+| **`DeltaTrace`** | `.git`, `.md`, `.tex`, `.docx` | `multi_writer/editors/diff_viewer.py`, `multi_writer/ui/git_collab_panel.py` | `ManuscriptDiffViewer`, `LocalGitService`, `GitCollabPanel`, `render_diff_html` |
+| **`KeystoneLock`** | `.mwvault`, `.mw_access.gate.json` | `multi_writer/core/vault_privacy.py`, `web_studio/src/wave_n_wizards_security.js` | `ProjectVault`, `ProjectPasswordGate`, `hkdf_extract`, `hkdf_expand`, `hkdf_sha256`, `derive_domain_subkeys` |
+| **`AnchorWAL`** | `.mw_journal.wal.json`, `.zip` | `multi_writer/core/{recovery,project_backup,project_health}.py` | `WalProjectTransaction`, `CrashRecoveryJournal`, `atomic_write`, `atomic_write_bytes`, `recover_project_wal`, `sweep_orphaned_temp_files`, `create_project_backup`, `verify_project_backup`, `restore_project_backup`, `run_project_health_check` |
+| **`SentinelScan`** | All project & export files | `multi_writer/core/{security,vault_privacy,plugin_sdk,commercial_ops}.py` | `StrictAirGapPolicy`, `HTMLSanitizer`, `PathSecurity`, `PrivacyPreflightScanner`, `scan_phishing_and_scam_links`, `PluginManager`, `OfflineLicenseVerifier`, `export_sanitized_diagnostics_zip` |
+| **`HealthBeacon`** | CLI, GUI Wizards, `.sh`, `.ps1` | `multi_writer/core/{doctor,file_associations,i18n,logging_utils}.py`, `installer_gui.py`, `uninstaller_gui.py`, `install.sh`, `install.ps1`, `uninstall.sh`, `uninstall.ps1` | `MultiWriterDoctor`, `ERROR_CATALOG` (`MW-E001`–`MW-E020`), `enforce_rootless_unprivileged`, `build_optional_runtime_guide`, `OPTIONAL_RUNTIMES` |
 
 ---
 
-## 2. `LocalMuse` Complete Catalog — 65 Auto-Routed Skills Across 11 Suites (A–K)
+## 2. `ScribeMind` Complete Catalog — 65 Auto-Routed Skills Across 11 Suites (A–K)
 
 Defined in `multi_writer/ai/skills.py` (`BUILTIN_SKILLS`: **65** skills, `SKILL_SUITES`: **11** suites, `SKILL_ALIASES`: **85** aliases, `_DOC_CONTEXT_DETECTORS`: **17** detectors). Every built-in skill includes a deterministic pure-Python `precheck_fn` that works even in Zero-LLM mode, plus unlimited custom `<project>/ai_skills/*.md` skills.
 
@@ -100,7 +100,7 @@ modules: binder, references, data_studio
 Audit the supplied section for aim interdependence, missing sample sizes, and unquantified impact claims.
 ```
 
-### `LocalMuse` 16 GB RAM Turbo-Eco Profiles & Safe Model Tiers
+### `ScribeMind` 16 GB RAM Turbo-Eco Profiles & Safe Model Tiers
 - **Model Tiers (`OFFLINE_MODEL_TIERS`):**
   - `eco` *(default, <= 2 GB RAM, min 4 GB host)*: `smollm2:1.7b` (HuggingFace, Apache-2.0, `num_ctx=4096`)
   - `balanced_16gb` *(<= 3.5 GB RAM, min 10 GB host)*: `phi4-mini` (Microsoft, MIT, `num_ctx=8192`)
@@ -111,9 +111,9 @@ Audit the supplied section for aim interdependence, missing sample sizes, and un
 
 ---
 
-## 3. `FormCast` Complete Catalog — 50 Built-In Document Templates
+## 3. `BlueprintShelf` Complete Catalog — 50 Built-In Document Templates
 
-Defined in `multi_writer/core/template_library.py` (`TemplateLibrary`). Every template ships with synchronized Markdown (`InkFlow`), compilable LaTeX (`Typeset Studio`), `QuillBinder` folder structure, and `Folio Canvas` Word style profile.
+Defined in `multi_writer/core/template_library.py` (`TemplateLibrary`). Every template ships with synchronized Markdown (`VellumMark`), compilable LaTeX (`TeXAtelier`), `BookSpine` folder structure, and `CodexPage` Word style profile.
 
 ### 3.1 Journals & Academic (18 Templates)
 1. `academic_article` — Standard Academic Article
@@ -217,7 +217,7 @@ Helpers `format_rashi_html_span` and `format_rashi_docx_run_xml` wrap Rashi scri
 
 ---
 
-## 5. `FlowSketch` — 9 Native Geometric SmartArt Layouts & Diagrams
+## 5. `Schematica` — 9 Native Geometric SmartArt Layouts & Diagrams
 
 Defined in `multi_writer/export/flowsketch_smartart.py` (`SMARTART_LAYOUT_SPECS`, **4** palettes: `okabe_ito`, `viridis`, `academic_navy`, `monochrome`):
 
@@ -237,7 +237,7 @@ Complemented by `SmartDiagramEngine` (`multi_writer/data_studio/smart_diagrams.p
 
 ---
 
-## 6. `VectorPlot` — 7 Physical Medium Presets (Business Card → ISO A0 Poster)
+## 6. `ChromaPlot` — 7 Physical Medium Presets (Business Card → ISO A0 Poster)
 
 Defined in `multi_writer/data_studio/vector_scale_presets.py` (`PHYSICAL_MEDIUM_PRESETS`, **22** canonical aliases in `MEDIUM_PRESET_ALIASES`):
 
@@ -253,12 +253,12 @@ Defined in `multi_writer/data_studio/vector_scale_presets.py` (`PHYSICAL_MEDIUM_
 
 ---
 
-## 7. `PageLens` PDF Toolkit & Universal Import Extensions
+## 7. `PaperScope` PDF Toolkit & Universal Import Extensions
 
-### 7.1 `PageLens` Pure-Python PDF Toolkit (`multi_writer/references/pdf_toolkit.py`)
+### 7.1 `PaperScope` Pure-Python PDF Toolkit (`multi_writer/references/pdf_toolkit.py`)
 Zero GPL/AGPL libraries (`MIT`, pure Python stdlib; optional BSD-3 `pypdf` cross-check; `<= 100 MiB` cap; fail-closed `PdfEncryptionError` on encrypted PDFs):
 - **Structure & Assembly:** `merge_pdfs`, `split_pdf`, `split_pdf_into_chunks`, `parse_page_spec`, `reorder_delete_rotate_pages` (`0`/`90`/`180`/`270` absolute or `relative_rotation=True`).
-- **Annotations & `CiteVault` Sync:** `add_pdf_annotations` (`/Text` sticky notes & `/Highlight` quads), `extract_pdf_annotations`, `export_annotations_json`, `export_annotations_markdown`, `annotations_to_citevault_highlights`.
+- **Annotations & `BiblioDesk` Sync:** `add_pdf_annotations` (`/Text` sticky notes & `/Highlight` quads), `extract_pdf_annotations`, `export_annotations_json`, `export_annotations_markdown`, `annotations_to_citevault_highlights`.
 - **Stamping & Privacy:** `stamp_pdf` (semi-transparent diagonal `/ExtGState` watermark, running header/footer, `"Page {page} of {total}"`), `get_pdf_metadata`, `edit_pdf_metadata`, `scrub_pdf_metadata` (rebuilds live object graph removing `/Info`, XMP `/Metadata`, `/PieceInfo`, and personal authoring strings).
 - **Atomic File Wrappers:** `merge_pdf_files`, `split_pdf_file`, `split_pdf_file_into_chunks`, `reorder_delete_rotate_pdf_file`, `annotate_pdf_file`, `extract_pdf_annotations_from_file`, `export_pdf_annotations_file`, `stamp_pdf_file`, `edit_pdf_metadata_file`, `scrub_pdf_file`.
 

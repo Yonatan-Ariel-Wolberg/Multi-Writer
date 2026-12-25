@@ -1,8 +1,8 @@
 """
-Multi-Writer — LabBench: Offline `.ipynb` v4.5 & Local Python/R/SQL Kernel
+Multi-Writer — KernelPad: Offline `.ipynb` v4.5 & Local Python/R/SQL Kernel
 ==============================================================================
 Module:       multi_writer.data_studio.notebook_kernel
-Layer:        Data Studio — LabBench Computational Engine
+Layer:        Data Studio — KernelPad Computational Engine
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (ast, atexit, base64, dataclasses, html, io,
               json, os, pathlib, queue, re, shlex, shutil, sqlite3, subprocess,
@@ -10,7 +10,7 @@ Dependencies: Python stdlib only (ast, atexit, base64, dataclasses, html, io,
               `Rscript`
 
 Purpose:
-    Implements LabBench's offline, zero-socket nbformat 4.5 `.ipynb` document
+    Implements KernelPad's offline, zero-socket nbformat 4.5 `.ipynb` document
     model (`NotebookDocument`, `NotebookCell`), step debugger
     (`NotebookDebugger`), reactive widgets, and persistent child-process
     Python (`PersistentPythonKernel`), R (`PersistentRKernel`), and read-only

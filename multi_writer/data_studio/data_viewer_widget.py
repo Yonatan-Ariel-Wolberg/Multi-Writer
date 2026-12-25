@@ -2,18 +2,18 @@
 Multi-Writer — Data Studio: Interactive Multi-Module Analytics Workspace Widget
 ==============================================================================
 Module:       multi_writer.data_studio.data_viewer_widget
-Layer:        Data Studio — GridCalc / VectorPlot / StatLens / MetricBoard /
-              DataLoom / TabulaPress Workspace UI
+Layer:        Data Studio — CellMatrix / ChromaPlot / InferLab / ScoreGlass /
+              NodeStream / Tabularium Workspace UI
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; optional LGPLv3 `PySide6` via `ui.qt_compat`;
               optional local `Rscript` binary for opt-in R execution
 
 Purpose:
     Implements `DataStudioWidget`, the central interactive workspace uniting
-    GridCalc spreadsheet editing, VectorPlot SVG analytics, StatLens
-    statistical/optimization analysis, MetricBoard KPI dashboards, DataLoom
+    CellMatrix spreadsheet editing, ChromaPlot SVG analytics, InferLab
+    statistical/optimization analysis, ScoreGlass KPI dashboards, NodeStream
     DAG pipelines, and an opt-in isolated local Python/R script runner,
-    integrated with InkFlow, Typeset Studio, Folio Canvas, and Asset Shelf.
+    integrated with VellumMark, TeXAtelier, CodexPage, and Asset Shelf.
 
 Security & Rootless Invariants:
     - Routes all Qt access through LGPLv3 `PySide6`-first `ui.qt_compat` with

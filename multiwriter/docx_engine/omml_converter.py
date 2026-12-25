@@ -1,5 +1,5 @@
 r"""
-Multi-Writer — Typeset Studio & Folio Canvas: Bidirectional OMML Math Converter
+Multi-Writer — TeXAtelier & CodexPage: Bidirectional OMML Math Converter
 ==============================================================================
 Module:       multiwriter.docx_engine.omml_converter
 Layer:        Dual-Engine Compiler — LaTeX <-> ISO/IEC 29500 OMML Math

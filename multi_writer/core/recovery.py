@@ -1,8 +1,8 @@
 """
-Multi-Writer — SafeLedger: WAL Crash Recovery Journal & Atomic Disk I/O Engine
+Multi-Writer — AnchorWAL: WAL Crash Recovery Journal & Atomic Disk I/O Engine
 ==============================================================================
 Module:       multi_writer.core.recovery
-Layer:        Core — SafeLedger Durability & Recovery
+Layer:        Core — AnchorWAL Durability & Recovery
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only
 

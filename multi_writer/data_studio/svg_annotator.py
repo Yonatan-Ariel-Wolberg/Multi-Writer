@@ -1,8 +1,8 @@
 """
-Multi-Writer — VectorPlot & FlowSketch: Offline Interactive SVG Annotator
+Multi-Writer — ChromaPlot & Schematica: Offline Interactive SVG Annotator
 ==============================================================================
 Module:       multi_writer.data_studio.svg_annotator
-Layer:        Data Studio — VectorPlot / FlowSketch SVG Editor
+Layer:        Data Studio — ChromaPlot / Schematica SVG Editor
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (dataclasses, html, importlib, json, math, os, re,
               shutil, subprocess, tempfile, xml.etree.ElementTree);
@@ -12,14 +12,14 @@ Dependencies: Python stdlib (dataclasses, html, importlib, json, math, os, re,
 Purpose:
     Provides an offline pure-MIT vector figure annotation model
     (`AnnotationLayer`, `SvgAnnotationCanvas`) and interactive Qt6 widget
-    (`SvgAnnotatorWidget`) for polishing VectorPlot/FlowSketch journal figures
+    (`SvgAnnotatorWidget`) for polishing ChromaPlot/Schematica journal figures
     with arrows, Bezier curves, panel badges, scale bars, 7 scientific vector
     stencils, layer alignment, and `.svg`/600-DPI `.png`/vector `.pdf` export.
 
 Security & Rootless Invariants:
     - Every exported SVG passes `ET.fromstring()` validation; strips illegal
       XML 1.0 control bytes, XML-escapes user text, scrubs `<script>`/`on*`
-      handlers from loaded base SVGs, and uses SafeLedger atomic writes.
+      handlers from loaded base SVGs, and uses AnchorWAL atomic writes.
     - Zero dynamic code evaluation, LGPLv3 `PySide6`-first via `qt_compat`.
 
 Key Exports:

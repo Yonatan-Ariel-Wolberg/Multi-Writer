@@ -1,15 +1,15 @@
 """
-Multi-Writer — StyleGuard: Offline Spellcheck, Inline Highlighter & Local TTS
+Multi-Writer — Orthograph: Offline Spellcheck, Inline Highlighter & Local TTS
 ==============================================================================
 Module:       multi_writer.editors.spellcheck
-Layer:        Editors — StyleGuard Spellcheck & Accessibility TTS
+Layer:        Editors — Orthograph Spellcheck & Accessibility TTS
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (base64, bisect, os, re, shutil, subprocess, sys,
               threading); `multi_writer.core.{logging_utils,recovery}`;
               optional LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Provides StyleGuard's markup-aware English + academic/scientific offline
+    Provides Orthograph's markup-aware English + academic/scientific offline
     spellchecker (`OfflineSpellChecker`) with `en_GB`/`en_US` variant locking,
     per-project custom dictionaries, a red-wavy-underline `SpellCheckHighlighter`,
     and 100% local OS text-to-speech (`OfflineTtsReader` via `espeak-ng`,

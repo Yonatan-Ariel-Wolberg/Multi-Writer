@@ -1,8 +1,8 @@
 ﻿# ==============================================================================
-# Multi-Writer — CareKit: Rootless Graceful Windows Uninstaller
+# Multi-Writer — HealthBeacon: Rootless Graceful Windows Uninstaller
 # ==============================================================================
 # Script:       uninstall.ps1 (byte-identical mirror: docs/uninstall.ps1)
-# Layer / Role: Packaging & Setup — CareKit Clean Windows Uninstaller
+# Layer / Role: Packaging & Setup — HealthBeacon Clean Windows Uninstaller
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: Windows PowerShell 5.1+ / PowerShell 7+ built-in cmdlets
 #

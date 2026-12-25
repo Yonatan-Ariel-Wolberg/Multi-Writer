@@ -1,18 +1,18 @@
 """
-Multi-Writer — OmniSync & SafeLedger: 5-Way Document Sync & Recovery Mixin
+Multi-Writer — MirrorLink & AnchorWAL: 5-Way Document Sync & Recovery Mixin
 ==============================================================================
 Module:       multi_writer.ui.document_sync_mixin
-Layer:        Desktop UI — OmniSync / SafeLedger Shell Mixin
+Layer:        Desktop UI — MirrorLink / AnchorWAL Shell Mixin
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`hashlib`, `os`); `multi_writer.core.*`,
               `multi_writer.export.exporter`,
               `multi_writer.ui.{headless_qt,studio_dialogs,theme}`
 
 Purpose:
-    Encapsulates OmniSync multi-editor document synchronization, QuillBinder
-    composite selective saves, Folio Canvas cross-document guards, Dual Split
+    Encapsulates MirrorLink multi-editor document synchronization, BookSpine
+    composite selective saves, CodexPage cross-document guards, Dual Split
     debounce, external-edit conflict prompts, snapshot restore safety, and
-    SafeLedger recovery workflows cleanly outside `main_window.py`.
+    AnchorWAL recovery workflows cleanly outside `main_window.py`.
 
 Security & Rootless Invariants:
     - Shares canonical `QMessageBox` identity from `.headless_qt`, routes all

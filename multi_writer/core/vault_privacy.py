@@ -1,15 +1,15 @@
 """
-Multi-Writer — CipherGate & ShieldScan: Project Vault, Password Gate & PHI Scan
+Multi-Writer — KeystoneLock & SentinelScan: Project Vault, Password Gate & PHI Scan
 ==============================================================================
 Module:       multi_writer.core.vault_privacy
-Layer:        Core — CipherGate / ShieldScan
+Layer:        Core — KeystoneLock / SentinelScan
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (hashlib, hmac, io, json, os, re, secrets, struct,
               zipfile, datetime); `multi_writer.core.{logging_utils,recovery,security}`;
               optional `cryptography` for AES-256-GCM (stdlib EtM fallback)
 
 Purpose:
-    Provides CipherGate and ShieldScan's offline cryptographic & privacy engines:
+    Provides KeystoneLock and SentinelScan's offline cryptographic & privacy engines:
       1. RFC 5869 HKDF-SHA256 (`hkdf_extract`, `hkdf_expand`, `hkdf_sha256`,
          `derive_domain_subkeys`) for domain-separated encryption, MAC, and
          verifier keys.

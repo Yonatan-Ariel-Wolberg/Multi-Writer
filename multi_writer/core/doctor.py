@@ -1,28 +1,28 @@
 """
-Multi-Writer — CareKit: Structured Error Catalog (MW-E001..MW-E020) & Doctor
+Multi-Writer — HealthBeacon: Structured Error Catalog (MW-E001..MW-E020) & Doctor
 ==============================================================================
 Module:       multi_writer.core.doctor
-Layer:        Core — CareKit Diagnostics & Remediation
+Layer:        Core — HealthBeacon Diagnostics & Remediation
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (dataclasses, datetime, io, json, os, platform, re,
               shutil, socket, sqlite3, sys, tempfile, zipfile);
               `multi_writer.core.{logging_utils,recovery,vault_privacy}`
 
 Purpose:
-    Provides CareKit's offline reliability & self-troubleshooting subsystems:
+    Provides HealthBeacon's offline reliability & self-troubleshooting subsystems:
       1. Structured Error Catalog (`MW-E001`..`MW-E020`) mapping machine-
          readable codes to plain-English causes and 1-step remediation hints.
       2. `MultiWriterDoctor`: checks Python, LGPLv3 PySide6, TeX engines,
          SQLite integrity, local AI loopback (`127.0.0.1`), RAM, disk space,
          and permissions; safely repairs stale lockfiles, orphaned `.tmp.*`
-         files, and unfinished SafeLedger WAL journals; and emits rootless
+         files, and unfinished AnchorWAL WAL journals; and emits rootless
          optional-runtime guides and privacy-redacted diagnostic bundles.
 
 Security & Rootless Invariants:
     - Strictly offline and rootless: `enforce_rootless_unprivileged` refuses
       elevated execution; local AI probe connects strictly to `127.0.0.1`.
     - Never deletes live-PID lockfiles or user manuscripts; corrupt archives
-      are quarantined rather than destroyed; diagnostic exports pass ShieldScan
+      are quarantined rather than destroyed; diagnostic exports pass SentinelScan
       redaction before `0o600` atomic writes.
 
 Key Exports:
@@ -1264,14 +1264,14 @@ def enforce_rootless_unprivileged(
 
 
 # ==============================================================================
-# 3. Optional Runtime Zero-Sudo User-Space Setup Guide (`CareKit --guide`)
+# 3. Optional Runtime Zero-Sudo User-Space Setup Guide (`HealthBeacon --guide`)
 # ==============================================================================
 
 OPTIONAL_RUNTIMES: Tuple[str, ...] = ("pdflatex", "biber", "python3", "Rscript", "ollama")
 
 _OPTIONAL_RUNTIME_METADATA: Dict[str, Dict[str, Any]] = {
     "pdflatex": {
-        "purpose": "Offline LaTeX (.tex) PDF compilation in Typeset Studio.",
+        "purpose": "Offline LaTeX (.tex) PDF compilation in TeXAtelier.",
         "install_dir": {
             "linux": "~/.TinyTeX/bin",
             "darwin": "~/Library/TinyTeX/bin",
@@ -1294,7 +1294,7 @@ _OPTIONAL_RUNTIME_METADATA: Dict[str, Dict[str, Any]] = {
         "verify_command": "pdflatex --version",
     },
     "biber": {
-        "purpose": "BibLaTeX bibliography & citation sorting engine paired with Typeset Studio.",
+        "purpose": "BibLaTeX bibliography & citation sorting engine paired with TeXAtelier.",
         "install_dir": {
             "linux": "~/.TinyTeX/bin",
             "darwin": "~/Library/TinyTeX/bin",
@@ -1317,7 +1317,7 @@ _OPTIONAL_RUNTIME_METADATA: Dict[str, Dict[str, Any]] = {
         "verify_command": "biber --version",
     },
     "python3": {
-        "purpose": "Offline Python execution in LabBench notebooks & automation scripts.",
+        "purpose": "Offline Python execution in KernelPad notebooks & automation scripts.",
         "install_dir": {
             "linux": "~/.local/share/uv/python",
             "darwin": "~/.local/share/uv/python",
@@ -1340,7 +1340,7 @@ _OPTIONAL_RUNTIME_METADATA: Dict[str, Dict[str, Any]] = {
         "verify_command": "python3 --version",
     },
     "Rscript": {
-        "purpose": "Offline R statistical computing & ggplot2 rendering in LabBench notebooks.",
+        "purpose": "Offline R statistical computing & ggplot2 rendering in KernelPad notebooks.",
         "install_dir": {
             "linux": "~/.local/share/mamba/envs/mw-r",
             "darwin": "~/.local/share/mamba/envs/mw-r",
@@ -1363,7 +1363,7 @@ _OPTIONAL_RUNTIME_METADATA: Dict[str, Dict[str, Any]] = {
         "verify_command": "Rscript --version",
     },
     "ollama": {
-        "purpose": "Optional loopback-only (127.0.0.1:11434) local LLM inference for LocalMuse.",
+        "purpose": "Optional loopback-only (127.0.0.1:11434) local LLM inference for ScribeMind.",
         "install_dir": {
             "linux": "~/.local/share/multi-writer/ollama_bundle/bin",
             "darwin": "~/Applications/Multi-Writer/ollama_bundle/bin",
@@ -1459,7 +1459,7 @@ def build_optional_runtime_guide(
 def format_optional_runtime_guide(guide: Dict[str, Any]) -> str:
     """Render a concise plain-English user-space setup guide for missing optional runtimes."""
     lines = [
-        f"CareKit Optional Runtime Setup Guide (OS: {guide.get('os', 'unknown')} · Strictly User-Space / Zero-Sudo)",
+        f"HealthBeacon Optional Runtime Setup Guide (OS: {guide.get('os', 'unknown')} · Strictly User-Space / Zero-Sudo)",
         f"Available ({len(guide.get('available_runtimes', []))}/{len(guide.get('checked_runtimes', []))}): "
         + (", ".join(guide.get("available_runtimes", [])) or "none"),
     ]
@@ -1483,10 +1483,10 @@ def format_optional_runtime_guide(guide: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """CLI entrypoint for CareKit Doctor (`python -m multi_writer.core.doctor [--guide] [--json]`)."""
+    """CLI entrypoint for HealthBeacon Doctor (`python -m multi_writer.core.doctor [--guide] [--json]`)."""
     parser = argparse.ArgumentParser(
         prog="multi_writer.core.doctor",
-        description="Multi-Writer CareKit Offline System Doctor & Optional Runtime Guide.",
+        description="Multi-Writer HealthBeacon Offline System Doctor & Optional Runtime Guide.",
     )
     parser.add_argument(
         "--guide",
@@ -1530,7 +1530,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.json:
         print(json.dumps(_scrub_recursive(payload), indent=2, sort_keys=True))
     else:
-        print(f"CareKit Doctor Overall Status: {env_report['overall_status']}")
+        print(f"HealthBeacon Doctor Overall Status: {env_report['overall_status']}")
         for chk in env_report["checks"]:
             print(f"  [{chk['status']}] {chk['name']}: {chk['summary']}")
     return 0 if env_report["fail_count"] == 0 else 1

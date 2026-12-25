@@ -1,17 +1,17 @@
 r"""
-Multi-Writer — PressForge & SceneScript: EPUB 3 Book & `.fountain` Engine
+Multi-Writer — Bookwright & CueSheet: EPUB 3 Book & `.fountain` Engine
 ==============================================================================
 Module:       multi_writer.export.epub_fountain
-Layer:        Exporters — PressForge (`.epub`) / SceneScript (`.fountain`)
+Layer:        Exporters — Bookwright (`.epub`) / CueSheet (`.fountain`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (`zipfile`, `zlib`, `struct`, `html`, `re`,
               `textwrap`, `uuid`, `datetime`); `multi_writer.utils.syntax_highlighter`
 
 Purpose:
     Implements two pure-Python publishing engines completely offline:
-    PressForge's OCF 3.2 / EPUB 3.2 book builder (`Epub3Exporter`) with
+    Bookwright's OCF 3.2 / EPUB 3.2 book builder (`Epub3Exporter`) with
     chapter themes, drop caps, frontmatter/backmatter, and device trim preview,
-    plus SceneScript's `.fountain` 1.1 screenplay parser (`FountainParser`) and
+    plus CueSheet's `.fountain` 1.1 screenplay parser (`FountainParser`) and
     Courier 12 pt PDF-1.4 exporter (`FountainExporter`).
 
 Security & Rootless Invariants:

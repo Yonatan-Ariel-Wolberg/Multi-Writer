@@ -1,17 +1,17 @@
 """
-Multi-Writer — StyleGuard: Offline Grammar, Style & Prose Linter
+Multi-Writer — Orthograph: Offline Grammar, Style & Prose Linter
 ==============================================================================
 Module:       multi_writer.analysis.grammar
-Layer:        Analysis — StyleGuard
+Layer:        Analysis — Orthograph
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (re); optional opt-in `language_tool_python`
               when `offline_only=False`
 
 Purpose:
-    Provides StyleGuard's local-first prose checker (`OfflineGrammarChecker`)
+    Provides Orthograph's local-first prose checker (`OfflineGrammarChecker`)
     flagging grammar issues, passive voice, filler/wordiness, clichés,
     commonly confused words, and overlong sentences as exact-offset
-    `GrammarIssue` spans for InkFlow, Folio Canvas, and Typeset Studio.
+    `GrammarIssue` spans for VellumMark, CodexPage, and TeXAtelier.
 
 Security & Rootless Invariants:
     - Strictly offline by default (`offline_only=True`): prevents unsolicited

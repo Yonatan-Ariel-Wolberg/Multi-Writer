@@ -1,8 +1,8 @@
 """
-Multi-Writer — Folio Canvas: OpenXML Style System, Bookmarks & Hyperlinks
+Multi-Writer — CodexPage: OpenXML Style System, Bookmarks & Hyperlinks
 ==============================================================================
 Module:       multiwriter.docx_engine.styles
-Layer:        Dual-Engine Compiler — Folio Canvas Styles & Navigation
+Layer:        Dual-Engine Compiler — CodexPage Styles & Navigation
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`re`); `python-docx`; `multiwriter.parser.latex_ast`
 

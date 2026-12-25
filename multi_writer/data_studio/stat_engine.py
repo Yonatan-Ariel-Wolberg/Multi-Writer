@@ -1,14 +1,14 @@
 """
-Multi-Writer — StatLens: Statistical, Econometric & Biostatistics Engine
+Multi-Writer — InferLab: Statistical, Econometric & Biostatistics Engine
 ==============================================================================
 Module:       multi_writer.data_studio.stat_engine
-Layer:        Data Studio — StatLens
+Layer:        Data Studio — InferLab
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (math, random, typing, dataclasses); internal
               `dataset`, `math_prog`; optional `scipy.stats`
 
 Purpose:
-    Provides StatLens's offline pure-Python statistical computing suite:
+    Provides InferLab's offline pure-Python statistical computing suite:
     exact probability distributions (`StatDistributions`), OLS/ANOVA/t-tests,
     HC1 robust regression, Six Sigma/PCA, financial formulas, non-parametric
     tests, Clopper-Pearson exact CIs, BH/Bonferroni FDR adjustment, IRLS

@@ -1,5 +1,5 @@
 r"""
-Multi-Writer — Typeset Studio & FlowSketch: Inline TikZ / PGFPlots Renderer
+Multi-Writer — TeXAtelier & Schematica: Inline TikZ / PGFPlots Renderer
 ==============================================================================
 Module:       multiwriter.parser.tikz_renderer
 Layer:        Dual-Engine Compiler — Inline Vector Diagram Renderer

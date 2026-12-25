@@ -1,5 +1,5 @@
 """
-Multi-Writer — NexusGraph & CastBook: Bidirectional Knowledge Graph & Canvas
+Multi-Writer — ConceptWeb & PersonaIndex: Bidirectional Knowledge Graph & Canvas
 ==============================================================================
 Module:       multi_writer.core.knowledge_graph
 Layer:        Core — Knowledge Graph / Visual Canvas
@@ -9,7 +9,7 @@ Dependencies: Python stdlib only; integrates with `core.recovery.atomic_write`
 Purpose:
     Builds a bidirectional `[[wikilink]]`, citation, and unlinked-mention
     knowledge graph across all non-trash project items (chapters, scenes,
-    CastBook profiles, CiteVault references) plus a persistent Visual Canvas
+    PersonaIndex profiles, BiblioDesk references) plus a persistent Visual Canvas
     (`<project>/canvas.json`) with offline vector SVG and HTML5 viewers.
 
 Security & Rootless Invariants:

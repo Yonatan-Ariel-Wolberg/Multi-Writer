@@ -1,5 +1,5 @@
 """
-Multi-Writer — Studio Shell: 3-Tab LocalMuse AI Help, Cookbook & Shortcuts (F1)
+Multi-Writer — Studio Shell: 3-Tab ScribeMind AI Help, Cookbook & Shortcuts (F1)
 ==============================================================================
 Module:       multi_writer.ui.shortcut_cheatsheet
 Layer:        Desktop UI — AI-Powered Help Assistant, Prompt Cookbook & Shortcuts
@@ -11,7 +11,7 @@ Dependencies: Python stdlib (`re`, `typing`); `multi_writer.core.logging_utils`,
 Purpose:
     Provides an instant 3-tab `ShortcutCheatSheetDialog` (`F1` / `Ctrl+?`)
     without requiring any edits to `main_window.py`:
-      - Tab 1: Ask LocalMuse Help — offline Suite A (App Mastery) help assistant
+      - Tab 1: Ask ScribeMind Help — offline Suite A (App Mastery) help assistant
         with 6 Quick-Help chips, routed skills, step-by-step guidance, and
         recommended module/shortcut hints.
       - Tab 2: Prompt Cookbook (Suites A–K, 33 curated prompts) & Dynamic
@@ -218,7 +218,7 @@ SHORTCUT_CATALOG: Tuple[Dict[str, str], ...] = (
     _entry("File & Project", "Ctrl+Q", "Quit Multi-Writer", "Gracefully shut down kernels, flush saves & exit Multi-Writer", "quit exit close"),
     # 2. Navigation & Focus (15)
     _entry("Navigation & Focus", "Ctrl+K", "Universal Command Palette", "Fuzzy-search every command, studio tab, heading & Binder document", "palette command search jump"),
-    _entry("Navigation & Focus", "F1 / Ctrl+?", "LocalMuse AI Help & Shortcuts", "Open the 3-tab LocalMuse Help, Prompt Cookbook & Shortcuts modal", "help shortcuts keybindings localmuse cookbook"),
+    _entry("Navigation & Focus", "F1 / Ctrl+?", "ScribeMind AI Help & Shortcuts", "Open the 3-tab ScribeMind Help, Prompt Cookbook & Shortcuts modal", "help shortcuts keybindings localmuse cookbook"),
     _entry("Navigation & Focus", "Ctrl+1", "Write Workspace", "Focus the Write studio (Markdown, LaTeX, Word DOCX, Scrivenings)", "workspace write markdown latex"),
     _entry("Navigation & Focus", "Ctrl+2", "Plan Workspace", "Focus the Plan studio (Corkboard, Outliner, Timeline, Characters)", "workspace plan corkboard outline"),
     _entry("Navigation & Focus", "Ctrl+3", "References Workspace", "Focus the Zotero / Mendeley / BibTeX Reference Library", "workspace cite references bibtex"),
@@ -274,7 +274,7 @@ SHORTCUT_CATALOG: Tuple[Dict[str, str], ...] = (
 
 
 # ---------------------------------------------------------------------------
-# Tab 1: Ask LocalMuse Help (Suite A App Mastery + Offline Knowledge Router)
+# Tab 1: Ask ScribeMind Help (Suite A App Mastery + Offline Knowledge Router)
 # ---------------------------------------------------------------------------
 
 QUICK_HELP_CHIPS: Tuple[Dict[str, str], ...] = (
@@ -296,7 +296,7 @@ QUICK_HELP_CHIPS: Tuple[Dict[str, str], ...] = (
     {
         "id": "ciphergate_popia",
         "label": "Password-lock & POPIA Scan",
-        "question": "How do I password-lock my project with CipherGate and run a ShieldScan POPIA privacy check?",
+        "question": "How do I password-lock my project with KeystoneLock and run a SentinelScan POPIA privacy check?",
     },
     {
         "id": "local_ai_setup",
@@ -318,13 +318,13 @@ _HELP_TOPICS: Tuple[Dict[str, Any], ...] = (
         "keywords": ("hebrew", "ktav", "gveret", "levin", "solitreo", "rashi", "niqqud", "rtl", "font", "symbol", "509"),
         "preferred_skills": ("template_and_style_selector", "workspace_onboarding_coach"),
         "steps": (
-            "1. Open the Font Picker in InkFlow, Folio Canvas, or Typeset Studio and choose `Gveret Levin` (Ashkenazi Cursive *Ktav Yad*), `Solitreo` (Sephardic Cursive), or `Noto Rashi Hebrew` — all 3 are bundled offline under SIL OFL 1.1.",
-            "2. For mixed-script paragraphs, use `<span class=\"ktav-hebrew\" dir=\"rtl\">...</span>`, `<span class=\"solitreo-hebrew\" dir=\"rtl\">...</span>`, or `<span class=\"rashi-hebrew\" dir=\"rtl\">...</span>` in Markdown/Word, or `\\ktav{}`, `\\solitreo{}`, `\\rashi{}` in Typeset Studio.",
+            "1. Open the Font Picker in VellumMark, CodexPage, or TeXAtelier and choose `Gveret Levin` (Ashkenazi Cursive *Ktav Yad*), `Solitreo` (Sephardic Cursive), or `Noto Rashi Hebrew` — all 3 are bundled offline under SIL OFL 1.1.",
+            "2. For mixed-script paragraphs, use `<span class=\"ktav-hebrew\" dir=\"rtl\">...</span>`, `<span class=\"solitreo-hebrew\" dir=\"rtl\">...</span>`, or `<span class=\"rashi-hebrew\" dir=\"rtl\">...</span>` in Markdown/Word, or `\\ktav{}`, `\\solitreo{}`, `\\rashi{}` in TeXAtelier.",
             "3. Press `Ctrl+Alt+S` to open the unified 14-category, 509-symbol picker (including all 32 Hebrew letters with final Sofit forms and full Niqqud vowel marks).",
             "4. Press `Ctrl+Shift+L` anytime to toggle full RTL UI mirroring for Hebrew (`he`) or Arabic (`ar`).",
         ),
         "modules": (
-            {"module": "InkFlow / Folio Canvas Font Picker", "workspace": "Write", "shortcut": "Ctrl+1"},
+            {"module": "VellumMark / CodexPage Font Picker", "workspace": "Write", "shortcut": "Ctrl+1"},
             {"module": "Unified Symbol Picker (509 Symbols)", "workspace": "Write", "shortcut": "Ctrl+Alt+S"},
             {"module": "Live RTL Locale Switcher", "workspace": "Window", "shortcut": "Ctrl+Shift+L"},
         ),
@@ -335,15 +335,15 @@ _HELP_TOPICS: Tuple[Dict[str, Any], ...] = (
         "keywords": ("equation", "math", "formula", "omml", "lof", "lot", "caption", "table", "booktabs", "landscape", "pagenum", "diagram", "smartart"),
         "preferred_skills": ("cross_editor_format_troubleshooter", "workspace_onboarding_coach", "equation_notation_and_symbol_auditor"),
         "steps": (
-            "1. Press `Ctrl+Alt+M` to insert a display equation (`$$...$$` in InkFlow/Folio Canvas or `\\begin{equation}...\\end{equation}` in Typeset Studio) — exported natively to OMML in Word and AMS math in LaTeX.",
+            "1. Press `Ctrl+Alt+M` to insert a display equation (`$$...$$` in VellumMark/CodexPage or `\\begin{equation}...\\end{equation}` in TeXAtelier) — exported natively to OMML in Word and AMS math in LaTeX.",
             "2. Press `Ctrl+Alt+T` for the Visual Complex Table Builder (colspan/rowspan, `\\diagbox`, booktabs `\\toprule`/`\\midrule`/`\\bottomrule`).",
             "3. For concise List of Figures/Tables entries, enter a Short Heading + Full Detailed Caption in Data Studio / Insert Image (`\\caption[Short]{Full}` in LaTeX, `<!-- lof: Short -->` in Markdown, native Word `TC` fields in `.docx`).",
             "4. Use `/landscape`, `/portrait`, or `Ctrl+Alt+P` for per-section Roman/Arabic page numbering and wide landscape tables.",
         ),
         "modules": (
-            {"module": "Typeset Studio & InkFlow", "workspace": "Write", "shortcut": "Ctrl+1"},
+            {"module": "TeXAtelier & VellumMark", "workspace": "Write", "shortcut": "Ctrl+1"},
             {"module": "Complex Table Builder", "workspace": "Data / Write", "shortcut": "Ctrl+Alt+T"},
-            {"module": "Smart Diagrams & FlowSketch", "workspace": "Write", "shortcut": "Ctrl+Alt+D"},
+            {"module": "Smart Diagrams & Schematica", "workspace": "Write", "shortcut": "Ctrl+Alt+D"},
         ),
     },
     {
@@ -353,44 +353,44 @@ _HELP_TOPICS: Tuple[Dict[str, Any], ...] = (
         "preferred_skills": ("template_and_style_selector", "cross_editor_format_troubleshooter", "folio_docx_and_print_layout_auditor"),
         "steps": (
             "1. Press `Ctrl+Shift+E` to open Dual-Engine Compile & Export for native Word (`.docx`), LibreOffice (`.odt`), LaTeX PDF / Overleaf `.zip`, EPUB3, or PowerPoint (`.pptx`).",
-            "2. Press `Ctrl+Shift+N` to pick from 35+ FormCast journal, thesis, novel, screenplay, and RFC templates that stay synced across InkFlow, Folio Canvas, and Typeset Studio.",
-            "3. Before submission or printing, press `Ctrl+Alt+F` for PDF/A-2b archival preflight and cover spine checks, and `Ctrl+Shift+P` for ShieldScan privacy screening.",
+            "2. Press `Ctrl+Shift+N` to pick from 35+ BlueprintShelf journal, thesis, novel, screenplay, and RFC templates that stay synced across VellumMark, CodexPage, and TeXAtelier.",
+            "3. Before submission or printing, press `Ctrl+Alt+F` for PDF/A-2b archival preflight and cover spine checks, and `Ctrl+Shift+P` for SentinelScan privacy screening.",
         ),
         "modules": (
             {"module": "Dual-Engine Export & Compiler", "workspace": "Export", "shortcut": "Ctrl+Shift+E"},
-            {"module": "Template Library (FormCast)", "workspace": "File", "shortcut": "Ctrl+Shift+N"},
+            {"module": "Template Library (BlueprintShelf)", "workspace": "File", "shortcut": "Ctrl+Shift+N"},
             {"module": "PDF/A-2b & Print Preflight", "workspace": "Export", "shortcut": "Ctrl+Alt+F"},
         ),
     },
     {
         "id": "security_popia_vault",
-        "title": "CipherGate Encrypted Vault & ShieldScan POPIA Privacy Audit",
+        "title": "KeystoneLock Encrypted Vault & SentinelScan POPIA Privacy Audit",
         "keywords": ("password", "lock", "vault", "ciphergate", "encrypt", "aes", "privacy", "popia", "phi", "secret", "shieldscan", "phishing", "redact"),
         "preferred_skills": ("project_health_safety_advisor", "privacy_phi_popia_deid_reviewer"),
         "steps": (
-            "1. Press `Ctrl+Alt+V` to open CipherGate and lock/unlock your portable `.mwvault` project archive with AES-256-GCM + PBKDF2-SHA256 (zero plaintext passwords stored).",
-            "2. Press `Ctrl+Shift+P` to run ShieldScan Pre-Flight Privacy & Secret Scanning offline for South African IDs (Luhn-verified), patient/sample identifiers, personal `/home/` paths, and leaked API keys.",
+            "1. Press `Ctrl+Alt+V` to open KeystoneLock and lock/unlock your portable `.mwvault` project archive with AES-256-GCM + PBKDF2-SHA256 (zero plaintext passwords stored).",
+            "2. Press `Ctrl+Shift+P` to run SentinelScan Pre-Flight Privacy & Secret Scanning offline for South African IDs (Luhn-verified), patient/sample identifiers, personal `/home/` paths, and leaked API keys.",
             "3. All scanning and vault cryptography run 100% locally with zero outbound network requests.",
         ),
         "modules": (
-            {"module": "CipherGate Encrypted Vault", "workspace": "Security", "shortcut": "Ctrl+Alt+V"},
-            {"module": "ShieldScan Privacy Pre-Flight", "workspace": "Security", "shortcut": "Ctrl+Shift+P"},
-            {"module": "LocalMuse Suite I Privacy Reviewer", "workspace": "Inspector -> AI", "shortcut": "Ctrl+Shift+I"},
+            {"module": "KeystoneLock Encrypted Vault", "workspace": "Security", "shortcut": "Ctrl+Alt+V"},
+            {"module": "SentinelScan Privacy Pre-Flight", "workspace": "Security", "shortcut": "Ctrl+Shift+P"},
+            {"module": "ScribeMind Suite I Privacy Reviewer", "workspace": "Inspector -> AI", "shortcut": "Ctrl+Shift+I"},
         ),
     },
     {
         "id": "local_ai_runtime",
-        "title": "LocalMuse 65-Skill Offline AI (mistral.rs / Ollama Turbo-Eco q8_0)",
+        "title": "ScribeMind 65-Skill Offline AI (mistral.rs / Ollama Turbo-Eco q8_0)",
         "keywords": ("ai", "localmuse", "ollama", "mistral", "mistral.rs", "llm", "q8_0", "ram", "16gb", "smollm", "phi4", "offline", "skill", "router", "criticmarkup"),
         "preferred_skills": ("offline_runtime_and_ram_tuner", "workspace_onboarding_coach"),
         "steps": (
-            "1. Press `Ctrl+Shift+I` and open the LocalMuse AI dock — the 65-Skill Auto-Router (Suites A–K) works immediately in Zero-LLM offline mode (0 MB extra RAM) using deterministic pre-checks.",
+            "1. Press `Ctrl+Shift+I` and open the ScribeMind AI dock — the 65-Skill Auto-Router (Suites A–K) works immediately in Zero-LLM offline mode (0 MB extra RAM) using deterministic pre-checks.",
             "2. For generative rewrites on 8–16 GB laptops, enable Turbo-Eco `q8_0` KV-cache with loopback-only `mistral.rs` or `Ollama` (`smollm2:1.7b` or `phi4-mini`, `num_ctx=4096`).",
             "3. Click `Apply CriticMarkup` on any suggestion to insert reversible `{--old--}{++new++}` tracked edits with 1-click Undo.",
             "4. Open Tab 2 (`Prompt Cookbook & Builder`) in this dialog for 33 curated Suites A–K prompts and the live Dynamic Prompt Constructor.",
         ),
         "modules": (
-            {"module": "LocalMuse 65-Skill AI Dock", "workspace": "Inspector -> AI", "shortcut": "Ctrl+Shift+I"},
+            {"module": "ScribeMind 65-Skill AI Dock", "workspace": "Inspector -> AI", "shortcut": "Ctrl+Shift+I"},
             {"module": "Prompt Cookbook & Builder", "workspace": "Help -> Tab 2", "shortcut": "F1"},
             {"module": "Command Palette (AI Actions)", "workspace": "Global", "shortcut": "Ctrl+K"},
         ),
@@ -401,46 +401,46 @@ _HELP_TOPICS: Tuple[Dict[str, Any], ...] = (
         "keywords": ("troubleshoot", "error", "crash", "recover", "recovery", "broken", "mojibake", "import", "migrate", "scrivener", "git", "diff", "conflict", "carekit", "doctor", "log"),
         "preferred_skills": ("cross_editor_format_troubleshooter", "import_migration_repair_advisor", "project_health_safety_advisor"),
         "steps": (
-            "1. For LaTeX compile failures or Overfull `\\hbox` warnings, run LocalMuse's `Cross-Editor Format Troubleshooter` or `Typeset Studio LaTeX Log Troubleshooter` against your `.log` snippet.",
+            "1. For LaTeX compile failures or Overfull `\\hbox` warnings, run ScribeMind's `Cross-Editor Format Troubleshooter` or `TeXAtelier LaTeX Log Troubleshooter` against your `.log` snippet.",
             "2. For garbled UTF-8 mojibake or leftover `.docx`/`.rtf`/`.scriv` markup after importing, run `Import & Migration Repair Advisor` (Suite A).",
-            "3. Press `Ctrl+5` (ChronoDiff) to compare rolling SHA-256 snapshots or resolve 3-way merge markers cleanly, and `Ctrl+Shift+S` to snapshot before big edits.",
-            "4. Press `Ctrl+K` and search `CareKit Doctor` to verify local toolchains, WAL database integrity, and disk permissions offline.",
+            "3. Press `Ctrl+5` (DeltaTrace) to compare rolling SHA-256 snapshots or resolve 3-way merge markers cleanly, and `Ctrl+Shift+S` to snapshot before big edits.",
+            "4. Press `Ctrl+K` and search `HealthBeacon Doctor` to verify local toolchains, WAL database integrity, and disk permissions offline.",
         ),
         "modules": (
-            {"module": "ChronoDiff Snapshots & Merge", "workspace": "Review", "shortcut": "Ctrl+5"},
+            {"module": "DeltaTrace Snapshots & Merge", "workspace": "Review", "shortcut": "Ctrl+5"},
             {"module": "Local Git Panel", "workspace": "Review", "shortcut": "Ctrl+Alt+G"},
-            {"module": "Command Palette -> CareKit Doctor", "workspace": "Global", "shortcut": "Ctrl+K"},
+            {"module": "Command Palette -> HealthBeacon Doctor", "workspace": "Global", "shortcut": "Ctrl+K"},
         ),
     },
     {
         "id": "data_sql_notebooks",
-        "title": "Data Studio: GridCalc, QueryForge SQL, LabBench Notebooks & Plots",
+        "title": "Data Studio: CellMatrix, StrataSQL SQL, KernelPad Notebooks & Plots",
         "keywords": ("data", "sql", "sqlite", "spreadsheet", "gridcalc", "formula", "pivot", "chart", "plot", "vectorplot", "notebook", "labbench", "python", "knime", "dataloom", "etl", "csv", "xlsx"),
         "preferred_skills": ("workspace_onboarding_coach", "sql_calc_notebook_copilot"),
         "steps": (
-            "1. Press `Ctrl+4` to open Data Studio for GridCalc spreadsheets (`XLOOKUP`/`SUMIFS`/pivots), read-only QueryForge SQLite (`Ctrl+Enter`), and publication VectorPlot charts.",
-            "2. In LabBench Notebook Studio, press `Shift+Enter` to run a cell, `Ctrl+Shift+Enter` to run all cells, and `F9` to toggle interactive `bdb` debugger breakpoints.",
-            "3. Push verified tables and vector SVGs straight into InkFlow, Typeset Studio, or Folio Canvas via the Asset Shelf (`TabulaPress`).",
+            "1. Press `Ctrl+4` to open Data Studio for CellMatrix spreadsheets (`XLOOKUP`/`SUMIFS`/pivots), read-only StrataSQL SQLite (`Ctrl+Enter`), and publication ChromaPlot charts.",
+            "2. In KernelPad Notebook Studio, press `Shift+Enter` to run a cell, `Ctrl+Shift+Enter` to run all cells, and `F9` to toggle interactive `bdb` debugger breakpoints.",
+            "3. Push verified tables and vector SVGs straight into VellumMark, TeXAtelier, or CodexPage via the Asset Shelf (`Tabularium`).",
         ),
         "modules": (
-            {"module": "Data Studio (GridCalc / SQL / Plots)", "workspace": "Data", "shortcut": "Ctrl+4"},
+            {"module": "Data Studio (CellMatrix / SQL / Plots)", "workspace": "Data", "shortcut": "Ctrl+4"},
             {"module": "Execute Offline SQL Query", "workspace": "Data", "shortcut": "Ctrl+Enter"},
-            {"module": "Run Notebook Cell", "workspace": "Data -> LabBench", "shortcut": "Shift+Enter"},
+            {"module": "Run Notebook Cell", "workspace": "Data -> KernelPad", "shortcut": "Shift+Enter"},
         ),
     },
     {
         "id": "citations_planning_review",
-        "title": "CiteVault References, QuillBinder Planning & StyleGuard Review",
+        "title": "BiblioDesk References, BookSpine Planning & Orthograph Review",
         "keywords": ("cite", "citation", "bibtex", "zotero", "mendeley", "csl", "reference", "binder", "corkboard", "plottr", "arcboard", "snowflake", "fractalplan", "grammar", "style", "readability"),
         "preferred_skills": ("workspace_onboarding_coach", "latex_biblatex_auditor"),
         "steps": (
-            "1. Press `Ctrl+3` to manage offline `.bib`/`.ris`/CSL-JSON libraries in CiteVault (including Mendeley cleaner & deduplication), and press `Ctrl+Shift+C` inside any editor to insert `[@key]` or `\\parencite{key}`.",
-            "2. Press `Ctrl+2` for Plan Studio (QuillBinder Corkboard, ArcBoard timeline, FractalPlan 10-step wizard) and `Ctrl+B` to toggle the Project Binder.",
-            "3. Press `F7` for offline Grammar & Dialect checks, `Ctrl+Alt+R` for ProsePulse Readability, and `Ctrl+Alt+A` for Terminology & Acronym parity.",
+            "1. Press `Ctrl+3` to manage offline `.bib`/`.ris`/CSL-JSON libraries in BiblioDesk (including Mendeley cleaner & deduplication), and press `Ctrl+Shift+C` inside any editor to insert `[@key]` or `\\parencite{key}`.",
+            "2. Press `Ctrl+2` for Plan Studio (BookSpine Corkboard, ThreadLine timeline, SeedOutline 10-step wizard) and `Ctrl+B` to toggle the Project Binder.",
+            "3. Press `F7` for offline Grammar & Dialect checks, `Ctrl+Alt+R` for CadenceMeter Readability, and `Ctrl+Alt+A` for Terminology & Acronym parity.",
         ),
         "modules": (
-            {"module": "CiteVault Reference Library", "workspace": "Cite", "shortcut": "Ctrl+3"},
-            {"module": "Plan Studio (Corkboard / ArcBoard)", "workspace": "Plan", "shortcut": "Ctrl+2"},
+            {"module": "BiblioDesk Reference Library", "workspace": "Cite", "shortcut": "Ctrl+3"},
+            {"module": "Plan Studio (Corkboard / ThreadLine)", "workspace": "Plan", "shortcut": "Ctrl+2"},
             {"module": "Grammar & Readability Audits", "workspace": "Review", "shortcut": "F7 / Ctrl+Alt+R"},
         ),
     },
@@ -469,13 +469,13 @@ def _get_suite_a_skills_offline() -> List[Dict[str, str]]:
                 "skill_id": "workspace_onboarding_coach",
                 "name": "Workspace Onboarding Coach",
                 "suite": "A",
-                "description": "Guides projects across InkFlow, Folio Canvas, Typeset Studio, QuillBinder, GridCalc, CiteVault & LocalMuse.",
+                "description": "Guides projects across VellumMark, CodexPage, TeXAtelier, BookSpine, CellMatrix, BiblioDesk & ScribeMind.",
             },
             {
                 "skill_id": "cross_editor_format_troubleshooter",
                 "name": "Cross-Editor Format & Multi-Writer Troubleshooter",
                 "suite": "A",
-                "description": "Diagnoses Typeset Studio LaTeX logs, Folio Canvas OOXML/PDF parity & cross-module markers.",
+                "description": "Diagnoses TeXAtelier LaTeX logs, CodexPage OOXML/PDF parity & cross-module markers.",
             },
             {
                 "skill_id": "offline_runtime_and_ram_tuner",
@@ -522,15 +522,15 @@ def run_localmuse_help_query(
             "title": "Multi-Writer Studio Overview & Quick Mastery",
             "preferred_skills": ("workspace_onboarding_coach", "template_and_style_selector", "offline_runtime_and_ram_tuner"),
             "steps": (
-                "1. Switch workspaces cleanly via the left rail or shortcuts: `Ctrl+1` Write (InkFlow / Typeset Studio / Folio Canvas), `Ctrl+2` Plan, `Ctrl+3` CiteVault, `Ctrl+4` Data Studio, `Ctrl+5` ChronoDiff.",
+                "1. Switch workspaces cleanly via the left rail or shortcuts: `Ctrl+1` Write (VellumMark / TeXAtelier / CodexPage), `Ctrl+2` Plan, `Ctrl+3` BiblioDesk, `Ctrl+4` Data Studio, `Ctrl+5` DeltaTrace.",
                 "2. Press `Ctrl+K` anytime to fuzzy-jump to any command, template, heading, or module — even in Minimalist Chrome or Focus Presets.",
-                "3. Press `Ctrl+Shift+I` to open the LocalMuse 65-Skill Auto-Router (Suites A–K, 100% offline with 1-click CriticMarkup Apply & Undo).",
+                "3. Press `Ctrl+Shift+I` to open the ScribeMind 65-Skill Auto-Router (Suites A–K, 100% offline with 1-click CriticMarkup Apply & Undo).",
                 "4. Explore Tab 2 (`Prompt Cookbook & Builder`) for 33 ready-to-run prompts across Suites A–K, or Tab 3 (`Keyboard Shortcuts`) for all 50+ shortcuts.",
             ),
             "modules": (
                 {"module": "Universal Command Palette", "workspace": "Global", "shortcut": "Ctrl+K"},
-                {"module": "Write Workspace (InkFlow / Typeset / Folio)", "workspace": "Write", "shortcut": "Ctrl+1"},
-                {"module": "LocalMuse 65-Skill AI Dock", "workspace": "Inspector -> AI", "shortcut": "Ctrl+Shift+I"},
+                {"module": "Write Workspace (VellumMark / Typeset / Folio)", "workspace": "Write", "shortcut": "Ctrl+1"},
+                {"module": "ScribeMind 65-Skill AI Dock", "workspace": "Inspector -> AI", "shortcut": "Ctrl+Shift+I"},
             ),
         }
 
@@ -630,7 +630,7 @@ def run_localmuse_help_query(
     steps_block = "\n".join(best_topic["steps"])
     formatted_text = (
         f"{best_topic['title']}\n"
-        f"Routed LocalMuse Skills: {skill_line}\n\n"
+        f"Routed ScribeMind Skills: {skill_line}\n\n"
         f"Step-by-Step Guidance:\n{steps_block}\n\n"
         f"Recommended Modules & Shortcuts:\n{module_lines}"
     )
@@ -691,7 +691,7 @@ def _cb(
 
 PROMPT_COOKBOOK_CATALOG: Tuple[Dict[str, str], ...] = (
     # Suite A (3)
-    _cb("cb_a1", "A", "/onboard", "Workspace Quick-Start Plan", "Recommend the optimal Multi-Writer editor (InkFlow, Folio Canvas, or Typeset Studio), companion modules, and 3 quick wins for this draft.", "workspace_onboarding_coach", "setup workspace start"),
+    _cb("cb_a1", "A", "/onboard", "Workspace Quick-Start Plan", "Recommend the optimal Multi-Writer editor (VellumMark, CodexPage, or TeXAtelier), companion modules, and 3 quick wins for this draft.", "workspace_onboarding_coach", "setup workspace start"),
     _cb("cb_a2", "A", "/troubleshoot", "Cross-Editor & Import Repair", "Diagnose formatting glitches, residual .docx/.rtf/.scriv markup, mojibake encoding issues, or section-break balance errors in this manuscript.", "cross_editor_format_troubleshooter", "error repair import"),
     _cb("cb_a3", "A", "/tune-ram", "16 GB Turbo-Eco Local AI Tuning", "Profile my project token count and recommend optimal 16 GB RAM mistral.rs / Ollama q8_0 KV-cache model and num_ctx settings.", "offline_runtime_and_ram_tuner", "ram ollama mistral q8_0"),
     # Suite B (3)
@@ -701,35 +701,35 @@ PROMPT_COOKBOOK_CATALOG: Tuple[Dict[str, str], ...] = (
     # Suite C (3)
     _cb("cb_c1", "C", "/humanize", "De-AI Humanize & Cut Clichés", "De-AI humanize this draft: remove stock AI clichés, 'not X, but Y' crutches, em-dash clutter, and robotic uniform sentence cadence.", "anti_slop_de_ai_humanizer", "de-ai slop humanize"),
     _cb("cb_c2", "C", "/trim-bloat", "Conciseness & Sentence-Wall Cut", "Target sentences over 35 words, nominalisations, and wordy filler ('in order to', 'due to the fact that') with CriticMarkup rewrites.", "conciseness_bloat_trimmer", "concise trim wordy"),
-    _cb("cb_c3", "C", "/british-rigour", "Academic Rigour & en-GB Style", "Audit passive-voice chains, hedging qualifiers, British/South African spelling consistency, and ProsePulse cognitive load.", "academic_rigor_style", "academic british passive"),
+    _cb("cb_c3", "C", "/british-rigour", "Academic Rigour & en-GB Style", "Audit passive-voice chains, hedging qualifiers, British/South African spelling consistency, and CadenceMeter cognitive load.", "academic_rigor_style", "academic british passive"),
     # Suite D (3)
     _cb("cb_d1", "D", "/stats-audit", "Statistical Rigour & p-Value Check", "Hunt exact p=0 errors, missing 95% confidence intervals or effect sizes, multiple-testing traps, and causal overreach.", "statistical_rigour_and_fallacy_hunter", "stats p-value ci fallacy"),
     _cb("cb_d2", "D", "/equations", "Equation Notation & Domain Guards", "Audit LaTeX display equations for division/log singularities, upright math operators, unreferenced labels, and symbol collisions.", "equation_notation_and_symbol_auditor", "math equation symbols"),
     _cb("cb_d3", "D", "/results-narrate", "Zero-Fabrication Results Narrator", "Draft crisp academic Results prose strictly grounded in the verified numbers present in this table/excerpt with zero invented figures.", "results_table_narrator", "results table zero-fabrication"),
     # Suite E (3)
-    _cb("cb_e1", "E", "/sql-query", "QueryForge SQLite Read-Only Helper", "Write a clean read-only SQLite SELECT / CTE query with explicit GROUP BY aggregation and safe formatting for QueryForge.", "sql_calc_notebook_copilot", "sql sqlite cte query"),
-    _cb("cb_e2", "E", "/gridcalc", "GridCalc Formula & Error Audit", "Audit spreadsheet formulas for #REF!/#DIV/0! traps, unguarded divisions, and upgrade legacy VLOOKUP formulas to XLOOKUP/IFERROR.", "gridcalc_formula_and_budget_copilot", "spreadsheet xlookup formula"),
-    _cb("cb_e3", "E", "/vectorplot", "VectorPlot & SmartArt Design Check", "Audit chart/diagram design for colourblind-safe Okabe-Ito/Viridis contrast, crisp vector purity, and clean Mermaid/SmartArt hierarchy.", "vectorplot_and_flowsketch_designer", "plot chart svg mermaid"),
+    _cb("cb_e1", "E", "/sql-query", "StrataSQL SQLite Read-Only Helper", "Write a clean read-only SQLite SELECT / CTE query with explicit GROUP BY aggregation and safe formatting for StrataSQL.", "sql_calc_notebook_copilot", "sql sqlite cte query"),
+    _cb("cb_e2", "E", "/gridcalc", "CellMatrix Formula & Error Audit", "Audit spreadsheet formulas for #REF!/#DIV/0! traps, unguarded divisions, and upgrade legacy VLOOKUP formulas to XLOOKUP/IFERROR.", "gridcalc_formula_and_budget_copilot", "spreadsheet xlookup formula"),
+    _cb("cb_e3", "E", "/vectorplot", "ChromaPlot & SmartArt Design Check", "Audit chart/diagram design for colourblind-safe Okabe-Ito/Viridis contrast, crisp vector purity, and clean Mermaid/SmartArt hierarchy.", "vectorplot_and_flowsketch_designer", "plot chart svg mermaid"),
     # Suite F (3)
-    _cb("cb_f1", "F", "/biblatex", "BibLaTeX & Label/Ref Parity Audit", "Check CiteVault \\parencite/\\textcite keys, undefined references, \\label/\\ref parity, and bibliography completeness.", "latex_biblatex_auditor", "bibtex citevault parencite"),
+    _cb("cb_f1", "F", "/biblatex", "BibLaTeX & Label/Ref Parity Audit", "Check BiblioDesk \\parencite/\\textcite keys, undefined references, \\label/\\ref parity, and bibliography completeness.", "latex_biblatex_auditor", "bibtex citevault parencite"),
     _cb("cb_f2", "F", "/lit-synthesis", "Literature Gap & Thematic Synthesis", "Identify 'Author (Year)' laundry-list paragraphs and suggest thematic synthesis pivots plus citation recency gaps.", "literature_gap_and_synthesis_mapper", "literature review synthesis"),
-    _cb("cb_f3", "F", "/flashcards", "MemoDeck Spaced-Repetition Cards", "Extract concise atomic Q/A and cloze flashcards from verified definitions, key formulas, and claims in this section.", "memodeck_study_card_generator", "flashcards study memodeck"),
+    _cb("cb_f3", "F", "/flashcards", "RecallCards Spaced-Repetition Cards", "Extract concise atomic Q/A and cloze flashcards from verified definitions, key formulas, and claims in this section.", "memodeck_study_card_generator", "flashcards study memodeck"),
     # Suite G (3)
-    _cb("cb_g1", "G", "/latex-log", "Typeset Studio LaTeX Log Fixer", "Diagnose fatal LaTeX errors, Overfull \\hbox warnings, undefined control sequences, and missing packages from this compile log.", "typeset_latex_log_troubleshooter", "latex log overfull hbox"),
-    _cb("cb_g2", "G", "/booktabs", "TabulaPress Booktabs Table Upgrade", "Upgrade legacy \\hline and vertical-rule tables into clean booktabs (\\toprule/\\midrule/\\bottomrule) without \\resizebox shrinking.", "booktabs_and_table_clarity_refiner", "booktabs table latex"),
-    _cb("cb_g3", "G", "/docx-layout", "Folio Canvas DOCX & Print Layout", "Audit Heading 1-4 hierarchy, wide portrait tables needing landscape breaks, page numbering directives, and pagination hygiene.", "folio_docx_and_print_layout_auditor", "docx word layout print"),
+    _cb("cb_g1", "G", "/latex-log", "TeXAtelier LaTeX Log Fixer", "Diagnose fatal LaTeX errors, Overfull \\hbox warnings, undefined control sequences, and missing packages from this compile log.", "typeset_latex_log_troubleshooter", "latex log overfull hbox"),
+    _cb("cb_g2", "G", "/booktabs", "Tabularium Booktabs Table Upgrade", "Upgrade legacy \\hline and vertical-rule tables into clean booktabs (\\toprule/\\midrule/\\bottomrule) without \\resizebox shrinking.", "booktabs_and_table_clarity_refiner", "booktabs table latex"),
+    _cb("cb_g3", "G", "/docx-layout", "CodexPage DOCX & Print Layout", "Audit Heading 1-4 hierarchy, wide portrait tables needing landscape breaks, page numbering directives, and pagination hygiene.", "folio_docx_and_print_layout_auditor", "docx word layout print"),
     # Suite H (3)
     _cb("cb_h1", "H", "/reviewer2", "Hostile Reviewer #2 Stress-Test", "Act as a rigorous external Reviewer #2: list the 5 toughest methodological, statistical, and validity objections to this draft.", "peer_reviewer_viva_interrogator", "peer review critique"),
     _cb("cb_h2", "H", "/viva-coach", "Viva Voce Defence & Pacing Coach", "Generate concise oral defence answers, estimate 130 wpm talk timing, and identify high-risk backup slides needed.", "viva_voce_oral_defence_coach", "viva defence oral"),
     _cb("cb_h3", "H", "/rebuttal", "Point-by-Point Rebuttal Table", "Organise supervisor/reviewer comments and CriticMarkup notes into a polite point-by-point response and Schedule of Corrections.", "reviewer_rebuttal_drafter", "rebuttal corrections response"),
     # Suite I (3)
-    _cb("cb_i1", "I", "/popia-scan", "ShieldScan POPIA & PHI Privacy Audit", "Scan this draft for South African IDs, patient/sample identifiers, personal workstation paths, and leaked secrets before sharing.", "privacy_phi_popia_deid_reviewer", "popia privacy phi redact"),
+    _cb("cb_i1", "I", "/popia-scan", "SentinelScan POPIA & PHI Privacy Audit", "Scan this draft for South African IDs, patient/sample identifiers, personal workstation paths, and leaked secrets before sharing.", "privacy_phi_popia_deid_reviewer", "popia privacy phi redact"),
     _cb("cb_i2", "I", "/ethics-ai", "Ethics, Consent & AI Policy Check", "Verify ethics clearance references, informed consent statements, transparent AI disclosure, and catch unedited AI preambles.", "ethics_consent_and_ai_governance_auditor", "ethics consent governance"),
-    _cb("cb_i3", "I", "/merge-plan", "ChronoDiff 3-Way Merge Mediator", "Summarise unresolved merge conflict blocks and CriticMarkup edits into a clean, lossless resolution plan.", "three_way_merge_and_review_mediator", "merge conflict diff"),
+    _cb("cb_i3", "I", "/merge-plan", "DeltaTrace 3-Way Merge Mediator", "Summarise unresolved merge conflict blocks and CriticMarkup edits into a clean, lossless resolution plan.", "three_way_merge_and_review_mediator", "merge conflict diff"),
     # Suite J (3)
     _cb("cb_j1", "J", "/show-tell", "Show Don't Tell & Sensory Craft", "Spot distancing filter words ('felt/saw/noticed that'), abstract emotion telling, and weak dialogue adverbs; suggest vivid rewrites.", "show_dont_tell_and_sensory_immersion", "fiction sensory show tell"),
-    _cb("cb_j2", "J", "/screenplay", "SceneScript Fountain Audit", "Audit Fountain screenplay sluglines (INT./EXT. - DAY/NIGHT), >4-line action walls, camera-directing cues, and dialogue rhythm.", "scenescript_screenplay_formatter_coach", "screenplay fountain slugline"),
-    _cb("cb_j3", "J", "/plot-pov", "POV Discipline & Plot-Hole Check", "Catch intra-scene POV head-hopping, dangling Chekhov setups, CastBook character contradictions, and sagging scene tension.", "pov_and_psychic_distance_guard", "pov plot holes pacing"),
+    _cb("cb_j2", "J", "/screenplay", "CueSheet Fountain Audit", "Audit Fountain screenplay sluglines (INT./EXT. - DAY/NIGHT), >4-line action walls, camera-directing cues, and dialogue rhythm.", "scenescript_screenplay_formatter_coach", "screenplay fountain slugline"),
+    _cb("cb_j3", "J", "/plot-pov", "POV Discipline & Plot-Hole Check", "Catch intra-scene POV head-hopping, dangling Chekhov setups, PersonaIndex character contradictions, and sagging scene tension.", "pov_and_psychic_distance_guard", "pov plot holes pacing"),
     # Suite K (3)
     _cb("cb_k1", "K", "/rfc-adr", "Architecture RFC / ADR & SOP Audit", "Audit this technical RFC, ADR, or SOP for prerequisites, unambiguous RFC 2119 MUST/SHOULD language, error codes, and trade-offs.", "technical_docs_sop_and_rfc_auditor", "rfc adr sop api"),
     _cb("cb_k2", "K", "/grant-aims", "Grant Proposal & Specific Aims", "Evaluate Specific Aims hooks, Significance/Innovation/Approach alignment, budget justification coherence, and risk mitigation.", "grant_proposal_and_specific_aims_coach", "grant aims funding budget"),
@@ -816,7 +816,7 @@ def build_dynamic_prompt(
     output_format: str,
     constraint: str = "",
 ) -> str:
-    """Construct a structured, high-signal LocalMuse prompt from Goal x Scope x Tone x Output."""
+    """Construct a structured, high-signal ScribeMind prompt from Goal x Scope x Tone x Output."""
     g = str(goal or PROMPT_BUILDER_GOALS[0]).strip()
     s = str(scope or PROMPT_BUILDER_SCOPES[0]).strip()
     t = str(tone or PROMPT_BUILDER_TONES[0]).strip()
@@ -870,7 +870,7 @@ def filter_shortcuts(
 
 class ShortcutCheatSheetDialog(QDialog):
     """
-    3-Tab LocalMuse AI Help, 33-Prompt Cookbook & Keyboard Shortcut Cheat-Sheet (F1 / Ctrl+?).
+    3-Tab ScribeMind AI Help, 33-Prompt Cookbook & Keyboard Shortcut Cheat-Sheet (F1 / Ctrl+?).
     100% backwards-compatible with existing `ShortcutCheatSheetDialog` callers and tests.
     """
 
@@ -900,7 +900,7 @@ class ShortcutCheatSheetDialog(QDialog):
         self.quick_help_buttons: List[QPushButton] = []
 
         self.setObjectName("ShortcutCheatSheetDialog")
-        self.setWindowTitle("LocalMuse AI Help, Prompt Cookbook & Shortcuts — Multi-Writer (F1 / Ctrl+?)")
+        self.setWindowTitle("ScribeMind AI Help, Prompt Cookbook & Shortcuts — Multi-Writer (F1 / Ctrl+?)")
         self.resize(880, 640)
 
         self._init_ui()
@@ -934,7 +934,7 @@ class ShortcutCheatSheetDialog(QDialog):
         # Header
         header_row = QHBoxLayout()
         header_row.setSpacing(8)
-        self.lbl_title = QLabel("LocalMuse Help, Prompt Cookbook & Shortcuts", self)
+        self.lbl_title = QLabel("ScribeMind Help, Prompt Cookbook & Shortcuts", self)
         self.lbl_title.setObjectName("ShortcutSheetTitle")
         self.lbl_count = QLabel("", self)
         self.lbl_count.setObjectName("ShortcutCountLabel")
@@ -950,7 +950,7 @@ class ShortcutCheatSheetDialog(QDialog):
         self.tab_cookbook = self._build_cookbook_tab()
         self.tab_shortcuts = self._build_shortcuts_tab()
 
-        self.tabs.addTab(self.tab_help, "Ask LocalMuse Help")
+        self.tabs.addTab(self.tab_help, "Ask ScribeMind Help")
         self.tabs.addTab(self.tab_cookbook, "Prompt Cookbook & Builder (33)")
         self.tabs.addTab(self.tab_shortcuts, "Keyboard Shortcuts")
         root.addWidget(self.tabs, 1)
@@ -979,7 +979,7 @@ class ShortcutCheatSheetDialog(QDialog):
         lay.setSpacing(8)
 
         self.lbl_help_badge = QLabel(
-            "Powered by LocalMuse Suite A (App Mastery) + 65-Skill Auto-Router · 100% Offline",
+            "Powered by ScribeMind Suite A (App Mastery) + 65-Skill Auto-Router · 100% Offline",
             pane,
         )
         self.lbl_help_badge.setObjectName("LocalMuseHelpBadge")
@@ -997,7 +997,7 @@ class ShortcutCheatSheetDialog(QDialog):
         self.help_input.returnPressed.connect(lambda: self.ask_localmuse_help(self.help_input.text()))
         ask_row.addWidget(self.help_input, 1)
 
-        self.btn_ask_help = QPushButton("Ask LocalMuse", pane)
+        self.btn_ask_help = QPushButton("Ask ScribeMind", pane)
         self.btn_ask_help.setObjectName("LocalMuseAskHelpBtn")
         self.btn_ask_help.setProperty("variant", "primary")
         self.btn_ask_help.clicked.connect(lambda _checked=False: self.ask_localmuse_help(self.help_input.text()))
@@ -1244,7 +1244,7 @@ class ShortcutCheatSheetDialog(QDialog):
         self.ask_localmuse_help(question)
 
     def ask_localmuse_help(self, question: str = "") -> Dict[str, Any]:
-        """Run offline Suite A LocalMuse Help query and update Tab 1 widgets."""
+        """Run offline Suite A ScribeMind Help query and update Tab 1 widgets."""
         result = run_localmuse_help_query(question)
         self.last_help_result = result
         skills_summary = " · ".join(
@@ -1306,7 +1306,7 @@ class ShortcutCheatSheetDialog(QDialog):
         """Copy the live constructed prompt to clipboard and report status."""
         text = self.builder_preview.toPlainText() or self.update_constructed_prompt()
         self._copy_text_to_clipboard(text)
-        self.lbl_builder_status.setText("Copied constructed prompt to clipboard (ready to paste in LocalMuse).")
+        self.lbl_builder_status.setText("Copied constructed prompt to clipboard (ready to paste in ScribeMind).")
         return text
 
     def copy_selected_cookbook_prompt(self, row_index: Optional[int] = None) -> str:

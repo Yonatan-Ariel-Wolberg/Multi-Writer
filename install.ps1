@@ -1,8 +1,8 @@
 ﻿# ==============================================================================
-# Multi-Writer — CareKit: Rootless Fail-Closed Windows Installer
+# Multi-Writer — HealthBeacon: Rootless Fail-Closed Windows Installer
 # ==============================================================================
 # Script:       install.ps1 (byte-identical mirror: docs/install.ps1)
-# Layer / Role: Packaging & Setup — CareKit Automated Windows Installer
+# Layer / Role: Packaging & Setup — HealthBeacon Automated Windows Installer
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: Windows PowerShell 5.1+ / PowerShell 7+, Expand-Archive,
 #               Get-FileHash; optional Python >= 3.9 for `-FromSource`

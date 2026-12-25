@@ -1,5 +1,5 @@
 """
-Multi-Writer — Typeset Studio: Dual-Engine Module Entrypoint (`-m multiwriter`)
+Multi-Writer — TeXAtelier: Dual-Engine Module Entrypoint (`-m multiwriter`)
 ==============================================================================
 Module:       multiwriter.__main__
 Layer:        Dual-Engine Compiler — CLI Entrypoint

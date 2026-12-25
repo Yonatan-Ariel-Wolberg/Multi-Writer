@@ -197,10 +197,28 @@
         const ALL_WEB_WORKSPACES = Object.freeze(["write", "plan", "cite", "data", "review"]);
 
         const WEB_FOCUS_PRESETS = Object.freeze({
+            academic_focus: Object.freeze({
+                id: "academic_focus",
+                i18nKey: "wi_preset_academic_focus",
+                label: "Academic Focus",
+                primaryTab: "editor",
+                workspaces: Object.freeze(["write", "cite", "data"]),
+                tabs: Object.freeze(["editor", "latex", "datastudio", "zotero"]),
+                recommendedTemplate: "phd_dissertation"
+            }),
+            zen_writer: Object.freeze({
+                id: "zen_writer",
+                i18nKey: "wi_preset_zen_writer",
+                label: "Zen Writer",
+                primaryTab: "editor",
+                workspaces: Object.freeze(["write"]),
+                tabs: Object.freeze(["editor"]),
+                recommendedTemplate: "academic_article"
+            }),
             academic_latex: Object.freeze({
                 id: "academic_latex",
                 i18nKey: "wi_preset_academic_latex",
-                label: "Academic & LaTeX",
+                label: "Academic+",
                 primaryTab: "latex",
                 workspaces: Object.freeze(["write", "cite", "data", "review"]),
                 tabs: Object.freeze(["latex", "editor", "zotero", "datastudio", "assetshelf", "diff"]),
@@ -209,7 +227,7 @@
             novel_scrivener: Object.freeze({
                 id: "novel_scrivener",
                 i18nKey: "wi_preset_novel_scrivener",
-                label: "Novel & Scrivener",
+                label: "Fiction & BookSpine",
                 primaryTab: "chapters",
                 workspaces: Object.freeze(["write", "plan", "review"]),
                 tabs: Object.freeze(["editor", "chapters", "corkboard", "plottr", "snowflake", "diff"]),
@@ -218,7 +236,7 @@
             data_sql_notebooks: Object.freeze({
                 id: "data_sql_notebooks",
                 i18nKey: "wi_preset_data_sql_notebooks",
-                label: "Data, SQL & Notebooks",
+                label: "Data & KernelPad",
                 primaryTab: "datastudio",
                 workspaces: Object.freeze(["data", "write", "review"]),
                 tabs: Object.freeze(["datastudio", "notebook", "knime", "assetshelf", "editor", "diff"]),
@@ -227,7 +245,7 @@
             office_suite: Object.freeze({
                 id: "office_suite",
                 i18nKey: "wi_preset_office_suite",
-                label: "Office Suite",
+                label: "CodexPage & Decks",
                 primaryTab: "docx",
                 workspaces: Object.freeze(["write", "data", "review"]),
                 tabs: Object.freeze(["docx", "slides", "datastudio", "editor", "diff"]),
@@ -236,7 +254,7 @@
             full_studio: Object.freeze({
                 id: "full_studio",
                 i18nKey: "wi_preset_full_studio",
-                label: "Full Studio",
+                label: "Full Suite",
                 primaryTab: "editor",
                 workspaces: ALL_WEB_WORKSPACES,
                 tabs: ALL_WEB_STUDIO_TABS,
@@ -891,8 +909,26 @@
             };
         }
 
+        function toggleWebToolsDrawer(event) {
+            if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+            const pop = document.getElementById("mw-tools-drawer-popover");
+            const btn = document.getElementById("btn-mw-tools-drawer");
+            if (!pop) return false;
+            const open = pop.classList.toggle("open");
+            if (btn && btn.setAttribute) btn.setAttribute("aria-expanded", open ? "true" : "false");
+            return open;
+        }
+
+        function openToolFromWebDrawer(tabId) {
+            const pop = document.getElementById("mw-tools-drawer-popover");
+            const btn = document.getElementById("btn-mw-tools-drawer");
+            if (pop && pop.classList) pop.classList.remove("open");
+            if (btn && btn.setAttribute) btn.setAttribute("aria-expanded", "false");
+            if (typeof showStudioTab === "function") showStudioTab(tabId);
+        }
+
         function initWaveIUx() {
-            let savedPreset = "full_studio";
+            let savedPreset = "academic_focus";
             try {
                 const stored = typeof safeStorageGet === "function"
                     ? safeStorageGet(WEB_FOCUS_PRESET_STORAGE_KEY)
@@ -902,6 +938,19 @@
                 }
             } catch (_) {}
             applyWebFocusPreset(savedPreset, { persist: false, activatePrimary: false });
+
+            if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+                document.addEventListener("click", (e) => {
+                    const pop = document.getElementById("mw-tools-drawer-popover");
+                    const btn = document.getElementById("btn-mw-tools-drawer");
+                    if (pop && pop.classList && pop.classList.contains("open")) {
+                        if (!pop.contains(e.target) && e.target !== btn) {
+                            pop.classList.remove("open");
+                            if (btn && btn.setAttribute) btn.setAttribute("aria-expanded", "false");
+                        }
+                    }
+                });
+            }
 
             let savedHeroCollapsed = false;
             try {

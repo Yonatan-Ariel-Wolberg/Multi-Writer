@@ -1,16 +1,16 @@
 """
-Multi-Writer — Folio Canvas & FormCast: Rich `.docx` Editor & Mail Merge
+Multi-Writer — CodexPage & BlueprintShelf: Rich `.docx` Editor & Mail Merge
 ==============================================================================
 Module:       multi_writer.editors.docx_editor
-Layer:        Editors — Folio Canvas / FormCast (`.docx`/`.odt` Compatibility)
+Layer:        Editors — CodexPage / BlueprintShelf (`.docx`/`.odt` Compatibility)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (os, re, html); optional LGPLv3 `PySide6` via
               `qt_compat`; `docx_export`, `entity_bible`
 
 Purpose:
-    Provides Folio Canvas's ribbon-equipped rich layout editor (`DocxEditorTab`),
+    Provides CodexPage's ribbon-equipped rich layout editor (`DocxEditorTab`),
     paginated preview (`WordPreviewRenderer`), bidirectional `.docx` WYSIWYG
-    conversion, FormCast batch mail-merge dialog (`MailMergeDialog`), tracked
+    conversion, BlueprintShelf batch mail-merge dialog (`MailMergeDialog`), tracked
     changes, footnotes, tables, and local readability diagnostics.
 
 Security & Rootless Invariants:

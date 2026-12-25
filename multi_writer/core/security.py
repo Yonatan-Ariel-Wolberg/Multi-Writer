@@ -1,8 +1,8 @@
 """
-Multi-Writer — ShieldScan & CipherGate: Sanitization, Path Containment & Vault
+Multi-Writer — SentinelScan & KeystoneLock: Sanitization, Path Containment & Vault
 ==============================================================================
 Module:       multi_writer.core.security
-Layer:        Core — ShieldScan / CipherGate Security Primitives
+Layer:        Core — SentinelScan / KeystoneLock Security Primitives
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only; optional `cryptography` for AES-256-GCM
 

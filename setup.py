@@ -1,5 +1,5 @@
 """
-Multi-Writer — CareKit: Setuptools Packaging Mirror
+Multi-Writer — HealthBeacon: Setuptools Packaging Mirror
 ==============================================================================
 Module:       setup.py
 Layer:        Packaging & Scripts — Build Metadata

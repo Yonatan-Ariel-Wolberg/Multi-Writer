@@ -1,14 +1,14 @@
 """
-Multi-Writer — CiteVault: Quick Citation Picker Dialog
+Multi-Writer — BiblioDesk: Quick Citation Picker Dialog
 ==============================================================================
 Module:       multi_writer.references.picker
-Layer:        References — CiteVault Editor Integration
+Layer:        References — BiblioDesk Editor Integration
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
               `multi_writer.references.manager`
 
 Purpose:
-    Implements CiteVault's modal quick-citation picker dialog
+    Implements BiblioDesk's modal quick-citation picker dialog
     (`CitationPickerDialog`) for searching the local reference library and
     inserting Pandoc Markdown, LaTeX, or inline APA citations directly into
     active editors.

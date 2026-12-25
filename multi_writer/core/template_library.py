@@ -1,16 +1,16 @@
 """
-Multi-Writer — FormCast: 50-Template Cross-Editor Library & Snippet Galleries
+Multi-Writer — BlueprintShelf: 50-Template Cross-Editor Library & Snippet Galleries
 ==============================================================================
 Module:       multi_writer.core.template_library
-Layer:        Core — FormCast / TabulaPress / VectorPlot
+Layer:        Core — BlueprintShelf / Tabularium / ChromaPlot
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (dataclasses, typing)
 
 Purpose:
-    Single source of truth for FormCast's 50 original MIT-licensed document
-    templates across 5 writing domains plus publication-grade TabulaPress
-    table and VectorPlot figure galleries. Every template yields synchronized
-    InkFlow Markdown, compilable Typeset Studio LaTeX, and a QuillBinder
+    Single source of truth for BlueprintShelf's 50 original MIT-licensed document
+    templates across 5 writing domains plus publication-grade Tabularium
+    table and ChromaPlot figure galleries. Every template yields synchronized
+    VellumMark Markdown, compilable TeXAtelier LaTeX, and a BookSpine
     project hierarchy.
 
 Security & Rootless Invariants:
@@ -77,7 +77,7 @@ _CAT_PROFESSIONAL = "Professional & Correspondence"
 
 
 def _build_document_templates() -> List[DocumentTemplate]:
-    """Build and return the complete FormCast catalog of 50 original MIT document templates."""
+    """Build and return the complete BlueprintShelf catalog of 50 original MIT document templates."""
     templates: List[DocumentTemplate] = [
         # ------------------------------------------------------------------
         # Category 1: Journals & Academic (18 templates)
@@ -2369,8 +2369,8 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 "**Release Date:** 2026-03-20 | **Channel:** Stable (MIT License)  \n"
                 "**Compatibility:** Python 3.9–3.13 | Linux, macOS, Windows (Rootless Portable)\n\n"
                 "## Highlights\n\n"
-                "- **FormCast 50-Template Catalog:** Added systematic review, A0 poster, ethics protocol, story bible, and billing templates.\n"
-                "- **LocalMuse 65-Skill Auto-Router:** Added five domain-specialist document coaches running strictly offline.\n"
+                "- **BlueprintShelf 50-Template Catalog:** Added systematic review, A0 poster, ethics protocol, story bible, and billing templates.\n"
+                "- **ScribeMind 65-Skill Auto-Router:** Added five domain-specialist document coaches running strictly offline.\n"
                 "- **Zero-Loss Recovery:** Strengthened WAL journaling and atomic snapshot writes.\n\n"
                 "## Detailed Changelog\n\n"
                 "### Added\n"
@@ -2383,7 +2383,7 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 "## Upgrade & Migration Checklist\n\n"
                 "1. Back up active project folders before upgrading.\n"
                 "2. Verify installer SHA-256 checksums below.\n"
-                "3. Run `CareKit -> Verify Project Health` after opening existing workspaces.\n\n"
+                "3. Run `HealthBeacon -> Verify Project Health` after opening existing workspaces.\n\n"
                 "| Artifact | Platform | SHA-256 Prefix |\n"
                 "| :--- | :--- | :--- |\n"
                 "| `meridian-2.4.0-linux.tar.gz` | Linux x86_64 | `a84f91c2e7b0...` |\n"
@@ -2403,15 +2403,15 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 "\\maketitle\n\n"
                 "\\section{Release Highlights}\n"
                 "\\begin{itemize}\n"
-                "  \\item Expanded FormCast template library to 50 cross-editor templates.\n"
-                "  \\item Expanded LocalMuse offline auto-routed assistant to 65 specialist skills.\n"
+                "  \\item Expanded BlueprintShelf template library to 50 cross-editor templates.\n"
+                "  \\item Expanded ScribeMind offline auto-routed assistant to 65 specialist skills.\n"
                 "  \\item Lowered startup memory usage by 28\\% via lazy module initialization.\n"
                 "\\end{itemize}\n\n"
                 "\\section{Upgrade Steps}\n"
                 "\\begin{enumerate}\n"
                 "  \\item Back up existing project bundles prior to upgrading.\n"
                 "  \\item Verify release SHA-256 digests against Table~\\ref{tab:release_hashes}.\n"
-                "  \\item Run the CareKit health verification after launch.\n"
+                "  \\item Run the HealthBeacon health verification after launch.\n"
                 "\\end{enumerate}\n\n"
                 "\\begin{table}[htbp]\n"
                 "  \\centering\n"
@@ -2779,7 +2779,7 @@ def _build_document_templates() -> List[DocumentTemplate]:
             name="Fiction World & Series Story Bible",
             category=_CAT_FICTION,
             subcategory="Worldbuilding & Canon",
-            description="Master CastBook series bible capturing Setting Geography, Rules of Magic/Tech, Factions, Chronology, Glossary, and Continuity Locks.",
+            description="Master PersonaIndex series bible capturing Setting Geography, Rules of Magic/Tech, Factions, Chronology, Glossary, and Continuity Locks.",
             tags=["story bible", "worldbuilding", "castbook", "series bible", "lore", "canon", "fiction"],
             word_style_profile="manuscript",
             markdown=(
@@ -2888,7 +2888,7 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 "\\usepackage{booktabs}\n"
                 "\\usepackage{tabularx}\n\n"
                 "\\title{Character Profile \\& Transformation Dossier: Mara Vance}\n"
-                "\\author{CastBook Story Reference}\n"
+                "\\author{PersonaIndex Story Reference}\n"
                 "\\date{}\n\n"
                 "\\begin{document}\n"
                 "\\maketitle\n\n"
@@ -2933,7 +2933,7 @@ def _build_document_templates() -> List[DocumentTemplate]:
             name="Structured Book / Novel Chapter Outline",
             category=_CAT_FICTION,
             subcategory="Story Architecture",
-            description="FractalPlan & ArcBoard scene-by-scene chapter outline tracking POV, Goal-Conflict-Outcome beats, target word counts, setups/payoffs, and act pacing.",
+            description="SeedOutline & ThreadLine scene-by-scene chapter outline tracking POV, Goal-Conflict-Outcome beats, target word counts, setups/payoffs, and act pacing.",
             tags=["chapter outline", "outline", "plot", "beat sheet", "fractalplan", "arcboard", "scene list", "novel"],
             word_style_profile="manuscript",
             markdown=(
@@ -3562,12 +3562,12 @@ def _build_document_templates() -> List[DocumentTemplate]:
             name="E-Book & Print Frontmatter / Copyright Pack",
             category=_CAT_NONFICTION,
             subcategory="Publishing & Production",
-            description="PressForge publishing frontmatter and backmatter kit with Half-Title, Copyright/ISBN Imprint Page, Dedication, Author Bio, Colophon, and EPUB Accessibility Statement.",
+            description="Bookwright publishing frontmatter and backmatter kit with Half-Title, Copyright/ISBN Imprint Page, Dedication, Author Bio, Colophon, and EPUB Accessibility Statement.",
             tags=["ebook", "epub", "frontmatter", "copyright", "isbn", "colophon", "pressforge", "publishing", "print"],
             word_style_profile="book",
             markdown=(
                 "# Designing Resilient Infrastructure\n\n"
-                "*Half-Title & PressForge Publishing Metadata Pack*\n\n"
+                "*Half-Title & Bookwright Publishing Metadata Pack*\n\n"
                 "---\n\n"
                 "## Copyright & Imprint Page\n\n"
                 "**Designing Resilient Infrastructure: Principles for Local-First Systems**  \n"
@@ -3586,7 +3586,7 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 "- High-contrast Okabe–Ito colourblind-safe figures verified for e-ink and dark-mode readers.\n\n"
                 "## About the Author & Colophon\n\n"
                 "**Dr. Samuel Chen** leads systems reliability research and advises public infrastructure programmes. "
-                "Typeset offline with Multi-Writer PressForge in Linux Libertine and Fira Mono.\n"
+                "Typeset offline with Multi-Writer Bookwright in Linux Libertine and Fira Mono.\n"
             ),
             latex=(
                 "\\documentclass[11pt,a5paper,oneside]{book}\n"
@@ -3616,7 +3616,7 @@ def _build_document_templates() -> List[DocumentTemplate]:
                 "\\textit{For the quiet engineers who keep the lights on and the archives intact.}\n\n"
                 "\\backmatter\n"
                 "\\chapter*{About the Author \\& Colophon}\n"
-                "Dr. Samuel Chen researches fault-tolerant systems. Typeset offline with Multi-Writer PressForge.\n"
+                "Dr. Samuel Chen researches fault-tolerant systems. Typeset offline with Multi-Writer Bookwright.\n"
                 "\\end{document}\n"
             ),
             binder_structure=[
@@ -3626,7 +3626,7 @@ def _build_document_templates() -> List[DocumentTemplate]:
                     _doc_node("Author Bio & Colophon", "# Backmatter & Colophon\n\nAuthor biography, EPUB accessibility statement, and typesetting note.\n"),
                 ]),
                 _folder_node("Research", [
-                    _doc_node("PressForge Distribution Specs", "# Print & EPUB Specs\n\nTrim size, bleed margins, spine width, and retailer metadata.\n"),
+                    _doc_node("Bookwright Distribution Specs", "# Print & EPUB Specs\n\nTrim size, bleed margins, spine width, and retailer metadata.\n"),
                 ]),
             ],
         ),
@@ -4293,7 +4293,7 @@ def _build_document_templates() -> List[DocumentTemplate]:
 
 
 class TemplateLibrary:
-    """Unified FormCast cross-editor library of 50 original MIT-licensed document templates."""
+    """Unified BlueprintShelf cross-editor library of 50 original MIT-licensed document templates."""
 
     CATEGORIES: List[str] = [
         _CAT_ACADEMIC,

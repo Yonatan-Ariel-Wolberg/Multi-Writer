@@ -1,22 +1,22 @@
 """
-Multi-Writer — ArcBoard & ProsePulse: Chronology, Writing Log & Frequency Engine
+Multi-Writer — ThreadLine & CadenceMeter: Chronology, Writing Log & Frequency Engine
 ==============================================================================
 Module:       multi_writer.core.chronology
-Layer:        Core — ArcBoard / ProsePulse
+Layer:        Core — ThreadLine / CadenceMeter
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only; integrates with `core.{project,recovery}`
 
 Purpose:
     Combines four offline manuscript-management engines: (1) atomic extended
     project metadata hydration/persistence (`extended_metadata.json`), (2)
-    ArcBoard multi-lane chronology with character age math, paradox auditing,
-    and offline SVG rendering (`chronology.json`), (3) ProsePulse daily writing
+    ThreadLine multi-lane chronology with character age math, paradox auditing,
+    and offline SVG rendering (`chronology.json`), (3) CadenceMeter daily writing
     streaks & deadline tracking (`writing_log.json`), and (4) lexical & n-gram
     repetition frequency heatmaps.
 
 Security & Rootless Invariants:
     - Strictly offline and rootless; persists sidecar JSON atomically via
-      SafeLedger `atomic_write` without mutating `project._dirty` on read.
+      AnchorWAL `atomic_write` without mutating `project._dirty` on read.
     - Uses Howard Hinnant's proleptic Gregorian day math for BCE and far-future
       dates, half-open interval overlap checks, and deterministic SVG layout.
 

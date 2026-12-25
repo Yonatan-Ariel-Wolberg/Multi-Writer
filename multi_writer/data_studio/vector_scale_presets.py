@@ -1,8 +1,8 @@
 """
-Multi-Writer — VectorPlot & PressForge: Multi-Scale Vector & Print Medium Presets
+Multi-Writer — ChromaPlot & Bookwright: Multi-Scale Vector & Print Medium Presets
 ==============================================================================
 Module:       multi_writer.data_studio.vector_scale_presets
-Layer:        Data Studio — VectorPlot / PressForge / SlideCraft
+Layer:        Data Studio — ChromaPlot / Bookwright / PodiumStage
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (dataclasses, math, os, re, struct, typing,
               xml.etree.ElementTree); multi_writer.core.logging_utils

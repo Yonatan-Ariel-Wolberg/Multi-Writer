@@ -1,8 +1,8 @@
 """
-Multi-Writer — PressForge & PageLens: PDF/A-2b, Print Cover & Visual Preflight
+Multi-Writer — Bookwright & PaperScope: PDF/A-2b, Print Cover & Visual Preflight
 ==============================================================================
 Module:       multi_writer.export.pdfa_preflight
-Layer:        Exporters — PressForge / PageLens Print Preflight
+Layer:        Exporters — Bookwright / PaperScope Print Preflight
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`math`, `os`, `re`, `shutil`, `subprocess`,
               `tempfile`, `typing`); `pypdf` (BSD-3); optional local `gs` CLI

@@ -1,8 +1,8 @@
 """
-Multi-Writer — Folio Canvas: Native OASIS ODF 1.2 (`.odt`) Exporter & Importer
+Multi-Writer — CodexPage: Native OASIS ODF 1.2 (`.odt`) Exporter & Importer
 ==============================================================================
 Module:       multi_writer.export.odt_export
-Layer:        Exporters — Folio Canvas (`.odt` Compatibility)
+Layer:        Exporters — CodexPage (`.odt` Compatibility)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (`zipfile`, `xml.etree.ElementTree`, `io`,
               `os`, `re`, `html`, `datetime`, `posixpath`, `tempfile`);

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 r"""
-Multi-Writer — CareKit: Cross-Platform Zero-GPL Graphical & CLI Setup Wizard
+Multi-Writer — HealthBeacon: Cross-Platform Zero-GPL Graphical & CLI Setup Wizard
 ==============================================================================
 Module:       installer_gui.py
-Layer:        Packaging & Scripts — CareKit Setup Wizard
+Layer:        Packaging & Scripts — HealthBeacon Setup Wizard
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; optional PySide6 (LGPLv3) or stdlib tkinter
 
 Purpose:
-    Provides an interactive 100% Zero-GPL rootless setup wizard (with CareKit
+    Provides an interactive 100% Zero-GPL rootless setup wizard (with HealthBeacon
     Doctor preflight and First-Run Workspace Setup) plus `--uninstall` mode
     across Windows, macOS, and Linux, handling destination validation, disk-
     space checks, dual-package copying (`multi_writer` + `multiwriter`),

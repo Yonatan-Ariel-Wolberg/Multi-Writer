@@ -1,13 +1,13 @@
 """
-Multi-Writer — QuillBinder: Composite Multi-Scene Editing Engine & View
+Multi-Writer — BookSpine: Composite Multi-Scene Editing Engine & View
 ==============================================================================
 Module:       multi_writer.scrivener.scrivenings
-Layer:        Narrative — QuillBinder Composite Editor
+Layer:        Narrative — BookSpine Composite Editor
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`
 
 Purpose:
-    Combines child scenes from a QuillBinder folder into one continuous
+    Combines child scenes from a BookSpine folder into one continuous
     editable view (`ScriveningsEngine`, `ScriveningsEditor`) delimited by
     resilient HTML comment markers, decomposing edits atomically back to
     individual scene files on disk.

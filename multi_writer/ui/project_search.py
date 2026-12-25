@@ -1,5 +1,5 @@
 """
-Multi-Writer — Atlas Explorer & QuillBinder: Project-Wide Search & Replace
+Multi-Writer — FileCompass & BookSpine: Project-Wide Search & Replace
 ==============================================================================
 Module:       multi_writer.ui.project_search
 Layer:        Desktop UI — Project-Wide Search & Atomic Replace
@@ -10,7 +10,7 @@ Dependencies: Python stdlib (`re`); `multi_writer.core.project`,
 Purpose:
     Provides the pure-Python project search/replace engine (`search_project`,
     `replace_in_project`) and modal dialog (`ProjectSearchDialog`) scanning
-    all non-trash QuillBinder chapters, synopses, and notes in DFS order.
+    all non-trash BookSpine chapters, synopses, and notes in DFS order.
 
 Security & Rootless Invariants:
     - Strictly excludes Trash and Trash descendants (`is_descendant`) and

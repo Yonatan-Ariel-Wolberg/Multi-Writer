@@ -557,7 +557,7 @@ class TestAIWatermarkScannerAnd66thSkill(unittest.TestCase):
         ):
             self.assertIn(req_tool, dir_names)
 
-        # Playbook precheck catches non-commercial TruFor reference & reports 5-step playbook + ChronoDiff check
+        # Playbook precheck catches non-commercial TruFor reference & reports 5-step playbook + DeltaTrace check
         pb_bundle = {
             "locale": "en-GB",
             "binder": {

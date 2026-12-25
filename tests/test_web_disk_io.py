@@ -6464,14 +6464,14 @@ class TestWebDiskIO(unittest.TestCase):
                     os.unlink(p)
 
     def test_rashi_fontface_and_localmuse_65_skill_router_criticmarkup_in_node(self):
-        """Verify offline Noto Rashi Hebrew @font-face, 65-skill LocalMuse Auto-Router & CriticMarkup Apply/Undo."""
+        """Verify offline Noto Rashi Hebrew @font-face, 65-skill ScribeMind Auto-Router & CriticMarkup Apply/Undo."""
         from multi_writer.ai.skills import BUILTIN_SKILLS, SKILL_SUITES
         from scripts.build_web_studio import assemble_web_studio, audit_assembled_html
 
         assembled_html = assemble_web_studio()
         self.assertEqual(audit_assembled_html(assembled_html), [])
 
-        # 1. Offline @font-face (all 3 Hebrew scripts) + styling + LocalMuse 65-skill UI + #test-suite rows 82..85
+        # 1. Offline @font-face (all 3 Hebrew scripts) + styling + ScribeMind 65-skill UI + #test-suite rows 82..85
         for token in (
             "@font-face",
             "font-family: 'Noto Rashi Hebrew';",
@@ -6507,7 +6507,7 @@ class TestWebDiskIO(unittest.TestCase):
             'id="test-row-84"',
             'id="test-row-85"',
         ):
-            self.assertIn(token, assembled_html, f"Missing Rashi/LocalMuse token in assembled HTML: {token}")
+            self.assertIn(token, assembled_html, f"Missing Rashi/ScribeMind token in assembled HTML: {token}")
 
         self.assertNotIn("fonts.googleapis.com", assembled_html)
         self.assertNotIn("fonts.gstatic.com", assembled_html)
@@ -6745,7 +6745,7 @@ class TestWebDiskIO(unittest.TestCase):
             self.assertEqual(
                 proc.returncode,
                 0,
-                f"Rashi/LocalMuse Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+                f"Rashi/ScribeMind Node verification failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
             )
             self.assertIn("ALL_RASHI_LOCALMUSE_WEB_CHECKS_PASSED", proc.stdout)
         finally:

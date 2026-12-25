@@ -1,15 +1,15 @@
 r"""
-Multi-Writer — SlideCraft: Offline 3-Pane Visual Slide Deck Studio Tab
+Multi-Writer — PodiumStage: Offline 3-Pane Visual Slide Deck Studio Tab
 ==============================================================================
 Module:       multi_writer.ui.slide_studio_tab
-Layer:        Desktop UI — SlideCraft Workspace UI (`.pptx` / Beamer / HTML5)
+Layer:        Desktop UI — PodiumStage Workspace UI (`.pptx` / Beamer / HTML5)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: `multi_writer.export.pptx_export`,
               `multi_writer.ui.{headless_qt,qt_compat,theme}`,
               `multi_writer.core.logging_utils`
 
 Purpose:
-    Provides SlideCraft's 100% offline 3-pane visual slide authoring studio
+    Provides PodiumStage's 100% offline 3-pane visual slide authoring studio
     (`SlideDeckStudioTab`) with 16:9 / 4:3 live SVG slide canvas preview,
     thumbnail outline sorter, speaker notes telemetry, 3 editorial presentation
     themes, `.pptx` import/export, and bidirectional manuscript sync.

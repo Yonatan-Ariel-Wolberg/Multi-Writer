@@ -5,7 +5,7 @@
 **Implementation Modules:**
 - `multi_writer/security/chacha20_poly1305.py` (Pure-Python stdlib IETF RFC 8439 ChaCha20-Poly1305 AEAD)
 - `multi_writer/security/vault_v2.py` (Vault v2 `MWVAULT2` AEAD + lossless v1/MWV1/MWFB reader)
-- `multi_writer/security/__init__.py` (Unified `CipherGate` / `VaultV2` security namespace)
+- `multi_writer/security/__init__.py` (Unified `KeystoneLock` / `VaultV2` security namespace)
 - `multi_writer/core/vault_privacy.py` (RFC 5869 HKDF-SHA256, `ProjectVault` v1 + v2 delegation, `ProjectPasswordGate`)
 - `multi_writer/core/security.py` (`VaultEncryption` legacy reader + v2 delegation, `PathSecurity`, `StrictAirGapPolicy`)
 
@@ -15,7 +15,7 @@
 
 ## 1. Security Goals & Threat Model
 
-Multi-Writer is an offline-first, air-gapped writing and data-analysis studio. CipherGate provides authenticated confidentiality and integrity for manuscripts, datasets, and project archives stored at rest (`.mwvault`, `.mw_access.vault`) or transferred over untrusted removable media and cloud sync folders.
+Multi-Writer is an offline-first, air-gapped writing and data-analysis studio. KeystoneLock provides authenticated confidentiality and integrity for manuscripts, datasets, and project archives stored at rest (`.mwvault`, `.mw_access.vault`) or transferred over untrusted removable media and cloud sync folders.
 
 ### 1.1 Adversary Capabilities In Scope
 1. **Passive Storage / Transit Compromise:** An adversary who obtains a `.mwvault` file from a lost USB drive, stolen unencrypted backup, or cloud-synced directory cannot recover plaintext or filename metadata without the passphrase.
@@ -135,7 +135,7 @@ In Multi-Writer Vault v2 (and Vault v1):
 
 ## 5. Key Lifecycle & Memory Hygiene
 
-1. **Creation:** Passphrase bytes exist transiently in local function frames during `encrypt_bytes` / `decrypt_bytes`; no passphrase or derived symmetric key is ever written to disk, environment variables, logs, crash journals, or CareKit diagnostics.
+1. **Creation:** Passphrase bytes exist transiently in local function frames during `encrypt_bytes` / `decrypt_bytes`; no passphrase or derived symmetric key is ever written to disk, environment variables, logs, crash journals, or HealthBeacon diagnostics.
 2. **Storage:** On-disk `.mwvault` files, `.mw_access.gate.json`, `.mw_access.vault`, and unpacked files are written atomically via `atomic_write_bytes(..., mode=0o600)` (temp-file write + `fsync` + `os.replace` + parent-directory `fsync`), preventing partial writes and restricting POSIX permissions to owner read/write.
 3. **Passphrase Rotation:** Changing a project passphrase re-generates a fresh 128-bit salt, fresh 96-bit nonce, and re-encrypts the vault payload atomically, invalidating prior key material.
 4. **Honest Python Runtime Limitation:** CPython `str` and `bytes` objects are immutable heap allocations managed by the garbage collector; user-space Python code cannot guarantee immediate deterministic RAM zeroization or prevent OS swap/hibernation paging. Mitigation requires pairing with OS full-disk encryption and encrypted swap (§7).
@@ -164,7 +164,7 @@ All primitives are continuously tested in `tests/test_waveU_crypto_kat_bootstrap
 
 > **External Audit Disclosure:** Multi-Writer's cryptographic implementation is built on standardized algorithms (NIST FIPS 180-4, RFC 4231, RFC 5869, RFC 6070, RFC 7914, RFC 8439, NIST SP 800-38D) and verified internally against official Known-Answer Test (KAT) vectors, exhaustive single-bit tamper tests, cross-implementation differential checks, and static analysis. **It has NOT undergone an independent formal audit by a third-party cryptography consultancy.**
 >
-> CipherGate Vault v2 (`.mwvault`) and `ProjectPasswordGate` are designed as **defense-in-depth application-layer encryption** and MUST be paired with audited operating-system **Full-Disk Encryption (FDE)** for sensitive academic, clinical, legal, or regulated workloads.
+> KeystoneLock Vault v2 (`.mwvault`) and `ProjectPasswordGate` are designed as **defense-in-depth application-layer encryption** and MUST be paired with audited operating-system **Full-Disk Encryption (FDE)** for sensitive academic, clinical, legal, or regulated workloads.
 
 ### Recommended OS Full-Disk Encryption Pairing
 - **Linux:** Enable **LUKS2 / `dm-crypt`** (`aes-xts-plain64`, 512-bit key, Argon2id PBKDF) with encrypted swap (`crypttab`) so unlocked working copies, temporary directories (`/tmp`), and swapped memory pages remain protected at rest.

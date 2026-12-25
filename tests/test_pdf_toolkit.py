@@ -1,6 +1,6 @@
 """
 Comprehensive Unit, Integration, Adversarial & Live Ghostscript Tests for
-PageLens Pure-Python PDF Toolkit & Annotator (`multi_writer.references.pdf_toolkit`).
+PaperScope Pure-Python PDF Toolkit & Annotator (`multi_writer.references.pdf_toolkit`).
 
 Covers:
   1. Merging 2+ multi-page PDFs (uncompressed & FlateDecode compressed) with exact
@@ -8,7 +8,7 @@ Covers:
   2. Splitting & page range extraction ("2-3", "1,4", sequences) + fixed-size chunking.
   3. Reordering, deleting & rotating pages (0, 90, 180, 270; rejecting 45, -90, 360).
   4. Adding & extracting ISO 32000 /Text sticky notes & /Highlight annotations
-     (/QuadPoints, /C RGB) + JSON, Markdown & CiteVault highlight export round-trips.
+     (/QuadPoints, /C RGB) + JSON, Markdown & BiblioDesk highlight export round-trips.
   5. Diagonal semi-transparent watermarking, headers, footers & "Page X of Y" stamping.
   6. Editing /Info metadata & complete POPIA/blind-review scrubbing (/Info, XMP /Metadata,
      /PieceInfo, dead objects).
@@ -347,14 +347,14 @@ class TestPageLensPdfToolkitCore(unittest.TestCase):
         _assert_pdf_framing(self, annotated_more)
         self.assertEqual(len(tk.extract_pdf_annotations(annotated_more)), 4)
 
-        # JSON & Markdown export + CiteVault LocalPdfDocument compatibility
+        # JSON & Markdown export + BiblioDesk LocalPdfDocument compatibility
         exported_json = tk.export_annotations_json(annotated, citekey="franklin2026")
         parsed_json = json.loads(exported_json)
         self.assertEqual(parsed_json["schema"], "pagelens_annotations_v1")
         self.assertEqual(parsed_json["count"], 3)
         self.assertEqual(len(parsed_json["citevault_highlights"]), 3)
 
-        # Load exported CiteVault highlights directly into LocalPdfDocument
+        # Load exported BiblioDesk highlights directly into LocalPdfDocument
         local_doc = LocalPdfDocument()
         local_doc.set_highlights(parsed_json["citevault_highlights"])
         self.assertEqual(len(local_doc.get_highlights()), 3)
@@ -608,8 +608,8 @@ class TestPageLensPdfToolkitCore(unittest.TestCase):
         watermarked = tk.stamp_pdf(
             self.pdf_4p,
             watermark="CONFIDENTIAL DRAFT",
-            header="PageLens Header",
-            footer="PageLens Footer",
+            header="PaperScope Header",
+            footer="PaperScope Footer",
             page_numbers=True,
         )
         edited = tk.edit_pdf_metadata(self.pdf_4p, {"Title": "GS Verified", "Author": "Tester"})

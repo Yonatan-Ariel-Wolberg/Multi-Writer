@@ -1,13 +1,13 @@
 """
-Multi-Writer — LocalMuse: Offline AI Package Entrypoint
+Multi-Writer — ScribeMind: Offline AI Package Entrypoint
 ==============================================================================
 Module:       multi_writer.ai
-Layer:        AI Engine — LocalMuse
+Layer:        AI Engine — ScribeMind
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: `multi_writer.ai.offline_ai` (stdlib only)
 
 Purpose:
-    Exposes the primary LocalMuse offline AI orchestration classes
+    Exposes the primary ScribeMind offline AI orchestration classes
     (`OfflineAIEngine`, `LocalAIConfig`, `AIAnalysisResult`) for Multi-Writer
     UI docks and editorial workflows while keeping package import lightweight.
 

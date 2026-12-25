@@ -7,8 +7,8 @@ License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only
 
 Purpose:
-    Exposes shared offline utilities used across InkFlow, Typeset Studio, Folio
-    Canvas, SlideCraft, and PressForge exporters, including the clean-room
+    Exposes shared offline utilities used across VellumMark, TeXAtelier, Folio
+    Canvas, PodiumStage, and Bookwright exporters, including the clean-room
     multi-language syntax highlighter (`syntax_highlighter.py`).
 
 Security & Rootless Invariants:

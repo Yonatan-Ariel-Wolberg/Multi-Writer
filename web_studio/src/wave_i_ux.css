@@ -92,6 +92,122 @@
             display: none !important;
         }
 
+        /* Opt-in + Tools Specialist Modules Drawer */
+        .mw-tools-drawer-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            margin-inline-start: auto;
+        }
+        .mw-tools-drawer-btn {
+            border: 1px dashed var(--wi-focus-ring);
+            background: var(--wi-pill-bg);
+            color: var(--wi-focus-ring);
+            padding: 4px 10px;
+            border-radius: 7px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .mw-tools-drawer-btn:hover {
+            background: var(--wi-pill-active-bg);
+            color: var(--wi-pill-active-fg);
+            border-style: solid;
+        }
+        .mw-tools-drawer-popover {
+            display: none;
+            position: absolute;
+            top: calc(100% + 6px);
+            inset-inline-end: 0;
+            z-index: 980;
+            width: 310px;
+            max-width: 90vw;
+            padding: 10px;
+            background: var(--wi-card-bg);
+            border: 1px solid var(--wi-bar-border);
+            border-radius: 10px;
+            box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+        }
+        .mw-tools-drawer-popover.open { display: block; }
+        .mw-tools-group { margin-bottom: 8px; }
+        .mw-tools-group:last-child { margin-bottom: 0; }
+        .mw-tools-heading {
+            font-size: 0.68rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted, #64748b);
+            margin-bottom: 4px;
+        }
+        .mw-tools-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            width: 100%;
+            text-align: start;
+            padding: 5px 8px;
+            margin-bottom: 3px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            background: var(--wi-pill-bg);
+            color: inherit;
+            border: 1px solid transparent;
+            cursor: pointer;
+        }
+        .mw-tools-item:hover {
+            border-color: var(--wi-focus-ring);
+            background: var(--wi-pill-hover-bg);
+        }
+
+        /* Calm Progressive Disclosure Drawers on Landing Page */
+        details.mw-calm-details {
+            margin-top: 14px;
+            background: var(--wi-card-bg);
+            border: 1px solid var(--wi-bar-border);
+            border-radius: 12px;
+            padding: 10px 16px;
+        }
+        details.mw-calm-details > summary {
+            cursor: pointer;
+            font-weight: 700;
+            font-size: 0.9rem;
+            color: var(--text-strong, inherit);
+            list-style: none;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        details.mw-calm-details > summary::-webkit-details-marker { display: none; }
+        details.mw-calm-details > summary::after {
+            content: "▾";
+            font-size: 0.85rem;
+            opacity: 0.7;
+            transition: transform 0.15s ease;
+        }
+        details.mw-calm-details[open] > summary::after { transform: rotate(180deg); }
+        details.mw-calm-details[open] > summary {
+            margin-bottom: 14px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid var(--wi-bar-border);
+        }
+        details.mw-studio-extra-bar {
+            margin-bottom: 10px;
+            background: var(--wi-bar-bg);
+            border: 1px solid var(--wi-bar-border);
+            border-radius: 10px;
+            padding: 6px 12px;
+        }
+        details.mw-studio-extra-bar > summary {
+            cursor: pointer;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--text-muted, #64748b);
+        }
+        details.mw-studio-extra-bar[open] > summary { margin-bottom: 10px; }
+
         /* Workspace Focus Presets Pill Bar */
         .wi-focus-presets-bar {
             display: flex;

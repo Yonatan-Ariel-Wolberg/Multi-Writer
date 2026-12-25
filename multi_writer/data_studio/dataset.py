@@ -1,8 +1,8 @@
 """
-Multi-Writer — GridCalc & DataLoom: Core Tabular Dataset Model & Safe I/O
+Multi-Writer — CellMatrix & NodeStream: Core Tabular Dataset Model & Safe I/O
 ==============================================================================
 Module:       multi_writer.data_studio.dataset
-Layer:        Data Studio — GridCalc / DataLoom / QueryForge Core Model
+Layer:        Data Studio — CellMatrix / NodeStream / StrataSQL Core Model
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (csv, zipfile, xml.etree, sqlite3, ast);
               optional `pyarrow` or `duckdb` for `.parquet` loading

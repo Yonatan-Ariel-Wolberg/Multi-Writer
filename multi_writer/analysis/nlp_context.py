@@ -1,15 +1,15 @@
 """
-Multi-Writer — CastBook & ProsePulse: Offline Scene Entity & Context Extractor
+Multi-Writer — PersonaIndex & CadenceMeter: Offline Scene Entity & Context Extractor
 ==============================================================================
 Module:       multi_writer.analysis.nlp_context
-Layer:        Analysis — CastBook / ProsePulse
+Layer:        Analysis — PersonaIndex / CadenceMeter
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (re); optional local `spacy` (`en_core_web_sm`)
 
 Purpose:
     Extracts Characters (`PERSON`), Locations (`GPE`/`LOC`/`FAC`), and
     Organizations (`ORG`) from scene drafts (`LocalEntityTracker`) to power
-    CastBook and QuillBinder context panels, using a locally installed spaCy
+    PersonaIndex and BookSpine context panels, using a locally installed spaCy
     model when available and falling back to deterministic frequency-ranked
     regex NER completely offline.
 

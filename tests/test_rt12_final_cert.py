@@ -12,7 +12,7 @@ Comprehensive permanent regression suite covering ALL 6 RT12 attack surfaces:
   3. `scan_ai_signatures_and_watermarks` (Python + Web Studio JS): 50 KB ReDoS payloads
      including O(N) homoglyph-flood defense, `<60`-word abstention gate bypass attempts
      (punctuation/digit padding & `min_words < 60` floor), CriticMarkup/UI XSS, and
-     CareKit Bootstrapper read-only zero-inline-`on*=` preview.
+     HealthBeacon Bootstrapper read-only zero-inline-`on*=` preview.
   4. `VaultV2` & `ChaCha20Poly1305`: truncated headers, nonce/salt uniqueness, wrong AAD,
      every-region bit-flip rejection, oversized PBKDF2/Scrypt KDF DoS caps, and Zip-Slip
      inside an encrypted vault archive.
@@ -515,7 +515,7 @@ class TestRT12Part5ThesisCliHostileInputs(unittest.TestCase):
 
 
 class TestRT12Part6WebStudioJsSecurityAndCareKitPreview(unittest.TestCase):
-    """Attack built docs/index.html JS C2PA, AI forensics ReDoS/abstention, CriticMarkup XSS & CareKit preview."""
+    """Attack built docs/index.html JS C2PA, AI forensics ReDoS/abstention, CriticMarkup XSS & HealthBeacon preview."""
 
     def test_web_studio_rt12_js_closures_and_carekit_bootstrapper_preview(self) -> None:
         node_bin = shutil.which("node")
@@ -583,7 +583,7 @@ const critic = ctx.applyUkHumaniserCriticMarkupJs(xssText, 'en-GB');
 const rendered = ctx.renderMarkdownPreviewHtml(critic.updatedText);
 const xssBlocked = !/<img\b[^>]*onerror|<script\b/i.test(rendered);
 
-// 6. CareKit Bootstrapper read-only preview (zero inline on*=, zero network calls)
+// 6. HealthBeacon Bootstrapper read-only preview (zero inline on*=, zero network calls)
 const previewPlan = ctx.getCareKitBootstrapperPreview();
 ctx.renderOfflineDoctorUi();
 const docHtml = elements['wn-doctor-results'].innerHTML;

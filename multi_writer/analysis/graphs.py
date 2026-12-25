@@ -1,8 +1,8 @@
 """
-Multi-Writer — ProsePulse: Offline Manuscript Analytics & Word-Count Charts
+Multi-Writer — CadenceMeter: Offline Manuscript Analytics & Word-Count Charts
 ==============================================================================
 Module:       multi_writer.analysis.graphs
-Layer:        Analysis — ProsePulse / VectorPlot
+Layer:        Analysis — CadenceMeter / ChromaPlot
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (html), `multi_writer.core.project`,
               `multi_writer.data_studio.publication_plotter`
@@ -10,7 +10,7 @@ Dependencies: Python stdlib (html), `multi_writer.core.project`,
 Purpose:
     Computes per-document word counts across active manuscript scenes and
     chapters (`ManuscriptAnalytics`) and renders self-contained HTML/SVG charts
-    for ProsePulse panels via `PublicationPlotterEngine` (with a zero-dependency
+    for CadenceMeter panels via `PublicationPlotterEngine` (with a zero-dependency
     inline SVG fallback when Matplotlib is absent).
 
 Security & Rootless Invariants:

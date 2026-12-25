@@ -1,5 +1,5 @@
 r"""
-Multi-Writer — InkFlow & Typeset Studio: Live Document Outline Navigator
+Multi-Writer — VellumMark & TeXAtelier: Live Document Outline Navigator
 ==============================================================================
 Module:       multi_writer.ui.document_outline
 Layer:        Desktop UI — Intra-Document Outline Panel

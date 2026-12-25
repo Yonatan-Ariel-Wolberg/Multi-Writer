@@ -1,14 +1,14 @@
 """
-Multi-Writer — StyleGuard & ProsePulse: Readability & Custom Style Rule Linter
+Multi-Writer — Orthograph & CadenceMeter: Readability & Custom Style Rule Linter
 ==============================================================================
 Module:       multi_writer.analysis.readability_linter
-Layer:        Analysis — StyleGuard / ProsePulse
+Layer:        Analysis — Orthograph / CadenceMeter
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (bisect, dataclasses, json, os, re);
               `multi_writer.analysis.stats`, `multi_writer.core.recovery`
 
 Purpose:
-    Implements StyleGuard's clean-room readability and prose-style linter
+    Implements Orthograph's clean-room readability and prose-style linter
     (`ReadabilityStyleLinter`) supporting sentence difficulty diagnostics,
     passive/adverb/filler/cliché detection, bidirectional `en-GB`/`en-US`
     spelling locks, acronym first-use ordering, and per-project rulebooks
@@ -18,7 +18,7 @@ Security & Rootless Invariants:
     - 100% offline pure-stdlib engine with zero network calls.
     - Offset-preserving markup masking + `O(log L)` `bisect_right` line lookup
       keeps highlight spans 1:1 with raw editor text.
-    - Project rule saves write atomically via SafeLedger `atomic_write`.
+    - Project rule saves write atomically via AnchorWAL `atomic_write`.
 
 Key Exports:
     - `StyleHighlight`, `ReadabilityStyleLinter`

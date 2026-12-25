@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — Typeset Studio & InkFlow: Pure-Python Offline LaTeX Math Renderer
+Multi-Writer — TeXAtelier & VellumMark: Pure-Python Offline LaTeX Math Renderer
 ==============================================================================
 Module:       multi_writer.editors.latex_math
-Layer:        Editors — Typeset Studio / InkFlow Math Preview
+Layer:        Editors — TeXAtelier / VellumMark Math Preview
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (re, html, typing)
 

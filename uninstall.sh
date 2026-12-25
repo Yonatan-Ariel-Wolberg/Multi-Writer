@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — CareKit: Rootless Graceful macOS & Linux Uninstaller
+# Multi-Writer — HealthBeacon: Rootless Graceful macOS & Linux Uninstaller
 # ==============================================================================
 # Script:       uninstall.sh (byte-identical mirror: docs/uninstall.sh)
-# Layer / Role: Packaging & Setup — CareKit Clean Uninstaller
+# Layer / Role: Packaging & Setup — HealthBeacon Clean Uninstaller
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: bash, rm, mkdir, grep (POSIX core utilities)
 #

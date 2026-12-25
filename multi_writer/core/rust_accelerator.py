@@ -1,5 +1,5 @@
 """
-Multi-Writer — Atlas Explorer & LocalMuse: Pure-Python Okapi BM25 Indexer
+Multi-Writer — FileCompass & ScribeMind: Pure-Python Okapi BM25 Indexer
 ==============================================================================
 Module:       multi_writer.core.rust_accelerator
 Layer:        Core — Full-Text BM25 Search & Context Ranking

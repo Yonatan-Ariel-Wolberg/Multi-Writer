@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — Folio Canvas & FormCast: `.docx`/`.odt`/`.rtf` Editorial Engine
+Multi-Writer — CodexPage & BlueprintShelf: `.docx`/`.odt`/`.rtf` Editorial Engine
 ==============================================================================
 Module:       multi_writer.export.docx_export
-Layer:        Exporters — Folio Canvas / FormCast (`.docx`/`.odt`/`.rtf`)
+Layer:        Exporters — CodexPage / BlueprintShelf (`.docx`/`.odt`/`.rtf`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`zipfile`, `xml.etree`, `html`, `re`, `datetime`);
               `multi_writer.utils.syntax_highlighter`; optional `python-docx`
@@ -11,7 +11,7 @@ Purpose:
     Provides bidirectional `.docx` (ISO/IEC 29500 OOXML), `.odt`, and `.rtf`
     import/export alongside manuscript TOC generation, readability scoring,
     CriticMarkup tracked changes (`<w:ins>`/`<w:del>`), margin comments,
-    footnotes/endnotes, bookmarks, and FormCast batch mail merge.
+    footnotes/endnotes, bookmarks, and BlueprintShelf batch mail merge.
 
 Security & Rootless Invariants:
     - Routes review-annotated documents to the pure-Python ISO/IEC 29500 OOXML

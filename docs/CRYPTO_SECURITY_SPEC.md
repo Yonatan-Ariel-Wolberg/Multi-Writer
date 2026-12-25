@@ -11,10 +11,10 @@
 Multi-Writer is engineered as a 100% offline-first, air-gapped writing studio for academic, clinical, legal, and literary manuscripts. Its cryptographic primitives protect manuscript confidentiality and integrity **at rest** and during **offline archive transfer** (`.mwvault`).
 
 ### In-Scope Protections
-- **Offline Confidentiality:** Protects `.mwvault` archives and CipherGate at-rest encrypted projects against casual inspection, lost USB drives, or untrusted cloud backup sync folders when locked with a high-entropy passphrase.
+- **Offline Confidentiality:** Protects `.mwvault` archives and KeystoneLock at-rest encrypted projects against casual inspection, lost USB drives, or untrusted cloud backup sync folders when locked with a high-entropy passphrase.
 - **Tamper Detection (Fail-Closed Integrity):** Any 1-bit modification to header fields, KDF iteration counts, salt, nonce, ciphertext, or authentication tag triggers an immediate fail-closed `VaultError` before any plaintext is released or unpacked.
 - **Archive Safety:** Defends against Zip-Slip (`..`, absolute paths, symlinks, NUL bytes, case-colliding duplicates) and Zip-Bomb resource exhaustion (per-entry 100 MiB and total 500 MiB streaming byte ceilings) prior to promoting files out of isolated staging directories.
-- **Zero Plaintext Password Persistence:** `ProjectPasswordGate` (`.mw_access.gate.json`) and Web Studio `CipherGate` store only salted, stretched PBKDF2-HMAC-SHA256 / HKDF verifiers — never raw passphrases.
+- **Zero Plaintext Password Persistence:** `ProjectPasswordGate` (`.mw_access.gate.json`) and Web Studio `KeystoneLock` store only salted, stretched PBKDF2-HMAC-SHA256 / HKDF verifiers — never raw passphrases.
 
 ### Explicitly Out of Scope
 - **Compromised Endpoint / Privileged Attacker:** No user-space software can defend against a compromised OS kernel, root/Administrator attacker, hardware keylogger, or live RAM extraction while a project is unlocked.
@@ -54,7 +54,7 @@ Multi-Writer is engineered as a 100% offline-first, air-gapped writing studio fo
 
 ### Password Stretching (PBKDF2-HMAC-SHA256)
 - **Desktop (`ProjectVault` & `ProjectPasswordGate`):** `hashlib.pbkdf2_hmac("sha256", passphrase_utf8, salt_16b, iterations=600_000, dklen=32)`, meeting OWASP 2023+ PBKDF2-HMAC-SHA256 guidance.
-- **Web Studio (`CipherGate`):** Uses browser-native Web Crypto `crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 600000 }, ...)` with a pure-JavaScript constant-time PBKDF2-HMAC-SHA256 fallback for non-HTTPS local file contexts.
+- **Web Studio (`KeystoneLock`):** Uses browser-native Web Crypto `crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 600000 }, ...)` with a pure-JavaScript constant-time PBKDF2-HMAC-SHA256 fallback for non-HTTPS local file contexts.
 
 ### RFC 5869 HKDF-SHA256 Domain Separation
 `multi_writer/core/vault_privacy.py` implements pure-stdlib **RFC 5869 HKDF-SHA256**:
@@ -103,7 +103,7 @@ All primitives are continuously verified against official published test vectors
 
 > **Important Disclosure:** Multi-Writer's cryptographic code has been verified internally against official NIST/RFC test vectors, cross-implementation differential testing, automated unit/fuzz suites, and Bandit SAST static analysis. **It has NOT undergone an independent formal audit by an external third-party cryptography firm.**  
 >
-> For regulated clinical cohorts, institutional compliance, or high-adversary threat models, treat `.mwvault` and `CipherGate` as defense-in-depth application encryption and always pair them with audited operating-system full-disk encryption and institutional key management.
+> For regulated clinical cohorts, institutional compliance, or high-adversary threat models, treat `.mwvault` and `KeystoneLock` as defense-in-depth application encryption and always pair them with audited operating-system full-disk encryption and institutional key management.
 
 ---
 

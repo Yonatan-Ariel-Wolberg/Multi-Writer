@@ -1,8 +1,8 @@
 """
-Multi-Writer — OmniSync & CipherGate: Encrypted Zero-Cloud LAN Peer Sync
+Multi-Writer — MirrorLink & KeystoneLock: Encrypted Zero-Cloud LAN Peer Sync
 ==============================================================================
 Module:       multi_writer.core.lan_sync
-Layer:        Core — OmniSync / CipherGate
+Layer:        Core — MirrorLink / KeystoneLock
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (socket, threading, hmac, hashlib, json, base64,
               secrets, ipaddress, struct, datetime); optional `cryptography`

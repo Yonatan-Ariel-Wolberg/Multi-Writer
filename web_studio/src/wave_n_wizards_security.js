@@ -1,8 +1,8 @@
 /* ============================================================================
- * Multi-Writer Web Studio — CareKit, CipherGate, ShieldScan & FlowSketch
+ * Multi-Writer Web Studio — HealthBeacon, KeystoneLock, SentinelScan & Schematica
  * ============================================================================
  * Module:       web_studio/src/wave_n_wizards_security.js
- * Layer / Role: Web Studio (CareKit Wizards, CipherGate, ShieldScan, FlowSketch)
+ * Layer / Role: Web Studio (HealthBeacon Wizards, KeystoneLock, SentinelScan, Schematica)
  * License:      MIT — Commercial-Safe, Rootless Open Source
  * Dependencies: Browser ES2020+, WebCrypto (`crypto.subtle`) with pure-JS
  *               SHA-256/PBKDF2 fallback (zero external CDNs or network calls)
@@ -10,14 +10,14 @@
  * Purpose:
  *   Provides browser-side security, wizard, and diagram subsystems for the
  *   offline Web Studio:
- *     1. LabBench strict `.ipynb` HTML output sanitizer (allowlist tags/attrs).
- *     2. CareKit rootless Setup & Uninstall Wizard (safe OS command & script
+ *     1. KernelPad strict `.ipynb` HTML output sanitizer (allowlist tags/attrs).
+ *     2. HealthBeacon rootless Setup & Uninstall Wizard (safe OS command & script
  *        generator for Windows, macOS, and Linux).
  *     3. Direct Insert Image modal with SVG sanitization & LOF/caption builder.
- *     4. CipherGate client-side 600k PBKDF2-HMAC-SHA256 project password lock
+ *     4. KeystoneLock client-side 600k PBKDF2-HMAC-SHA256 project password lock
  *        (WebCrypto + pure-JS fallback for file:// contexts).
- *     5. ShieldScan offline phishing/homograph link scanner & CareKit Doctor.
- *     6. FlowSketch 9-layout SmartArt vector SVG renderer & VectorPlot presets.
+ *     5. SentinelScan offline phishing/homograph link scanner & HealthBeacon Doctor.
+ *     6. Schematica 9-layout SmartArt vector SVG renderer & ChromaPlot presets.
  *
  * Security & Rootless Invariants:
  *   - 100% offline: zero external network requests, zero dynamic code
@@ -25,7 +25,7 @@
  *   - Single-quote POSIX and PowerShell escaping neutralizes shell injection
  *     in custom `--prefix` / `-Prefix` paths; root/home prefixes fail closed.
  *   - Constant-time string comparison (`wnConstantTimeEqual`) avoids timing
- *     side channels when verifying CipherGate password digests.
+ *     side channels when verifying KeystoneLock password digests.
  *
  * Key Exports (Studio Scope):
  *   - `sanitizeNotebookHtmlOutput`, `wnShellQuoteSingle`,
@@ -221,9 +221,9 @@
 /* @END:WAVE_N_TEST_DEFS */
 
         // =====================================================================
-        // Wave N: CareKit Setup/Uninstall Wizard, Direct Insert Image,
-        // CipherGate PBKDF2-SHA256 Password Lock, ShieldScan Phishing Scanner,
-        // CareKit Offline Doctor & Strict Notebook HTML Sanitizer
+        // Wave N: HealthBeacon Setup/Uninstall Wizard, Direct Insert Image,
+        // KeystoneLock PBKDF2-SHA256 Password Lock, SentinelScan Phishing Scanner,
+        // HealthBeacon Offline Doctor & Strict Notebook HTML Sanitizer
         // =====================================================================
 
         const WN_PASSWORD_GATE_STORAGE_KEY = "mw_web_project_gate_v1";
@@ -545,7 +545,7 @@
         }
 
         // ---------------------------------------------------------------------
-        // 2. CareKit Interactive Setup & Uninstall Wizard Modal
+        // 2. HealthBeacon Interactive Setup & Uninstall Wizard Modal
         // ---------------------------------------------------------------------
 
         let wnWizardState = {
@@ -644,7 +644,7 @@
             const baseName = `multi-writer-${mode}-${osName}`;
             if (osName === "windows") {
                 const lines = [
-                    "# Multi-Writer CareKit Ready-to-Run Windows Script (Rootless)",
+                    "# Multi-Writer HealthBeacon Ready-to-Run Windows Script (Rootless)",
                     "# Manuscripts in Documents\\Multi-Writer Projects are preserved safely.",
                     "$ErrorActionPreference = 'Stop'",
                     built.ok ? built.command : "# Invalid prefix configuration"
@@ -653,7 +653,7 @@
             }
             const lines = [
                 "#!/usr/bin/env bash",
-                "# Multi-Writer CareKit Ready-to-Run Script (Rootless)",
+                "# Multi-Writer HealthBeacon Ready-to-Run Script (Rootless)",
                 "# Manuscripts in ~/Documents/Multi-Writer Projects are preserved safely.",
                 "set -euo pipefail",
                 built.ok ? built.command : "# Invalid prefix configuration"
@@ -733,7 +733,7 @@
                 navigator.clipboard.writeText(built.command).catch(() => {});
             }
             if (typeof showStudioToast === "function") {
-                showStudioToast("Command Copied", "Copied safe rootless CareKit command to clipboard.");
+                showStudioToast("Command Copied", "Copied safe rootless HealthBeacon command to clipboard.");
             }
             return true;
         }
@@ -946,7 +946,7 @@
         }
 
         // ---------------------------------------------------------------------
-        // 4. CipherGate Project Password Gate (Web Crypto PBKDF2-SHA256 + Sync Fallback)
+        // 4. KeystoneLock Project Password Gate (Web Crypto PBKDF2-SHA256 + Sync Fallback)
         // ---------------------------------------------------------------------
 
         const WN_SHA256_K = new Uint32Array([
@@ -1135,8 +1135,8 @@
             const statusLbl = document.getElementById("wn-gate-status-lbl");
             if (statusLbl) {
                 statusLbl.textContent = st.enabled
-                    ? (st.locked ? `CipherGate ACTIVE (LOCKED · ${st.algo} · ${st.iterations.toLocaleString()} iters)` : `CipherGate ACTIVE (Unlocked · ${st.algo})`)
-                    : "CipherGate is not enabled yet. Set a password to lock this workspace client-side.";
+                    ? (st.locked ? `KeystoneLock ACTIVE (LOCKED · ${st.algo} · ${st.iterations.toLocaleString()} iters)` : `KeystoneLock ACTIVE (Unlocked · ${st.algo})`)
+                    : "KeystoneLock is not enabled yet. Set a password to lock this workspace client-side.";
             }
             return st;
         }
@@ -1167,7 +1167,7 @@
 
         function lockWebProjectGate() {
             const rec = _loadWebGateRecord();
-            if (!rec) return { ok: false, locked: false, error: "Set a CipherGate password first." };
+            if (!rec) return { ok: false, locked: false, error: "Set a KeystoneLock password first." };
             rec.locked = true;
             _saveWebGateRecord(rec);
             wnSyncLockOverlayUi();
@@ -1251,7 +1251,7 @@
             else if (action === "unlock") res = await unlockWebProjectGate(pw);
             else if (action === "change") res = await changeWebProjectGatePassword(pw, newPw);
             else if (action === "remove") res = await disableWebProjectGate(pw);
-            if (msgEl) msgEl.textContent = res.ok ? `✓ CipherGate ${action} succeeded.` : `✗ ${res.error || "Action failed."}`;
+            if (msgEl) msgEl.textContent = res.ok ? `✓ KeystoneLock ${action} succeeded.` : `✗ ${res.error || "Action failed."}`;
             if (pwEl) pwEl.value = "";
             if (newEl) newEl.value = "";
             return res;
@@ -1267,7 +1267,7 @@
         }
 
         // ---------------------------------------------------------------------
-        // 5. ShieldScan Anti-Scammer Phishing & Deceptive-Link Scanner
+        // 5. SentinelScan Anti-Scammer Phishing & Deceptive-Link Scanner
         // ---------------------------------------------------------------------
 
         function _wnExtractHost(rawUrl) {
@@ -1369,11 +1369,11 @@
             if (summary) {
                 summary.textContent = findings.length === 0
                     ? "✓ CLEAN — Zero deceptive, homograph, credential-stuffed, IP-literal, or dangerous links detected."
-                    : `⚠ ${findings.length} suspicious link finding(s) flagged by ShieldScan.`;
+                    : `⚠ ${findings.length} suspicious link finding(s) flagged by SentinelScan.`;
             }
             if (box) {
                 if (findings.length === 0) {
-                    box.innerHTML = `<div class="wn-result-row"><div><span class="wn-badge wn-badge-pass">CLEAN</span>All links in InkFlow, Typeset Studio, and Folio Canvas passed ShieldScan inspection.</div></div>`;
+                    box.innerHTML = `<div class="wn-result-row"><div><span class="wn-badge wn-badge-pass">CLEAN</span>All links in VellumMark, TeXAtelier, and CodexPage passed SentinelScan inspection.</div></div>`;
                 } else {
                     box.innerHTML = findings.map((f) => {
                         const cls = f.severity === "CRITICAL" ? "wn-badge-critical" : (f.severity === "HIGH" ? "wn-badge-high" : "wn-badge-medium");
@@ -1396,12 +1396,12 @@
         }
 
         // ---------------------------------------------------------------------
-        // 6. CareKit Offline Doctor Modal
+        // 6. HealthBeacon Offline Doctor Modal
         // ---------------------------------------------------------------------
 
         const WN_ERROR_CATALOG = Object.freeze({
             "MW-E001": "Storage quota exceeded — export a .mwproj.json backup and clear old demo caches.",
-            "MW-E002": "Web Crypto unavailable in insecure context — CipherGate automatically falls back to pure-JS PBKDF2-SHA256.",
+            "MW-E002": "Web Crypto unavailable in insecure context — KeystoneLock automatically falls back to pure-JS PBKDF2-SHA256.",
             "MW-E003": "External CDN asset detected — rebuild via scripts/build_web_studio.py --check to certify 100% air-gap.",
             "MW-E004": "Service Worker inactive — reload over HTTPS or localhost to cache offline PWA assets."
         });
@@ -1427,7 +1427,7 @@
             const hasWebCrypto = Boolean(typeof crypto !== "undefined" && crypto.subtle);
             checks.push({
                 id: "webcrypto",
-                label: "CipherGate PBKDF2-SHA256 Crypto",
+                label: "KeystoneLock PBKDF2-SHA256 Crypto",
                 ok: true,
                 detail: hasWebCrypto
                     ? "Native Web Crypto SubtleCrypto active (600,000 iterations)."
@@ -1464,7 +1464,7 @@
             const gateSt = getWebProjectGateStatus();
             checks.push({
                 id: "ciphergate",
-                label: "CipherGate Project Lock Status",
+                label: "KeystoneLock Project Lock Status",
                 ok: true,
                 detail: gateSt.enabled ? (gateSt.locked ? "Enabled & Locked" : "Enabled & Unlocked") : "Not configured (optional)"
             });
@@ -1534,7 +1534,7 @@
             const sumEl = document.getElementById("wn-doctor-summary");
             const listEl = document.getElementById("wn-doctor-results");
             if (sumEl) {
-                sumEl.textContent = `CareKit Doctor Status: ${report.status} (${report.checks.length} offline checks · locale=${report.locale} · theme=${report.theme})`;
+                sumEl.textContent = `HealthBeacon Doctor Status: ${report.status} (${report.checks.length} offline checks · locale=${report.locale} · theme=${report.theme})`;
             }
             if (listEl) {
                 const checksHtml = report.checks.map((c) => {
@@ -1572,7 +1572,7 @@
                 document.body.removeChild(a);
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
                 if (typeof showStudioToast === "function") {
-                    showStudioToast("Diagnostics Exported", "Saved privacy-safe CareKit diagnostics JSON.");
+                    showStudioToast("Diagnostics Exported", "Saved privacy-safe HealthBeacon diagnostics JSON.");
                 }
             } catch (_) {}
             return report;
@@ -1602,7 +1602,7 @@
         }
 
         // =====================================================================
-        // Wave N2: FlowSketch SmartArt Visual Gallery Modal (9 Geometric Layouts)
+        // Wave N2: Schematica SmartArt Visual Gallery Modal (9 Geometric Layouts)
         // =====================================================================
 
         const WN_SMARTART_PALETTES = Object.freeze({
@@ -1692,14 +1692,14 @@
                 name: "Radial Hub",
                 shortName: "Radial Hub",
                 defaultTitle: "Offline Studio Architecture Hub",
-                defaultOutline: "- Multi-Writer Core\n- InkFlow Markdown\n- Typeset Studio\n- Folio Canvas\n- CiteVault BibTeX\n- VectorPlot Charts"
+                defaultOutline: "- Multi-Writer Core\n- VellumMark Markdown\n- TeXAtelier\n- CodexPage\n- BiblioDesk BibTeX\n- ChromaPlot Charts"
             },
             {
                 id: "concentric_target",
                 name: "Concentric Target",
                 shortName: "Target",
                 defaultTitle: "Defense-in-Depth Security Layers",
-                defaultOutline: "- AES-256-GCM Vault\n- HKDF Domain Keys\n- ShieldScan Privacy Gate\n- OS Full-Disk Encryption"
+                defaultOutline: "- AES-256-GCM Vault\n- HKDF Domain Keys\n- SentinelScan Privacy Gate\n- OS Full-Disk Encryption"
             },
             {
                 id: "pillar_cards",
@@ -1785,7 +1785,7 @@
         }
 
         function _wnSmartArtHeaderSvg(title, palette) {
-            const cleanTitle = _wnTruncateLabel(title || "FlowSketch Diagram", 64);
+            const cleanTitle = _wnTruncateLabel(title || "Schematica Diagram", 64);
             return `<rect x="0" y="0" width="800" height="460" rx="14" fill="${palette.bg}" stroke="#E2E8F0" stroke-width="1.5"/>` +
                 `<text x="400" y="38" text-anchor="middle" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="${palette.fg}">${wnEscapeXml(cleanTitle)}</text>`;
         }
@@ -2250,7 +2250,7 @@
                     `\n\\begin{figure}[htbp]\n` +
                     `  \\centering\n` +
                     `  \\includegraphics[width=0.90\\linewidth]{${relPath}}\n` +
-                    `  \\caption[${escCap.replace(/]/g, "{]}")}]{${escCap} (FlowSketch ${wnEscapeLatexCaption(built.layoutName)})}\n` +
+                    `  \\caption[${escCap.replace(/]/g, "{]}")}]{${escCap} (Schematica ${wnEscapeLatexCaption(built.layoutName)})}\n` +
                     `  \\label{fig:smartart_${built.layout}}\n` +
                     `\\end{figure}\n`;
                 if (typeof insertLatexSnippet === "function") {
@@ -2295,7 +2295,7 @@
                 try { createProjectFile(relPath, built.svg); } catch (_) {}
             }
             if (typeof showStudioToast === "function") {
-                showStudioToast("FlowSketch SVG Inserted", `Inserted ${built.layoutName} (${relPath}) into ${target}.`);
+                showStudioToast("Schematica SVG Inserted", `Inserted ${built.layoutName} (${relPath}) into ${target}.`);
             }
             return { ok: true, target, filename, relativePath: relPath, snippet, svg: built.svg, dataUri: built.dataUri, layout: built.layout };
         }
@@ -2414,7 +2414,7 @@
         }
 
         // =====================================================================
-        // LocalMuse Web Studio: 67-Skill Always-On Auto-Router (Suites A–K),
+        // ScribeMind Web Studio: 67-Skill Always-On Auto-Router (Suites A–K),
         // Deterministic Zero-LLM Pre-Check Runner, 24-Dec-2026 4-Layer AI
         // Forensics, Offline C2PA v2.5 Content Credentials Probe, UK-English
         // Humaniser, mistral.rs / Ollama / Zero-LLM Turbo-Eco q8_0 Runtime
@@ -2458,11 +2458,11 @@
             Object.freeze({ step: 1, title: "Acquire Earliest Original File & Run Active Provenance First", guidance: "Probe C2PA v2.5 Content Credentials (c2patool/c2pa-python) and public media verifiers (synthid.com) before passive checks; record missing marks strictly as 'no provenance signal found', never 'verified human'." }),
             Object.freeze({ step: 2, title: "Isolate Provenance Rails from Passive Classifiers", guidance: "Run active cryptographic/watermark checks independently of passive neural detectors to prevent RobustSora-style watermark shortcut overfitting (11–14 pp drop when marks are stripped)." }),
             Object.freeze({ step: 3, title: "Calibrate Locally & Abstain on Short or High-Risk Text", guidance: "Calibrate empirical FPR on local in-domain human prose (incl. EFL/ESL, neurodivergent, technical authors), abstain below 60 words, and pair diverse ensembles (DeBERTa/ModernBERT + zero-shot curvature; DeMamba + PwTF-DVD)." }),
-            Object.freeze({ step: 4, title: "Anchor Human Review in External Evidence & ChronoDiff/Git History", guidance: "Verify DOIs and author-title pairs against CrossRef/OpenAlex (Zhao et al., May 2026: 146,932 hallucinated refs in 2025), inspect ChronoDiff/Git/Overleaf drafting history, and use panels of frequent LLM users (92.7% / 99.7%) discounting isolated em-dashes and single words." }),
+            Object.freeze({ step: 4, title: "Anchor Human Review in External Evidence & DeltaTrace/Git History", guidance: "Verify DOIs and author-title pairs against CrossRef/OpenAlex (Zhao et al., May 2026: 146,932 hallucinated refs in 2025), inspect DeltaTrace/Git/Overleaf drafting history, and use panels of frequent LLM users (92.7% / 99.7%) discounting isolated em-dashes and single words." }),
             Object.freeze({ step: 5, title: "Pair Transparent AI Governance with Realistic Limits", guidance: "With EU AI Act Art. 50 active (2 Aug 2026), passive detectors cannot reliably police light human-AI editing; require explicit disclosure and human accountability instead of score verdicts." })
         ]);
         const MULTIMODAL_HUMAN_AI_TRIAGE = Object.freeze({
-            text: Object.freeze({ label: "Text", humanAccuracy: "52%–57% untrained; 92.7% individual / 99.7% 5-expert panel (Russell et al. ACL 2025)", caveat: "Discount isolated em-dashes (13.5% human vs 1.3% LLM) & single words (31% of expert FPs); prioritise DOIs, leaked cruft, RLHF clusters, and ChronoDiff/Git history." }),
+            text: Object.freeze({ label: "Text", humanAccuracy: "52%–57% untrained; 92.7% individual / 99.7% 5-expert panel (Russell et al. ACL 2025)", caveat: "Discount isolated em-dashes (13.5% human vs 1.3% LLM) & single words (31% of expert FPs); prioritise DOIs, leaked cruft, RLHF clusters, and DeltaTrace/Git history." }),
             image: Object.freeze({ label: "Image", humanAccuracy: "48.2% untrained StyleGAN2 (59.0% trained); 58.0%–58.4% meta-analytic", caveat: "AI hyperrealism trap (Miller et al. Psych Sci 2023; Nightingale & Farid PNAS 2022): synthetic faces are judged MORE real and 7.7% more trustworthy than genuine photos." }),
             video: Object.freeze({ label: "Video", humanAccuracy: "51% unprimed DFDC; 57.3% meta-analytic fake recall; 74%–86% crowd wisdom", caveat: "Sora 2 / Veo 3 / Runway Gen-4 <10 s clips fool eye; check >10 s object permanence, gravity/reflections, and DeMamba + PwTF-DVD on isolated provenance rails." }),
             audio: Object.freeze({ label: "Audio", humanAccuracy: "71.2%–73% overall; 61.3%–65.9% on modern AR-LM/commercial TTS", caveat: "Liar's dividend (2026 study, arXiv:2605.26136): genuine human audio accuracy fell from 72.7% (2021) to 64.1% (2026); pair AudioSeal with W2V2-AASIST." })
@@ -2507,81 +2507,81 @@
 
         const LOCALMUSE_WEB_SKILLS = Object.freeze([
             // Suite A (6)
-            { id: "workspace_onboarding_coach", suite: "A", name: "Workspace Onboarding Coach", scope: "entire_project", description: "Guides new and active projects across InkFlow, Folio Canvas, Typeset Studio, QuillBinder, CastBook, GridCalc, CiteVault, and LocalMuse.", keywords: ["onboard", "getting started", "new project", "workspace", "setup", "which editor", "quillbinder", "inkflow"] },
-            { id: "cross_editor_format_troubleshooter", suite: "A", name: "Cross-Editor Format & Multi-Writer Troubleshooter", scope: "entire_project", description: "Diagnoses Typeset Studio LaTeX logs, Folio Canvas OOXML/PDF parity, FlowSketch/QueryForge/GridCalc/LabBench errors, and OmniSync markers.", keywords: ["troubleshoot", "broken export", "format error", "omnisync", "parity", "section:landscape", "criticmarkup error"] },
+            { id: "workspace_onboarding_coach", suite: "A", name: "Workspace Onboarding Coach", scope: "entire_project", description: "Guides new and active projects across VellumMark, CodexPage, TeXAtelier, BookSpine, PersonaIndex, CellMatrix, BiblioDesk, and ScribeMind.", keywords: ["onboard", "getting started", "new project", "workspace", "setup", "which editor", "quillbinder", "inkflow"] },
+            { id: "cross_editor_format_troubleshooter", suite: "A", name: "Cross-Editor Format & Multi-Writer Troubleshooter", scope: "entire_project", description: "Diagnoses TeXAtelier LaTeX logs, CodexPage OOXML/PDF parity, Schematica/StrataSQL/CellMatrix/KernelPad errors, and MirrorLink markers.", keywords: ["troubleshoot", "broken export", "format error", "omnisync", "parity", "section:landscape", "criticmarkup error"] },
             { id: "import_migration_repair_advisor", suite: "A", name: "Import & Migration Repair Advisor", scope: "entire_project", description: "Detects mojibake encoding glitches, residual .docx/.rtf/.scriv markup, broken Windows paths, and invisible characters after project import.", keywords: ["import", "migrate", "migration", "mojibake", "scrivener", "scriv", "rtf", "word import", "encoding glitch", "windows path"] },
-            { id: "project_health_safety_advisor", suite: "A", name: "Project Health & Safety Advisor", scope: "entire_project", description: "Audits project integrity across SafeLedger, CareKit, ShieldScan, CipherGate, ChronoDiff conflicts, duplicate titles, and oversized monolith chapters.", keywords: ["project health", "carekit", "safeledger", "shieldscan", "ciphergate", "backup", "corruption", "monolith", "wal", "safety"] },
-            { id: "template_and_style_selector", suite: "A", name: "Template & Style Selector", scope: "entire_project", description: "Recommends optimal FormCast templates, editor modes, and StyleGuard profiles based on manuscript structure, citations, math, and screenplay cues.", keywords: ["template", "formcast", "style preset", "which template", "journal template", "thesis template"] },
-            { id: "offline_runtime_and_ram_tuner", suite: "A", name: "Offline Runtime & RAM Tuner", scope: "entire_project", description: "Profiles project token size and recommends optimal 16 GB RAM LocalMuse Apache-2.0/MIT models (mistral.rs, smollm2:1.7b, phi4-mini), q8_0 KV cache, num_ctx, and eco settings.", keywords: ["ram", "16gb", "16 gb", "ollama", "mistral.rs", "q8_0", "turbo-eco", "smollm", "phi4", "num_ctx", "cpu eco", "slow ai", "localmuse speed", "runtime"] },
+            { id: "project_health_safety_advisor", suite: "A", name: "Project Health & Safety Advisor", scope: "entire_project", description: "Audits project integrity across AnchorWAL, HealthBeacon, SentinelScan, KeystoneLock, DeltaTrace conflicts, duplicate titles, and oversized monolith chapters.", keywords: ["project health", "carekit", "safeledger", "shieldscan", "ciphergate", "backup", "corruption", "monolith", "wal", "safety"] },
+            { id: "template_and_style_selector", suite: "A", name: "Template & Style Selector", scope: "entire_project", description: "Recommends optimal BlueprintShelf templates, editor modes, and Orthograph profiles based on manuscript structure, citations, math, and screenplay cues.", keywords: ["template", "formcast", "style preset", "which template", "journal template", "thesis template"] },
+            { id: "offline_runtime_and_ram_tuner", suite: "A", name: "Offline Runtime & RAM Tuner", scope: "entire_project", description: "Profiles project token size and recommends optimal 16 GB RAM ScribeMind Apache-2.0/MIT models (mistral.rs, smollm2:1.7b, phi4-mini), q8_0 KV cache, num_ctx, and eco settings.", keywords: ["ram", "16gb", "16 gb", "ollama", "mistral.rs", "q8_0", "turbo-eco", "smollm", "phi4", "num_ctx", "cpu eco", "slow ai", "localmuse speed", "runtime"] },
 
             // Suite B (6)
             { id: "research_question_hypothesis_spine", suite: "B", name: "Research Question & Hypothesis Spine Auditor", scope: "entire_project", description: "Traces RQ1–RQn, H1–Hn, and Objective threads across chapters to prevent unanswered questions, untested hypotheses, and numbering gaps.", keywords: ["research question", "rq1", "rq2", "hypothesis", "objectives", "aims", "argument spine", "thesis spine"] },
-            { id: "chapter_outline_architect", suite: "B", name: "Chapter Outline Architect", scope: "entire_project", description: "Audits heading hierarchy, QuillBinder chapter balance, duplicate titles, and missing synopses across InkFlow, Folio Canvas, and Typeset Studio.", keywords: ["outline", "chapter structure", "heading hierarchy", "toc", "rebalance chapters", "synopsis", "fractalplan"] },
-            { id: "cross_chapter_continuity", suite: "B", name: "Cross-Chapter Continuity & Consistency", scope: "entire_project", description: "Checks character/place names, terminology, hyphenation, and recurring numbers across QuillBinder chapters, CastBook dossiers, and ArcBoard timeline.", keywords: ["continuity", "across chapters", "name drift", "hyphenation", "numeric drift", "consistent across"] },
+            { id: "chapter_outline_architect", suite: "B", name: "Chapter Outline Architect", scope: "entire_project", description: "Audits heading hierarchy, BookSpine chapter balance, duplicate titles, and missing synopses across VellumMark, CodexPage, and TeXAtelier.", keywords: ["outline", "chapter structure", "heading hierarchy", "toc", "rebalance chapters", "synopsis", "fractalplan"] },
+            { id: "cross_chapter_continuity", suite: "B", name: "Cross-Chapter Continuity & Consistency", scope: "entire_project", description: "Checks character/place names, terminology, hyphenation, and recurring numbers across BookSpine chapters, PersonaIndex dossiers, and ThreadLine timeline.", keywords: ["continuity", "across chapters", "name drift", "hyphenation", "numeric drift", "consistent across"] },
             { id: "section_altitude_and_redundancy_guard", suite: "B", name: "Section Altitude & Non-Redundancy Guard", scope: "entire_project", description: "Flags verbatim cross-chapter duplication, Results-in-Methods leaks, and prose triple-recitation of tables across divided-block manuscripts.", keywords: ["redundancy", "duplication", "altitude", "results in methods", "triple recitation", "repeat across sections"] },
             { id: "acronym_and_nomenclature_auditor", suite: "B", name: "Acronym & Nomenclature Auditor", scope: "entire_project", description: "Tracks first-use acronym expansion, used-before-definition errors, re-expansions, colliding acronyms, and preferred-term drift.", keywords: ["acronym", "abbreviation", "nomenclature", "first use", "re-expand", "glossary"] },
-            { id: "executive_summarizer", suite: "B", name: "Executive & Chapter Summariser", scope: "entire_project", description: "Generates structured executive briefs, abstracts, progress snapshots, and ready-to-paste QuillBinder Corkboard chapter synopses.", keywords: ["executive summary", "corkboard", "summarize", "summarise", "progress snapshot", "brief"] },
+            { id: "executive_summarizer", suite: "B", name: "Executive & Chapter Summariser", scope: "entire_project", description: "Generates structured executive briefs, abstracts, progress snapshots, and ready-to-paste BookSpine Corkboard chapter synopses.", keywords: ["executive summary", "corkboard", "summarize", "summarise", "progress snapshot", "brief"] },
 
             // Suite C (8)
-            { id: "academic_rigor_style", suite: "C", name: "Academic Rigor & British/Plain-English Style", scope: "active_chapter", description: "Audits passive-voice chains, dense sentences, acronym first-use definitions, hedging qualifiers, and StyleGuard British/Plain-English clarity.", keywords: ["academic rigor", "academic rigour", "passive voice", "hedging", "plain english", "scholarly prose", "academic prose"] },
+            { id: "academic_rigor_style", suite: "C", name: "Academic Rigor & British/Plain-English Style", scope: "active_chapter", description: "Audits passive-voice chains, dense sentences, acronym first-use definitions, hedging qualifiers, and Orthograph British/Plain-English clarity.", keywords: ["academic rigor", "academic rigour", "passive voice", "hedging", "plain english", "scholarly prose", "academic prose"] },
             { id: "anti_slop_de_ai_humanizer", suite: "C", name: "Anti-Slop & De-AI Humaniser", scope: "active_chapter", description: "Rewrites flagged RLHF clusters, negative parallelism, rule-of-three triplets, nominalisation bloat, leaked workflow cruft, and grandiose closers into clear UK/regional English CriticMarkup preserving numbers, citations, equations, and domain terms (clarity only — never defeats statistical watermarks).", keywords: ["humanise", "humanize", "humaniser", "humanizer", "ai slop", "de-ai", "delve", "cliche", "cliché", "robotic", "em dash", "sounds like ai"] },
             { id: "ai_signature_watermark_auditor", suite: "C", name: "AI Signature & Watermark Auditor", scope: "active_chapter", description: "4-layer offline auditor (24 Dec 2026): enforces the 60-word short-text abstention gate, Layer 2 unicode_obfuscation_hygiene (NOT SynthID-Text/textGrain), Layer 3 leaked cruft/malformed DOIs, RLHF clusters (>=2 lemmas), grammatical compression, rhetorical templates, historical em-dash demotion (weight=0), and Layer 4 bounds.", keywords: ["watermark", "watermarks", "ai watermark", "ai signature", "invisible unicode", "zero-width", "zwsp", "zwnj", "zwj", "homoglyph", "cyrillic", "burstiness", "stylometric", "detect ai", "unicode obfuscation", "rlhf cluster", "malformed doi"] },
-            { id: "ai_provenance_c2pa_and_forensics_playbook", suite: "C", name: "AI Provenance, C2PA v2.5 & Forensics Playbook", scope: "entire_project", description: "Operationalises the 24 Dec 2026 5-Step Verification Playbook, Layer 1 C2PA v2.5 Content Credentials probe, Multimodal Human-AI Triage (Text/Image/Video/Audio), commercial-safe MIT/Apache-2.0 vs CC-BY-NC/TruFor tool directory, and ChronoDiff/Git drafting-history verification.", keywords: ["c2pa", "content credentials", "jumbf", "synthid", "textgrain", "audioseal", "videoseal", "pixelseal", "markllm", "desklib", "tylo", "binoculars", "fast-detectgpt", "radar", "detective", "detree", "modernbert", "gigacheck", "community forensics", "univfd", "demamba", "w2v2-aasist", "trufor", "deepfake", "liar's dividend", "hyperrealism", "verification playbook", "forensics playbook", "ai provenance", "provenance", "drafting history", "ml-dsa"] },
+            { id: "ai_provenance_c2pa_and_forensics_playbook", suite: "C", name: "AI Provenance, C2PA v2.5 & Forensics Playbook", scope: "entire_project", description: "Operationalises the 24 Dec 2026 5-Step Verification Playbook, Layer 1 C2PA v2.5 Content Credentials probe, Multimodal Human-AI Triage (Text/Image/Video/Audio), commercial-safe MIT/Apache-2.0 vs CC-BY-NC/TruFor tool directory, and DeltaTrace/Git drafting-history verification.", keywords: ["c2pa", "content credentials", "jumbf", "synthid", "textgrain", "audioseal", "videoseal", "pixelseal", "markllm", "desklib", "tylo", "binoculars", "fast-detectgpt", "radar", "detective", "detree", "modernbert", "gigacheck", "community forensics", "univfd", "demamba", "w2v2-aasist", "trufor", "deepfake", "liar's dividend", "hyperrealism", "verification playbook", "forensics playbook", "ai provenance", "provenance", "drafting history", "ml-dsa"] },
             { id: "conciseness_bloat_trimmer", suite: "C", name: "Conciseness & Bloat Trimmer", scope: "active_chapter", description: "Targets sentences over 35 words, wordy filler phrases, nominalisations, and lexical repetition, proposing tighter high-clarity rewrites.", keywords: ["concise", "bloat", "wordy", "trim", "cut words", "nominalisation", "nominalization", "long sentence"] },
-            { id: "dialect_and_grammar_consistency_auditor", suite: "C", name: "Dialect & Grammar Consistency Auditor", scope: "entire_project", description: "Audits en-GB/en-ZA vs en-US spelling parity, typographic quote hygiene, repeated words, double spaces, and bracket balance for StyleGuard.", keywords: ["british", "american", "uk spelling", "us spelling", "en-gb", "en-za", "grammar", "styleguard", "dialect"] },
-            { id: "readability_and_cognitive_load_coach", suite: "C", name: "Readability & Cognitive-Load Coach", scope: "active_chapter", description: "Computes Flesch, FK Grade, Gunning Fog, and ARI metrics alongside sentence walls, paragraph walls, and heavy parenthetical load for ProsePulse.", keywords: ["readability", "flesch", "gunning fog", "cognitive load", "prosepulse", "grade level", "sentence wall"] },
+            { id: "dialect_and_grammar_consistency_auditor", suite: "C", name: "Dialect & Grammar Consistency Auditor", scope: "entire_project", description: "Audits en-GB/en-ZA vs en-US spelling parity, typographic quote hygiene, repeated words, double spaces, and bracket balance for Orthograph.", keywords: ["british", "american", "uk spelling", "us spelling", "en-gb", "en-za", "grammar", "styleguard", "dialect"] },
+            { id: "readability_and_cognitive_load_coach", suite: "C", name: "Readability & Cognitive-Load Coach", scope: "active_chapter", description: "Computes Flesch, FK Grade, Gunning Fog, and ARI metrics alongside sentence walls, paragraph walls, and heavy parenthetical load for CadenceMeter.", keywords: ["readability", "flesch", "gunning fog", "cognitive load", "prosepulse", "grade level", "sentence wall"] },
             { id: "tone_and_audience_calibrator", suite: "C", name: "Tone & Audience Calibrator", scope: "active_chapter", description: "Calibrates formality, contractions, first-person usage, colloquialisms, and promotional hyperbole to fit examiner, journal, or public audiences.", keywords: ["tone", "register", "audience", "contractions", "formal", "informal", "hyperbole"] },
 
             // Suite D (6)
-            { id: "data_figures_citations", suite: "D", name: "Data, Figures & Citations Alignment", scope: "entire_project", description: "Cross-checks manuscript prose against GridCalc/DataLoom tables, VectorPlot/TabulaPress asset labels, and CiteVault references.", keywords: ["align data", "figures and citations", "sample size mismatch", "asset shelf", "unreferenced figure"] },
-            { id: "results_table_narrator", suite: "D", name: "Zero-Fabrication Results & Data-Table Narrator", scope: "active_chapter", description: "Drafts crisp academic Results prose anchored 100% in verified GridCalc/StatLens table statistics with strict zero-fabrication enforcement.", keywords: ["narrate results", "results prose", "data table narrator", "zero fabrication", "write results"] },
-            { id: "statistical_rigour_and_fallacy_hunter", suite: "D", name: "Statistical Rigour & Fallacy Hunter", scope: "entire_project", description: "Hunts exact p=0 errors, out-of-range metrics, non-significant spin, missing CIs/effect sizes, multiple-testing traps, and causal overreach for StatLens.", keywords: ["statistics", "statistical", "p-value", "p value", "confidence interval", "effect size", "bonferroni", "fdr", "statlens", "fallacy", "auc", "auroc"] },
+            { id: "data_figures_citations", suite: "D", name: "Data, Figures & Citations Alignment", scope: "entire_project", description: "Cross-checks manuscript prose against CellMatrix/NodeStream tables, ChromaPlot/Tabularium asset labels, and BiblioDesk references.", keywords: ["align data", "figures and citations", "sample size mismatch", "asset shelf", "unreferenced figure"] },
+            { id: "results_table_narrator", suite: "D", name: "Zero-Fabrication Results & Data-Table Narrator", scope: "active_chapter", description: "Drafts crisp academic Results prose anchored 100% in verified CellMatrix/InferLab table statistics with strict zero-fabrication enforcement.", keywords: ["narrate results", "results prose", "data table narrator", "zero fabrication", "write results"] },
+            { id: "statistical_rigour_and_fallacy_hunter", suite: "D", name: "Statistical Rigour & Fallacy Hunter", scope: "entire_project", description: "Hunts exact p=0 errors, out-of-range metrics, non-significant spin, missing CIs/effect sizes, multiple-testing traps, and causal overreach for InferLab.", keywords: ["statistics", "statistical", "p-value", "p value", "confidence interval", "effect size", "bonferroni", "fdr", "statlens", "fallacy", "auc", "auroc"] },
             { id: "equation_notation_and_symbol_auditor", suite: "D", name: "Equation Notation & Symbol Auditor", scope: "entire_project", description: "Audits LaTeX display equations, upright math operators, division/log domain guards, unreferenced \\label{eq:...}, and cross-chapter symbol collisions.", keywords: ["equation", "notation", "symbol collision", "latex math", "formula proof", "singularity", "domain guard"] },
             { id: "methods_reproducibility_auditor", suite: "D", name: "Methods Reproducibility Auditor", scope: "entire_project", description: "Checks software version pinning, ML random seeds, container/environment provenance, and personal path leaks across Methods sections.", keywords: ["reproducibility", "fair", "random seed", "docker", "apptainer", "version pin", "methods audit", "leakage"] },
-            { id: "table_and_figure_caption_splitter", suite: "D", name: "Table & Figure Caption Splitter", scope: "entire_project", description: "Audits overlong captions, title-vs-legend structure, and Figure/Table numbering continuity across VectorPlot, TabulaPress, and manuscript prose.", keywords: ["caption", "figure legend", "table caption", "numbering gap", "split caption"] },
+            { id: "table_and_figure_caption_splitter", suite: "D", name: "Table & Figure Caption Splitter", scope: "entire_project", description: "Audits overlong captions, title-vs-legend structure, and Figure/Table numbering continuity across ChromaPlot, Tabularium, and manuscript prose.", keywords: ["caption", "figure legend", "table caption", "numbering gap", "split caption"] },
 
             // Suite E (5)
-            { id: "sql_calc_notebook_copilot", suite: "E", name: "QueryForge SQL, GridCalc & LabBench Copilot", scope: "active_chapter", description: "Assists with read-only QueryForge SQLite SELECT/CTE queries, GridCalc formulas (XLOOKUP/SUMIFS/FILTER), and clean LabBench Python snippets.", keywords: ["sql", "sqlite", "select ", "cte", "queryforge", "group by", "join"] },
-            { id: "gridcalc_formula_and_budget_copilot", suite: "E", name: "GridCalc Formula & Budget Copilot", scope: "active_chapter", description: "Audits GridCalc formulas for #REF!/#DIV/0! errors, unguarded divisions, legacy VLOOKUP traps, unbalanced parens, and numeric summary hygiene.", keywords: ["gridcalc", "spreadsheet", "xlookup", "vlookup", "sumifs", "iferror", "budget formula", "#ref!", "#div/0!"] },
-            { id: "labbench_notebook_and_code_copilot", suite: "E", name: "LabBench Notebook & Code Copilot", scope: "entire_project", description: "Audits LabBench Python/R/shell code blocks for syntax errors, unsafe calls, silent except:pass, unseeded RNG, and wildcard imports.", keywords: ["labbench", "notebook", "ipynb", "python code", "r script", "syntax error", "code block"] },
-            { id: "dataloom_etl_recipe_advisor", suite: "E", name: "DataLoom ETL Recipe Advisor", scope: "entire_project", description: "Profiles DataLoom/GridCalc tables for duplicate or messy column names, null sentinels, and ambiguous slash dates, proposing idempotent ETL steps.", keywords: ["dataloom", "etl", "clean csv", "missing values", "null", "deduplicate", "column names"] },
-            { id: "vectorplot_and_flowsketch_designer", suite: "E", name: "VectorPlot & FlowSketch Designer", scope: "entire_project", description: "Audits VectorPlot SVG/PDF vector purity, FlowSketch Mermaid diagram syntax, and colourblind-safe Okabe-Ito/Viridis visual design.", keywords: ["vectorplot", "flowsketch", "mermaid", "svg", "chart", "plot", "colourblind", "colorblind", "okabe", "viridis", "diagram", "smartart"] },
+            { id: "sql_calc_notebook_copilot", suite: "E", name: "StrataSQL SQL, CellMatrix & KernelPad Copilot", scope: "active_chapter", description: "Assists with read-only StrataSQL SQLite SELECT/CTE queries, CellMatrix formulas (XLOOKUP/SUMIFS/FILTER), and clean KernelPad Python snippets.", keywords: ["sql", "sqlite", "select ", "cte", "queryforge", "group by", "join"] },
+            { id: "gridcalc_formula_and_budget_copilot", suite: "E", name: "CellMatrix Formula & Budget Copilot", scope: "active_chapter", description: "Audits CellMatrix formulas for #REF!/#DIV/0! errors, unguarded divisions, legacy VLOOKUP traps, unbalanced parens, and numeric summary hygiene.", keywords: ["gridcalc", "spreadsheet", "xlookup", "vlookup", "sumifs", "iferror", "budget formula", "#ref!", "#div/0!"] },
+            { id: "labbench_notebook_and_code_copilot", suite: "E", name: "KernelPad Notebook & Code Copilot", scope: "entire_project", description: "Audits KernelPad Python/R/shell code blocks for syntax errors, unsafe calls, silent except:pass, unseeded RNG, and wildcard imports.", keywords: ["labbench", "notebook", "ipynb", "python code", "r script", "syntax error", "code block"] },
+            { id: "dataloom_etl_recipe_advisor", suite: "E", name: "NodeStream ETL Recipe Advisor", scope: "entire_project", description: "Profiles NodeStream/CellMatrix tables for duplicate or messy column names, null sentinels, and ambiguous slash dates, proposing idempotent ETL steps.", keywords: ["dataloom", "etl", "clean csv", "missing values", "null", "deduplicate", "column names"] },
+            { id: "vectorplot_and_flowsketch_designer", suite: "E", name: "ChromaPlot & Schematica Designer", scope: "entire_project", description: "Audits ChromaPlot SVG/PDF vector purity, Schematica Mermaid diagram syntax, and colourblind-safe Okabe-Ito/Viridis visual design.", keywords: ["vectorplot", "flowsketch", "mermaid", "svg", "chart", "plot", "colourblind", "colorblind", "okabe", "viridis", "diagram", "smartart"] },
 
             // Suite F (5)
-            { id: "latex_biblatex_auditor", suite: "F", name: "Typeset Studio & CiteVault BibLaTeX Auditor", scope: "entire_project", description: "Checks CiteVault BibLaTeX citations (\\parencite/\\parencites/\\textcites), \\label/\\ref parity, TabulaPress booktabs hygiene, and equation balance.", keywords: ["latex", "biblatex", "bibtex", "parencite", "textcite", "label/ref", "citevault", "missing citation"] },
-            { id: "citation_highlight_entailment", suite: "F", name: "CiteVault & PageLens Highlight Entailment Check", scope: "entire_project", description: "Verifies whether in-text citations are supported by local CiteVault abstracts and saved offline PageLens PDF highlights.", keywords: ["entailment", "pdf highlight", "pagelens", "claim supported", "verify citation"] },
-            { id: "literature_gap_and_synthesis_mapper", suite: "F", name: "Literature Gap & Synthesis Mapper", scope: "entire_project", description: "Audits CiteVault citation recency, uncited review sections, and 'Author (Year)' laundry-list runs to strengthen thematic synthesis.", keywords: ["literature review", "literature gap", "synthesis", "recency", "laundry list"] },
-            { id: "nexusgraph_knowledge_linker", suite: "F", name: "NexusGraph Knowledge Linker", scope: "entire_project", description: "Audits NexusGraph [[wikilinks]], orphan research notes, #tag case drift, and unlinked cross-module mentions across the project vault.", keywords: ["nexusgraph", "wikilink", "backlink", "orphan note", "knowledge graph", "vault"] },
-            { id: "memodeck_study_card_generator", suite: "F", name: "MemoDeck Study Card Generator", scope: "active_chapter", description: "Extracts atomic Q/A and cloze flashcards for MemoDeck spaced repetition from verified prose definitions, numeric facts, equations, and PDF highlights.", keywords: ["memodeck", "flashcard", "study card", "spaced repetition", "cloze"] },
+            { id: "latex_biblatex_auditor", suite: "F", name: "TeXAtelier & BiblioDesk BibLaTeX Auditor", scope: "entire_project", description: "Checks BiblioDesk BibLaTeX citations (\\parencite/\\parencites/\\textcites), \\label/\\ref parity, Tabularium booktabs hygiene, and equation balance.", keywords: ["latex", "biblatex", "bibtex", "parencite", "textcite", "label/ref", "citevault", "missing citation"] },
+            { id: "citation_highlight_entailment", suite: "F", name: "BiblioDesk & PaperScope Highlight Entailment Check", scope: "entire_project", description: "Verifies whether in-text citations are supported by local BiblioDesk abstracts and saved offline PaperScope PDF highlights.", keywords: ["entailment", "pdf highlight", "pagelens", "claim supported", "verify citation"] },
+            { id: "literature_gap_and_synthesis_mapper", suite: "F", name: "Literature Gap & Synthesis Mapper", scope: "entire_project", description: "Audits BiblioDesk citation recency, uncited review sections, and 'Author (Year)' laundry-list runs to strengthen thematic synthesis.", keywords: ["literature review", "literature gap", "synthesis", "recency", "laundry list"] },
+            { id: "nexusgraph_knowledge_linker", suite: "F", name: "ConceptWeb Knowledge Linker", scope: "entire_project", description: "Audits ConceptWeb [[wikilinks]], orphan research notes, #tag case drift, and unlinked cross-module mentions across the project vault.", keywords: ["nexusgraph", "wikilink", "backlink", "orphan note", "knowledge graph", "vault"] },
+            { id: "memodeck_study_card_generator", suite: "F", name: "RecallCards Study Card Generator", scope: "active_chapter", description: "Extracts atomic Q/A and cloze flashcards for RecallCards spaced repetition from verified prose definitions, numeric facts, equations, and PDF highlights.", keywords: ["memodeck", "flashcard", "study card", "spaced repetition", "cloze"] },
 
             // Suite G (4)
-            { id: "typeset_latex_log_troubleshooter", suite: "G", name: "Typeset Studio LaTeX Log Troubleshooter", scope: "entire_project", description: "Parses Typeset Studio compile logs for fatal errors, Overfull \\hbox overflows, undefined refs/cites, unescaped specials, and missing packages.", keywords: ["latex log", "overfull hbox", "undefined control sequence", "compile error", "pdflatex", "biber", "typeset studio"] },
-            { id: "folio_docx_and_print_layout_auditor", suite: "G", name: "Folio Canvas DOCX & Print Layout Auditor", scope: "entire_project", description: "Audits Folio Canvas Heading 1–4 TOC hierarchy, wide portrait table overflow, landscape/portrait section balance, and pagination hygiene.", keywords: ["docx", "folio canvas", "word layout", "print layout", "landscape table", "page break", "ooxml"] },
-            { id: "booktabs_and_table_clarity_refiner", suite: "G", name: "TabulaPress Booktabs & Table Clarity Refiner", scope: "entire_project", description: "Upgrades LaTeX and Markdown tables for TabulaPress by removing vertical rules, \\hline, \\resizebox minification, malformed pipes, and prose-wall cells.", keywords: ["booktabs", "tabulapress", "toprule", "hline", "vertical rules", "resizebox", "table clarity"] },
-            { id: "pressforge_epub_and_print_preflight", suite: "G", name: "PressForge EPUB & Print Preflight", scope: "entire_project", description: "Runs PressForge EPUB3 and print preflight checks for missing metadata, blank spine chapters, missing image alt-text, and external image URLs.", keywords: ["epub", "pressforge", "preflight", "alt text", "spine", "print book", "isbn"] },
+            { id: "typeset_latex_log_troubleshooter", suite: "G", name: "TeXAtelier LaTeX Log Troubleshooter", scope: "entire_project", description: "Parses TeXAtelier compile logs for fatal errors, Overfull \\hbox overflows, undefined refs/cites, unescaped specials, and missing packages.", keywords: ["latex log", "overfull hbox", "undefined control sequence", "compile error", "pdflatex", "biber", "typeset studio"] },
+            { id: "folio_docx_and_print_layout_auditor", suite: "G", name: "CodexPage DOCX & Print Layout Auditor", scope: "entire_project", description: "Audits CodexPage Heading 1–4 TOC hierarchy, wide portrait table overflow, landscape/portrait section balance, and pagination hygiene.", keywords: ["docx", "folio canvas", "word layout", "print layout", "landscape table", "page break", "ooxml"] },
+            { id: "booktabs_and_table_clarity_refiner", suite: "G", name: "Tabularium Booktabs & Table Clarity Refiner", scope: "entire_project", description: "Upgrades LaTeX and Markdown tables for Tabularium by removing vertical rules, \\hline, \\resizebox minification, malformed pipes, and prose-wall cells.", keywords: ["booktabs", "tabulapress", "toprule", "hline", "vertical rules", "resizebox", "table clarity"] },
+            { id: "pressforge_epub_and_print_preflight", suite: "G", name: "Bookwright EPUB & Print Preflight", scope: "entire_project", description: "Runs Bookwright EPUB3 and print preflight checks for missing metadata, blank spine chapters, missing image alt-text, and external image URLs.", keywords: ["epub", "pressforge", "preflight", "alt text", "spine", "print book", "isbn"] },
 
             // Suite H (5)
             { id: "peer_reviewer_viva_interrogator", suite: "H", name: "Hostile Reviewer #2 & Viva Examiner", scope: "entire_project", description: "Stress-tests claims, statistical rigour, limitations, and reproducibility with tough peer-reviewer and PhD viva examination questions.", keywords: ["reviewer 2", "reviewer #2", "hostile review", "peer review", "stress test", "critique"] },
             { id: "viva_voce_oral_defence_coach", suite: "H", name: "Viva Voce Oral Defence Coach", scope: "entire_project", description: "Coaches doctoral oral defence pacing (130 wpm), limitations framing, ablation/sensitivity backup slides, and concise verbal answers.", keywords: ["viva", "oral defence", "oral defense", "examiner questions", "defence pacing"] },
-            { id: "reviewer_rebuttal_drafter", suite: "H", name: "Supervisor / Reviewer Rebuttal & Schedule-of-Corrections Drafter", scope: "entire_project", description: "Organises supervisor comments, CriticMarkup notes, and TrackBoard markers into a polite point-by-point rebuttal and Schedule of Corrections table.", keywords: ["rebuttal", "schedule of corrections", "response to reviewers", "supervisor comments"] },
+            { id: "reviewer_rebuttal_drafter", suite: "H", name: "Supervisor / Reviewer Rebuttal & Schedule-of-Corrections Drafter", scope: "entire_project", description: "Organises supervisor comments, CriticMarkup notes, and SprintBoard markers into a polite point-by-point rebuttal and Schedule of Corrections table.", keywords: ["rebuttal", "schedule of corrections", "response to reviewers", "supervisor comments"] },
             { id: "journal_submission_and_reporting_gate", suite: "H", name: "Journal Submission & Reporting Gate", scope: "entire_project", description: "Screens manuscripts for desk-reject risks: abstract word cap, citations in abstract, display-item quota, reporting guidelines, and mandatory declarations.", keywords: ["journal submission", "desk reject", "consort", "strobe", "prisma", "stard", "tripod", "abstract limit", "competing interests"] },
-            { id: "slides_abstract_distiller", suite: "H", name: "SlideCraft Deck, Abstract & Cover-Letter Distiller", scope: "entire_project", description: "Distils long manuscripts into <=250-word abstracts, SlideCraft deck outlines with speaker-note cues, and concise journal cover letters.", keywords: ["slidecraft", "slides", "beamer", "pptx", "presentation", "cover letter", "distil abstract"] },
+            { id: "slides_abstract_distiller", suite: "H", name: "PodiumStage Deck, Abstract & Cover-Letter Distiller", scope: "entire_project", description: "Distils long manuscripts into <=250-word abstracts, PodiumStage deck outlines with speaker-note cues, and concise journal cover letters.", keywords: ["slidecraft", "slides", "beamer", "pptx", "presentation", "cover letter", "distil abstract"] },
 
             // Suite I (3)
-            { id: "privacy_phi_popia_deid_reviewer", suite: "I", name: "ShieldScan Privacy, PHI & POPIA De-ID Reviewer", scope: "entire_project", description: "Scans manuscripts offline for Luhn-valid South African IDs, direct PHI labels, personal workstation paths, and leaked secrets with strict redaction.", keywords: ["privacy", "popia", "hipaa", "gdpr", "phi", "pii", "de-identification", "deid", "redact", "secret leak", "shieldscan", "ciphergate"] },
+            { id: "privacy_phi_popia_deid_reviewer", suite: "I", name: "SentinelScan Privacy, PHI & POPIA De-ID Reviewer", scope: "entire_project", description: "Scans manuscripts offline for Luhn-valid South African IDs, direct PHI labels, personal workstation paths, and leaked secrets with strict redaction.", keywords: ["privacy", "popia", "hipaa", "gdpr", "phi", "pii", "de-identification", "deid", "redact", "secret leak", "shieldscan", "ciphergate"] },
             { id: "ethics_consent_and_ai_governance_auditor", suite: "I", name: "Ethics, Consent & AI Governance Auditor", scope: "entire_project", description: "Verifies ethics clearance, informed consent, data-sovereignty clauses, transparent AI disclosure, and catches unedited AI preamble leaks.", keywords: ["ethics", "hrec", "irb", "informed consent", "ai governance", "ai disclosure", "ai policy"] },
-            { id: "three_way_merge_and_review_mediator", suite: "I", name: "ChronoDiff Three-Way Merge & Review Mediator", scope: "entire_project", description: "Summarises ChronoDiff merge conflict blocks and TrackBoard/CriticMarkup tracked edits into a clean, lossless resolution plan.", keywords: ["merge conflict", "three-way merge", "3-way merge", "chronodiff", "trackboard", "criticmarkup", "diff review"] },
+            { id: "three_way_merge_and_review_mediator", suite: "I", name: "DeltaTrace Three-Way Merge & Review Mediator", scope: "entire_project", description: "Summarises DeltaTrace merge conflict blocks and SprintBoard/CriticMarkup tracked edits into a clean, lossless resolution plan.", keywords: ["merge conflict", "three-way merge", "3-way merge", "chronodiff", "trackboard", "criticmarkup", "diff review"] },
 
             // Suite J — Fiction, Screenplay & Narrative Craft (14)
-            { id: "creative_scene_craft", suite: "J", name: "Creative Scene Craft", scope: "active_chapter", description: "Evaluates CastBook Goal-Conflict-Outcome structure, POV discipline, dialogue balance, filter words, and ProsePulse narrative pacing.", keywords: ["scene craft", "goal conflict outcome", "scene structure", "dramatic tension"] },
-            { id: "fiction_continuity_pacing", suite: "J", name: "Fiction Continuity, Pacing & Voice Auditor", scope: "entire_project", description: "Audits chapter pacing swings, dialogue rhythm, POV voice consistency, and CastBook/ArcBoard continuity across fiction manuscripts.", keywords: ["pacing", "chapter pacing", "fiction continuity", "narrative rhythm", "novel pacing"] },
-            { id: "scenescript_screenplay_formatter_coach", suite: "J", name: "SceneScript Screenplay Formatter Coach", scope: "active_chapter", description: "Audits SceneScript Fountain sluglines (INT./EXT. - DAY/NIGHT), >4-line action walls, directing-on-the-page camera cues, and dialogue monologues.", keywords: ["screenplay", "fountain", "scenescript", "slugline", "int.", "ext.", "action block", "script format"] },
-            { id: "world_bible_and_character_consistency_guard", suite: "J", name: "CastBook World Bible & Character Consistency Guard", scope: "entire_project", description: "Catches physical trait contradictions (eye/hair colour), name spelling drift, undocumented recurring names, and CastBook/ArcBoard mismatches.", keywords: ["world bible", "castbook", "character consistency", "eye color", "eye colour", "lore", "canon"] },
+            { id: "creative_scene_craft", suite: "J", name: "Creative Scene Craft", scope: "active_chapter", description: "Evaluates PersonaIndex Goal-Conflict-Outcome structure, POV discipline, dialogue balance, filter words, and CadenceMeter narrative pacing.", keywords: ["scene craft", "goal conflict outcome", "scene structure", "dramatic tension"] },
+            { id: "fiction_continuity_pacing", suite: "J", name: "Fiction Continuity, Pacing & Voice Auditor", scope: "entire_project", description: "Audits chapter pacing swings, dialogue rhythm, POV voice consistency, and PersonaIndex/ThreadLine continuity across fiction manuscripts.", keywords: ["pacing", "chapter pacing", "fiction continuity", "narrative rhythm", "novel pacing"] },
+            { id: "scenescript_screenplay_formatter_coach", suite: "J", name: "CueSheet Screenplay Formatter Coach", scope: "active_chapter", description: "Audits CueSheet Fountain sluglines (INT./EXT. - DAY/NIGHT), >4-line action walls, directing-on-the-page camera cues, and dialogue monologues.", keywords: ["screenplay", "fountain", "scenescript", "slugline", "int.", "ext.", "action block", "script format"] },
+            { id: "world_bible_and_character_consistency_guard", suite: "J", name: "PersonaIndex World Bible & Character Consistency Guard", scope: "entire_project", description: "Catches physical trait contradictions (eye/hair colour), name spelling drift, undocumented recurring names, and PersonaIndex/ThreadLine mismatches.", keywords: ["world bible", "castbook", "character consistency", "eye color", "eye colour", "lore", "canon"] },
             { id: "dialogue_subtext_and_voice_distinctor", suite: "J", name: "Dialogue Subtext & Voice Distinctor", scope: "active_chapter", description: "Flags melodramatic dialogue-tag spam, adverbial tags, 'As you know' exposition, floating dialogue heads, and homogenised speaker voices.", keywords: ["dialogue", "subtext", "dialogue tag", "said-bookism", "character voice", "speaker voice"] },
-            { id: "show_dont_tell_and_sensory_immersion", suite: "J", name: "Show Don't Tell & Sensory Immersion", scope: "active_chapter", description: "Targets distancing filter words, abstract emotion telling, 'there was' statics, and missing non-visual sensory channels for ProsePulse.", keywords: ["show don't tell", "show dont tell", "filter words", "sensory", "immersion", "emotion telling"] },
+            { id: "show_dont_tell_and_sensory_immersion", suite: "J", name: "Show Don't Tell & Sensory Immersion", scope: "active_chapter", description: "Targets distancing filter words, abstract emotion telling, 'there was' statics, and missing non-visual sensory channels for CadenceMeter.", keywords: ["show don't tell", "show dont tell", "filter words", "sensory", "immersion", "emotion telling"] },
             { id: "pov_and_psychic_distance_guard", suite: "J", name: "POV & Psychic Distance Guard", scope: "active_chapter", description: "Detects intra-scene head-hopping across multiple minds, 1st/3rd-person slips, non-POV interiority, and psychic-distance drift.", keywords: ["pov", "head-hopping", "head hopping", "psychic distance", "point of view", "interiority"] },
-            { id: "plot_hole_and_chekhov_tracker", suite: "J", name: "Plot Hole & Chekhov Tracker", scope: "entire_project", description: "Tracks early planted props and setups that never pay off later, plus unresolved ArcBoard plot cards and unused CastBook items.", keywords: ["plot hole", "chekhov", "setup", "payoff", "foreshadow", "dangling clue", "arcboard"] },
-            { id: "character_arc_and_motivation_auditor", suite: "J", name: "Character Arc & Motivation Auditor", scope: "entire_project", description: "Audits protagonist active agency vs passive reaction, missing scene Goals, and multi-chapter CastBook character disappearance gaps.", keywords: ["character arc", "protagonist agency", "motivation", "passive protagonist", "character growth"] },
+            { id: "plot_hole_and_chekhov_tracker", suite: "J", name: "Plot Hole & Chekhov Tracker", scope: "entire_project", description: "Tracks early planted props and setups that never pay off later, plus unresolved ThreadLine plot cards and unused PersonaIndex items.", keywords: ["plot hole", "chekhov", "setup", "payoff", "foreshadow", "dangling clue", "arcboard"] },
+            { id: "character_arc_and_motivation_auditor", suite: "J", name: "Character Arc & Motivation Auditor", scope: "entire_project", description: "Audits protagonist active agency vs passive reaction, missing scene Goals, and multi-chapter PersonaIndex character disappearance gaps.", keywords: ["character arc", "protagonist agency", "motivation", "passive protagonist", "character growth"] },
             { id: "opening_hook_and_chapter_cliffhanger_coach", suite: "J", name: "Opening Hook & Chapter Cliffhanger Coach", scope: "entire_project", description: "Audits chapter openings for weather/mirror/waking-up clichés and chapter endings for low-energy sleep/exit beats lacking page-turn momentum.", keywords: ["opening hook", "first page", "cliffhanger", "chapter ending", "hook"] },
             { id: "emotional_beat_and_tension_curve_mapper", suite: "J", name: "Emotional Beat & Tension Curve Mapper", scope: "entire_project", description: "Maps deterministic beat-by-beat tension curves across chapters/scenes, flagging flat trajectories, sagging middles, and low-stakes peaks.", keywords: ["tension curve", "emotional beat", "flat tension", "sagging middle", "stakes curve"] },
             { id: "info_dump_and_exposition_integrator", suite: "J", name: "Info-Dump & Exposition Integrator", scope: "active_chapter", description: "Detects world-building info-dumps, pluperfect ('had') flashback overloads, zero-dialogue walls, and maid-and-butler dialogue exposition.", keywords: ["info dump", "info-dump", "exposition", "backstory dump", "worldbuilding dump", "pluperfect"] },
@@ -2616,12 +2616,12 @@
         };
 
         const LOCALMUSE_CONTEXT_MODULES = Object.freeze([
-            { id: "inkflow", label: "InkFlow", tabId: "editor", elId: "live-markdown-input" },
-            { id: "folio", label: "Folio Canvas", tabId: "docx", elId: "live-docx-input" },
-            { id: "typeset", label: "Typeset Studio", tabId: "latex", elId: "live-latex-input" },
-            { id: "gridcalc", label: "GridCalc", tabId: "datastudio", elId: "spreadsheet-table" },
-            { id: "citevault", label: "CiteVault", tabId: "zotero", elId: "zotero-ref-list" },
-            { id: "quillbinder", label: "QuillBinder", tabId: "corkboard", elId: "preview-binder-tree" }
+            { id: "inkflow", label: "VellumMark", tabId: "editor", elId: "live-markdown-input" },
+            { id: "folio", label: "CodexPage", tabId: "docx", elId: "live-docx-input" },
+            { id: "typeset", label: "TeXAtelier", tabId: "latex", elId: "live-latex-input" },
+            { id: "gridcalc", label: "CellMatrix", tabId: "datastudio", elId: "spreadsheet-table" },
+            { id: "citevault", label: "BiblioDesk", tabId: "zotero", elId: "zotero-ref-list" },
+            { id: "quillbinder", label: "BookSpine", tabId: "corkboard", elId: "preview-binder-tree" }
         ]);
 
         const LOCALMUSE_BUILDER_GOALS = Object.freeze([
@@ -2658,7 +2658,7 @@
 
         const LOCALMUSE_PROMPT_COOKBOOK_36 = Object.freeze([
             // Suite A (3)
-            { id: "cb_a1", suite: "A", slash: "/onboard", title: "Workspace Quick-Start Plan", prompt: "Recommend the optimal Multi-Writer editor (InkFlow, Folio Canvas, or Typeset Studio), companion modules, and 3 quick wins for this draft.", recommendedSkill: "workspace_onboarding_coach", tags: "setup workspace start onboard" },
+            { id: "cb_a1", suite: "A", slash: "/onboard", title: "Workspace Quick-Start Plan", prompt: "Recommend the optimal Multi-Writer editor (VellumMark, CodexPage, or TeXAtelier), companion modules, and 3 quick wins for this draft.", recommendedSkill: "workspace_onboarding_coach", tags: "setup workspace start onboard" },
             { id: "cb_a2", suite: "A", slash: "/troubleshoot", title: "Cross-Editor & Import Repair", prompt: "Diagnose formatting glitches, residual .docx/.rtf/.scriv markup, mojibake encoding issues, or section-break balance errors in this manuscript.", recommendedSkill: "cross_editor_format_troubleshooter", tags: "error repair import mojibake" },
             { id: "cb_a3", suite: "A", slash: "/tune-ram", title: "16 GB Turbo-Eco Local AI Tuning", prompt: "Profile my project token count and recommend optimal 16 GB RAM mistral.rs / Ollama q8_0 KV-cache model and num_ctx settings.", recommendedSkill: "offline_runtime_and_ram_tuner", tags: "ram ollama mistral q8_0" },
             // Suite B (3)
@@ -2668,38 +2668,38 @@
             // Suite C (6)
             { id: "cb_c1", suite: "C", slash: "/humanise", title: "De-AI Humanise & Cut Clichés", prompt: "De-AI humanise this draft (clarity only, never claiming to defeat statistical watermarks): rewrite RLHF clusters, negative parallelism, rule-of-three triplets, nominalisation bloat, leaked workflow cruft, and grandiose closers.", recommendedSkill: "anti_slop_de_ai_humanizer", tags: "de-ai slop humanise humanize" },
             { id: "cb_c2", suite: "C", slash: "/trim-bloat", title: "Conciseness & Sentence-Wall Cut", prompt: "Target sentences over 35 words, nominalisations, and wordy filler ('in order to', 'due to the fact that') with CriticMarkup rewrites.", recommendedSkill: "conciseness_bloat_trimmer", tags: "concise trim wordy bloat" },
-            { id: "cb_c3", suite: "C", slash: "/british-rigour", title: "Academic Rigour & en-GB Style", prompt: "Audit passive-voice chains, hedging qualifiers, British/Commonwealth (en-GB/en-IN/en-AU/en-ZA) spelling consistency, and ProsePulse cognitive load.", recommendedSkill: "academic_rigor_style", tags: "academic british passive en-gb" },
+            { id: "cb_c3", suite: "C", slash: "/british-rigour", title: "Academic Rigour & en-GB Style", prompt: "Audit passive-voice chains, hedging qualifiers, British/Commonwealth (en-GB/en-IN/en-AU/en-ZA) spelling consistency, and CadenceMeter cognitive load.", recommendedSkill: "academic_rigor_style", tags: "academic british passive en-gb" },
             { id: "cb_c4", suite: "C", slash: "/watermark-audit", title: "4-Layer AI Forensics & Unicode Audit", prompt: "Run the 24 Dec 2026 4-layer audit: enforce the 60-word abstention gate, separate Layer 2 unicode_obfuscation_hygiene from key-gated watermarks (SynthID-Text/Claude/textGrain), flag leaked cruft/malformed DOIs and RLHF clusters (>=2 lemmas), keep isolated em-dashes advisory (weight=0), and report Layer 4 fairness bounds.", recommendedSkill: "ai_signature_watermark_auditor", tags: "watermark signature unicode zwsp homoglyph stylometric audit forensics" },
             { id: "cb_c5", suite: "C", slash: "/humanise-uk", title: "UK-English Humanise Pass", prompt: "Run a UK-English (en-GB) clarity humaniser pass: strip Layer 2 invisible Unicode/homoglyphs, rewrite RLHF clusters, negative parallelism, rule-of-three triplets, nominalisation bloat, and leaked workflow cruft into CriticMarkup preserving 100% of verified numbers, citations, and equations (never claiming to defeat statistical watermarks).", recommendedSkill: "anti_slop_de_ai_humanizer", tags: "humanise humanize uk en-gb british criticmarkup watermark" },
-            { id: "cb_c6", suite: "C", slash: "/c2pa-forensics", title: "C2PA v2.5 Provenance & 5-Step Playbook", prompt: "Run the 24 Dec 2026 5-Step Verification Playbook: probe Layer 1 C2PA v2.5 Content Credentials, apply the 3 Core Provenance Asymmetries, triage Text/Image/Video/Audio cues (AI hyperrealism & liar's dividend), verify MIT/Apache-2.0 vs CC-BY-NC/TruFor tool licences, and check ChronoDiff/Git drafting history.", recommendedSkill: "ai_provenance_c2pa_and_forensics_playbook", tags: "c2pa provenance forensics synthid textgrain playbook chronodiff multimodal" },
+            { id: "cb_c6", suite: "C", slash: "/c2pa-forensics", title: "C2PA v2.5 Provenance & 5-Step Playbook", prompt: "Run the 24 Dec 2026 5-Step Verification Playbook: probe Layer 1 C2PA v2.5 Content Credentials, apply the 3 Core Provenance Asymmetries, triage Text/Image/Video/Audio cues (AI hyperrealism & liar's dividend), verify MIT/Apache-2.0 vs CC-BY-NC/TruFor tool licences, and check DeltaTrace/Git drafting history.", recommendedSkill: "ai_provenance_c2pa_and_forensics_playbook", tags: "c2pa provenance forensics synthid textgrain playbook chronodiff multimodal" },
             // Suite D (3)
             { id: "cb_d1", suite: "D", slash: "/stats-audit", title: "Statistical Rigour & p-Value Check", prompt: "Hunt exact p=0 errors, missing 95% confidence intervals or effect sizes, multiple-testing traps, and causal overreach.", recommendedSkill: "statistical_rigour_and_fallacy_hunter", tags: "stats p-value ci fallacy" },
             { id: "cb_d2", suite: "D", slash: "/equations", title: "Equation Notation & Domain Guards", prompt: "Audit LaTeX display equations for division/log singularities, upright math operators, unreferenced labels, and symbol collisions.", recommendedSkill: "equation_notation_and_symbol_auditor", tags: "math equation symbols" },
             { id: "cb_d3", suite: "D", slash: "/results-narrate", title: "Zero-Fabrication Results Narrator", prompt: "Draft crisp academic Results prose strictly grounded in the verified numbers present in this table/excerpt with zero invented figures.", recommendedSkill: "results_table_narrator", tags: "results table zero-fabrication" },
             // Suite E (3)
-            { id: "cb_e1", suite: "E", slash: "/sql-query", title: "QueryForge SQLite Read-Only Helper", prompt: "Write a clean read-only SQLite SELECT / CTE query with explicit GROUP BY aggregation and safe formatting for QueryForge.", recommendedSkill: "sql_calc_notebook_copilot", tags: "sql sqlite cte query" },
-            { id: "cb_e2", suite: "E", slash: "/gridcalc", title: "GridCalc Formula & Error Audit", prompt: "Audit spreadsheet formulas for #REF!/#DIV/0! traps, unguarded divisions, and upgrade legacy VLOOKUP formulas to XLOOKUP/IFERROR.", recommendedSkill: "gridcalc_formula_and_budget_copilot", tags: "spreadsheet xlookup formula" },
-            { id: "cb_e3", suite: "E", slash: "/vectorplot", title: "VectorPlot & SmartArt Design Check", prompt: "Audit chart/diagram design for colourblind-safe Okabe-Ito/Viridis contrast, crisp vector purity, and clean Mermaid/SmartArt hierarchy.", recommendedSkill: "vectorplot_and_flowsketch_designer", tags: "plot chart svg mermaid smartart" },
+            { id: "cb_e1", suite: "E", slash: "/sql-query", title: "StrataSQL SQLite Read-Only Helper", prompt: "Write a clean read-only SQLite SELECT / CTE query with explicit GROUP BY aggregation and safe formatting for StrataSQL.", recommendedSkill: "sql_calc_notebook_copilot", tags: "sql sqlite cte query" },
+            { id: "cb_e2", suite: "E", slash: "/gridcalc", title: "CellMatrix Formula & Error Audit", prompt: "Audit spreadsheet formulas for #REF!/#DIV/0! traps, unguarded divisions, and upgrade legacy VLOOKUP formulas to XLOOKUP/IFERROR.", recommendedSkill: "gridcalc_formula_and_budget_copilot", tags: "spreadsheet xlookup formula" },
+            { id: "cb_e3", suite: "E", slash: "/vectorplot", title: "ChromaPlot & SmartArt Design Check", prompt: "Audit chart/diagram design for colourblind-safe Okabe-Ito/Viridis contrast, crisp vector purity, and clean Mermaid/SmartArt hierarchy.", recommendedSkill: "vectorplot_and_flowsketch_designer", tags: "plot chart svg mermaid smartart" },
             // Suite F (3)
-            { id: "cb_f1", suite: "F", slash: "/biblatex", title: "BibLaTeX & Label/Ref Parity Audit", prompt: "Check CiteVault \\parencite/\\textcite keys, undefined references, \\label/\\ref parity, and bibliography completeness.", recommendedSkill: "latex_biblatex_auditor", tags: "bibtex citevault parencite" },
+            { id: "cb_f1", suite: "F", slash: "/biblatex", title: "BibLaTeX & Label/Ref Parity Audit", prompt: "Check BiblioDesk \\parencite/\\textcite keys, undefined references, \\label/\\ref parity, and bibliography completeness.", recommendedSkill: "latex_biblatex_auditor", tags: "bibtex citevault parencite" },
             { id: "cb_f2", suite: "F", slash: "/lit-synthesis", title: "Literature Gap & Thematic Synthesis", prompt: "Identify 'Author (Year)' laundry-list paragraphs and suggest thematic synthesis pivots plus citation recency gaps.", recommendedSkill: "literature_gap_and_synthesis_mapper", tags: "literature review synthesis" },
-            { id: "cb_f3", suite: "F", slash: "/flashcards", title: "MemoDeck Spaced-Repetition Cards", prompt: "Extract concise atomic Q/A and cloze flashcards from verified definitions, key formulas, and claims in this section.", recommendedSkill: "memodeck_study_card_generator", tags: "flashcards study memodeck" },
+            { id: "cb_f3", suite: "F", slash: "/flashcards", title: "RecallCards Spaced-Repetition Cards", prompt: "Extract concise atomic Q/A and cloze flashcards from verified definitions, key formulas, and claims in this section.", recommendedSkill: "memodeck_study_card_generator", tags: "flashcards study memodeck" },
             // Suite G (3)
-            { id: "cb_g1", suite: "G", slash: "/latex-log", title: "Typeset Studio LaTeX Log Fixer", prompt: "Diagnose fatal LaTeX errors, Overfull \\hbox warnings, undefined control sequences, and missing packages from this compile log.", recommendedSkill: "typeset_latex_log_troubleshooter", tags: "latex log overfull hbox" },
-            { id: "cb_g2", suite: "G", slash: "/booktabs", title: "TabulaPress Booktabs Table Upgrade", prompt: "Upgrade legacy \\hline and vertical-rule tables into clean booktabs (\\toprule/\\midrule/\\bottomrule) without \\resizebox shrinking.", recommendedSkill: "booktabs_and_table_clarity_refiner", tags: "booktabs table latex" },
-            { id: "cb_g3", suite: "G", slash: "/docx-layout", title: "Folio Canvas DOCX & Print Layout", prompt: "Audit Heading 1-4 hierarchy, wide portrait tables needing landscape breaks, page numbering directives, and pagination hygiene.", recommendedSkill: "folio_docx_and_print_layout_auditor", tags: "docx word layout print" },
+            { id: "cb_g1", suite: "G", slash: "/latex-log", title: "TeXAtelier LaTeX Log Fixer", prompt: "Diagnose fatal LaTeX errors, Overfull \\hbox warnings, undefined control sequences, and missing packages from this compile log.", recommendedSkill: "typeset_latex_log_troubleshooter", tags: "latex log overfull hbox" },
+            { id: "cb_g2", suite: "G", slash: "/booktabs", title: "Tabularium Booktabs Table Upgrade", prompt: "Upgrade legacy \\hline and vertical-rule tables into clean booktabs (\\toprule/\\midrule/\\bottomrule) without \\resizebox shrinking.", recommendedSkill: "booktabs_and_table_clarity_refiner", tags: "booktabs table latex" },
+            { id: "cb_g3", suite: "G", slash: "/docx-layout", title: "CodexPage DOCX & Print Layout", prompt: "Audit Heading 1-4 hierarchy, wide portrait tables needing landscape breaks, page numbering directives, and pagination hygiene.", recommendedSkill: "folio_docx_and_print_layout_auditor", tags: "docx word layout print" },
             // Suite H (3)
             { id: "cb_h1", suite: "H", slash: "/reviewer2", title: "Hostile Reviewer #2 Stress-Test", prompt: "Act as a rigorous external Reviewer #2: list the 5 toughest methodological, statistical, and validity objections to this draft.", recommendedSkill: "peer_reviewer_viva_interrogator", tags: "peer review critique" },
             { id: "cb_h2", suite: "H", slash: "/viva-coach", title: "Viva Voce Defence & Pacing Coach", prompt: "Generate concise oral defence answers, estimate 130 wpm talk timing, and identify high-risk backup slides needed.", recommendedSkill: "viva_voce_oral_defence_coach", tags: "viva defence oral" },
             { id: "cb_h3", suite: "H", slash: "/rebuttal", title: "Point-by-Point Rebuttal Table", prompt: "Organise supervisor/reviewer comments and CriticMarkup notes into a polite point-by-point response and Schedule of Corrections.", recommendedSkill: "reviewer_rebuttal_drafter", tags: "rebuttal corrections response" },
             // Suite I (3)
-            { id: "cb_i1", suite: "I", slash: "/popia-scan", title: "ShieldScan POPIA & PHI Privacy Audit", prompt: "Scan this draft for South African IDs, patient/sample identifiers, personal workstation paths, and leaked secrets before sharing.", recommendedSkill: "privacy_phi_popia_deid_reviewer", tags: "popia privacy phi redact" },
+            { id: "cb_i1", suite: "I", slash: "/popia-scan", title: "SentinelScan POPIA & PHI Privacy Audit", prompt: "Scan this draft for South African IDs, patient/sample identifiers, personal workstation paths, and leaked secrets before sharing.", recommendedSkill: "privacy_phi_popia_deid_reviewer", tags: "popia privacy phi redact" },
             { id: "cb_i2", suite: "I", slash: "/ethics-ai", title: "Ethics, Consent & AI Policy Check", prompt: "Verify ethics clearance references, informed consent statements, transparent AI disclosure, and catch unedited AI preambles.", recommendedSkill: "ethics_consent_and_ai_governance_auditor", tags: "ethics consent governance" },
-            { id: "cb_i3", suite: "I", slash: "/merge-plan", title: "ChronoDiff 3-Way Merge Mediator", prompt: "Summarise unresolved merge conflict blocks and CriticMarkup edits into a clean, lossless resolution plan.", recommendedSkill: "three_way_merge_and_review_mediator", tags: "merge conflict diff" },
+            { id: "cb_i3", suite: "I", slash: "/merge-plan", title: "DeltaTrace 3-Way Merge Mediator", prompt: "Summarise unresolved merge conflict blocks and CriticMarkup edits into a clean, lossless resolution plan.", recommendedSkill: "three_way_merge_and_review_mediator", tags: "merge conflict diff" },
             // Suite J (3)
             { id: "cb_j1", suite: "J", slash: "/show-tell", title: "Show Don't Tell & Sensory Craft", prompt: "Spot distancing filter words ('felt/saw/noticed that'), abstract emotion telling, and weak dialogue adverbs; suggest vivid rewrites.", recommendedSkill: "show_dont_tell_and_sensory_immersion", tags: "fiction sensory show tell" },
-            { id: "cb_j2", suite: "J", slash: "/screenplay", title: "SceneScript Fountain Audit", prompt: "Audit Fountain screenplay sluglines (INT./EXT. - DAY/NIGHT), >4-line action walls, camera-directing cues, and dialogue rhythm.", recommendedSkill: "scenescript_screenplay_formatter_coach", tags: "screenplay fountain slugline" },
-            { id: "cb_j3", suite: "J", slash: "/plot-pov", title: "POV Discipline & Plot-Hole Check", prompt: "Catch intra-scene POV head-hopping, dangling Chekhov setups, CastBook character contradictions, and sagging scene tension.", recommendedSkill: "pov_and_psychic_distance_guard", tags: "pov plot holes pacing" },
+            { id: "cb_j2", suite: "J", slash: "/screenplay", title: "CueSheet Fountain Audit", prompt: "Audit Fountain screenplay sluglines (INT./EXT. - DAY/NIGHT), >4-line action walls, camera-directing cues, and dialogue rhythm.", recommendedSkill: "scenescript_screenplay_formatter_coach", tags: "screenplay fountain slugline" },
+            { id: "cb_j3", suite: "J", slash: "/plot-pov", title: "POV Discipline & Plot-Hole Check", prompt: "Catch intra-scene POV head-hopping, dangling Chekhov setups, PersonaIndex character contradictions, and sagging scene tension.", recommendedSkill: "pov_and_psychic_distance_guard", tags: "pov plot holes pacing" },
             // Suite K (3)
             { id: "cb_k1", suite: "K", slash: "/rfc-adr", title: "Architecture RFC / ADR & SOP Audit", prompt: "Audit this technical RFC, ADR, or SOP for prerequisites, unambiguous RFC 2119 MUST/SHOULD language, error codes, and trade-offs.", recommendedSkill: "technical_docs_sop_and_rfc_auditor", tags: "rfc adr sop api" },
             { id: "cb_k2", suite: "K", slash: "/grant-aims", title: "Grant Proposal & Specific Aims", prompt: "Evaluate Specific Aims hooks, Significance/Innovation/Approach alignment, budget justification coherence, and risk mitigation.", recommendedSkill: "grant_proposal_and_specific_aims_coach", tags: "grant aims funding budget" },
@@ -2886,7 +2886,7 @@
 
         // =====================================================================
         // Pure-JS Zero-LLM O(N) AI Signature, Invisible Unicode Watermark,
-        // Mixed-Script Homoglyph & UK-English Humaniser Engine (StyleGuard + LocalMuse)
+        // Mixed-Script Homoglyph & UK-English Humaniser Engine (Orthograph + ScribeMind)
         // =====================================================================
 
         const INVISIBLE_WATERMARK_SPECS = Object.freeze({
@@ -4512,7 +4512,7 @@
         }
 
         // =====================================================================
-        // Typeset Studio 3-Source Thesis Compiler (.tex / .zip / .docx) &
+        // TeXAtelier 3-Source Thesis Compiler (.tex / .zip / .docx) &
         // 100% Symmetric App <-> CLI Parity Matrix (`multiwriter thesis ...`)
         // =====================================================================
 
@@ -4553,35 +4553,35 @@
 
         function getWebAppCliParityMatrix() {
             return Object.freeze([
-                { module: "Typeset Studio (3-Source Thesis)", cli: "thesis", flags: [".tex/.zip/.docx", "--figures-dir", "--tables-dir", "--pdf", "--docx", "--split", "--audit", "--json"] },
-                { module: "StyleGuard (UK Default + 5 Variants)", cli: "lint", flags: ["--locale en-GB|en-US|en-IN|en-AU|en-ZA", "--json"] },
+                { module: "TeXAtelier (3-Source Thesis)", cli: "thesis", flags: [".tex/.zip/.docx", "--figures-dir", "--tables-dir", "--pdf", "--docx", "--split", "--audit", "--json"] },
+                { module: "Orthograph (UK Default + 5 Variants)", cli: "lint", flags: ["--locale en-GB|en-US|en-IN|en-AU|en-ZA", "--json"] },
                 { module: "AI Signature & Watermark Auditor (4-Layer)", cli: "watermark", flags: ["--locale en-GB", "--asset <file>", "--min-words 60", "--clean", "--json"] },
                 { module: "Offline Layer 1 C2PA v2.5 Provenance Probe", cli: "c2pa-probe", flags: ["<file>", "--max-bytes", "--json"] },
                 { module: "Anti-Slop & De-AI Humaniser (Clarity Only)", cli: "humanise", flags: ["--locale en-GB", "--json"] },
-                { module: "LocalMuse AI (67 Built-in Skills)", cli: "ai-skills", flags: ["list", "route", "run", "runtime-status", "--json"] },
-                { module: "ShieldScan Privacy / POPIA", cli: "privacy", flags: ["--json"] },
-                { module: "ShieldScan Phishing Guard", cli: "phishing-scan", flags: ["--json"] },
-                { module: "CipherGate Password Gate", cli: "gate", flags: ["status", "enable", "unlock", "lock", "disable"] },
-                { module: "CipherGate Encrypted Vault (v2 AEAD + v1)", cli: "vault", flags: ["seal", "--v2", "unseal", "inspect", "--json"] },
-                { module: "QueryForge SQLite Read-Only", cli: "sql", flags: ["--json"] },
-                { module: "GridCalc Spreadsheet Workbook", cli: "calc", flags: ["--json"] },
-                { module: "VectorPlot Publication Charts", cli: "chart", flags: ["--json"] },
-                { module: "TabulaPress Booktabs Tables", cli: "table", flags: ["--json"] },
-                { module: "DataLoom KNIME ETL DAG", cli: "etl", flags: ["--json"] },
-                { module: "StatLens Statistical Suite", cli: "stats", flags: ["--json"] },
-                { module: "FlowSketch SmartArt (9 Layouts)", cli: "smartart", flags: ["--json"] },
-                { module: "FlowSketch Mermaid SVG", cli: "mermaid", flags: ["--json"] },
-                { module: "PageLens PDF Toolkit", cli: "pdf", flags: ["info", "merge", "split", "rotate", "stamp", "scrub"] },
-                { module: "CiteVault BibTeX / RIS / CSL", cli: "cite", flags: ["--json"] },
-                { module: "Folio Canvas OMML Math", cli: "omml", flags: ["to-omml", "to-latex"] },
-                { module: "SlideCraft PowerPoint (.pptx)", cli: "slides", flags: ["--json"] },
-                { module: "SceneScript Fountain Screenplay", cli: "screenplay", flags: ["--json"] },
-                { module: "PressForge EPUB3", cli: "epub", flags: ["--json"] },
-                { module: "OmniSync 3-Way Merge", cli: "collab", flags: ["merge", "pack-review", "verify-review"] },
+                { module: "ScribeMind AI (67 Built-in Skills)", cli: "ai-skills", flags: ["list", "route", "run", "runtime-status", "--json"] },
+                { module: "SentinelScan Privacy / POPIA", cli: "privacy", flags: ["--json"] },
+                { module: "SentinelScan Phishing Guard", cli: "phishing-scan", flags: ["--json"] },
+                { module: "KeystoneLock Password Gate", cli: "gate", flags: ["status", "enable", "unlock", "lock", "disable"] },
+                { module: "KeystoneLock Encrypted Vault (v2 AEAD + v1)", cli: "vault", flags: ["seal", "--v2", "unseal", "inspect", "--json"] },
+                { module: "StrataSQL SQLite Read-Only", cli: "sql", flags: ["--json"] },
+                { module: "CellMatrix Spreadsheet Workbook", cli: "calc", flags: ["--json"] },
+                { module: "ChromaPlot Publication Charts", cli: "chart", flags: ["--json"] },
+                { module: "Tabularium Booktabs Tables", cli: "table", flags: ["--json"] },
+                { module: "NodeStream KNIME ETL DAG", cli: "etl", flags: ["--json"] },
+                { module: "InferLab Statistical Suite", cli: "stats", flags: ["--json"] },
+                { module: "Schematica SmartArt (9 Layouts)", cli: "smartart", flags: ["--json"] },
+                { module: "Schematica Mermaid SVG", cli: "mermaid", flags: ["--json"] },
+                { module: "PaperScope PDF Toolkit", cli: "pdf", flags: ["info", "merge", "split", "rotate", "stamp", "scrub"] },
+                { module: "BiblioDesk BibTeX / RIS / CSL", cli: "cite", flags: ["--json"] },
+                { module: "CodexPage OMML Math", cli: "omml", flags: ["to-omml", "to-latex"] },
+                { module: "PodiumStage PowerPoint (.pptx)", cli: "slides", flags: ["--json"] },
+                { module: "CueSheet Fountain Screenplay", cli: "screenplay", flags: ["--json"] },
+                { module: "Bookwright EPUB3", cli: "epub", flags: ["--json"] },
+                { module: "MirrorLink 3-Way Merge", cli: "collab", flags: ["merge", "pack-review", "verify-review"] },
                 { module: "SIL OFL Typography & 509 Symbols", cli: "typography", flags: ["--json"] },
-                { module: "FormCast 50-Template Library", cli: "templates", flags: ["list", "render", "mail-merge"] },
+                { module: "BlueprintShelf 50-Template Library", cli: "templates", flags: ["list", "render", "mail-merge"] },
                 { module: "Typst Modern Academic Typesetter", cli: "typst", flags: ["<input.md>", "--out <out.typ>", "--json"] },
-                { module: "CareKit Offline System Doctor & Bootstrapper", cli: "doctor", flags: ["--repair", "--dry-run", "--install-tex", "--setup-ai", "--confirm-download", "--json"] }
+                { module: "HealthBeacon Offline System Doctor & Bootstrapper", cli: "doctor", flags: ["--repair", "--dry-run", "--install-tex", "--setup-ai", "--confirm-download", "--json"] }
             ]);
         }
 
@@ -4779,7 +4779,7 @@
                 }
                 const readM = typeof computeLiveReadability === "function" ? computeLiveReadability(text) : null;
                 if (readM) {
-                    findings.push(`ProsePulse: ${readM.words} words, ${readM.sentences} sentence(s), Flesch ${readM.fre.toFixed(1)}, FK Grade ${readM.fkGrade.toFixed(1)}.`);
+                    findings.push(`CadenceMeter: ${readM.words} words, ${readM.sentences} sentence(s), Flesch ${readM.fre.toFixed(1)}, FK Grade ${readM.fkGrade.toFixed(1)}.`);
                 }
                 if (skill.id === "offline_runtime_and_ram_tuner") {
                     const estTokens = Math.max(1, Math.round(text.length / 4));
@@ -4789,7 +4789,7 @@
             } else if (skill.suite === "D") {
                 proposeSwap(/\bp\s*=\s*0(?:\.0+)?\b/i, "p < 0.001", "Exact p = 0 reported; replace with threshold inequality 'p < 0.001'.");
                 if (/\b(?:p\s*[<=>]|significant|auc|f1|recall|precision)\b/i.test(text) && !/\b95%\s*CI\b|\bconfidence interval\b/i.test(text)) {
-                    findings.push("StatLens: Quantitative metrics reported without a 95% confidence interval (CI) or effect size.");
+                    findings.push("InferLab: Quantitative metrics reported without a 95% confidence interval (CI) or effect size.");
                 }
                 const eqCount = (text.match(/\$\$[\s\S]*?\$\$|\\begin\{equation/g) || []).length;
                 findings.push(`Empirical Audit: ${wordCount} words scanned, ${eqCount} display equation(s) detected.`);
@@ -4798,17 +4798,17 @@
                 if (typeof scanTextForPrivacyAndSecrets === "function") {
                     const pRep = scanTextForPrivacyAndSecrets(text);
                     if (!pRep.clean) {
-                        findings.push(`ShieldScan Privacy Alert: ${pRep.findings.length} redacted finding(s) detected — sanitize before export.`);
+                        findings.push(`SentinelScan Privacy Alert: ${pRep.findings.length} redacted finding(s) detected — sanitize before export.`);
                     } else {
-                        findings.push("ShieldScan Privacy & POPIA De-ID: CLEAN (0 SA IDs, 0 personal paths, 0 leaked secrets).");
+                        findings.push("SentinelScan Privacy & POPIA De-ID: CLEAN (0 SA IDs, 0 personal paths, 0 leaked secrets).");
                     }
                 }
                 if (typeof scanTextForPhishingLinks === "function") {
                     const ph = scanTextForPhishingLinks(text);
-                    if (ph.length > 0) findings.push(`ShieldScan Phishing Guard: ${ph.length} suspicious link(s) flagged.`);
+                    if (ph.length > 0) findings.push(`SentinelScan Phishing Guard: ${ph.length} suspicious link(s) flagged.`);
                 }
                 if (/<<<<<<<|=======|>>>>>>>/.test(text)) {
-                    findings.push("ChronoDiff: Unresolved 3-way merge conflict marker detected.");
+                    findings.push("DeltaTrace: Unresolved 3-way merge conflict marker detected.");
                 }
                 comment = findings[0] || "Privacy, POPIA & governance pre-check clean.";
             } else if (skill.suite === "J") {
@@ -4816,7 +4816,7 @@
                     const sluglines = text.match(/^(?:INT\.|EXT\.|INT\/EXT\.)[^\n]*/gm) || [];
                     proposeSwap(/\b(?:WE SEE|CAMERA PANS|ANGLE ON)\b/i, "Action beat", "Directing-on-the-page camera cue detected; show visual action instead.");
                     const longActionLines = text.split("\n").filter((ln) => ln.length > 260);
-                    findings.push(`SceneScript Audit: ${sluglines.length} Fountain slugline(s) detected; ${longActionLines.length} dense action block(s) (>4 lines).`);
+                    findings.push(`CueSheet Audit: ${sluglines.length} Fountain slugline(s) detected; ${longActionLines.length} dense action block(s) (>4 lines).`);
                     if (sluglines.length === 0) {
                         findings.push("Missing standard Fountain slugline (e.g. INT. LOCATION - DAY).");
                     }
@@ -4864,7 +4864,7 @@
 
             const criticMarkup = (targetSpan && replacement && targetSpan !== replacement)
                 ? `{--${targetSpan}--}{++${replacement}++}`
-                : `{>>LocalMuse (${skill.name}): ${comment}<<}`;
+                : `{>>ScribeMind (${skill.name}): ${comment}<<}`;
 
             return { findings, targetSpan, replacement, comment, criticMarkup };
         }
@@ -4887,7 +4887,7 @@
                 const meta = LOCALMUSE_CONTEXT_MODULES.find((m) => m.id === cid);
                 if (!meta) return;
                 if (meta.id === "citevault" && typeof webZoteroRefs !== "undefined" && Array.isArray(webZoteroRefs)) {
-                    chunks.push(`[CiteVault: ${webZoteroRefs.length} refs]`);
+                    chunks.push(`[BiblioDesk: ${webZoteroRefs.length} refs]`);
                 } else if (meta.elId) {
                     const el = document.getElementById(meta.elId);
                     if (el) {
@@ -5092,7 +5092,7 @@
             if (action === "undo_critic") {
                 return undoLastLocalMuseApply();
             }
-            if (!res) return { ok: false, error: "No LocalMuse response available." };
+            if (!res) return { ok: false, error: "No ScribeMind response available." };
             const snippet = res.replacement || res.comment || res.summaryText || "";
             if (action === "copy") {
                 lmWebState.lastCopiedText = snippet;
@@ -5100,7 +5100,7 @@
                     navigator.clipboard.writeText(snippet).catch(() => {});
                 }
                 if (typeof showStudioToast === "function") {
-                    showStudioToast("Copied LocalMuse Output", "Copied response text to clipboard.");
+                    showStudioToast("Copied ScribeMind Output", "Copied response text to clipboard.");
                 }
                 return { ok: true, action: "copy", copied: snippet };
             }
@@ -5253,7 +5253,7 @@
                 comment: precheck.comment,
                 criticMarkup: precheck.criticMarkup,
                 runtimeStatus,
-                summaryText: `[LocalMuse · Suite ${primary.suite} · ${primary.name}] ${precheck.findings[0] || precheck.comment}`,
+                summaryText: `[ScribeMind · Suite ${primary.suite} · ${primary.name}] ${precheck.findings[0] || precheck.comment}`,
                 timestamp: new Date().toISOString()
             };
             lmWebState.lastRunResult = result;
@@ -5281,7 +5281,7 @@
             const prevValue = String(ta.value || "");
             const origText = opts.originalText !== undefined ? String(opts.originalText) : String((baseRun && baseRun.targetSpan) || "");
             const replText = opts.replacementText !== undefined ? String(opts.replacementText) : String((baseRun && baseRun.replacement) || "");
-            const skillName = (baseRun && baseRun.primarySkill && baseRun.primarySkill.name) || "LocalMuse";
+            const skillName = (baseRun && baseRun.primarySkill && baseRun.primarySkill.name) || "ScribeMind";
             const commentText = opts.comment !== undefined ? String(opts.comment) : String((baseRun && baseRun.comment) || "Editorial review note.");
 
             let appliedMarkup = "";
@@ -5298,7 +5298,7 @@
                 appliedMarkup = `{++${replText}++}`;
                 nextValue = prevValue ? `${prevValue}\n\n${appliedMarkup}` : appliedMarkup;
             } else {
-                appliedMarkup = `{>>LocalMuse (${skillName}): ${commentText}<<}`;
+                appliedMarkup = `{>>ScribeMind (${skillName}): ${commentText}<<}`;
                 nextValue = prevValue ? `${prevValue}\n\n${appliedMarkup}` : appliedMarkup;
             }
 
@@ -5322,7 +5322,7 @@
             }
             _lmSyncUndoButton();
             if (typeof setAutosaveStatus === "function") {
-                setAutosaveStatus(`● LocalMuse CriticMarkup Applied (${editorCtx.targetMode.toUpperCase()})`);
+                setAutosaveStatus(`● ScribeMind CriticMarkup Applied (${editorCtx.targetMode.toUpperCase()})`);
             }
             if (typeof showStudioToast === "function") {
                 showStudioToast("CriticMarkup Applied", `Inserted tracked edit from ${skillName} into ${editorCtx.targetMode.toUpperCase()} (Undo ready).`);
@@ -5339,7 +5339,7 @@
 
         function undoLastLocalMuseApply() {
             if (lmWebState.undoStack.length === 0) {
-                return { ok: false, error: "No LocalMuse CriticMarkup edits to undo.", remainingUndoCount: 0 };
+                return { ok: false, error: "No ScribeMind CriticMarkup edits to undo.", remainingUndoCount: 0 };
             }
             const snap = lmWebState.undoStack.pop();
             const ta = document.getElementById(snap.elId);
@@ -5357,7 +5357,7 @@
             }
             _lmSyncUndoButton();
             if (typeof setAutosaveStatus === "function") {
-                setAutosaveStatus(`● Undid LocalMuse Edit (${snap.targetMode.toUpperCase()})`);
+                setAutosaveStatus(`● Undid ScribeMind Edit (${snap.targetMode.toUpperCase()})`);
             }
             return {
                 ok: true,
@@ -5596,17 +5596,17 @@
 
             const parts = [];
             if (active === "editor") {
-                parts.push(`<span class="mw-tb-module-badge">InkFlow</span>`);
+                parts.push(`<span class="mw-tb-module-badge">VellumMark</span>`);
                 parts.push(_tbFontPickerHtml("markdown"));
                 parts.push(_tbBtn("tb_symbols", "Ω Symbols (509)", "markdown", "Open 14-Category 509-Symbol Picker"));
                 parts.push(_tbBtn("tb_code", "</> Code", "markdown", "Insert 10 pt Code Block"));
                 parts.push(_tbBtn("tb_math", "∑ Math", "markdown", "Insert Display Equation"));
                 parts.push(_tbBtn("tb_image", "🖼 Image", "markdown", "Insert Image with LOF Caption"));
                 parts.push(_tbBtn("tb_critic", "✎ CriticMarkup", "markdown", "Insert Tracked CriticMarkup Edit"));
-                parts.push(_tbBtn("tb_smartart", "✦ SmartArt", "markdown", "Open FlowSketch SmartArt Gallery"));
+                parts.push(_tbBtn("tb_smartart", "✦ SmartArt", "markdown", "Open Schematica SmartArt Gallery"));
                 parts.push(_tbBtn("tb_sync", "⇄ Sync 5 Views", "", "Sync active text across editors"));
             } else if (active === "latex") {
-                parts.push(`<span class="mw-tb-module-badge">Typeset Studio</span>`);
+                parts.push(`<span class="mw-tb-module-badge">TeXAtelier</span>`);
                 parts.push(_tbFontPickerHtml("latex"));
                 parts.push(_tbBtn("tb_symbols", "Ω Symbols (509)", "latex", "Insert LaTeX Symbol Command"));
                 parts.push(_tbBtn("tb_code", "{ } 10pt Code", "latex", "Insert lstlisting 10 pt Code Block"));
@@ -5616,7 +5616,7 @@
                 parts.push(_tbBtn("tb_critic", "✎ CriticMarkup", "latex", "Insert Tracked Comment"));
                 parts.push(_tbBtn("tb_fix_table", "⚡ Fix Table", "latex", "Auto-Correct LaTeX Table Alignment"));
             } else if (active === "docx") {
-                parts.push(`<span class="mw-tb-module-badge">Folio Canvas</span>`);
+                parts.push(`<span class="mw-tb-module-badge">CodexPage</span>`);
                 parts.push(_tbFontPickerHtml("docx"));
                 parts.push(_tbBtn("tb_symbols", "Ω Symbols (509)", "docx", "Insert Unicode Symbol"));
                 parts.push(_tbBtn("tb_code", "</> Code", "docx", "Insert 10 pt Code Block (w:sz=20)"));
@@ -5627,41 +5627,41 @@
                 parts.push(_tbBtn("tb_export_odt", "⬇ .odt", "docx", "Export LibreOffice (.odt)"));
             } else if (active === "datastudio") {
                 parts.push(`<span class="mw-tb-module-badge">Data · SQL · Charts</span>`);
-                parts.push(_tbBtn("tb_eval_calc", "ƒx Eval Calc", "", "Evaluate GridCalc Spreadsheet Formulas"));
+                parts.push(_tbBtn("tb_eval_calc", "ƒx Eval Calc", "", "Evaluate CellMatrix Spreadsheet Formulas"));
                 parts.push(_tbBtn("tb_run_sql", "▶ Run SQL", "", "Execute Offline Read-Only SQLite Query"));
                 parts.push(_tbBtn("tb_pivot", "🔀 Pivot & Stats", "", "Generate Pivot Summary & Statistics"));
-                parts.push(_tbBtn("tb_render_chart", "📊 Render Chart", "", "Render VectorPlot SVG Chart"));
+                parts.push(_tbBtn("tb_render_chart", "📊 Render Chart", "", "Render ChromaPlot SVG Chart"));
                 parts.push(_tbBtn("tb_goal_seek", "🎯 Goal Seek", "", "Run Numerical Goal Seek Solver"));
                 parts.push(_tbBtn("tb_data_latex", "⬇ LaTeX Table", "", "Export Booktabs LaTeX Table"));
                 parts.push(_tbBtn("tb_data_md", "⬇ MD Table", "", "Export Markdown Table"));
             } else if (active === "notebook") {
-                parts.push(`<span class="mw-tb-module-badge">LabBench Notebook</span>`);
+                parts.push(`<span class="mw-tb-module-badge">KernelPad Notebook</span>`);
                 parts.push(_tbBtn("tb_nb_js", "+ JS/Stat Cell", "javascript", "Add JavaScript / Statistics Cell"));
                 parts.push(_tbBtn("tb_nb_sql", "+ SQL Cell", "sql", "Add Offline SQL Cell"));
                 parts.push(_tbBtn("tb_nb_run_all", "▶ Run All Cells", "", "Execute All Notebook Cells"));
                 parts.push(_tbBtn("tb_nb_reset", "↺ Reset Kernel", "", "Reset Sandboxed Notebook Kernel"));
                 parts.push(_tbBtn("tb_nb_export", "⬇ Export .ipynb", "", "Export Jupyter .ipynb v4"));
             } else if (active === "knime") {
-                parts.push(`<span class="mw-tb-module-badge">DataLoom ETL</span>`);
+                parts.push(`<span class="mw-tb-module-badge">NodeStream ETL</span>`);
                 parts.push(_tbBtn("tb_knime_run", "▶ Run ETL DAG", "", "Run Visual Analytical DAG Pipeline"));
                 parts.push(_tbBtn("tb_knime_reset", "↺ Reset Nodes", "", "Reset DAG Execution State"));
                 parts.push(_tbBtn("tb_knime_export", "⬇ Export DAG .json", "", "Export Pipeline Definition JSON"));
-                parts.push(_tbBtn("tb_jump_tab", "📊 Open VectorPlot", "datastudio", "Switch to GridCalc & VectorPlot"));
+                parts.push(_tbBtn("tb_jump_tab", "📊 Open ChromaPlot", "datastudio", "Switch to CellMatrix & ChromaPlot"));
             } else if (active === "assetshelf") {
-                parts.push(`<span class="mw-tb-module-badge">TabulaPress · SmartArt</span>`);
-                parts.push(_tbBtn("tb_smartart", "✦ SmartArt (9)", "markdown", "Open 9-Layout FlowSketch SmartArt Gallery"));
+                parts.push(`<span class="mw-tb-module-badge">Tabularium · SmartArt</span>`);
+                parts.push(_tbBtn("tb_smartart", "✦ SmartArt (9)", "markdown", "Open 9-Layout Schematica SmartArt Gallery"));
                 parts.push(_tbBtn("tb_smart_diagrams", "⬡ Smart Diagrams", "markdown", "Open 7-Family MIT Smart Diagrams"));
                 parts.push(_tbBtn("tb_svg_annotator", "🎨 SVG Annotator", "", "Open Offline Vector SVG Annotator"));
                 parts.push(_tbBtn("tb_table_builder", "▦ Table Builder", "markdown", "Open Complex Booktabs Table Builder"));
             } else if (active === "slides") {
-                parts.push(`<span class="mw-tb-module-badge">SlideCraft</span>`);
+                parts.push(`<span class="mw-tb-module-badge">PodiumStage</span>`);
                 parts.push(_tbBtn("tb_slide_add", "+ Slide", "", "Add New Presentation Slide"));
                 parts.push(_tbBtn("tb_slide_dup", "⧉ Duplicate", "", "Duplicate Active Slide"));
-                parts.push(_tbBtn("tb_slide_sync", "⟳ Sync from MD", "", "Generate Slides from InkFlow Markdown"));
+                parts.push(_tbBtn("tb_slide_sync", "⟳ Sync from MD", "", "Generate Slides from VellumMark Markdown"));
                 parts.push(_tbBtn("tb_smartart", "✦ SmartArt", "slides", "Insert Vector SmartArt Diagram into Slide"));
                 parts.push(_tbBtn("tb_slide_export", "⬇ Export .pptx", "", "Export Native PowerPoint (.pptx)"));
             } else if (active === "zotero") {
-                parts.push(`<span class="mw-tb-module-badge">CiteVault</span>`);
+                parts.push(`<span class="mw-tb-module-badge">BiblioDesk</span>`);
                 parts.push(_tbBtn("tb_zot_dups", "🔍 Find Duplicates", "", "Scan Library for Duplicate References"));
                 parts.push(_tbBtn("tb_zot_merge", "🔀 Merge Dups", "", "Merge Duplicate Citations Safely"));
                 parts.push(_tbBtn("tb_zot_mendeley", "🧹 Mendeley Cleaner", "", "Repair Exported Mendeley BibTeX"));
@@ -5669,36 +5669,36 @@
                 parts.push(_tbBtn("tb_zot_ris", "⬇ Export .ris", "", "Export RIS Citation Exchange"));
                 parts.push(_tbBtn("tb_zot_csl", "⬇ CSL-JSON", "", "Export CSL-JSON Citations"));
             } else if (active === "chapters" || active === "corkboard" || active === "plottr" || active === "snowflake") {
-                const badgeMap = { chapters: "CastBook · Binder", corkboard: "QuillBinder", plottr: "ArcBoard", snowflake: "FractalPlan" };
+                const badgeMap = { chapters: "PersonaIndex · Binder", corkboard: "BookSpine", plottr: "ThreadLine", snowflake: "SeedOutline" };
                 parts.push(`<span class="mw-tb-module-badge">${escapeHtml(badgeMap[active] || "Binder")}</span>`);
                 if (active === "chapters") parts.push(_tbBtn("tb_decompose_latex", "☰ Decompose LaTeX", "", "Decompose Multi-File LaTeX Chapters"));
                 if (active === "snowflake") {
-                    parts.push(_tbBtn("tb_snow_next", "→ Next Step", "", "Advance FractalPlan Wizard Step"));
-                    parts.push(_tbBtn("tb_snow_sync", "⇄ Sync to Binder", "", "Sync FractalPlan Outline to Binder"));
+                    parts.push(_tbBtn("tb_snow_next", "→ Next Step", "", "Advance SeedOutline Wizard Step"));
+                    parts.push(_tbBtn("tb_snow_sync", "⇄ Sync to Binder", "", "Sync SeedOutline Outline to Binder"));
                 }
-                parts.push(_tbBtn("tb_jump_tab", "✎ InkFlow", "editor", "Open InkFlow Markdown Editor"));
-                parts.push(_tbBtn("tb_jump_tab", "⊞ QuillBinder", "corkboard", "Open Corkboard Cards"));
-                parts.push(_tbBtn("tb_jump_tab", "📈 ArcBoard", "plottr", "Open 2D Narrative Timeline"));
-                parts.push(_tbBtn("tb_jump_tab", "❄ FractalPlan", "snowflake", "Open 10-Step Story Architecture"));
-                parts.push(_tbBtn("tb_ai_suite", "✦ Narrative AI (J)", "J", "Open LocalMuse Fiction & Screenplay Suite J"));
+                parts.push(_tbBtn("tb_jump_tab", "✎ VellumMark", "editor", "Open VellumMark Markdown Editor"));
+                parts.push(_tbBtn("tb_jump_tab", "⊞ BookSpine", "corkboard", "Open Corkboard Cards"));
+                parts.push(_tbBtn("tb_jump_tab", "📈 ThreadLine", "plottr", "Open 2D Narrative Timeline"));
+                parts.push(_tbBtn("tb_jump_tab", "❄ SeedOutline", "snowflake", "Open 10-Step Story Architecture"));
+                parts.push(_tbBtn("tb_ai_suite", "✦ Narrative AI (J)", "J", "Open ScribeMind Fiction & Screenplay Suite J"));
             } else if (active === "diff") {
-                parts.push(`<span class="mw-tb-module-badge">ChronoDiff · Security</span>`);
-                parts.push(_tbBtn("tb_privacy", "🛡 Privacy Scan", "", "Run ShieldScan POPIA & Secret Pre-Flight"));
+                parts.push(`<span class="mw-tb-module-badge">DeltaTrace · Security</span>`);
+                parts.push(_tbBtn("tb_privacy", "🛡 Privacy Scan", "", "Run SentinelScan POPIA & Secret Pre-Flight"));
                 parts.push(_tbBtn("tb_phishing", "🎣 Phishing Guard", "", "Scan Links for Homograph / Phishing URLs"));
-                parts.push(_tbBtn("tb_ciphergate", "🔒 CipherGate", "", "Open PBKDF2-SHA256 Password Lock"));
-                parts.push(_tbBtn("tb_doctor", "🩺 CareKit Doctor", "", "Run Offline System Diagnostics"));
-                parts.push(_tbBtn("tb_ai_suite", "✦ Merge Mediator", "I", "Open LocalMuse Suite I Governance & Merge"));
+                parts.push(_tbBtn("tb_ciphergate", "🔒 KeystoneLock", "", "Open PBKDF2-SHA256 Password Lock"));
+                parts.push(_tbBtn("tb_doctor", "🩺 HealthBeacon Doctor", "", "Run Offline System Diagnostics"));
+                parts.push(_tbBtn("tb_ai_suite", "✦ Merge Mediator", "I", "Open ScribeMind Suite I Governance & Merge"));
             } else if (active === "ai") {
-                parts.push(`<span class="mw-tb-module-badge">LocalMuse AI · 67 Skills</span>`);
+                parts.push(`<span class="mw-tb-module-badge">ScribeMind AI · 67 Skills</span>`);
                 parts.push(_tbBtn("tb_ai_new", "＋ New Chat", "", "Clear Conversation & Start Fresh"));
                 parts.push(_tbBtn("tb_ai_watermarks", "🛡 Forensics & Humaniser", "", "Open 4-Layer AI Forensics, C2PA v2.5 & UK-English Humaniser Panel"));
                 parts.push(_tbBtn("tb_ai_context", "📎 Attach Context", "", "Toggle Attached Module Context Popover"));
                 parts.push(_tbBtn("tb_ai_builder", "✦ Build Prompt", "", "Toggle Inline Dynamic Prompt Constructor"));
                 parts.push(_tbBtn("tb_ai_cookbook", "/ Cookbook (36)", "", "Open 36-Prompt Suites A–K Cookbook"));
-                parts.push(_tbBtn("tb_ai_apply", "✨ Apply CriticMarkup", "", "Apply Last LocalMuse Suggestion as CriticMarkup"));
+                parts.push(_tbBtn("tb_ai_apply", "✨ Apply CriticMarkup", "", "Apply Last ScribeMind Suggestion as CriticMarkup"));
             } else {
                 parts.push(`<span class="mw-tb-module-badge">${escapeHtml(active)}</span>`);
-                parts.push(_tbBtn("tb_jump_tab", "✎ InkFlow", "editor", "Return to InkFlow Editor"));
+                parts.push(_tbBtn("tb_jump_tab", "✎ VellumMark", "editor", "Return to VellumMark Editor"));
             }
 
             ctxEl.innerHTML = parts.join("");
@@ -5940,7 +5940,7 @@
         }
 
         // =====================================================================
-        // 3-Tab ? Help Modal (Ask LocalMuse Help + 33-Prompt Cookbook & Builder
+        // 3-Tab ? Help Modal (Ask ScribeMind Help + 33-Prompt Cookbook & Builder
         // + Searchable Keyboard Shortcuts) — Zero dynamic inline onclick=
         // =====================================================================
 
@@ -5951,14 +5951,14 @@
                 keywords: ["hebrew", "ktav", "gveret", "levin", "solitreo", "rashi", "niqqud", "rtl", "font", "symbol", "509"],
                 preferredSkills: ["template_and_style_selector", "workspace_onboarding_coach"],
                 steps: [
-                    "Select Gveret Levin (Ashkenazi Cursive Ktav Yad), Solitreo (Sephardic Cursive), or Noto Rashi Hebrew from the SIL OFL 1.1 Font Picker on the InkFlow, Folio Canvas, or Typeset Studio taskbar — all 3 fonts load 100% offline.",
-                    "Use <span class=\"ktav-hebrew\" dir=\"rtl\">...</span>, <span class=\"solitreo-hebrew\" dir=\"rtl\">...</span>, or <span class=\"rashi-hebrew\" dir=\"rtl\">...</span> in Markdown/Word, or \\ktav{}, \\solitreo{}, \\rashi{} in Typeset Studio.",
+                    "Select Gveret Levin (Ashkenazi Cursive Ktav Yad), Solitreo (Sephardic Cursive), or Noto Rashi Hebrew from the SIL OFL 1.1 Font Picker on the VellumMark, CodexPage, or TeXAtelier taskbar — all 3 fonts load 100% offline.",
+                    "Use <span class=\"ktav-hebrew\" dir=\"rtl\">...</span>, <span class=\"solitreo-hebrew\" dir=\"rtl\">...</span>, or <span class=\"rashi-hebrew\" dir=\"rtl\">...</span> in Markdown/Word, or \\ktav{}, \\solitreo{}, \\rashi{} in TeXAtelier.",
                     "Click Ω Symbols (509) to insert all 32 Hebrew letters (incl. final Sofit forms) and full Niqqud marks across 14 unified categories."
                 ],
                 jumps: [
-                    { label: "Open InkFlow Font Picker", target: "tab:editor" },
+                    { label: "Open VellumMark Font Picker", target: "tab:editor" },
                     { label: "Open Ω Symbols (509)", target: "modal:symbols" },
-                    { label: "Open Typeset Studio", target: "tab:latex" }
+                    { label: "Open TeXAtelier", target: "tab:latex" }
                 ]
             },
             {
@@ -5972,9 +5972,9 @@
                     "Enter a Short Heading + Full Detailed Caption in Data Studio or Insert Image to emit \\caption[Short]{Full} (LaTeX), <!-- lof: Short --> (Markdown), and Word TC fields."
                 ],
                 jumps: [
-                    { label: "Open Typeset Studio", target: "tab:latex" },
+                    { label: "Open TeXAtelier", target: "tab:latex" },
                     { label: "Open Table Builder", target: "modal:table" },
-                    { label: "Open FlowSketch SmartArt", target: "modal:smartart" }
+                    { label: "Open Schematica SmartArt", target: "modal:smartart" }
                 ]
             },
             {
@@ -5984,76 +5984,76 @@
                 preferredSkills: ["template_and_style_selector", "folio_docx_and_print_layout_auditor"],
                 steps: [
                     "Use the Fixed Shared Taskbar button ⬇ Export Active (or 💾 Save) from any module to export the active tab directly to disk.",
-                    "In Folio Canvas, export native .docx or LibreOffice .odt with paginated A4/Letter preview and Track Changes redlines; in SlideCraft, export native .pptx.",
-                    "Before submitting or sharing, run ShieldScan Privacy Scan to ensure zero leaked paths, IDs, or credentials."
+                    "In CodexPage, export native .docx or LibreOffice .odt with paginated A4/Letter preview and Track Changes redlines; in PodiumStage, export native .pptx.",
+                    "Before submitting or sharing, run SentinelScan Privacy Scan to ensure zero leaked paths, IDs, or credentials."
                 ],
                 jumps: [
-                    { label: "Open Folio Canvas (.docx/.odt)", target: "tab:docx" },
-                    { label: "Open Typeset Studio (LaTeX)", target: "tab:latex" },
-                    { label: "Open SlideCraft (.pptx)", target: "tab:slides" }
+                    { label: "Open CodexPage (.docx/.odt)", target: "tab:docx" },
+                    { label: "Open TeXAtelier (LaTeX)", target: "tab:latex" },
+                    { label: "Open PodiumStage (.pptx)", target: "tab:slides" }
                 ]
             },
             {
                 id: "ciphergate_popia",
-                title: "CipherGate Password Lock & ShieldScan POPIA Privacy Audit",
+                title: "KeystoneLock Password Lock & SentinelScan POPIA Privacy Audit",
                 keywords: ["password", "lock", "ciphergate", "vault", "encrypt", "privacy", "popia", "phi", "secret", "shieldscan", "phishing"],
                 preferredSkills: ["project_health_safety_advisor", "privacy_phi_popia_deid_reviewer"],
                 steps: [
-                    "Click 🔒 CipherGate to protect your studio workspace client-side using PBKDF2-SHA256 (zero plaintext password stored).",
-                    "Click 🛡️ Privacy Scan (ShieldScan) to scan drafts offline for Luhn-valid South African IDs, clinical/sample identifiers, /home/ paths, and API keys.",
-                    "Use 🎣 ShieldScan Phishing Guard to flag deceptive Punycode/homograph links before publishing."
+                    "Click 🔒 KeystoneLock to protect your studio workspace client-side using PBKDF2-SHA256 (zero plaintext password stored).",
+                    "Click 🛡️ Privacy Scan (SentinelScan) to scan drafts offline for Luhn-valid South African IDs, clinical/sample identifiers, /home/ paths, and API keys.",
+                    "Use 🎣 SentinelScan Phishing Guard to flag deceptive Punycode/homograph links before publishing."
                 ],
                 jumps: [
-                    { label: "Open CipherGate Lock", target: "modal:ciphergate" },
-                    { label: "Run ShieldScan Privacy", target: "modal:privacy" },
-                    { label: "Open LocalMuse POPIA Audit", target: "workspace:localmuse" }
+                    { label: "Open KeystoneLock Lock", target: "modal:ciphergate" },
+                    { label: "Run SentinelScan Privacy", target: "modal:privacy" },
+                    { label: "Open ScribeMind POPIA Audit", target: "workspace:localmuse" }
                 ]
             },
             {
                 id: "local_ai_setup",
-                title: "LocalMuse 67-Skill Offline AI (Zero-LLM, mistral.rs & Ollama q8_0)",
+                title: "ScribeMind 67-Skill Offline AI (Zero-LLM, mistral.rs & Ollama q8_0)",
                 keywords: ["ai", "localmuse", "ollama", "mistral", "mistral.rs", "q8_0", "ram", "16gb", "smollm", "phi4", "offline", "cookbook", "slash", "prompt", "watermark", "c2pa", "forensics", "humanise", "humaniser"],
                 preferredSkills: ["offline_runtime_and_ram_tuner", "workspace_onboarding_coach"],
                 steps: [
-                    "Click ✦ LocalMuse AI on the shared taskbar to open the conversational workspace — all 67 Skills (Suites A–K, incl. C2PA v2.5 Forensics Playbook, 4-Layer AI Signature & Watermark Auditor, and UK-English Humaniser) run instantly in browser Zero-LLM mode (0 MB extra RAM).",
+                    "Click ✦ ScribeMind AI on the shared taskbar to open the conversational workspace — all 67 Skills (Suites A–K, incl. C2PA v2.5 Forensics Playbook, 4-Layer AI Signature & Watermark Auditor, and UK-English Humaniser) run instantly in browser Zero-LLM mode (0 MB extra RAM).",
                     "Type / in the bottom pill composer for live access to all 36 Cookbook prompts, click + Context to attach modules, or click ✦ Build for the inline Dynamic Prompt Constructor.",
-                    "On Desktop (8–16 GB RAM), LocalMuse cascades cleanly across loopback mistral.rs -> Ollama Turbo-Eco q8_0 (smollm2:1.7b / phi4-mini) -> Zero-LLM."
+                    "On Desktop (8–16 GB RAM), ScribeMind cascades cleanly across loopback mistral.rs -> Ollama Turbo-Eco q8_0 (smollm2:1.7b / phi4-mini) -> Zero-LLM."
                 ],
                 jumps: [
-                    { label: "Open LocalMuse AI", target: "workspace:localmuse" },
+                    { label: "Open ScribeMind AI", target: "workspace:localmuse" },
                     { label: "Open 36-Prompt Cookbook", target: "helptab:cookbook" },
-                    { label: "Open CareKit Doctor", target: "modal:doctor" }
+                    { label: "Open HealthBeacon Doctor", target: "modal:doctor" }
                 ]
             },
             {
                 id: "troubleshoot_carekit",
-                title: "Troubleshooting LaTeX Logs, Import Glitches & CareKit Doctor",
+                title: "Troubleshooting LaTeX Logs, Import Glitches & HealthBeacon Doctor",
                 keywords: ["troubleshoot", "error", "crash", "recover", "mojibake", "import", "carekit", "doctor", "diff", "merge", "conflict", "log"],
                 preferredSkills: ["cross_editor_format_troubleshooter", "import_migration_repair_advisor", "project_health_safety_advisor"],
                 steps: [
-                    "Open 🩺 CareKit Doctor to run offline self-diagnostics on storage quotas, fonts, sanitizers, and browser capabilities.",
-                    "Open ChronoDiff to inspect SHA-256 deduplicated snapshots or resolve 3-way merge conflict markers.",
-                    "Run LocalMuse's Cross-Editor Troubleshooter (/troubleshoot) or LaTeX Log Fixer (/latex-log) directly on error snippets."
+                    "Open 🩺 HealthBeacon Doctor to run offline self-diagnostics on storage quotas, fonts, sanitizers, and browser capabilities.",
+                    "Open DeltaTrace to inspect SHA-256 deduplicated snapshots or resolve 3-way merge conflict markers.",
+                    "Run ScribeMind's Cross-Editor Troubleshooter (/troubleshoot) or LaTeX Log Fixer (/latex-log) directly on error snippets."
                 ],
                 jumps: [
-                    { label: "Open CareKit Doctor", target: "modal:doctor" },
-                    { label: "Open ChronoDiff", target: "tab:diff" },
-                    { label: "Open LocalMuse Troubleshooter", target: "workspace:localmuse" }
+                    { label: "Open HealthBeacon Doctor", target: "modal:doctor" },
+                    { label: "Open DeltaTrace", target: "tab:diff" },
+                    { label: "Open ScribeMind Troubleshooter", target: "workspace:localmuse" }
                 ]
             },
             {
                 id: "data_sql_charts",
-                title: "Data Studio: GridCalc, QueryForge SQL, VectorPlot & LabBench",
+                title: "Data Studio: CellMatrix, StrataSQL SQL, ChromaPlot & KernelPad",
                 keywords: ["data", "sql", "sqlite", "spreadsheet", "gridcalc", "pivot", "chart", "plot", "vectorplot", "notebook", "labbench", "knime", "dataloom"],
                 preferredSkills: ["workspace_onboarding_coach", "sql_calc_notebook_copilot"],
                 steps: [
-                    "Switch to GridCalc & VectorPlot to evaluate spreadsheet formulas, run read-only SQLite queries, generate pivots, and render publication SVG charts.",
-                    "Use LabBench for sandboxed offline notebook cells (.ipynb v4) and DataLoom for visual ETL DAG workflows."
+                    "Switch to CellMatrix & ChromaPlot to evaluate spreadsheet formulas, run read-only SQLite queries, generate pivots, and render publication SVG charts.",
+                    "Use KernelPad for sandboxed offline notebook cells (.ipynb v4) and NodeStream for visual ETL DAG workflows."
                 ],
                 jumps: [
-                    { label: "Open GridCalc & VectorPlot", target: "tab:datastudio" },
-                    { label: "Open LabBench Notebook", target: "tab:notebook" },
-                    { label: "Open DataLoom ETL", target: "tab:knime" }
+                    { label: "Open CellMatrix & ChromaPlot", target: "tab:datastudio" },
+                    { label: "Open KernelPad Notebook", target: "tab:notebook" },
+                    { label: "Open NodeStream ETL", target: "tab:knime" }
                 ]
             }
         ]);
@@ -6091,14 +6091,14 @@
                     title: "Multi-Writer Web Studio Quick Mastery",
                     preferredSkills: ["workspace_onboarding_coach", "template_and_style_selector", "offline_runtime_and_ram_tuner"],
                     steps: [
-                        "Use the 2-Zone Taskbar right below the module tabs: the Left Shared Zone keeps Save, Undo, Redo, Ctrl+K Palette, Export Active, LocalMuse AI, and ? Help always in reach, while the Right Zone adapts to your active module.",
+                        "Use the 2-Zone Taskbar right below the module tabs: the Left Shared Zone keeps Save, Undo, Redo, Ctrl+K Palette, Export Active, ScribeMind AI, and ? Help always in reach, while the Right Zone adapts to your active module.",
                         "Explore Tab 2 (Prompt Cookbook & Builder) for 36 one-click prompts across Suites A–K (incl. C2PA v2.5 Forensics, AI Watermark Audit & UK-English Humaniser) and the live Dynamic Prompt Constructor.",
                         "Press ? anytime outside text boxes to open this 3-tab guide, or Ctrl+K to jump anywhere instantly."
                     ],
                     jumps: [
-                        { label: "Open LocalMuse AI", target: "workspace:localmuse" },
+                        { label: "Open ScribeMind AI", target: "workspace:localmuse" },
                         { label: "Open 36-Prompt Cookbook", target: "helptab:cookbook" },
-                        { label: "Open InkFlow Editor", target: "tab:editor" }
+                        { label: "Open VellumMark Editor", target: "tab:editor" }
                     ]
                 };
             }
@@ -6231,7 +6231,7 @@
                         `</div>` +
                         `<div style="font-size:0.72rem; color:var(--text-muted); line-height:1.4;">${escapeHtml(item.prompt)}</div>` +
                         `<div class="mw-cb-card-actions">` +
-                        `<button type="button" class="mw-lm-msg-action" data-mw-cb-action="run" data-mw-cb-id="${escapeHtml(item.id)}">▶ Run in LocalMuse</button>` +
+                        `<button type="button" class="mw-lm-msg-action" data-mw-cb-action="run" data-mw-cb-id="${escapeHtml(item.id)}">▶ Run in ScribeMind</button>` +
                         `<button type="button" class="mw-lm-msg-action" data-mw-cb-action="load" data-mw-cb-id="${escapeHtml(item.id)}">✦ Load in Builder</button>` +
                         `<button type="button" class="mw-lm-msg-action" data-mw-cb-action="copy" data-mw-cb-id="${escapeHtml(item.id)}">📋 Copy</button>` +
                         `</div>` +
@@ -6378,7 +6378,7 @@
                                 navigator.clipboard.writeText(built).catch(() => {});
                             }
                             if (typeof showStudioToast === "function") {
-                                showStudioToast("Constructed Prompt Copied", "Ready to paste into LocalMuse.");
+                                showStudioToast("Constructed Prompt Copied", "Ready to paste into ScribeMind.");
                             }
                         }
                     }

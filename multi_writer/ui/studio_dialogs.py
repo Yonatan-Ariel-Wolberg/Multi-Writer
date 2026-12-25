@@ -2,20 +2,20 @@
 Multi-Writer — Studio Shell: Secondary Editorial Panes & Modal Dialogs
 ==============================================================================
 Module:       multi_writer.ui.studio_dialogs
-Layer:        Desktop UI — FractalPlan / ArcBoard / ProsePulse / StyleGuard
+Layer:        Desktop UI — SeedOutline / ThreadLine / CadenceMeter / Orthograph
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`os`, `datetime`); `multi_writer.core.*`,
               `multi_writer.ui.headless_qt`
 
 Purpose:
     Houses cohesive secondary panes and editorial dialogs modularized out of
-    `main_window.py`: FractalPlan wizard, Dual Split Editor, Knowledge Graph,
-    ArcBoard Chronology Timeline, ProsePulse Word Frequency & Deadline
-    Scheduler, Review Comments, and StyleGuard Readability Linter dialogs.
+    `main_window.py`: SeedOutline wizard, Dual Split Editor, Knowledge Graph,
+    ThreadLine Chronology Timeline, CadenceMeter Word Frequency & Deadline
+    Scheduler, Review Comments, and Orthograph Readability Linter dialogs.
 
 Security & Rootless Invariants:
     - Strictly offline, LGPLv3 `PySide6`-first via `headless_qt` stubs with
-      SafeLedger atomic persistence for all dialog saves.
+      AnchorWAL atomic persistence for all dialog saves.
 
 Key Exports:
     - `SnowflakeWizardDialog`, `DualSplitEditorPane`, `KnowledgeGraphDialog`,

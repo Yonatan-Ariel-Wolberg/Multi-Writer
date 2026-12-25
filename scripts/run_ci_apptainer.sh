@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — CareKit: Rootless Apptainer Local CI Container Runner
+# Multi-Writer — HealthBeacon: Rootless Apptainer Local CI Container Runner
 # ==============================================================================
 # Script:       scripts/run_ci_apptainer.sh
-# Layer / Role: Local CI & Verification — CareKit
+# Layer / Role: Local CI & Verification — HealthBeacon
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: bash, apptainer (or singularity), ci/multiwriter-ci.def
 #

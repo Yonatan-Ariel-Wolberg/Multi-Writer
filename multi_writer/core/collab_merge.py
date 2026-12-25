@@ -1,16 +1,16 @@
 """
-Multi-Writer — OmniSync & ChronoDiff: Zero-Cloud Multi-Author Collaboration
+Multi-Writer — MirrorLink & DeltaTrace: Zero-Cloud Multi-Author Collaboration
 ==============================================================================
 Module:       multi_writer.core.collab_merge
-Layer:        Core — OmniSync / ChronoDiff / CipherGate
+Layer:        Core — MirrorLink / DeltaTrace / KeystoneLock
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (dataclasses, datetime, difflib, hashlib, hmac, io,
               json, os, re, secrets, time, typing, zipfile);
               multi_writer.core.{logging_utils,recovery,vault_privacy}
 
 Purpose:
-    Provides three 100% offline, zero-cloud co-authoring primitives for InkFlow,
-    OmniSync, and ChronoDiff:
+    Provides three 100% offline, zero-cloud co-authoring primitives for VellumMark,
+    MirrorLink, and DeltaTrace:
       1. `three_way_merge_markdown(...)`: paragraph-level diff3 merge that
          automatically combines non-overlapping and convergent edits cleanly
          while emitting explicit CriticMarkup conflict blocks
@@ -19,9 +19,9 @@ Purpose:
       2. Signed & optionally encrypted offline review bundles (`.mwreview`):
          `export_review_bundle(...)`, `verify_review_bundle(...)`, and
          `import_and_merge_review_bundle(...)` package `manifest.json`
-         (ProofSeal SHA-256 digests + canonical bundle seal), `manuscript.md`,
+         (HashReceipt SHA-256 digests + canonical bundle seal), `manuscript.md`,
          and `review_notes.json` inside a ZIP archive optionally wrapped by
-         CipherGate (`ProjectVault` `.mwvault` / `MWVAULT1`).
+         KeystoneLock (`ProjectVault` `.mwvault` / `MWVAULT1`).
       3. `LanPairingSession`: PIN-paired local LAN co-authoring session with
          CSPRNG 6-digit pairing PIN, PBKDF2-HMAC-SHA256 ephemeral key
          derivation, domain-separated HMAC subkeys, replay/skew guards, and
@@ -93,11 +93,11 @@ class ReviewBundleError(ValueError):
 
 
 class ReviewBundleTamperError(ReviewBundleError):
-    """Raised when a `.mwreview` ProofSeal SHA-256 integrity verification fails."""
+    """Raised when a `.mwreview` HashReceipt SHA-256 integrity verification fails."""
 
 
 # ---------------------------------------------------------------------------
-# 1. Paragraph-Level 3-Way Merge (ChronoDiff)
+# 1. Paragraph-Level 3-Way Merge (DeltaTrace)
 # ---------------------------------------------------------------------------
 
 
@@ -745,10 +745,10 @@ def export_review_bundle(
     iterations: int = ProjectVault.PBKDF2_ITERATIONS,
 ) -> Dict[str, Any]:
     """
-    Create a ProofSeal SHA-256 signed (and optionally `.mwvault`-encrypted) `.mwreview` bundle.
+    Create a HashReceipt SHA-256 signed (and optionally `.mwvault`-encrypted) `.mwreview` bundle.
 
     ZIP members:
-      - `manifest.json`     : ProofSeal SHA-256 digests, reviewer metadata, UTC timestamp, bundle seal
+      - `manifest.json`     : HashReceipt SHA-256 digests, reviewer metadata, UTC timestamp, bundle seal
       - `manuscript.md`     : Reviewer's edited Markdown text
       - `review_notes.json` : Structured margin comments & tracked changes
     """
@@ -827,7 +827,7 @@ def verify_review_bundle(
     password: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Decrypt (if needed) and strictly verify every ProofSeal SHA-256 digest in a `.mwreview` bundle.
+    Decrypt (if needed) and strictly verify every HashReceipt SHA-256 digest in a `.mwreview` bundle.
 
     Raises `ReviewBundleTamperError` or `ReviewBundleError` fail-closed on any mismatch.
     """
@@ -879,13 +879,13 @@ def verify_review_bundle(
 
     digests = manifest.get("digests")
     if not isinstance(digests, dict):
-        raise ReviewBundleTamperError("Missing ProofSeal `digests` table in manifest.", error_code="MW-E007")
+        raise ReviewBundleTamperError("Missing HashReceipt `digests` table in manifest.", error_code="MW-E007")
 
     # Reject any extra unsigned archive members AND verify every signed member via constant-time compare
     non_manifest_members = {k for k in members.keys() if k != "manifest.json"}
     if set(digests.keys()) != non_manifest_members:
         raise ReviewBundleTamperError(
-            "ProofSeal member mismatch: bundle archive entries do not match signed manifest.",
+            "HashReceipt member mismatch: bundle archive entries do not match signed manifest.",
             error_code="MW-E007",
         )
 
@@ -898,7 +898,7 @@ def verify_review_bundle(
         actual_hex = _sha256_hex(members[member_name])
         if not hmac.compare_digest(actual_hex, expected_hex.lower()):
             raise ReviewBundleTamperError(
-                f"ProofSeal SHA-256 mismatch on {member_name!r}: bundle has been tampered with.",
+                f"HashReceipt SHA-256 mismatch on {member_name!r}: bundle has been tampered with.",
                 error_code="MW-E007",
             )
 
@@ -908,7 +908,7 @@ def verify_review_bundle(
     computed_seal = _compute_bundle_seal(reviewer, created_at, {k: str(v).lower() for k, v in digests.items()})
     if not expected_seal or not hmac.compare_digest(computed_seal, expected_seal):
         raise ReviewBundleTamperError(
-            "ProofSeal bundle digest verification failed: manifest metadata was altered.",
+            "HashReceipt bundle digest verification failed: manifest metadata was altered.",
             error_code="MW-E007",
         )
 
@@ -943,7 +943,7 @@ def import_and_merge_review_bundle(
     remote_label: Optional[str] = None,
 ) -> ReviewBundleMergeResult:
     """
-    Verify every ProofSeal SHA-256 hash inside `bundle_path` (decrypting if needed)
+    Verify every HashReceipt SHA-256 hash inside `bundle_path` (decrypting if needed)
     and execute a paragraph-level 3-way merge against `base_md` and `current_md`.
     """
     verified = verify_review_bundle(bundle_path, password=password)
@@ -1035,7 +1035,7 @@ class LanPairingSession:
     @staticmethod
     def _derive_key(pin: str, salt: bytes, iterations: int) -> bytes:
         # Domain-prefix the PBKDF2 salt so LAN pairing keys cannot collide with
-        # CipherGate vault keys even if an author reuses a secret across subsystems.
+        # KeystoneLock vault keys even if an author reuses a secret across subsystems.
         return hashlib.pbkdf2_hmac(
             "sha256",
             pin.encode("utf-8"),

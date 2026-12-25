@@ -1,5 +1,5 @@
 """
-Multi-Writer — Typeset Studio & Folio Canvas: Dual-Engine PDF <-> `.docx` Compiler
+Multi-Writer — TeXAtelier & CodexPage: Dual-Engine PDF <-> `.docx` Compiler
 ==============================================================================
 Module:       multiwriter.compiler
 Layer:        Dual-Engine Compiler — Orchestrator

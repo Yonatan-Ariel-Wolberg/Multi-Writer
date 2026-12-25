@@ -1,6 +1,6 @@
 """
 Red-Team Round 11 — Web Studio LaTeX Parity (RT11-C1/H1/H2), 2-Zone Taskbar,
-Modern LocalMuse Pill Composer & 3-Tab AI Help Modal Regression Suite
+Modern ScribeMind Pill Composer & 3-Tab AI Help Modal Regression Suite
 =============================================================================
 Tests freshly assembled Web Studio HTML (`scripts.build_web_studio.assemble_web_studio()`)
 inside Node.js `vm` with strict execution timeouts (`timeout: 1000` ms) PLUS
@@ -23,13 +23,13 @@ the upgraded Desktop PySide6 3-Tab `ShortcutCheatSheetDialog`:
       * Fixed shared left zone + dynamic right contextual zone across all 15 views,
         SIL OFL fonts incl. `Gveret Levin`, `Solitreo`, `Noto Rashi Hebrew`,
         `Ω Symbols (509)`, and ZERO dynamic inline `on*=` attributes.
-  - Modern Gemini/Claude/ChatGPT/Grok-Style LocalMuse UI (`#mw-lm-pill-composer`):
+  - Modern Gemini/Claude/ChatGPT/Grok-Style ScribeMind UI (`#mw-lm-pill-composer`):
       * Attached module context chips, live `/` 33-prompt Slash Cookbook popup,
         inline `✦ Build` constructor strip, chat cards with per-message Apply
         CriticMarkup/Undo/Insert/Append/Copy footer, and 100% XSS escaping.
   - 3-Tab `? Help` Modal (`openWebShortcutCheatSheet`) & Desktop PySide6
     `ShortcutCheatSheetDialog` (`multi_writer/ui/shortcut_cheatsheet.py`):
-      * Tab 1 Ask LocalMuse Help (Suite A App Mastery + 6 Quick Chips + 1-Click Jumps),
+      * Tab 1 Ask ScribeMind Help (Suite A App Mastery + 6 Quick Chips + 1-Click Jumps),
         Tab 2 33-Prompt Cookbook (Suites A–K) & Dynamic Builder,
         Tab 3 Searchable Keyboard Shortcuts, plus 85/85 `#test-suite` PASS!
 """
@@ -252,7 +252,7 @@ function runTimed(label, fnSource) {
 
 
 class TestRt11SecurityAndUxWebStudio(unittest.TestCase):
-    """RT11-C1/H1/H2 Web Parity + 2-Zone Taskbar + Modern LocalMuse + 3-Tab Help Modal suite."""
+    """RT11-C1/H1/H2 Web Parity + 2-Zone Taskbar + Modern ScribeMind + 3-Tab Help Modal suite."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -557,7 +557,7 @@ console.log(JSON.stringify({
   cookbookTotal: allCookbook.length,
   suiteCounts,
   ctx2,
-  chipsHasCiteVault: chipsHtml.includes('CiteVault'),
+  chipsHasCiteVault: chipsHtml.includes('BiblioDesk'),
   slashAllLen: slashAll.length,
   slashHumIds: slashHum.map(x => x.id),
   slashXssEscaped: slashXssHtml.includes('&lt;img') && !slashXssHtml.includes('<img'),
@@ -633,9 +633,9 @@ const quickQueries = [
   'How do I insert equations, booktabs tables, and LOF/LOT short captions?',
   'How do I write with Cursive Hebrew Ktav (Gveret Levin), Solitreo, or Noto Rashi Hebrew?',
   'How do I export my manuscript to Word (.docx), PDF, Overleaf LaTeX, or PowerPoint?',
-  'How do I password-lock my project with CipherGate and run a ShieldScan POPIA privacy check?',
+  'How do I password-lock my project with KeystoneLock and run a SentinelScan POPIA privacy check?',
   'How do I configure local offline AI with mistral.rs or Ollama Turbo-Eco q8_0 on 16 GB RAM?',
-  'How do I troubleshoot LaTeX compile errors, import mojibake, or run CareKit Doctor?',
+  'How do I troubleshoot LaTeX compile errors, import mojibake, or run HealthBeacon Doctor?',
 ];
 const quickResults = quickQueries.map(q => {
   const r = ctx.runWebLocalMuseHelpQuery(q);
@@ -1034,7 +1034,7 @@ class TestDesktop3TabHelpCookbookShortcutsDialog(unittest.TestCase):
             self.assertEqual(dlg.tabs.currentIndex(), 0)
             self.assertEqual(len(dlg.quick_help_buttons), 6)
 
-            # Tab 1: Ask LocalMuse Help
+            # Tab 1: Ask ScribeMind Help
             h_res = dlg.ask_localmuse_help("How do I use Gveret Levin Ktav Hebrew font?")
             self.assertEqual(h_res["topic_id"], "hebrew_fonts")
             self.assertIn("Gveret Levin", dlg.help_output.toPlainText())

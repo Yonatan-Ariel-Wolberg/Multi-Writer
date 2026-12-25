@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — Typeset Studio: LaTeX AST Parser, Layout & Safe Macro Expander
+Multi-Writer — TeXAtelier: LaTeX AST Parser, Layout & Safe Macro Expander
 ==============================================================================
 Module:       multiwriter.parser.latex_ast
-Layer:        Dual-Engine Compiler — Typeset Studio LaTeX AST Engine
+Layer:        Dual-Engine Compiler — TeXAtelier LaTeX AST Engine
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`hashlib`, `re`, `dataclasses`);
               `multiwriter.parser.{bib_resolver,math_extractor}`

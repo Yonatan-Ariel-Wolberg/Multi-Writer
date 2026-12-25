@@ -1,6 +1,6 @@
 """
-Wave N2 Cross-OS Verification, Zero-LLM LocalMuse Fallback, CareKit --guide,
-and Web Studio FlowSketch SmartArt Visual Gallery Tests.
+Wave N2 Cross-OS Verification, Zero-LLM ScribeMind Fallback, HealthBeacon --guide,
+and Web Studio Schematica SmartArt Visual Gallery Tests.
 """
 
 from __future__ import annotations
@@ -247,7 +247,7 @@ class TestCrossOsMacosDarwinLiveBranchAndScripts(unittest.TestCase):
 
 
 class TestZeroLlmLocalMuseFallbackAndCareKitGuide(unittest.TestCase):
-    """Verify deterministic zero-LLM editorial audit and CareKit --guide."""
+    """Verify deterministic zero-LLM editorial audit and HealthBeacon --guide."""
 
     def test_zero_llm_editorial_audit_offline_with_zero_ollama(self) -> None:
         from multi_writer.ai.offline_ai import LocalAIConfig, OfflineAIEngine, run_zero_llm_editorial_audit
@@ -437,7 +437,7 @@ class TestZeroLlmLocalMuseFallbackAndCareKitGuide(unittest.TestCase):
 
 
 class TestWebStudioFlowSketchSmartArtAndGuardrails(unittest.TestCase):
-    """Verify FlowSketch 9-layout SmartArt modal, >=80 #test-suite tests & strict code guardrails."""
+    """Verify Schematica 9-layout SmartArt modal, >=80 #test-suite tests & strict code guardrails."""
 
     def test_web_studio_flowsketch_9_layouts_4_palettes_4_targets_and_81_tests_in_node(self) -> None:
         from scripts.build_web_studio import assemble_web_studio, audit_assembled_html
@@ -460,7 +460,7 @@ class TestWebStudioFlowSketchSmartArtAndGuardrails(unittest.TestCase):
             "getWaveN2SmartArtTestDefs",
             "test-row-81",
         ):
-            self.assertIn(token, assembled_html, f"Assembled Web Studio missing FlowSketch token {token!r}")
+            self.assertIn(token, assembled_html, f"Assembled Web Studio missing Schematica token {token!r}")
 
         node_bin = _find_node_binary()
         if not node_bin:
@@ -581,7 +581,7 @@ console.log(JSON.stringify({
                 text=True,
                 timeout=45,
             )
-            self.assertEqual(proc.returncode, 0, f"Node FlowSketch probe failed:\n{proc.stderr}\n{proc.stdout}")
+            self.assertEqual(proc.returncode, 0, f"Node Schematica probe failed:\n{proc.stderr}\n{proc.stdout}")
             data = json.loads(proc.stdout.strip().splitlines()[-1])
             self.assertGreaterEqual(data["totalTestCount"], 80)
             self.assertEqual(data["totalTestCount"], 81)

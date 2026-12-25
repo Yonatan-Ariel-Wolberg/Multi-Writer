@@ -1,5 +1,5 @@
 """
-Multi-Writer — CareKit: Qt Accessibility Metadata & Coverage Audit Engine
+Multi-Writer — HealthBeacon: Qt Accessibility Metadata & Coverage Audit Engine
 ==============================================================================
 Module:       multi_writer.ui.accessibility
 Layer:        Desktop UI — Accessibility & Screen-Reader Compliance

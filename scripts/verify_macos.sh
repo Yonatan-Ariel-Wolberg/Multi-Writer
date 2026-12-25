@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — CareKit: macOS One-Command Self-Certification Verifier
+# Multi-Writer — HealthBeacon: macOS One-Command Self-Certification Verifier
 # ==============================================================================
 # Script:       scripts/verify_macos.sh
-# Layer / Role: Verification & Operations — CareKit / CipherGate / SafeLedger
+# Layer / Role: Verification & Operations — HealthBeacon / KeystoneLock / AnchorWAL
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: bash, python3 (>= 3.9 stdlib), mktemp, uname, grep
 #
@@ -13,9 +13,9 @@
 #     1. Host OS & Python >= 3.9 runtime + SQLite PRAGMA & PBKDF2 availability
 #     2. install.sh --dry-run (isolated temp HOME + custom prefix, 0 mutations)
 #     3. uninstall.sh --dry-run (sentinel file verified untouched)
-#     4. CipherGate (600k PBKDF2-HMAC-SHA256, RFC 5869 HKDF-SHA256 Test Case 1,
+#     4. KeystoneLock (600k PBKDF2-HMAC-SHA256, RFC 5869 HKDF-SHA256 Test Case 1,
 #        ProjectVault roundtrip + 1-bit tamper rejection, ProjectPasswordGate)
-#     5. SafeLedger WAL mid-write crash injection & bit-exact rollback check
+#     5. AnchorWAL WAL mid-write crash injection & bit-exact rollback check
 #     6. uninstaller_gui.py --cli --dry-run --json contract check
 #
 # Security & Rootless Invariants:
@@ -237,7 +237,7 @@ else
 fi
 
 # ----------------------------------------------------------------------
-# Check 4: CipherGate (600k PBKDF2-HMAC-SHA256 + RFC 5869 HKDF + Tamper)
+# Check 4: KeystoneLock (600k PBKDF2-HMAC-SHA256 + RFC 5869 HKDF + Tamper)
 # ----------------------------------------------------------------------
 CIPHER_OUT=""
 if CIPHER_OUT="$(MW_REPO_ROOT="$REPO_ROOT" PYTHONDONTWRITEBYTECODE=1 "$PYTHON_BIN" -B - <<'PYEOF' 2>&1
@@ -264,7 +264,7 @@ assert ProjectPasswordGate.PBKDF2_ITERATIONS == 600_000
 subkeys = derive_domain_subkeys(b"M" * 32, salt=b"S" * 16)
 assert len({subkeys["encryption_key"], subkeys["mac_key"], subkeys["verifier_key"]}) == 3
 
-payload = b"Multi-Writer macOS CipherGate Self-Certification Payload"
+payload = b"Multi-Writer macOS KeystoneLock Self-Certification Payload"
 blob = ProjectVault.encrypt_bytes(payload, "MacCert!StrongPass2026", iterations=600_000)
 assert ProjectVault.decrypt_bytes(blob, "MacCert!StrongPass2026") == payload
 tampered = bytearray(blob)
@@ -287,11 +287,11 @@ PYEOF
 )"; then
     record_check "ciphergate_600k_pbkdf2_hkdf" "true" "600k PBKDF2 + RFC 5869 HKDF + vault roundtrip & 1-bit tamper check + ProjectPasswordGate passed."
 else
-    record_check "ciphergate_600k_pbkdf2_hkdf" "false" "CipherGate verification failed: ${CIPHER_OUT}"
+    record_check "ciphergate_600k_pbkdf2_hkdf" "false" "KeystoneLock verification failed: ${CIPHER_OUT}"
 fi
 
 # ----------------------------------------------------------------------
-# Check 5: SafeLedger WAL Crash-Recovery Test
+# Check 5: AnchorWAL WAL Crash-Recovery Test
 # ----------------------------------------------------------------------
 WAL_OUT=""
 if WAL_OUT="$(MW_REPO_ROOT="$REPO_ROOT" PYTHONDONTWRITEBYTECODE=1 "$PYTHON_BIN" -B - <<'PYEOF' 2>&1
@@ -301,7 +301,7 @@ from multi_writer.core.recovery import WalProjectTransaction, WalTransactionErro
 
 with tempfile.TemporaryDirectory() as td:
     chap = os.path.join(td, "chapter1.md")
-    original = "# macOS SafeLedger Baseline\nExact pre-crash bytes.\n"
+    original = "# macOS AnchorWAL Baseline\nExact pre-crash bytes.\n"
     with open(chap, "w", encoding="utf-8") as fh:
         fh.write(original)
 
@@ -322,9 +322,9 @@ with tempfile.TemporaryDirectory() as td:
 print("OK")
 PYEOF
 )"; then
-    record_check "safeledger_wal_crash_recovery" "true" "SafeLedger WAL crash injection rolled back bit-for-bit cleanly."
+    record_check "safeledger_wal_crash_recovery" "true" "AnchorWAL WAL crash injection rolled back bit-for-bit cleanly."
 else
-    record_check "safeledger_wal_crash_recovery" "false" "SafeLedger WAL test failed: ${WAL_OUT}"
+    record_check "safeledger_wal_crash_recovery" "false" "AnchorWAL WAL test failed: ${WAL_OUT}"
 fi
 
 # ----------------------------------------------------------------------

@@ -1,16 +1,16 @@
 """
-Multi-Writer — SafeLedger: SHA-256 Verified Project Backup & Restore Engine
+Multi-Writer — AnchorWAL: SHA-256 Verified Project Backup & Restore Engine
 ==============================================================================
 Module:       multi_writer.core.project_backup
-Layer:        Core — SafeLedger Storage & Backup
+Layer:        Core — AnchorWAL Storage & Backup
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (hashlib, json, os, pathlib, shutil,
               tempfile, zipfile, datetime)
 
 Purpose:
     Creates atomic, tamper-evident portable `.mwbackup.zip` archives of a full
-    Multi-Writer project (manuscripts, snapshots, figures, CiteVault bibs,
-    LocalMuse custom skills, reviews, ArcBoard/CastBook, and Data Studio state)
+    Multi-Writer project (manuscripts, snapshots, figures, BiblioDesk bibs,
+    ScribeMind custom skills, reviews, ThreadLine/PersonaIndex, and Data Studio state)
     with a SHA-256 `BACKUP_MANIFEST.json`, plus fail-closed verification and
     one-click restore.
 

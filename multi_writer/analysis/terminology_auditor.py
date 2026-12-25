@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — StyleGuard: Cross-Chapter Terminology, Acronym & Label Auditor
+Multi-Writer — Orthograph: Cross-Chapter Terminology, Acronym & Label Auditor
 ==============================================================================
 Module:       multi_writer.analysis.terminology_auditor
-Layer:        Analysis — StyleGuard
+Layer:        Analysis — Orthograph
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (collections, re, typing);
               `multi_writer.core.logging_utils`

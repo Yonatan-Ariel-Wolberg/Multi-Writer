@@ -2,8 +2,8 @@
  * Multi-Writer Web Studio — Typography, 509-Symbol & Smart Diagram Catalogs
  * ============================================================================
  * Module:       web_studio/src/wave_k_catalogs.js
- * Layer / Role: Web Studio (Static Frozen Catalogs for InkFlow / Typeset Studio
- *               / Folio Canvas / SlideCraft / FlowSketch / StyleGuard)
+ * Layer / Role: Web Studio (Static Frozen Catalogs for VellumMark / TeXAtelier
+ *               / CodexPage / PodiumStage / Schematica / Orthograph)
  * License:      MIT — Commercial-Safe, Rootless Open Source
  * Dependencies: Browser ES2020+ (zero external CDNs, zero runtime side effects)
  *
@@ -12,8 +12,8 @@
  *   Web Studio editors: SIL OFL 1.1 commercial-safe font stacks (including
  *   Hebrew, Rashi & Cursive Ktav/Solitreo scripts), 8–72 pt typography scale,
  *   38 code-block language specifications (10 pt monospace), 509 cross-editor
- *   symbols across 14 categories (incl. Hebrew & Niqqud), 7 FlowSketch diagram
- *   families, SlideCraft transitions, and UK/US StyleGuard spelling pairs.
+ *   symbols across 14 categories (incl. Hebrew & Niqqud), 7 Schematica diagram
+ *   families, PodiumStage transitions, and UK/US Orthograph spelling pairs.
  *
  * Security & Rootless Invariants:
  *   - Pure frozen data definitions: zero network access, zero dynamic code

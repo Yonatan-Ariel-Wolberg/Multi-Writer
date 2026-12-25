@@ -1,17 +1,17 @@
 """
-Multi-Writer — VectorPlot & TabulaPress: Figure & Table Asset Shelf Dock
+Multi-Writer — ChromaPlot & Tabularium: Figure & Table Asset Shelf Dock
 ==============================================================================
 Module:       multi_writer.data_studio.asset_shelf
-Layer:        Data Studio — VectorPlot / TabulaPress Asset Tray
+Layer:        Data Studio — ChromaPlot / Tabularium Asset Tray
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; optional LGPLv3 `PySide6` via `ui.qt_compat`
 
 Purpose:
     Provides the persistent project-scoped sidebar tray
     (`FigureTableAssetShelfDock`) and JSON registry manager
-    (`ShelfAssetManager`) for VectorPlot figures, FlowSketch diagrams, and
-    TabulaPress tables with 1-click insertion into InkFlow, Typeset Studio,
-    and Folio Canvas.
+    (`ShelfAssetManager`) for ChromaPlot figures, Schematica diagrams, and
+    Tabularium tables with 1-click insertion into VellumMark, TeXAtelier,
+    and CodexPage.
 
 Security & Rootless Invariants:
     - Persists `assets_shelf.json` atomically (`os.fsync` + `os.replace`) and

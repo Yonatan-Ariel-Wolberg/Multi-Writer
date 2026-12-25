@@ -1,13 +1,13 @@
 """
-Unified FormCast 50-Template Superset & LocalMuse 65-Skill Specialist Router Test Suite
+Unified BlueprintShelf 50-Template Superset & ScribeMind 65-Skill Specialist Router Test Suite
 =======================================================================================
 Verifies:
-  1. `TemplateLibrary`: full 50-template Fiction & Non-Fiction FormCast superset
+  1. `TemplateLibrary`: full 50-template Fiction & Non-Fiction BlueprintShelf superset
      preserving all 35 original templates plus 15 new superset templates across all
      5 categories (18 Academic, 7 Technical, 9 Fiction, 7 Non-Fiction, 9 Professional),
-     synchronized Markdown/LaTeX/QuillBinder scaffolds, 5-mode rendering, balanced
+     synchronized Markdown/LaTeX/BookSpine scaffolds, 5-mode rendering, balanced
      LaTeX environments/braces, clean diagnostics, and `MultiWriterProject` scaffolding.
-  2. `LocalMuse` 65-skill catalog (`Suites A–K`): all 60 existing skills intact plus
+  2. `ScribeMind` 65-skill catalog (`Suites A–K`): all 60 existing skills intact plus
      5 new Suite K domain-specialist document-type coaches (`< 220` tokens each),
      canonical aliases, deterministic offline pre-check defect detection, and #1
      Auto-Skill Router accuracy on matching prompts & document contexts.
@@ -169,7 +169,7 @@ def _count_binder_text_nodes(nodes, tester: unittest.TestCase, tid: str) -> int:
 
 
 class TestFormCast50TemplateSuperset(unittest.TestCase):
-    """Validates all 50 FormCast templates, category counts, LaTeX/Markdown/QuillBinder parity, and search."""
+    """Validates all 50 BlueprintShelf templates, category counts, LaTeX/Markdown/BookSpine parity, and search."""
 
     def test_all_50_templates_unique_and_preserve_original_35(self):
         all_templates = TemplateLibrary.get_all_templates()
@@ -278,7 +278,7 @@ class TestFormCast50TemplateSuperset(unittest.TestCase):
                 with self.subTest(template_id=tid):
                     proj_dir = os.path.join(tmp_root, f"proj_{tid}")
                     proj = MultiWriterProject(proj_dir)
-                    proj.initialize_new(title=f"FormCast {tid}", template=tid)
+                    proj.initialize_new(title=f"BlueprintShelf {tid}", template=tid)
                     try:
                         root_names = {
                             proj.items[r].title.strip().lower()

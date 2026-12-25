@@ -185,7 +185,7 @@ def _emit_error(
 
 
 def _enforce_rootless_cli(as_json: bool = False) -> Optional[int]:
-    """Enforce rootless, unprivileged user-space execution (matching CareKit Doctor)."""
+    """Enforce rootless, unprivileged user-space execution (matching HealthBeacon Doctor)."""
     from multi_writer.core.doctor import PrivilegedExecutionError, enforce_rootless_unprivileged
 
     try:
@@ -615,11 +615,11 @@ def tex_cache_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 1. `pdf` (PageLens -> multi_writer.references.pdf_toolkit)
+# 1. `pdf` (PaperScope -> multi_writer.references.pdf_toolkit)
 # ==============================================================================
 
 def pdf_command(args: argparse.Namespace) -> int:
-    """PageLens PDF toolkit: info, merge, split, rotate, stamp, annotate, scrub, extract-text."""
+    """PaperScope PDF toolkit: info, merge, split, rotate, stamp, annotate, scrub, extract-text."""
     from multi_writer.references import pdf_toolkit as pt
 
     as_json = _as_json(args)
@@ -828,11 +828,11 @@ def pdf_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 2. `smartart` (FlowSketch -> multi_writer.export.flowsketch_smartart)
+# 2. `smartart` (Schematica -> multi_writer.export.flowsketch_smartart)
 # ==============================================================================
 
 def smartart_command(args: argparse.Namespace) -> int:
-    """FlowSketch SmartArt: list 9 vector layouts/palettes or render SVG diagrams."""
+    """Schematica SmartArt: list 9 vector layouts/palettes or render SVG diagrams."""
     from multi_writer.export.flowsketch_smartart import (
         list_smartart_layouts,
         list_smartart_palettes,
@@ -847,7 +847,7 @@ def smartart_command(args: argparse.Namespace) -> int:
         if as_json:
             _emit_json(payload)
         else:
-            print(f"FlowSketch SmartArt Layouts ({len(layouts)}):")
+            print(f"Schematica SmartArt Layouts ({len(layouts)}):")
             for lay in layouts:
                 print(f"  - {lay['id']:<20} ({lay['category']}): {lay['name']} — {lay['description']}")
             print(f"Palettes ({len(palettes)}): {', '.join(palettes)}")
@@ -871,6 +871,34 @@ def smartart_command(args: argparse.Namespace) -> int:
         height=int(args.height) if args.height is not None else None,
     )
     out_written = _write_text_file(args.output, svg) if args.output else None
+    pdf_written = None
+    png_written = None
+    if getattr(args, "pdf", None) or getattr(args, "png", None):
+        import tempfile
+        from multiwriter.docx_engine.svg_vector import convert_svg_to_pdf, rasterize_svg_to_png
+
+        svg_src = out_written
+        tmp_svg_ctx = None
+        if not svg_src:
+            tmp_svg_ctx = tempfile.TemporaryDirectory(prefix="mw_smartart_vec_")
+            svg_src = os.path.join(tmp_svg_ctx.name, "smartart.svg")
+            with open(svg_src, "w", encoding="utf-8") as sfh:
+                sfh.write(svg)
+        try:
+            if getattr(args, "pdf", None):
+                ok_pdf = convert_svg_to_pdf(svg_src, args.pdf, allow_native_fallback=True)
+                if not ok_pdf:
+                    raise RuntimeError(f"Failed rendering SmartArt vector PDF to {args.pdf}")
+                pdf_written = os.path.abspath(args.pdf)
+            if getattr(args, "png", None):
+                ok_png = rasterize_svg_to_png(svg_src, args.png, dpi=int(getattr(args, "dpi", 600) or 600))
+                if not ok_png:
+                    raise RuntimeError(f"Failed rasterizing SmartArt PNG to {args.png}")
+                png_written = os.path.abspath(args.png)
+        finally:
+            if tmp_svg_ctx is not None:
+                tmp_svg_ctx.cleanup()
+
     payload = {
         "ok": True,
         "layout": args.layout,
@@ -878,6 +906,8 @@ def smartart_command(args: argparse.Namespace) -> int:
         "title": args.title or "",
         "svg_bytes": len(svg.encode("utf-8")),
         "output": out_written,
+        "pdf_output": pdf_written,
+        "png_output": png_written,
         "svg": svg,
     }
     if as_json:
@@ -890,11 +920,11 @@ def smartart_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 3. `mermaid` (FlowSketch -> multi_writer.export.mermaid_renderer)
+# 3. `mermaid` (Schematica -> multi_writer.export.mermaid_renderer)
 # ==============================================================================
 
 def mermaid_command(args: argparse.Namespace) -> int:
-    """FlowSketch Mermaid: inspect or render Mermaid diagrams to standalone SVG/PNG."""
+    """Schematica Mermaid: inspect or render Mermaid diagrams to standalone SVG/PNG."""
     from multi_writer.export.mermaid_renderer import MermaidRenderer
 
     as_json = _as_json(args)
@@ -922,11 +952,32 @@ def mermaid_command(args: argparse.Namespace) -> int:
         out_written = None
 
     png_written = None
+    pdf_written = None
     if args.png:
         if not out_written:
             raise ValueError("--png requires -o/--output <file.svg> as the intermediate SVG path.")
         MermaidRenderer.svg_to_png(out_written, args.png, dpi=int(args.dpi))
         png_written = os.path.abspath(args.png)
+
+    if getattr(args, "pdf", None):
+        import tempfile
+        from multiwriter.docx_engine.svg_vector import convert_svg_to_pdf
+
+        svg_src = out_written
+        tmp_mm_ctx = None
+        if not svg_src:
+            tmp_mm_ctx = tempfile.TemporaryDirectory(prefix="mw_mermaid_vec_")
+            svg_src = os.path.join(tmp_mm_ctx.name, "mermaid.svg")
+            with open(svg_src, "w", encoding="utf-8") as sfh:
+                sfh.write(svg)
+        try:
+            ok_pdf = convert_svg_to_pdf(svg_src, args.pdf, allow_native_fallback=True)
+            if not ok_pdf:
+                raise RuntimeError(f"Failed rendering Mermaid vector PDF to {args.pdf}")
+            pdf_written = os.path.abspath(args.pdf)
+        finally:
+            if tmp_mm_ctx is not None:
+                tmp_mm_ctx.cleanup()
 
     payload = {
         "ok": True,
@@ -935,6 +986,7 @@ def mermaid_command(args: argparse.Namespace) -> int:
         "inspection": info,
         "svg_bytes": len(svg.encode("utf-8")),
         "output": out_written,
+        "pdf_output": pdf_written,
         "png_output": png_written,
         "svg": svg,
     }
@@ -948,11 +1000,11 @@ def mermaid_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 4. `templates` (FormCast -> template_library & docx_export.render_mail_merge)
+# 4. `templates` (BlueprintShelf -> template_library & docx_export.render_mail_merge)
 # ==============================================================================
 
 def templates_command(args: argparse.Namespace) -> int:
-    """FormCast Template Library: list, render, and mail-merge across 50 templates."""
+    """BlueprintShelf Template Library: list, render, and mail-merge across 50 templates."""
     from multi_writer.core.template_library import TemplateLibrary
 
     as_json = _as_json(args)
@@ -982,7 +1034,7 @@ def templates_command(args: argparse.Namespace) -> int:
         if as_json:
             _emit_json(payload)
         else:
-            print(f"FormCast Templates ({len(serialized)}):")
+            print(f"BlueprintShelf Templates ({len(serialized)}):")
             for t in serialized:
                 print(f"  - {t['id']:<30} [{t['category']}] {t['name']}")
         return 0
@@ -1076,11 +1128,11 @@ def templates_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 5. `vector-scale` & `dpi-check` (VectorPlot -> vector_scale_presets)
+# 5. `vector-scale` & `dpi-check` (ChromaPlot -> vector_scale_presets)
 # ==============================================================================
 
 def vector_scale_command(args: argparse.Namespace) -> int:
-    """VectorPlot physical media presets (Business Card -> ISO A0) & SVG optical legibility."""
+    """ChromaPlot physical media presets (Business Card -> ISO A0) & SVG optical legibility."""
     from multi_writer.data_studio.vector_scale_presets import (
         audit_svg_optical_legibility,
         get_medium_preset,
@@ -1095,7 +1147,7 @@ def vector_scale_command(args: argparse.Namespace) -> int:
         if as_json:
             _emit_json(payload)
         else:
-            print(f"VectorPlot Physical Media Presets ({len(presets)}):")
+            print(f"ChromaPlot Physical Media Presets ({len(presets)}):")
             for p in presets:
                 print(
                     f"  - {p['medium_id']:<20} {p['width_mm']:>6.1f}x{p['height_mm']:<6.1f} mm  "
@@ -1144,7 +1196,7 @@ def vector_scale_command(args: argparse.Namespace) -> int:
 
 
 def dpi_check_command(args: argparse.Namespace) -> int:
-    """VectorPlot effective raster DPI checker against physical media floors."""
+    """ChromaPlot effective raster DPI checker against physical media floors."""
     from multi_writer.data_studio.vector_scale_presets import check_effective_raster_dpi
 
     as_json = _as_json(args)
@@ -1179,11 +1231,11 @@ def dpi_check_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 6. `stats` (StatLens -> multi_writer.data_studio.stat_engine)
+# 6. `stats` (InferLab -> multi_writer.data_studio.stat_engine)
 # ==============================================================================
 
 def stats_command(args: argparse.Namespace) -> int:
-    """StatLens: descriptive, Welch t-test, correlation, OLS, ANOVA, PCA, VIF."""
+    """InferLab: descriptive, Welch t-test, correlation, OLS, ANOVA, PCA, VIF."""
     from multi_writer.data_studio import stat_engine as se
 
     as_json = _as_json(args)
@@ -1358,11 +1410,11 @@ def stats_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 7. `sql` (QueryForge -> multi_writer.data_studio.sql_studio)
+# 7. `sql` (StrataSQL -> multi_writer.data_studio.sql_studio)
 # ==============================================================================
 
 def sql_command(args: argparse.Namespace) -> int:
-    """QueryForge: strictly read-only SQL against .sqlite/.db/.csv/.tsv/.json."""
+    """StrataSQL: strictly read-only SQL against .sqlite/.db/.csv/.tsv/.json."""
     from multi_writer.data_studio.sql_studio import OfflineSqlEngine
 
     as_json = _as_json(args)
@@ -1446,7 +1498,7 @@ def sql_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 8. `etl` (DataLoom -> multi_writer.data_studio.knime_pipeline)
+# 8. `etl` (NodeStream -> multi_writer.data_studio.knime_pipeline)
 # ==============================================================================
 
 def _parse_filter_expr(expr: str) -> Tuple[str, str, Any]:
@@ -1460,7 +1512,7 @@ def _parse_filter_expr(expr: str) -> Tuple[str, str, Any]:
 
 
 def etl_command(args: argparse.Namespace) -> int:
-    """DataLoom: KNIME-style CSV/TSV filter, mutate, deduplicate, select, and aggregate pipeline."""
+    """NodeStream: KNIME-style CSV/TSV filter, mutate, deduplicate, select, and aggregate pipeline."""
     from multi_writer.data_studio.knime_pipeline import (
         ColumnFilterNode,
         GroupByAggregatorNode,
@@ -1469,7 +1521,7 @@ def etl_command(args: argparse.Namespace) -> int:
 
     as_json = _as_json(args)
     ds = _load_tabular_dataset(args.input)
-    pipe = KnimePipeline(name="CLI DataLoom Pipeline")
+    pipe = KnimePipeline(name="CLI NodeStream Pipeline")
     pipe.set_source(ds)
 
     for cast_spec in args.cast or []:
@@ -1539,7 +1591,7 @@ def etl_command(args: argparse.Namespace) -> int:
     if as_json:
         _emit_json(payload)
     else:
-        print(f"DataLoom ETL: {in_rows} -> {out_rows} rows, columns={out_ds.columns}")
+        print(f"NodeStream ETL: {in_rows} -> {out_rows} rows, columns={out_ds.columns}")
         if out_written:
             print(f"[SUCCESS] Wrote ETL output -> {out_written}")
         if recipe_text:
@@ -1548,11 +1600,11 @@ def etl_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 9. `calc` (GridCalc -> calc_workbook & xlsx_export)
+# 9. `calc` (CellMatrix -> calc_workbook & xlsx_export)
 # ==============================================================================
 
 def calc_command(args: argparse.Namespace) -> int:
-    """GridCalc: spreadsheet formula evaluation and .xlsx/.ods/.csv/.tsv export."""
+    """CellMatrix: spreadsheet formula evaluation and .xlsx/.ods/.csv/.tsv export."""
     from multi_writer.data_studio.calc_workbook import CalcWorkbook
     from multi_writer.data_studio.xlsx_export import XlsxExporter
 
@@ -1622,7 +1674,7 @@ def calc_command(args: argparse.Namespace) -> int:
     if as_json:
         _emit_json(payload)
     else:
-        print(f"GridCalc Sheet '{sheet.name}' ({payload['rows']}x{payload['cols']}):")
+        print(f"CellMatrix Sheet '{sheet.name}' ({payload['rows']}x{payload['cols']}):")
         for row in matrix:
             print("  " + "\t".join("" if v is None else str(v) for v in row))
         if args.eval:
@@ -1633,11 +1685,11 @@ def calc_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 10. `table` (TabulaPress -> multi_writer.data_studio.table_exporter)
+# 10. `table` (Tabularium -> multi_writer.data_studio.table_exporter)
 # ==============================================================================
 
 def table_command(args: argparse.Namespace) -> int:
-    """TabulaPress: export CSV/TSV/JSON to Booktabs LaTeX, Markdown, CSV, TSV, HTML, DOCX, XLSX."""
+    """Tabularium: export CSV/TSV/JSON to Booktabs LaTeX, Markdown, CSV, TSV, HTML, DOCX, XLSX."""
     from multi_writer.data_studio.table_exporter import TableExporter, TableFormatSpec
 
     as_json = _as_json(args)
@@ -1738,11 +1790,11 @@ def table_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 11. `chart` (VectorPlot -> multi_writer.data_studio.publication_plotter)
+# 11. `chart` (ChromaPlot -> multi_writer.data_studio.publication_plotter)
 # ==============================================================================
 
 def chart_command(args: argparse.Namespace) -> int:
-    """VectorPlot: publication-grade SVG/PDF/PNG chart generation."""
+    """ChromaPlot: publication-grade SVG/PDF/PNG chart generation."""
     from multi_writer.data_studio.publication_plotter import (
         PublicationPlotConfig,
         PublicationPlotterEngine,
@@ -1752,7 +1804,7 @@ def chart_command(args: argparse.Namespace) -> int:
     as_json = _as_json(args)
     if not PublicationPlotterEngine.is_available():
         return _emit_error(
-            "Matplotlib backend unavailable for VectorPlot chart rendering.",
+            "Matplotlib backend unavailable for ChromaPlot chart rendering.",
             as_json=as_json,
             code="PLOTTER_UNAVAILABLE",
             exit_code=1,
@@ -1863,11 +1915,11 @@ def chart_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 12. `ai-skills` (LocalMuse -> multi_writer.ai.{skills,offline_ai})
+# 12. `ai-skills` (ScribeMind -> multi_writer.ai.{skills,offline_ai})
 # ==============================================================================
 
 def ai_skills_command(args: argparse.Namespace) -> int:
-    """LocalMuse AI Skills: list, route, run, and inspect Turbo-Eco q8_0 runtime status."""
+    """ScribeMind AI Skills: list, route, run, and inspect Turbo-Eco q8_0 runtime status."""
     from multi_writer.ai import offline_ai as oa
     from multi_writer.ai import skills as sk
 
@@ -1885,7 +1937,7 @@ def ai_skills_command(args: argparse.Namespace) -> int:
         if as_json:
             _emit_json(payload)
         else:
-            print(f"LocalMuse Skills ({len(serialized)} across {len(suites)} suites):")
+            print(f"ScribeMind Skills ({len(serialized)} across {len(suites)} suites):")
             for s in serialized:
                 print(f"  - [{s.get('suite', '?')}] {s['skill_id']:<42} {s.get('name', '')}")
         return 0
@@ -1904,7 +1956,7 @@ def ai_skills_command(args: argparse.Namespace) -> int:
         if as_json:
             _emit_json(payload)
         else:
-            print(f"Top-{len(routed)} Routed LocalMuse Skills:")
+            print(f"Top-{len(routed)} Routed ScribeMind Skills:")
             for r in routed:
                 print(f"  - [{r.get('suite')}] {r['skill_id']} (score={r.get('score')}): {r.get('reason')}")
         return 0
@@ -1918,7 +1970,7 @@ def ai_skills_command(args: argparse.Namespace) -> int:
             found = sk.get_skill(args.skill, project_root=args.project_root)
             if found is None:
                 return _emit_error(
-                    f"Unknown LocalMuse skill_id: {args.skill}",
+                    f"Unknown ScribeMind skill_id: {args.skill}",
                     as_json=as_json,
                     code="SKILL_NOT_FOUND",
                     exit_code=1,
@@ -1975,7 +2027,7 @@ def ai_skills_command(args: argparse.Namespace) -> int:
             _emit_json(payload)
         else:
             print(
-                f"LocalMuse Runtime Status: backend={backend.get('backend')} | "
+                f"ScribeMind Runtime Status: backend={backend.get('backend')} | "
                 f"Turbo-Eco KV Cache={turbo.get('OLLAMA_KV_CACHE_TYPE')} | "
                 f"FlashAttn={turbo.get('OLLAMA_FLASH_ATTENTION')} | "
                 f"num_ctx={turbo.get('num_ctx')} | rootless={turbo.get('rootless')}"
@@ -2222,7 +2274,7 @@ def c2pa_probe_command(args: argparse.Namespace) -> int:
         _emit_json(res)
     else:
         print(
-            f"LocalMuse C2PA v2.5 Provenance Probe ({res['source']}): "
+            f"ScribeMind C2PA v2.5 Provenance Probe ({res['source']}): "
             f"status={res['status']}, container={res['container_format']}, "
             f"detected={res['c2pa_detected']}, bytes={res['bytes_inspected']}"
         )
@@ -2244,7 +2296,7 @@ def c2pa_probe_command(args: argparse.Namespace) -> int:
 
 
 def watermark_command(args: argparse.Namespace) -> int:
-    """LocalMuse 4-layer AI forensics, Unicode obfuscation hygiene & optional C2PA v2.5 asset probe."""
+    """ScribeMind 4-layer AI forensics, Unicode obfuscation hygiene & optional C2PA v2.5 asset probe."""
     as_json = _as_json(args)
     asset_path = getattr(args, "asset", None)
     if asset_path and not os.path.isfile(asset_path):
@@ -2286,7 +2338,7 @@ def watermark_command(args: argparse.Namespace) -> int:
     else:
         abstain_lbl = "ABSTAINED (<min-words)" if res.get("abstained") else f"hygiene={res.get('clarity_hygiene_score')}"
         print(
-            f"LocalMuse 4-Layer AI Forensics & Unicode Hygiene Audit ({src_label}): "
+            f"ScribeMind 4-Layer AI Forensics & Unicode Hygiene Audit ({src_label}): "
             f"unicode_hygiene={res['watermark_count']}, ai_signatures={res['ai_signature_count']}, "
             f"rewrites={res['rewrite_count']}, status={abstain_lbl}"
         )
@@ -2311,7 +2363,7 @@ def watermark_command(args: argparse.Namespace) -> int:
 
 
 def humanise_command(args: argparse.Namespace) -> int:
-    """LocalMuse UK-English De-AI / Anti-Slop Humaniser & Layer 2 Unicode cleaner (clarity only)."""
+    """ScribeMind UK-English De-AI / Anti-Slop Humaniser & Layer 2 Unicode cleaner (clarity only)."""
     as_json = _as_json(args)
     text, src_label = _read_text_input(args.input, args.text, label="text")
     min_words = int(getattr(args, "min_words", 60) or 60)
@@ -2330,7 +2382,7 @@ def humanise_command(args: argparse.Namespace) -> int:
         _emit_json(res)
     else:
         print(
-            f"LocalMuse Humaniser [{args.locale}] ({src_label}): "
+            f"ScribeMind Humaniser [{args.locale}] ({src_label}): "
             f"unicode_hygiene={res['watermark_count']}, ai_signatures={res['ai_signature_count']}, "
             f"rewrites={res['rewrite_count']}"
         )
@@ -2350,11 +2402,11 @@ def humanise_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 14. `lint` (StyleGuard -> readability_linter, grammar, writing_quality)
+# 14. `lint` (Orthograph -> readability_linter, grammar, writing_quality)
 # ==============================================================================
 
 def lint_command(args: argparse.Namespace) -> int:
-    """StyleGuard: spelling, grammar, readability, and writing quality audit (default en-GB)."""
+    """Orthograph: spelling, grammar, readability, and writing quality audit (default en-GB)."""
     from multi_writer.analysis.grammar import OfflineGrammarChecker
     from multi_writer.analysis.readability_linter import ReadabilityStyleLinter
     from multi_writer.analysis.writing_quality import WritingQualityEngine
@@ -2415,7 +2467,7 @@ def lint_command(args: argparse.Namespace) -> int:
     else:
         r = payload["readability"]
         print(
-            f"StyleGuard [{locale} / {payload['style_profile']}] ({src_label}): "
+            f"Orthograph [{locale} / {payload['style_profile']}] ({src_label}): "
             f"score={payload['score']} ({payload['grade']}) | words={r['word_count']} | "
             f"FRE={r['flesch_reading_ease']} | FK={r['flesch_kincaid_grade']} | issues={issue_total}"
         )
@@ -2428,11 +2480,11 @@ def lint_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 15. `privacy` (ShieldScan -> multi_writer.core.vault_privacy)
+# 15. `privacy` (SentinelScan -> multi_writer.core.vault_privacy)
 # ==============================================================================
 
 def privacy_command(args: argparse.Namespace) -> int:
-    """ShieldScan: privacy, PHI, PII, and secret preflight scanner."""
+    """SentinelScan: privacy, PHI, PII, and secret preflight scanner."""
     from multi_writer.core.vault_privacy import PrivacyPreflightScanner
 
     as_json = _as_json(args)
@@ -2467,11 +2519,11 @@ def privacy_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 16. `phishing-scan` (ShieldScan -> multi_writer.core.vault_privacy)
+# 16. `phishing-scan` (SentinelScan -> multi_writer.core.vault_privacy)
 # ==============================================================================
 
 def phishing_scan_command(args: argparse.Namespace) -> int:
-    """ShieldScan: URL, link, and document scam/phishing homograph scanner."""
+    """SentinelScan: URL, link, and document scam/phishing homograph scanner."""
     from multi_writer.core.vault_privacy import scan_phishing_and_scam_links
 
     as_json = _as_json(args)
@@ -2536,18 +2588,18 @@ def phishing_scan_command(args: argparse.Namespace) -> int:
     if as_json:
         _emit_json(payload)
     else:
-        print(f"ShieldScan Phishing Audit: status={status} | files={files_scanned} | findings={len(findings)}")
+        print(f"SentinelScan Phishing Audit: status={status} | files={files_scanned} | findings={len(findings)}")
         for f in findings:
             print(f"  [{f.get('severity', 'HIGH')}] {f.get('category')} ({f.get('url', '')}): {f.get('reason', '')}")
     return 0 if passed else 1
 
 
 # ==============================================================================
-# 17. `gate` (CipherGate -> multi_writer.core.vault_privacy.ProjectPasswordGate)
+# 17. `gate` (KeystoneLock -> multi_writer.core.vault_privacy.ProjectPasswordGate)
 # ==============================================================================
 
 def gate_command(args: argparse.Namespace) -> int:
-    """CipherGate: passphrase gating (status, enable, unlock, lock, disable)."""
+    """KeystoneLock: passphrase gating (status, enable, unlock, lock, disable)."""
     from multi_writer.core.vault_privacy import ProjectPasswordGate, ProjectVault, VaultError
 
     as_json = _as_json(args)
@@ -2590,16 +2642,16 @@ def gate_command(args: argparse.Namespace) -> int:
     if as_json:
         _emit_json(payload)
     else:
-        print(f"CipherGate [{action}] {args.project_dir}: {json.dumps(res, sort_keys=True, default=str)}")
+        print(f"KeystoneLock [{action}] {args.project_dir}: {json.dumps(res, sort_keys=True, default=str)}")
     return 0
 
 
 # ==============================================================================
-# 18. `vault` (CipherGate -> VaultV2 MWVAULT2 AEAD + transparent v1 compatibility)
+# 18. `vault` (KeystoneLock -> VaultV2 MWVAULT2 AEAD + transparent v1 compatibility)
 # ==============================================================================
 
 def vault_command(args: argparse.Namespace) -> int:
-    """CipherGate Vault: seal (v2 AEAD / v1), unseal (v1+v2), and inspect encrypted vaults."""
+    """KeystoneLock Vault: seal (v2 AEAD / v1), unseal (v1+v2), and inspect encrypted vaults."""
     from multi_writer.core.vault_privacy import ProjectVault, VaultError
     from multi_writer.security.vault_v2 import VaultV2
 
@@ -2671,16 +2723,16 @@ def vault_command(args: argparse.Namespace) -> int:
     if as_json:
         _emit_json(payload)
     else:
-        print(f"[SUCCESS] CipherGate Vault [{action}]: {json.dumps(payload, sort_keys=True, default=str)}")
+        print(f"[SUCCESS] KeystoneLock Vault [{action}]: {json.dumps(payload, sort_keys=True, default=str)}")
     return 0
 
 
 # ==============================================================================
-# 19. `collab` (OmniSync -> multi_writer.core.collab_merge)
+# 19. `collab` (MirrorLink -> multi_writer.core.collab_merge)
 # ==============================================================================
 
 def collab_command(args: argparse.Namespace) -> int:
-    """OmniSync: 3-way paragraph merge and .mwreview bundle packing/verification."""
+    """MirrorLink: 3-way paragraph merge and .mwreview bundle packing/verification."""
     from multi_writer.core import collab_merge as cm
 
     as_json = _as_json(args)
@@ -2706,7 +2758,7 @@ def collab_command(args: argparse.Namespace) -> int:
                 _emit_json(payload)
             else:
                 print(
-                    f"OmniSync 3-Way Merge: conflicts={res_dict['conflict_count']} | "
+                    f"MirrorLink 3-Way Merge: conflicts={res_dict['conflict_count']} | "
                     f"auto_local={res_dict['auto_merged_local']} | auto_remote={res_dict['auto_merged_remote']}"
                 )
                 if out_written:
@@ -2767,7 +2819,7 @@ def collab_command(args: argparse.Namespace) -> int:
 
 
 # ==============================================================================
-# 20. `cite` (alias `bibtex`) (CiteVault -> multi_writer.references.manager)
+# 20. `cite` (alias `bibtex`) (BiblioDesk -> multi_writer.references.manager)
 # ==============================================================================
 
 def _load_references_into_manager(paths: Sequence[str], *, clean_mendeley: bool = False) -> Any:
@@ -2792,7 +2844,7 @@ def _load_references_into_manager(paths: Sequence[str], *, clean_mendeley: bool 
 
 
 def cite_command(args: argparse.Namespace) -> int:
-    """CiteVault: parse, deduplicate, and format .bib/.ris in 7 academic styles."""
+    """BiblioDesk: parse, deduplicate, and format .bib/.ris in 7 academic styles."""
     as_json = _as_json(args)
     action = getattr(args, "cite_action", None)
 
@@ -2803,7 +2855,7 @@ def cite_command(args: argparse.Namespace) -> int:
         if as_json:
             _emit_json(payload)
         else:
-            print(f"CiteVault parsed {len(items)} reference(s) from {args.input}:")
+            print(f"BiblioDesk parsed {len(items)} reference(s) from {args.input}:")
             for it in items:
                 print(f"  - @{it['citekey']} ({it.get('year', 'n.d.')}) {it.get('title', '')}")
         return 0
@@ -2847,7 +2899,7 @@ def cite_command(args: argparse.Namespace) -> int:
             _emit_json(payload)
         else:
             print(
-                f"CiteVault Deduplicate: {before_count} -> {payload['after_count']} refs "
+                f"BiblioDesk Deduplicate: {before_count} -> {payload['after_count']} refs "
                 f"({len(clusters)} duplicate cluster(s), merged={merged_count})"
             )
             if out_written:
@@ -3052,7 +3104,7 @@ def typography_command(args: argparse.Namespace) -> int:
 # ==============================================================================
 
 def slides_command(args: argparse.Namespace) -> int:
-    """SlideCraft: convert Markdown slide decks into native .pptx presentations."""
+    """PodiumStage: convert Markdown slide decks into native .pptx presentations."""
     from multi_writer.export.pptx_export import PptxExporter
 
     as_json = _as_json(args)
@@ -3093,7 +3145,7 @@ def slides_command(args: argparse.Namespace) -> int:
 
 
 def screenplay_command(args: argparse.Namespace) -> int:
-    """SceneScript: parse Fountain screenplays and render HTML or PDF previews."""
+    """CueSheet: parse Fountain screenplays and render HTML or PDF previews."""
     from multi_writer.export.epub_fountain import FountainExporter, FountainParser
 
     as_json = _as_json(args)
@@ -3155,17 +3207,17 @@ def screenplay_command(args: argparse.Namespace) -> int:
     elif mode == "html" and not out_written and html_preview is not None:
         print(html_preview)
     elif out_written:
-        print(f"[SUCCESS] SceneScript exported {mode.upper()} ({est_pages} est. pp) -> {out_written}")
+        print(f"[SUCCESS] CueSheet exported {mode.upper()} ({est_pages} est. pp) -> {out_written}")
     else:
         print(
-            f"SceneScript Fountain Parse ({src_label}): title={doc.title_page.get('title', 'Untitled')!r}, "
+            f"CueSheet Fountain Parse ({src_label}): title={doc.title_page.get('title', 'Untitled')!r}, "
             f"elements={len(elements)}, estimated_pages={est_pages}"
         )
     return 0
 
 
 def epub_command(args: argparse.Namespace) -> int:
-    """PressForge: export Markdown manuscripts to validated EPUB 3 books."""
+    """Bookwright: export Markdown manuscripts to validated EPUB 3 books."""
     from multi_writer.export.epub_fountain import Epub3Exporter
 
     as_json = _as_json(args)
@@ -3205,7 +3257,7 @@ def epub_command(args: argparse.Namespace) -> int:
     if as_json:
         _emit_json(payload)
     else:
-        print(f"[SUCCESS] PressForge exported EPUB 3 ({payload['bytes']:,} bytes) -> {payload['output']}")
+        print(f"[SUCCESS] Bookwright exported EPUB 3 ({payload['bytes']:,} bytes) -> {payload['output']}")
     return 0
 
 
@@ -3251,7 +3303,7 @@ def typst_command(args: argparse.Namespace) -> int:
 
 
 def doctor_command(args: argparse.Namespace) -> int:
-    """CareKit Doctor: rootless & environment diagnostics, project repair, runtime guide, and Wave U bootstrapper."""
+    """HealthBeacon Doctor: rootless & environment diagnostics, project repair, runtime guide, and Wave U bootstrapper."""
     as_json = _as_json(args)
     install_tex = getattr(args, "install_tex", None)
     setup_ai = getattr(args, "setup_ai", None)
@@ -3328,7 +3380,7 @@ def doctor_command(args: argparse.Namespace) -> int:
         if as_json:
             _emit_json(payload)
         else:
-            print(f"CareKit Rootless Runtime Bootstrapper [mode={payload.get('mode', 'detect')}]")
+            print(f"HealthBeacon Rootless Runtime Bootstrapper [mode={payload.get('mode', 'detect')}]")
             if tex_plan is not None:
                 print(
                     f"  TeX/Typst : {tex_plan['display_name']} ({tex_plan['engine']}) -> "
@@ -3388,7 +3440,7 @@ def doctor_command(args: argparse.Namespace) -> int:
     if as_json:
         _emit_json(payload)
     else:
-        print(f"CareKit Doctor Overall Status: {env_report['overall_status']} (rootless={rootless_info['rootless']})")
+        print(f"HealthBeacon Doctor Overall Status: {env_report['overall_status']} (rootless={rootless_info['rootless']})")
         for chk in env_report["checks"]:
             print(f"  [{chk['status']}] {chk['name']}: {chk['summary']}")
         if "project_repair" in payload:
@@ -3526,8 +3578,9 @@ def _stage_latex_thesis_source(
     stage_dir: str,
     figures_dir: Optional[str] = None,
     tables_dir: Optional[str] = None,
+    texmf_dir: Optional[str] = None,
 ) -> str:
-    """Stage `.tex`, LaTeX directory, or Overleaf `.zip` with optional figures/tables dirs (symlink-hardened)."""
+    """Stage `.tex`, LaTeX directory, or Overleaf `.zip` with optional figures/tables/texmf dirs (symlink-hardened)."""
     import shutil
     from multiwriter.parser.overleaf_project import safe_extract_zip
 
@@ -3564,19 +3617,49 @@ def _stage_latex_thesis_source(
     else:
         if os.path.islink(input_path):
             raise ValueError(f"Symlinked .tex input blocked: {input_path}")
-        dest_tex = os.path.join(project_root, os.path.basename(input_path))
-        shutil.copy2(input_path, dest_tex)
         src_dir = os.path.dirname(os.path.abspath(input_path))
         real_src_dir = os.path.realpath(src_dir)
-        # Copy sibling .bib/.sty/.cls assets if present next to single .tex file (never following symlinks)
-        for fname in os.listdir(src_dir):
-            if fname.lower().endswith((".bib", ".sty", ".cls")):
-                src_f = os.path.join(src_dir, fname)
-                if os.path.islink(src_f) or not _is_within_root_cli(src_f, real_src_dir):
-                    continue
-                if os.path.isfile(src_f):
-                    shutil.copy2(src_f, os.path.join(project_root, fname))
-        staged_target = dest_tex
+        # Detect multi-file LaTeX projects (e.g. passing 01_latex_source/main.tex directly)
+        # and stage the full sibling project directory safely so \input/\include resolve under openin_any=p.
+        is_multifile_project = False
+        try:
+            with open(input_path, "r", encoding="utf-8", errors="ignore") as fh_tex:
+                tex_head = fh_tex.read(65536)
+            if re.search(r"\\(?:input|include|subfile)\s*\{", tex_head):
+                is_multifile_project = any(
+                    os.path.isdir(os.path.join(src_dir, d))
+                    for d in ("chapters", "frontmatter", "appendices", "sections", "tables", "figures")
+                ) or os.path.isfile(os.path.join(src_dir, "preamble.tex"))
+        except OSError:
+            is_multifile_project = False
+
+        if is_multifile_project:
+            for root, dirs, files in os.walk(src_dir, followlinks=False):
+                for dname in list(dirs):
+                    d_full = os.path.join(root, dname)
+                    if os.path.islink(d_full) or not _is_within_root_cli(d_full, real_src_dir):
+                        raise ValueError(f"Symlink or out-of-root directory blocked in LaTeX project: {d_full}")
+                rel = os.path.relpath(root, src_dir)
+                target_dir = project_root if rel == "." else os.path.join(project_root, rel)
+                os.makedirs(target_dir, exist_ok=True)
+                for fname in files:
+                    src_f = os.path.join(root, fname)
+                    if os.path.islink(src_f) or not _is_within_root_cli(src_f, real_src_dir):
+                        raise ValueError(f"Symlink or out-of-root file blocked in LaTeX project: {src_f}")
+                    shutil.copy2(src_f, os.path.join(target_dir, fname))
+            staged_target = project_root
+        else:
+            dest_tex = os.path.join(project_root, os.path.basename(input_path))
+            shutil.copy2(input_path, dest_tex)
+            # Copy sibling .bib/.sty/.cls assets if present next to single .tex file (never following symlinks)
+            for fname in os.listdir(src_dir):
+                if fname.lower().endswith((".bib", ".sty", ".cls")):
+                    src_f = os.path.join(src_dir, fname)
+                    if os.path.islink(src_f) or not _is_within_root_cli(src_f, real_src_dir):
+                        continue
+                    if os.path.isfile(src_f):
+                        shutil.copy2(src_f, os.path.join(project_root, fname))
+            staged_target = dest_tex
 
     def _overlay_asset_dir(src_assets: Optional[str], subdir_name: str) -> None:
         if not src_assets:
@@ -3605,9 +3688,40 @@ def _stage_latex_thesis_source(
                 root_dst = os.path.join(project_root, fname)
                 if rel == "." and not os.path.exists(root_dst):
                     shutil.copy2(src_f, root_dst)
+                # Mirror image assets into project_root/images/ so \includegraphics{images/<name>}
+                # compiles cleanly under strict openin_any=p without external path traversal.
+                if subdir_name == "figures" and fname.lower().endswith(
+                    (".png", ".jpg", ".jpeg", ".pdf", ".svg", ".eps")
+                ):
+                    img_dir = os.path.join(project_root, "images")
+                    os.makedirs(img_dir, exist_ok=True)
+                    img_dst = os.path.join(img_dir, fname)
+                    if not os.path.exists(img_dst):
+                        shutil.copy2(src_f, img_dst)
 
     _overlay_asset_dir(figures_dir, "figures")
     _overlay_asset_dir(tables_dir, "tables")
+    if texmf_dir:
+        if os.path.islink(texmf_dir):
+            raise ValueError(f"Symlinked texmf directory blocked: {texmf_dir}")
+        if not os.path.isdir(texmf_dir):
+            raise FileNotFoundError(f"texmf directory not found: {texmf_dir}")
+        real_texmf_root = os.path.realpath(os.path.abspath(texmf_dir))
+        dest_texmf = os.path.join(project_root, ".texmf")
+        os.makedirs(dest_texmf, exist_ok=True)
+        for root, dirs, files in os.walk(texmf_dir, followlinks=False):
+            for dname in list(dirs):
+                d_full = os.path.join(root, dname)
+                if os.path.islink(d_full) or not _is_within_root_cli(d_full, real_texmf_root):
+                    raise ValueError(f"Symlink or out-of-root directory blocked in texmf: {d_full}")
+            rel = os.path.relpath(root, texmf_dir)
+            target_dir = dest_texmf if rel == "." else os.path.join(dest_texmf, rel)
+            os.makedirs(target_dir, exist_ok=True)
+            for fname in files:
+                src_f = os.path.join(root, fname)
+                if os.path.islink(src_f) or not _is_within_root_cli(src_f, real_texmf_root):
+                    raise ValueError(f"Symlink or out-of-root file blocked in texmf: {src_f}")
+                shutil.copy2(src_f, os.path.join(target_dir, fname))
     return staged_target
 
 
@@ -4073,6 +4187,7 @@ def thesis_command(args: argparse.Namespace) -> int:
                 stage_dir,
                 figures_dir=fig_dir,
                 tables_dir=tab_dir,
+                texmf_dir=getattr(args, "texmf_dir", None),
             )
             if do_docx or (do_pdf and (args.pdf_engine in ("docx-exact", "builtin"))):
                 target_docx = os.path.join(out_dir, f"{stem}.docx")
@@ -4248,9 +4363,9 @@ def build_parser() -> argparse.ArgumentParser:
     tc_import.set_defaults(func=tex_cache_command)
 
     # ------------------------------------------------------------------
-    # 1. `pdf` (PageLens)
+    # 1. `pdf` (PaperScope)
     # ------------------------------------------------------------------
-    pdf_p = subparsers.add_parser("pdf", help="PageLens PDF toolkit (info, merge, split, rotate, stamp, annotate, scrub, extract-text)")
+    pdf_p = subparsers.add_parser("pdf", help="PaperScope PDF toolkit (info, merge, split, rotate, stamp, annotate, scrub, extract-text)")
     pdf_sub = pdf_p.add_subparsers(dest="pdf_action", required=True)
 
     p_info = pdf_sub.add_parser("info", help="Inspect PDF structure, page count, rotations, and metadata")
@@ -4330,9 +4445,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_txt.set_defaults(func=pdf_command)
 
     # ------------------------------------------------------------------
-    # 2. `smartart` (FlowSketch)
+    # 2. `smartart` (Schematica)
     # ------------------------------------------------------------------
-    sa_p = subparsers.add_parser("smartart", help="FlowSketch SmartArt: 9 pure-SVG vector layouts")
+    sa_p = subparsers.add_parser("smartart", help="Schematica SmartArt: 9 pure-SVG vector layouts")
     sa_p.add_argument("--list", action="store_true", help="List all 9 SmartArt layouts and palettes")
     sa_p.add_argument("--layout", default="chevron_process", help="SmartArt layout ID (default: chevron_process)")
     sa_p.add_argument("--palette", default="okabe_ito", help="Colour palette (default: okabe_ito)")
@@ -4343,37 +4458,41 @@ def build_parser() -> argparse.ArgumentParser:
     sa_p.add_argument("--width", type=int, default=960, help="SVG width in px (default: 960)")
     sa_p.add_argument("--height", type=int, default=None, help="Optional SVG height in px")
     sa_p.add_argument("-o", "--output", help="Optional output .svg path")
+    sa_p.add_argument("--pdf", help="Optional companion 0-Type-3 vector .pdf output path")
+    sa_p.add_argument("--png", help="Optional companion raster .png output path")
+    sa_p.add_argument("--dpi", type=int, default=600, help="Companion PNG DPI (default: 600)")
     _add_json_flag(sa_p)
     sa_p.set_defaults(func=smartart_command)
 
     # ------------------------------------------------------------------
-    # 3. `mermaid` (FlowSketch)
+    # 3. `mermaid` (Schematica)
     # ------------------------------------------------------------------
-    mm_p = subparsers.add_parser("mermaid", help="FlowSketch Mermaid: offline SVG/PNG diagram renderer")
+    mm_p = subparsers.add_parser("mermaid", help="Schematica Mermaid: offline SVG/PNG diagram renderer")
     mm_p.add_argument("input", nargs="?", help="Input .mmd/.txt Mermaid diagram file")
     mm_p.add_argument("--code", help="Inline Mermaid diagram source")
     mm_p.add_argument("--theme", default="light", help="Diagram theme (light, dark, sepia, neutral; default: light)")
     mm_p.add_argument("--no-mmdc", action="store_true", help="Force built-in pure-Python SVG compiler")
     mm_p.add_argument("--inspect-only", action="store_true", help="Only inspect diagram family and metrics")
     mm_p.add_argument("-o", "--output", help="Optional output .svg file path")
+    mm_p.add_argument("--pdf", help="Optional companion 0-Type-3 vector .pdf output path")
     mm_p.add_argument("--png", help="Optional companion raster .png output path (requires -o)")
     mm_p.add_argument("--dpi", type=int, default=600, help="Companion PNG DPI (default: 600)")
     _add_json_flag(mm_p)
     mm_p.set_defaults(func=mermaid_command)
 
     # ------------------------------------------------------------------
-    # 4. `templates` (FormCast)
+    # 4. `templates` (BlueprintShelf)
     # ------------------------------------------------------------------
-    tpl_p = subparsers.add_parser("templates", help="FormCast: list, render, and mail-merge across 50 templates")
+    tpl_p = subparsers.add_parser("templates", help="BlueprintShelf: list, render, and mail-merge across 50 templates")
     tpl_sub = tpl_p.add_subparsers(dest="templates_action", required=True)
 
-    t_list = tpl_sub.add_parser("list", help="List available FormCast document templates")
+    t_list = tpl_sub.add_parser("list", help="List available BlueprintShelf document templates")
     t_list.add_argument("--category", help="Filter by category")
     t_list.add_argument("--search", help="Filter by search query")
     _add_json_flag(t_list)
     t_list.set_defaults(func=templates_command)
 
-    t_render = tpl_sub.add_parser("render", help="Render a FormCast template for Markdown, LaTeX, or Word")
+    t_render = tpl_sub.add_parser("render", help="Render a BlueprintShelf template for Markdown, LaTeX, or Word")
     t_render.add_argument("template_id", help="Template ID (use 'templates list' to inspect)")
     t_render.add_argument("--mode", choices=["markdown", "latex", "word"], default="markdown", help="Editor mode (default: markdown)")
     t_render.add_argument("-o", "--output", help="Optional output file path")
@@ -4382,7 +4501,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     t_mm = tpl_sub.add_parser("mail-merge", help="Batch mail-merge template with CSV/TSV/JSON records")
     t_mm.add_argument("--template", help="Path to Markdown mail-merge template file")
-    t_mm.add_argument("--template-id", help="FormCast template ID to use as base template")
+    t_mm.add_argument("--template-id", help="BlueprintShelf template ID to use as base template")
     t_mm.add_argument("--template-text", help="Inline Markdown template text with {{field}} placeholders")
     t_mm.add_argument("--data", required=True, help="Path to .csv, .tsv, or .json records file")
     t_mm.add_argument("-o", "--output-dir", required=True, help="Output directory for merged files")
@@ -4394,9 +4513,9 @@ def build_parser() -> argparse.ArgumentParser:
     t_mm.set_defaults(func=templates_command)
 
     # ------------------------------------------------------------------
-    # 5. `vector-scale` & `dpi-check` (VectorPlot)
+    # 5. `vector-scale` & `dpi-check` (ChromaPlot)
     # ------------------------------------------------------------------
-    vs_p = subparsers.add_parser("vector-scale", help="VectorPlot physical media presets (Business Card -> ISO A0) & SVG optical audit")
+    vs_p = subparsers.add_parser("vector-scale", help="ChromaPlot physical media presets (Business Card -> ISO A0) & SVG optical audit")
     vs_p.add_argument("input", nargs="?", help="Optional input .svg file path")
     vs_p.add_argument("--svg", help="Optional inline SVG string")
     vs_p.add_argument("--list", action="store_true", help="List all 7 physical media presets")
@@ -4407,7 +4526,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(vs_p)
     vs_p.set_defaults(func=vector_scale_command)
 
-    dpi_p = subparsers.add_parser("dpi-check", help="VectorPlot effective raster DPI verifier for physical print media")
+    dpi_p = subparsers.add_parser("dpi-check", help="ChromaPlot effective raster DPI verifier for physical print media")
     dpi_p.add_argument("image", nargs="?", help="Path to raster image (.png, .jpg, .webp, .bmp, .gif)")
     dpi_p.add_argument("--dimensions", help="Explicit pixel dimensions 'WxH' (e.g. '2400x1800')")
     dpi_p.add_argument("--width-mm", type=float, required=True, help="Placed physical width in millimetres")
@@ -4418,9 +4537,9 @@ def build_parser() -> argparse.ArgumentParser:
     dpi_p.set_defaults(func=dpi_check_command)
 
     # ------------------------------------------------------------------
-    # 6. `stats` (StatLens)
+    # 6. `stats` (InferLab)
     # ------------------------------------------------------------------
-    st_p = subparsers.add_parser("stats", help="StatLens: descriptive, Welch t-test, correlation, OLS, ANOVA, PCA, VIF")
+    st_p = subparsers.add_parser("stats", help="InferLab: descriptive, Welch t-test, correlation, OLS, ANOVA, PCA, VIF")
     st_sub = st_p.add_subparsers(dest="stats_action", required=True)
 
     st_desc = st_sub.add_parser("descriptive", help="Detailed descriptive statistics for numeric columns")
@@ -4474,9 +4593,9 @@ def build_parser() -> argparse.ArgumentParser:
     st_vif.set_defaults(func=stats_command)
 
     # ------------------------------------------------------------------
-    # 7. `sql` (QueryForge)
+    # 7. `sql` (StrataSQL)
     # ------------------------------------------------------------------
-    sql_p = subparsers.add_parser("sql", help="QueryForge: strictly read-only SQL against .sqlite/.db/.csv/.tsv")
+    sql_p = subparsers.add_parser("sql", help="StrataSQL: strictly read-only SQL against .sqlite/.db/.csv/.tsv")
     sql_p.add_argument("source", help="Primary .sqlite/.db/.csv/.tsv/.json data source")
     sql_p.add_argument("-q", "--query", help="Read-only SQL SELECT/WITH query")
     sql_p.add_argument("--table-name", help="Table name when loading CSV/TSV/JSON source")
@@ -4490,9 +4609,9 @@ def build_parser() -> argparse.ArgumentParser:
     sql_p.set_defaults(func=sql_command)
 
     # ------------------------------------------------------------------
-    # 8. `etl` (DataLoom)
+    # 8. `etl` (NodeStream)
     # ------------------------------------------------------------------
-    etl_p = subparsers.add_parser("etl", help="DataLoom: KNIME-style CSV/TSV filter, mutate, deduplicate, aggregate ETL")
+    etl_p = subparsers.add_parser("etl", help="NodeStream: KNIME-style CSV/TSV filter, mutate, deduplicate, aggregate ETL")
     etl_p.add_argument("input", help="Input .csv/.tsv/.json file")
     etl_p.add_argument("--cast", action="append", default=[], help="Type-cast column as 'COL:int|float|str' (repeatable)")
     etl_p.add_argument("--filter", action="append", default=[], help="Row filter expression 'COL OP VALUE' (repeatable)")
@@ -4508,9 +4627,9 @@ def build_parser() -> argparse.ArgumentParser:
     etl_p.set_defaults(func=etl_command)
 
     # ------------------------------------------------------------------
-    # 9. `calc` (GridCalc)
+    # 9. `calc` (CellMatrix)
     # ------------------------------------------------------------------
-    calc_p = subparsers.add_parser("calc", help="GridCalc: spreadsheet formula evaluation & .xlsx/.ods/.csv export")
+    calc_p = subparsers.add_parser("calc", help="CellMatrix: spreadsheet formula evaluation & .xlsx/.ods/.csv export")
     calc_p.add_argument("input", nargs="?", help="Optional input .xlsx/.csv/.tsv spreadsheet")
     calc_p.add_argument("--sheet", help="Target sheet name (default: active/first sheet)")
     calc_p.add_argument("--set", action="append", default=[], help="Set cell 'A1=10' or formula 'A3==SUM(A1:A2)' (repeatable)")
@@ -4520,9 +4639,9 @@ def build_parser() -> argparse.ArgumentParser:
     calc_p.set_defaults(func=calc_command)
 
     # ------------------------------------------------------------------
-    # 10. `table` (TabulaPress)
+    # 10. `table` (Tabularium)
     # ------------------------------------------------------------------
-    tab_p = subparsers.add_parser("table", help="TabulaPress: .csv/.tsv -> Booktabs LaTeX, Markdown, CSV, HTML with LOF/LOT caption")
+    tab_p = subparsers.add_parser("table", help="Tabularium: .csv/.tsv -> Booktabs LaTeX, Markdown, CSV, HTML with LOF/LOT caption")
     tab_p.add_argument("input", help="Input .csv/.tsv/.json file")
     tab_p.add_argument("-f", "--format", choices=["latex", "booktabs", "markdown", "md", "csv", "tsv", "html", "docx", "xlsx"], default="latex", help="Output format (default: latex)")
     tab_p.add_argument("--caption", default="Dataset Summary", help="Full table caption")
@@ -4537,9 +4656,9 @@ def build_parser() -> argparse.ArgumentParser:
     tab_p.set_defaults(func=table_command)
 
     # ------------------------------------------------------------------
-    # 11. `chart` (VectorPlot)
+    # 11. `chart` (ChromaPlot)
     # ------------------------------------------------------------------
-    ch_p = subparsers.add_parser("chart", help="VectorPlot: publication SVG/PDF/PNG chart generator")
+    ch_p = subparsers.add_parser("chart", help="ChromaPlot: publication SVG/PDF/PNG chart generator")
     ch_p.add_argument("input", help="Input .csv/.tsv/.json dataset")
     ch_p.add_argument("-o", "--output", help="Output .svg, .pdf, or .png file path")
     ch_p.add_argument("--format", choices=["svg", "pdf", "png"], help="Output format (auto-detected from -o extension)")
@@ -4562,18 +4681,18 @@ def build_parser() -> argparse.ArgumentParser:
     ch_p.set_defaults(func=chart_command)
 
     # ------------------------------------------------------------------
-    # 12. `ai-skills` (LocalMuse)
+    # 12. `ai-skills` (ScribeMind)
     # ------------------------------------------------------------------
-    ai_p = subparsers.add_parser("ai-skills", help="LocalMuse: list, route, run built-in skills & check Turbo-Eco q8_0 runtime status")
+    ai_p = subparsers.add_parser("ai-skills", help="ScribeMind: list, route, run built-in skills & check Turbo-Eco q8_0 runtime status")
     ai_sub = ai_p.add_subparsers(dest="ai_skills_action", required=True)
 
-    ai_list = ai_sub.add_parser("list", help="List all built-in (and optional project custom) LocalMuse skills")
+    ai_list = ai_sub.add_parser("list", help="List all built-in (and optional project custom) ScribeMind skills")
     ai_list.add_argument("--suite", help="Optional suite code (A..K) or suite title")
     ai_list.add_argument("--project-root", help="Optional project directory to include custom skills")
     _add_json_flag(ai_list)
     ai_list.set_defaults(func=ai_skills_command)
 
-    ai_route = ai_sub.add_parser("route", help="Auto-route a prompt/document to the most relevant LocalMuse skills")
+    ai_route = ai_sub.add_parser("route", help="Auto-route a prompt/document to the most relevant ScribeMind skills")
     ai_route.add_argument("prompt", help="User editorial or technical task prompt")
     ai_route.add_argument("--input", help="Optional document file for context")
     ai_route.add_argument("--text", help="Optional inline document text")
@@ -4582,7 +4701,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(ai_route)
     ai_route.set_defaults(func=ai_skills_command)
 
-    ai_run = ai_sub.add_parser("run", help="Execute offline deterministic LocalMuse skill prechecks")
+    ai_run = ai_sub.add_parser("run", help="Execute offline deterministic ScribeMind skill prechecks")
     ai_run.add_argument("--skill", help="Optional explicit skill_id (auto-routes if omitted)")
     ai_run.add_argument("--prompt", default="", help="Editorial prompt guiding routing and focus")
     ai_run.add_argument("--input", help="Optional document file path")
@@ -4592,7 +4711,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(ai_run)
     ai_run.set_defaults(func=ai_skills_command)
 
-    ai_rt = ai_sub.add_parser("runtime-status", help="Inspect LocalMuse Turbo-Eco q8_0 profile & loopback backend status")
+    ai_rt = ai_sub.add_parser("runtime-status", help="Inspect ScribeMind Turbo-Eco q8_0 profile & loopback backend status")
     ai_rt.add_argument("--task-scope", default="chapter", help="Task scope (selection, paragraph, chapter, multi_chapter, book)")
     ai_rt.add_argument("--ram-gb", type=float, default=None, help="Optional system RAM override in GB")
     ai_rt.add_argument("--no-probe", action="store_true", help="Skip loopback socket probe")
@@ -4600,9 +4719,9 @@ def build_parser() -> argparse.ArgumentParser:
     ai_rt.set_defaults(func=ai_skills_command)
 
     # ------------------------------------------------------------------
-    # 13. `watermark`, `c2pa-probe` & `humanise` (alias `humanize`) (LocalMuse)
+    # 13. `watermark`, `c2pa-probe` & `humanise` (alias `humanize`) (ScribeMind)
     # ------------------------------------------------------------------
-    wm_p = subparsers.add_parser("watermark", help="LocalMuse 4-layer AI forensics, Unicode obfuscation hygiene & optional C2PA v2.5 probe")
+    wm_p = subparsers.add_parser("watermark", help="ScribeMind 4-layer AI forensics, Unicode obfuscation hygiene & optional C2PA v2.5 probe")
     wm_p.add_argument("input", nargs="?", help="Optional input text/Markdown/LaTeX file")
     wm_p.add_argument("--text", help="Optional inline text to scan")
     wm_p.add_argument("--asset", help="Optional media/document asset file to run offline Layer 1 C2PA v2.5 Content Credentials probe")
@@ -4621,7 +4740,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(c2pa_p)
     c2pa_p.set_defaults(func=c2pa_probe_command)
 
-    hu_p = subparsers.add_parser("humanise", aliases=["humanize"], help="LocalMuse UK-English De-AI / Anti-Slop Humaniser & Layer 2 Unicode cleaner (clarity only)")
+    hu_p = subparsers.add_parser("humanise", aliases=["humanize"], help="ScribeMind UK-English De-AI / Anti-Slop Humaniser & Layer 2 Unicode cleaner (clarity only)")
     hu_p.add_argument("input", nargs="?", help="Optional input text/Markdown/LaTeX file")
     hu_p.add_argument("--text", help="Optional inline text to humanise")
     hu_p.add_argument("--min-words", type=int, default=60, help="Short-text abstention threshold in words (default: 60)")
@@ -4635,9 +4754,9 @@ def build_parser() -> argparse.ArgumentParser:
     hu_p.set_defaults(func=humanise_command)
 
     # ------------------------------------------------------------------
-    # 14. `lint` (StyleGuard)
+    # 14. `lint` (Orthograph)
     # ------------------------------------------------------------------
-    lint_p = subparsers.add_parser("lint", help="StyleGuard: spelling, grammar & readability audit (default --locale en-GB)")
+    lint_p = subparsers.add_parser("lint", help="Orthograph: spelling, grammar & readability audit (default --locale en-GB)")
     lint_p.add_argument("input", nargs="?", help="Optional input text/Markdown/LaTeX file")
     lint_p.add_argument("--text", help="Optional inline text to lint")
     lint_p.add_argument(
@@ -4652,9 +4771,9 @@ def build_parser() -> argparse.ArgumentParser:
     lint_p.set_defaults(func=lint_command)
 
     # ------------------------------------------------------------------
-    # 15. `privacy` (ShieldScan)
+    # 15. `privacy` (SentinelScan)
     # ------------------------------------------------------------------
-    priv_p = subparsers.add_parser("privacy", help="ShieldScan: privacy, PHI, PII, and secret preflight scanner")
+    priv_p = subparsers.add_parser("privacy", help="SentinelScan: privacy, PHI, PII, and secret preflight scanner")
     priv_p.add_argument("target", nargs="?", help="File or project directory to scan")
     priv_p.add_argument("--text", help="Optional inline text to scan")
     priv_p.add_argument("--include-phishing", action="store_true", help="Also scan for deceptive/phishing URLs")
@@ -4663,9 +4782,9 @@ def build_parser() -> argparse.ArgumentParser:
     priv_p.set_defaults(func=privacy_command)
 
     # ------------------------------------------------------------------
-    # 16. `phishing-scan` (ShieldScan)
+    # 16. `phishing-scan` (SentinelScan)
     # ------------------------------------------------------------------
-    ph_p = subparsers.add_parser("phishing-scan", help="ShieldScan: URL, link, and document scam/phishing homograph scanner")
+    ph_p = subparsers.add_parser("phishing-scan", help="SentinelScan: URL, link, and document scam/phishing homograph scanner")
     ph_p.add_argument("target", nargs="?", help="File or directory to scan")
     ph_p.add_argument("--url", help="Inline URL to scan")
     ph_p.add_argument("--text", help="Inline document text to scan")
@@ -4674,9 +4793,9 @@ def build_parser() -> argparse.ArgumentParser:
     ph_p.set_defaults(func=phishing_scan_command)
 
     # ------------------------------------------------------------------
-    # 17. `gate` (CipherGate)
+    # 17. `gate` (KeystoneLock)
     # ------------------------------------------------------------------
-    gate_p = subparsers.add_parser("gate", help="CipherGate: project passphrase gating (status, enable, unlock, lock, disable)")
+    gate_p = subparsers.add_parser("gate", help="KeystoneLock: project passphrase gating (status, enable, unlock, lock, disable)")
     gate_sub = gate_p.add_subparsers(dest="gate_action", required=True)
 
     g_st = gate_sub.add_parser("status", help="Inspect project password gate status read-only")
@@ -4716,9 +4835,9 @@ def build_parser() -> argparse.ArgumentParser:
     g_dis.set_defaults(func=gate_command)
 
     # ------------------------------------------------------------------
-    # 18. `vault` (CipherGate)
+    # 18. `vault` (KeystoneLock)
     # ------------------------------------------------------------------
-    v_p = subparsers.add_parser("vault", help="CipherGate: seal, unseal, and inspect encrypted project vaults")
+    v_p = subparsers.add_parser("vault", help="KeystoneLock: seal, unseal, and inspect encrypted project vaults")
     v_sub = v_p.add_subparsers(dest="vault_action", required=True)
 
     v_seal = v_sub.add_parser("seal", help="Encrypt a file or directory into a .mwvault archive (Vault v2 AEAD default)")
@@ -4727,7 +4846,7 @@ def build_parser() -> argparse.ArgumentParser:
     v_seal.add_argument("--password", help="Passphrase")
     v_seal.add_argument("--password-env", help="Environment variable name holding passphrase")
     v_seal.add_argument("--iterations", type=int, default=None, help="Optional PBKDF2 iteration count")
-    v_seal.add_argument("--v2", action="store_true", help="Explicitly seal using CipherGate Vault v2 (MWVAULT2 AEAD)")
+    v_seal.add_argument("--v2", action="store_true", help="Explicitly seal using KeystoneLock Vault v2 (MWVAULT2 AEAD)")
     v_seal.add_argument("--version", type=int, choices=[1, 2], default=None, help="Vault format version: 2 (MWVAULT2 AEAD, default) or 1 (legacy MWVAULT1)")
     v_seal.add_argument("--cipher", choices=["auto", "aes-256-gcm", "chacha20-poly1305"], default="auto", help="Vault v2 AEAD cipher (default: auto)")
     v_seal.add_argument("--kdf", choices=["pbkdf2", "scrypt"], default="pbkdf2", help="Vault v2 key derivation function (default: pbkdf2)")
@@ -4750,9 +4869,9 @@ def build_parser() -> argparse.ArgumentParser:
     v_insp.set_defaults(func=vault_command)
 
     # ------------------------------------------------------------------
-    # 19. `collab` (OmniSync)
+    # 19. `collab` (MirrorLink)
     # ------------------------------------------------------------------
-    co_p = subparsers.add_parser("collab", help="OmniSync: 3-way paragraph merge & .mwreview bundle verification")
+    co_p = subparsers.add_parser("collab", help="MirrorLink: 3-way paragraph merge & .mwreview bundle verification")
     co_sub = co_p.add_subparsers(dest="collab_action", required=True)
 
     co_merge = co_sub.add_parser("merge", help="3-way paragraph merge (base, local, remote)")
@@ -4786,9 +4905,9 @@ def build_parser() -> argparse.ArgumentParser:
     co_ver.set_defaults(func=collab_command)
 
     # ------------------------------------------------------------------
-    # 20. `cite` (alias `bibtex`) (CiteVault)
+    # 20. `cite` (alias `bibtex`) (BiblioDesk)
     # ------------------------------------------------------------------
-    ci_p = subparsers.add_parser("cite", aliases=["bibtex"], help="CiteVault: parse, deduplicate & format .bib/.ris in 7 academic styles")
+    ci_p = subparsers.add_parser("cite", aliases=["bibtex"], help="BiblioDesk: parse, deduplicate & format .bib/.ris in 7 academic styles")
     ci_sub = ci_p.add_subparsers(dest="cite_action", required=True)
 
     ci_parse = ci_sub.add_parser("parse", help="Parse .bib, .ris, or CSL-JSON bibliography")
@@ -4864,7 +4983,7 @@ def build_parser() -> argparse.ArgumentParser:
     # ------------------------------------------------------------------
     # 23. `slides`, `screenplay`, `epub`, `doctor`
     # ------------------------------------------------------------------
-    sl_p = subparsers.add_parser("slides", help="SlideCraft: export Markdown slide deck to native .pptx")
+    sl_p = subparsers.add_parser("slides", help="PodiumStage: export Markdown slide deck to native .pptx")
     sl_p.add_argument("input", nargs="?", help="Input Markdown slide deck file")
     sl_p.add_argument("--text", help="Optional inline Markdown slides")
     sl_p.add_argument("-o", "--output", required=True, help="Output .pptx file path")
@@ -4876,7 +4995,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(sl_p)
     sl_p.set_defaults(func=slides_command)
 
-    sp_p = subparsers.add_parser("screenplay", help="SceneScript: parse Fountain screenplay and render HTML/PDF preview")
+    sp_p = subparsers.add_parser("screenplay", help="CueSheet: parse Fountain screenplay and render HTML/PDF preview")
     sp_p.add_argument("input", nargs="?", help="Input .fountain/.txt screenplay file")
     sp_p.add_argument("--text", help="Optional inline Fountain screenplay text")
     sp_p.add_argument("--format", choices=["auto", "parse", "html", "pdf"], default="auto", help="Output mode (default: auto)")
@@ -4887,7 +5006,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(sp_p)
     sp_p.set_defaults(func=screenplay_command)
 
-    ep_p = subparsers.add_parser("epub", help="PressForge: export Markdown manuscript to validated EPUB 3")
+    ep_p = subparsers.add_parser("epub", help="Bookwright: export Markdown manuscript to validated EPUB 3")
     ep_p.add_argument("input", nargs="?", help="Input Markdown manuscript file")
     ep_p.add_argument("--text", help="Optional inline Markdown manuscript")
     ep_p.add_argument("-o", "--output", required=True, help="Output .epub file path")
@@ -4914,7 +5033,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(typ_p)
     typ_p.set_defaults(func=typst_command)
 
-    doc_p = subparsers.add_parser("doctor", help="CareKit: rootless & environment diagnostics, project repair, and optional TeX/AI bootstrapper")
+    doc_p = subparsers.add_parser("doctor", help="HealthBeacon: rootless & environment diagnostics, project repair, and optional TeX/AI bootstrapper")
     doc_p.add_argument("--project-dir", help="Optional project directory to inspect read-only")
     doc_p.add_argument("--repair", action="store_true", help="Safely repair stale locks, orphaned temps, and WAL journals")
     doc_p.add_argument("--dry-run", action="store_true", help="Preview repairs or bootstrap plans without modifying disk")
@@ -4968,6 +5087,7 @@ def build_parser() -> argparse.ArgumentParser:
     th_p.add_argument("--stem", help="Output filename stem (default: derived from input)")
     th_p.add_argument("--figures-dir", dest="figures_dir", help="Optional directory of external figures to stage for compilation")
     th_p.add_argument("--tables-dir", dest="tables_dir", help="Optional directory of external tables to stage for compilation")
+    th_p.add_argument("--texmf-dir", dest="texmf_dir", help="Optional local .texmf style/package tree to stage inside project_root/.texmf")
     th_p.add_argument("--docx", action="store_true", help="Emit full native ISO/IEC 29500 Word (.docx)")
     th_p.add_argument("--split", action="store_true", help="Emit per-chapter .docx files each with scoped TOC, LOF, and LOT")
     th_p.add_argument("--pdf", action="store_true", help="Emit compiled PDF output")
@@ -4989,9 +5109,39 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def format_cli_help_summary() -> str:
+    """Return a concise, uncluttered help summary covering the 6 core daily workflows."""
+    return (
+        "Multi-Writer CLI — Offline Academic & Publishing Suite (MIT · 32 Unique Modules)\n\n"
+        "CORE DAILY COMMANDS (6 Essential Workflows):\n"
+        "  multiwriter thesis <input-dir|zip|tex|docx> --out-dir <dir> [--pdf] [--docx] [--split] [--figures-dir <d>] [--tables-dir <d>] [--texmf-dir <d>]\n"
+        "      Compile LaTeX, Overleaf .zip, or .docx into PDF + Word DOCX + split chapters (TeXAtelier)\n\n"
+        "  multiwriter dual <input> -o <out-dir> [--pdf-engine auto|latex|tectonic|builtin]\n"
+        "      Compile PDF and Word DOCX side-by-side with automated numerical parity certification (TeXAtelier · CodexPage)\n\n"
+        "  multiwriter table <input> --formats tex,csv,md --out <stem>\n"
+        "      Export publication Booktabs .tex, .csv, .md, and native Word tables (Tabularium)\n\n"
+        "  multiwriter chart <input> --kind <kind> -o <out.svg> [--pdf <out.pdf>] [--png <out.png>]\n"
+        "      Render Okabe-Ito publication SVG, 0-Type-3 vector PDF, and 600-DPI PNG figures (ChromaPlot)\n\n"
+        "  multiwriter audit <file.docx> [--json]\n"
+        "      Verify OpenXML schema, headings, tables, equations, and typography (CodexPage)\n\n"
+        "  multiwriter doctor [--repair] [--guide] [--json]\n"
+        "      Check rootless environment, repair WAL journals, and inspect optional TeX/AI runtimes (HealthBeacon)\n\n"
+        "Tip: Run `multiwriter --help-all` to list all 34 subcommands across all 32 unique modules.\n"
+        "     Run `multiwriter <command> --help` for full options on any individual command.\n"
+    )
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if not raw_argv or raw_argv in (["-h"], ["--help"], ["help"]):
+        print(format_cli_help_summary(), end="")
+        return 0
+    if raw_argv in (["--help-all"], ["help", "--all"], ["help-all"]):
+        build_parser().print_help()
+        return 0
+
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
     as_json = _as_json(args)
 
     rc_root = _enforce_rootless_cli(as_json=as_json)

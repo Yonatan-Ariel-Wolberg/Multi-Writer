@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — Typeset Studio & CareKit: Pinned Offline TeX & Typst Bundler
+Multi-Writer — TeXAtelier & HealthBeacon: Pinned Offline TeX & Typst Bundler
 ==============================================================================
 Module:       scripts/bundle_tex_engines.py
-Layer:        Packaging & Supply Chain — Typeset Studio / CareKit
+Layer:        Packaging & Supply Chain — TeXAtelier / HealthBeacon
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (argparse, hashlib, json, logging, os,
               pathlib, platform, posixpath, re, shutil, stat, tarfile,

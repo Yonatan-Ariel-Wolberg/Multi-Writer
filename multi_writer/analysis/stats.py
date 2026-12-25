@@ -1,8 +1,8 @@
 """
-Multi-Writer — ProsePulse: Offline Text Statistics & Readability Indices
+Multi-Writer — CadenceMeter: Offline Text Statistics & Readability Indices
 ==============================================================================
 Module:       multi_writer.analysis.stats
-Layer:        Analysis — ProsePulse
+Layer:        Analysis — CadenceMeter
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (re)
 
@@ -11,7 +11,7 @@ Purpose:
     paragraphs), silent-reading and oral-speaking time estimates, and five
     psychometric readability indices (Flesch Reading Ease, Flesch-Kincaid
     Grade, Coleman-Liau, Gunning Fog, and Automated Readability Index) for
-    InkFlow and Typeset Studio manuscripts.
+    VellumMark and TeXAtelier manuscripts.
 
 Security & Rootless Invariants:
     - Pure-Python stdlib, read-only, strictly offline, and safe on empty or

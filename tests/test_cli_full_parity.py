@@ -12,15 +12,15 @@ Verifies 100% headless (zero GUI/X11) parity across:
     5.  `vector-scale` & `dpi-check` (7 physical media presets Business Card -> ISO A0)
     6.  `stats` (`descriptive`, `ttest`/`welch`, `corr`, `ols`, `anova`, `pca`, `vif`)
     7.  `sql` (read-only SQL against `.sqlite` & `.csv` + write rejection)
-    8.  `etl` (DataLoom KNIME-style filter, mutate, deduplicate, aggregate, recipe)
-    9.  `calc` (GridCalc formula evaluation + `.xlsx`/`.ods`/`.csv` export)
-    10. `table` (TabulaPress Booktabs LaTeX w/ LOF/LOT short caption, Markdown, CSV, HTML)
-    11. `chart` (VectorPlot SVG/PDF/PNG publication charts)
+    8.  `etl` (NodeStream KNIME-style filter, mutate, deduplicate, aggregate, recipe)
+    9.  `calc` (CellMatrix formula evaluation + `.xlsx`/`.ods`/`.csv` export)
+    10. `table` (Tabularium Booktabs LaTeX w/ LOF/LOT short caption, Markdown, CSV, HTML)
+    11. `chart` (ChromaPlot SVG/PDF/PNG publication charts)
     12. `ai-skills` (`list`, `route`, `run`, `runtime-status` w/ Turbo-Eco `q8_0`)
     13. `watermark` & `humanise` (alias `humanize`) w/ `--clean` watermark stripping
-    14. `lint` (StyleGuard across `en-GB` default, `en-US`, `en-IN`, `en-AU`, `en-ZA`)
-    15. `privacy` (ShieldScan clean, WARN, and BLOCK exit codes)
-    16. `phishing-scan` (ShieldScan clean vs IP-literal/scam URL detection)
+    14. `lint` (Orthograph across `en-GB` default, `en-US`, `en-IN`, `en-AU`, `en-ZA`)
+    15. `privacy` (SentinelScan clean, WARN, and BLOCK exit codes)
+    16. `phishing-scan` (SentinelScan clean vs IP-literal/scam URL detection)
     17. `gate` (`status`, `enable`, `unlock`, `lock`, `disable` lifecycle)
     18. `vault` (`seal`, `inspect`, `unseal` round-trip + wrong-passphrase rejection)
     19. `collab` (`merge`, `pack-review`, `verify-review` + tamper rejection)
@@ -111,7 +111,7 @@ def _run_subprocess(argv: List[str], *, extra_env: Optional[Dict[str, str]] = No
     )
 
 
-def _make_sample_pdf(path: str, title: str = "Sample PDF", body: str = "INT. LAB - DAY\n\nALICE\nHello PageLens.\n") -> str:
+def _make_sample_pdf(path: str, title: str = "Sample PDF", body: str = "INT. LAB - DAY\n\nALICE\nHello PaperScope.\n") -> str:
     """Create a valid pure-Python PDF on disk with zero external dependencies."""
     from multi_writer.export.epub_fountain import FountainExporter
 
@@ -126,6 +126,11 @@ class TestCliGlobalAndSecurityContracts(unittest.TestCase):
     def test_help_for_root_and_every_subcommand_headless(self):
         proc = _run_subprocess(["--help"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        for core_cmd in ("thesis", "dual", "table", "chart", "audit", "doctor", "--help-all"):
+            self.assertIn(core_cmd, proc.stdout, f"Concise root --help missing core command: {core_cmd}")
+
+        proc_all = _run_subprocess(["--help-all"])
+        self.assertEqual(proc_all.returncode, 0, proc_all.stderr)
         expected_cmds = [
             "build", "dual", "audit", "parity", "tex-cache",
             "pdf", "smartart", "mermaid", "templates", "vector-scale", "dpi-check",
@@ -136,7 +141,7 @@ class TestCliGlobalAndSecurityContracts(unittest.TestCase):
             "thesis", "compile", "split-chapters",
         ]
         for cmd in expected_cmds:
-            self.assertIn(cmd, proc.stdout, f"Root --help missing command: {cmd}")
+            self.assertIn(cmd, proc_all.stdout, f"Root --help-all missing command: {cmd}")
 
         # Verify --help exits 0 for every top-level command and key nested sub-actions
         parser = build_parser()
@@ -353,7 +358,7 @@ class TestExistingDualEngineCliParity(unittest.TestCase):
 
 
 class TestPdfCli(unittest.TestCase):
-    """Tests all 8 PageLens `pdf` CLI sub-actions end-to-end."""
+    """Tests all 8 PaperScope `pdf` CLI sub-actions end-to-end."""
 
     def test_all_eight_pdf_actions(self):
         with tempfile.TemporaryDirectory(prefix="mw_cli_pdf_") as tmp:
@@ -423,11 +428,11 @@ class TestPdfCli(unittest.TestCase):
             rc, txt_res, _ = _run_cli_json(["pdf", "extract-text", split_p])
             self.assertEqual(rc, 0, txt_res)
             self.assertEqual(txt_res["page_count"], 2)
-            self.assertIn("PageLens", txt_res["text"])
+            self.assertIn("PaperScope", txt_res["text"])
 
 
 class TestFlowSketchAndTemplatesAndVectorScaleCli(unittest.TestCase):
-    """Tests FlowSketch (`smartart`, `mermaid`), FormCast (`templates`), and VectorPlot (`vector-scale`, `dpi-check`)."""
+    """Tests Schematica (`smartart`, `mermaid`), BlueprintShelf (`templates`), and ChromaPlot (`vector-scale`, `dpi-check`)."""
 
     def test_smartart_list_and_all_nine_layouts(self):
         rc, listing, _ = _run_cli_json(["smartart", "--list"])
@@ -539,7 +544,7 @@ class TestFlowSketchAndTemplatesAndVectorScaleCli(unittest.TestCase):
 
 
 class TestDataStudioEnginesCli(unittest.TestCase):
-    """Tests StatLens (`stats`), QueryForge (`sql`), DataLoom (`etl`), GridCalc (`calc`), TabulaPress (`table`), VectorPlot (`chart`)."""
+    """Tests InferLab (`stats`), StrataSQL (`sql`), NodeStream (`etl`), CellMatrix (`calc`), Tabularium (`table`), ChromaPlot (`chart`)."""
 
     def _write_sample_csv(self, path: str) -> str:
         with open(path, "w", encoding="utf-8") as fh:
@@ -798,7 +803,7 @@ class TestLocalMuseAndStyleGuardCli(unittest.TestCase):
 
 
 class TestPrivacySecurityGateVaultCli(unittest.TestCase):
-    """Tests ShieldScan (`privacy`, `phishing-scan`) and CipherGate (`gate`, `vault`)."""
+    """Tests SentinelScan (`privacy`, `phishing-scan`) and KeystoneLock (`gate`, `vault`)."""
 
     def test_privacy_and_phishing_scan(self):
         rc, clean, _ = _run_cli_json(["privacy", "--text", "This abstract reports aggregate cohort metrics."])

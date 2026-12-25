@@ -1,5 +1,5 @@
 """
-Multi-Writer — PolyMorph & Atlas Explorer: Universal 15-Format Ingestion Router
+Multi-Writer — FormatBridge & FileCompass: Universal 15-Format Ingestion Router
 ==============================================================================
 Module:       multi_writer.core.universal_import
 Layer:        Core — Universal Multi-Format Importer

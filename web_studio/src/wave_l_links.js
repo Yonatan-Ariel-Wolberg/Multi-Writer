@@ -1,9 +1,9 @@
 /* ============================================================================
- * Multi-Writer Web Studio — ShieldScan & InkFlow: Safe Hyperlink & Anchor Engine
+ * Multi-Writer Web Studio — SentinelScan & VellumMark: Safe Hyperlink & Anchor Engine
  * ============================================================================
  * Module:       web_studio/src/wave_l_links.js
- * Layer / Role: Web Studio (ShieldScan URL Guard / InkFlow / Folio Canvas /
- *               Typeset Studio Cross-Editor Hyperlinks)
+ * Layer / Role: Web Studio (SentinelScan URL Guard / VellumMark / CodexPage /
+ *               TeXAtelier Cross-Editor Hyperlinks)
  * License:      MIT — Commercial-Safe, Rootless Open Source
  * Dependencies: Browser ES2020+ & DOM APIs (zero external CDNs)
  *

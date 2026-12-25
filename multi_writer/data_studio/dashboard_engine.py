@@ -1,13 +1,13 @@
 """
-Multi-Writer — MetricBoard: Reactive Offline KPI Dashboard Engine
+Multi-Writer — ScoreGlass: Reactive Offline KPI Dashboard Engine
 ==============================================================================
 Module:       multi_writer.data_studio.dashboard_engine
-Layer:        Data Studio — MetricBoard
+Layer:        Data Studio — ScoreGlass
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only
 
 Purpose:
-    Provides MetricBoard's offline reactive KPI dashboard model
+    Provides ScoreGlass's offline reactive KPI dashboard model
     (`ReactiveDashboard`, `KpiCard`, `ControlSlice`) over `TabularDataset`,
     re-evaluating slice filters and KPI metrics dynamically and emitting
     self-contained zero-CDN HTML dashboards.

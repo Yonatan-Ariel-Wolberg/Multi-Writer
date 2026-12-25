@@ -11,7 +11,7 @@ touching `docs/index.html`, `index.html`, or `multi_writer/ui/main_window.py`:
      `main_window.py == 4,250 LOC`).
   2. `en-GB` default + all 5 regional English variants (`en-GB`, `en-US`,
      `en-IN`, `en-AU`, `en-ZA`) across UI locale selector, UK UI copy, and
-     StyleGuard spelling rules (`en-AU`/`en-IN` permitting `program`).
+     Orthograph spelling rules (`en-AU`/`en-IN` permitting `program`).
   3. Exact 66/66 1-to-1 skill parity with Python `BUILTIN_SKILLS`, UK-named
      `Anti-Slop & De-AI Humaniser`, and 35 Cookbook prompts (Suite C = 5).
   4. Pure-JS Zero-LLM AI Signature, Watermark & Humaniser panel (7 invisible
@@ -472,7 +472,7 @@ const dirty = [
 
 elements['live-markdown-input'].value = dirty;
 
-// Open panel from LocalMuse & StyleGuard
+// Open panel from ScribeMind & Orthograph
 const scan = ctx.openAiWatermarkHumaniserPanel('markdown');
 const axesHtml = elements['mw-wm-axes-grid'].innerHTML;
 const summaryHtml = elements['mw-wm-watermarks-summary'].innerHTML;

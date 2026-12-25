@@ -1,5 +1,5 @@
 """
-Multi-Writer — Typeset Studio & CareKit: Air-Gap Offline TeX Cache Manager
+Multi-Writer — TeXAtelier & HealthBeacon: Air-Gap Offline TeX Cache Manager
 ==============================================================================
 Module:       multiwriter.tex_cache_manager
 Layer:        Dual-Engine Compiler — Air-Gap TeX Cache Infrastructure

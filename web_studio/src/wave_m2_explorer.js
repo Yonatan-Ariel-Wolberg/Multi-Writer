@@ -1,8 +1,8 @@
 /* ============================================================================
- * Multi-Writer Web Studio — Atlas Explorer: Nested Project Files & SVG Sandbox
+ * Multi-Writer Web Studio — FileCompass: Nested Project Files & SVG Sandbox
  * ============================================================================
  * Module:       web_studio/src/wave_m2_explorer.js
- * Layer / Role: Web Studio (Atlas Explorer & ShieldScan SVG Preview Sandbox)
+ * Layer / Role: Web Studio (FileCompass & SentinelScan SVG Preview Sandbox)
  * License:      MIT — Commercial-Safe, Rootless Open Source
  * Dependencies: Browser ES2020+, `localStorage`, optional File System Access API
  *               (zero external CDNs)

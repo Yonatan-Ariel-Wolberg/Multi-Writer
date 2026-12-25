@@ -1,15 +1,15 @@
 """
-Multi-Writer — LocalMuse: Air-Gapped Local AI Client, Runtime & Context Engine
+Multi-Writer — ScribeMind: Air-Gapped Local AI Client, Runtime & Context Engine
 ==============================================================================
 Module:       multi_writer.ai.offline_ai
-Layer:        AI Engine — LocalMuse
+Layer:        AI Engine — ScribeMind
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (urllib, subprocess, socket, ipaddress,
               threading); `multi_writer.core.{entity_bible,security}`;
               lazy import of `multi_writer.ai.skills`
 
 Purpose:
-    Implements LocalMuse's rootless, air-gapped local LLM runtime orchestration
+    Implements ScribeMind's rootless, air-gapped local LLM runtime orchestration
     (`ManagedOllamaRuntime`, `mistral.rs` OpenAI-compatible client, and
     Zero-LLM heuristic fallback), whole-project BM25 context aggregator
     (`ProjectContextBuilder`), and offline editorial engine (`OfflineAIEngine`).
@@ -4497,7 +4497,7 @@ class OfflineAIEngine:
         manuscript_text: str,
         verified_facts: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        """Instance wrapper for deterministic zero-LLM LocalMuse editorial audit fallback."""
+        """Instance wrapper for deterministic zero-LLM ScribeMind editorial audit fallback."""
         return run_zero_llm_editorial_audit(manuscript_text, verified_facts=verified_facts)
 
     def detect_local_backend(
@@ -4601,7 +4601,7 @@ class OfflineAIEngine:
         system_name: Optional[str] = None,
         total_ram_gb: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Returns CareKit commercially-safe, rootless local AI runtime recommendations (`mistral.rs`, Ollama, Zero-LLM)."""
+        """Returns HealthBeacon commercially-safe, rootless local AI runtime recommendations (`mistral.rs`, Ollama, Zero-LLM)."""
         return get_carekit_ai_runtime_recommendations(
             system_name=system_name,
             total_ram_gb=total_ram_gb,
@@ -5267,7 +5267,7 @@ def analyze_full_manuscript_mapreduce(
 
 
 # ==============================================================================
-# Wave N2: Zero-LLM Deterministic LocalMuse Editorial Audit Fallback
+# Wave N2: Zero-LLM Deterministic ScribeMind Editorial Audit Fallback
 # ==============================================================================
 
 _ZERO_LLM_CLICHE_PATTERNS: Tuple[Tuple[str, re.Pattern], ...] = (
@@ -5348,14 +5348,14 @@ def run_zero_llm_editorial_audit(
     verified_facts: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
-    100% deterministic, zero-LLM LocalMuse editorial audit fallback.
+    100% deterministic, zero-LLM ScribeMind editorial audit fallback.
 
     Executes cleanly with zero Ollama daemon, zero external network calls, and
     zero model RAM by combining four offline analyzers:
       1. Numeric Grounding Auditor (`audit_ai_response_numbers` against `verified_facts`)
       2. Readability, Passive-Voice, Repetition & Cliché Style Diagnostics
       3. Uncited Empirical / Assertive Claim Detector
-      4. `ShieldScan` Pre-Export Privacy/PHI & Anti-Phishing Preflight (always redacted)
+      4. `SentinelScan` Pre-Export Privacy/PHI & Anti-Phishing Preflight (always redacted)
     """
     text = str(manuscript_text or "")
     words = re.findall(r"[A-Za-z][A-Za-z0-9'-]*", text)
@@ -5471,7 +5471,7 @@ def run_zero_llm_editorial_audit(
                 "reason": "Empirical statistic or assertive literature claim lacks an inline citation marker.",
             })
 
-    # 4. ShieldScan Privacy & Phishing Preflight (lazy import avoids circular dependencies)
+    # 4. SentinelScan Privacy & Phishing Preflight (lazy import avoids circular dependencies)
     from ..core.vault_privacy import PrivacyPreflightScanner, scan_phishing_and_scam_links
 
     privacy_report = PrivacyPreflightScanner().scan_text(
@@ -5511,20 +5511,20 @@ def run_zero_llm_editorial_audit(
     recommendations.extend(style_hints)
     if shieldscan["privacy_blocked_count"] > 0:
         recommendations.append(
-            f"ShieldScan blocked {shieldscan['privacy_blocked_count']} sensitive PHI/secret/path finding(s); redact before export."
+            f"SentinelScan blocked {shieldscan['privacy_blocked_count']} sensitive PHI/secret/path finding(s); redact before export."
         )
     if shieldscan["phishing_count"] > 0:
         recommendations.append(
-            f"ShieldScan flagged {shieldscan['phishing_count']} deceptive/phishing link(s); verify or replace URLs."
+            f"SentinelScan flagged {shieldscan['phishing_count']} deceptive/phishing link(s); verify or replace URLs."
         )
 
     summary_lines = [
-        f"## LocalMuse Zero-LLM Editorial Audit ({overall_status})",
+        f"## ScribeMind Zero-LLM Editorial Audit ({overall_status})",
         f"- **Runtime:** 100% Deterministic Python Fallback (Ollama required: No)",
         f"- **Readability:** {word_count} words · {sentence_count} sentences · avg {avg_sentence_len:.1f} w/sent · Flesch {flesch_ease:.1f} (Grade {fk_grade:.1f})",
         f"- **Numeric Grounding:** {numeric_grounding['status']} (ungrounded={numeric_grounding['ungrounded_count']})",
         f"- **Uncited Claims:** {len(uncited_claims)} flagged",
-        f"- **ShieldScan:** privacy={shieldscan['privacy_status']} (blocked={shieldscan['privacy_blocked_count']}), phishing={shieldscan['phishing_count']}",
+        f"- **SentinelScan:** privacy={shieldscan['privacy_status']} (blocked={shieldscan['privacy_blocked_count']}), phishing={shieldscan['phishing_count']}",
     ]
     if recommendations:
         summary_lines.append("\n### Actionable Recommendations")
@@ -5548,7 +5548,7 @@ def run_zero_llm_editorial_audit(
 
 # ==============================================================================
 # Wave N2: Native Rust `mistral.rs` / Loopback OpenAI-Compatible Backend,
-# Auto-Detection (`mistral_rs` -> `ollama` -> `zero_llm_offline`), and CareKit
+# Auto-Detection (`mistral_rs` -> `ollama` -> `zero_llm_offline`), and HealthBeacon
 # Commercially-Safe Rootless Runtime Recommendations
 # ==============================================================================
 
@@ -6250,7 +6250,7 @@ def generate_with_auto_backend(
     }
 
 
-# CareKit commercially-safe, strictly rootless (zero-sudo) local AI runtime catalog
+# HealthBeacon commercially-safe, strictly rootless (zero-sudo) local AI runtime catalog
 CAREKIT_AI_RUNTIME_RECOMMENDATIONS: Dict[str, Dict[str, Any]] = {
     "mistral_rs": {
         "runtime_id": "mistral_rs",
@@ -6328,7 +6328,7 @@ CAREKIT_AI_RUNTIME_RECOMMENDATIONS: Dict[str, Dict[str, Any]] = {
     },
     "zero_llm_offline": {
         "runtime_id": "zero_llm_offline",
-        "name": "LocalMuse Zero-LLM Deterministic Editorial Engine",
+        "name": "ScribeMind Zero-LLM Deterministic Editorial Engine",
         "license": "MIT",
         "commercial_safe": True,
         "rootless": True,
@@ -6340,7 +6340,7 @@ CAREKIT_AI_RUNTIME_RECOMMENDATIONS: Dict[str, Dict[str, Any]] = {
         "protocol": "In-process pure Python stdlib (zero network, zero extra RAM)",
         "purpose": (
             "Built-in zero-LLM fallback providing numeric grounding, readability/style hints, "
-            "uncited-claim detection, and ShieldScan preflight whenever no local server is running."
+            "uncited-claim detection, and SentinelScan preflight whenever no local server is running."
         ),
         "install_dir": {
             "linux": "Built-in (no installation required)",
@@ -6372,7 +6372,7 @@ def get_carekit_ai_runtime_recommendations(
     total_ram_gb: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
-    Returns CareKit's commercially-safe, strictly zero-sudo rootless local AI runtime
+    Returns HealthBeacon's commercially-safe, strictly zero-sudo rootless local AI runtime
     recommendations documenting Rust `mistral.rs` (MIT/Apache-2.0) alongside Ollama (MIT)
     and the built-in Zero-LLM deterministic fallback, calibrated to host RAM.
     """
@@ -6415,10 +6415,10 @@ def get_carekit_ai_runtime_recommendations(
 
 
 def format_carekit_ai_runtime_recommendations(recs: Optional[Dict[str, Any]] = None) -> str:
-    """Formats CareKit local AI runtime recommendations (`mistral.rs`, Ollama, Zero-LLM) as clean Markdown."""
+    """Formats HealthBeacon local AI runtime recommendations (`mistral.rs`, Ollama, Zero-LLM) as clean Markdown."""
     pack = recs or get_carekit_ai_runtime_recommendations()
     lines = [
-        f"### CareKit Local AI Runtime Recommendations (OS: {pack.get('os', 'linux')} · Zero-Sudo Rootless · Loopback-Only)",
+        f"### HealthBeacon Local AI Runtime Recommendations (OS: {pack.get('os', 'linux')} · Zero-Sudo Rootless · Loopback-Only)",
         f"- **Auto-Detection Priority:** `mistral_rs` ({DEFAULT_MISTRALRS_ENDPOINT}) -> `ollama` ({DEFAULT_OLLAMA_ENDPOINT}) -> `zero_llm_offline`",
         f"- **Recommended RAM Tier:** `{pack.get('ram_recommendation', {}).get('recommended_tier_id', 'eco')}`",
     ]
@@ -6449,7 +6449,7 @@ TURBO_ECO_DEFAULT_KEEP_ALIVE: str = "3m"
 TURBO_ECO_MULTI_CHAPTER_MIN_RAM_GB: float = 12.0
 TURBO_ECO_CHAPTER_MIN_RAM_GB: float = 6.0
 TURBO_ECO_STABLE_SYSTEM_PREFIX: str = (
-    "Multi-Writer LocalMuse (Offline Air-Gapped Analytical Mode): "
+    "Multi-Writer ScribeMind (Offline Air-Gapped Analytical Mode): "
     "Ground every claim strictly in the supplied manuscript and verified facts. "
     "Never fabricate numbers, citations, quotes, or study outcomes."
 )
@@ -6607,7 +6607,7 @@ class TurboEcoConfig:
         )
 
     def to_dict(self) -> Dict[str, Any]:
-        """Serializes the Turbo-Eco profile cleanly for diagnostics, CareKit, and JSON responses."""
+        """Serializes the Turbo-Eco profile cleanly for diagnostics, HealthBeacon, and JSON responses."""
         return {
             "task_scope": self.task_scope,
             "OLLAMA_FLASH_ATTENTION": self.flash_attention,

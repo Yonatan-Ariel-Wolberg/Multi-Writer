@@ -1,13 +1,13 @@
 """
-Multi-Writer — GridCalc: Pure-Python Multi-Sheet Spreadsheet Workbook Engine
+Multi-Writer — CellMatrix: Pure-Python Multi-Sheet Spreadsheet Workbook Engine
 ==============================================================================
 Module:       multi_writer.data_studio.calc_workbook
-Layer:        Data Studio — GridCalc (`.xlsx`/`.ods`/`.csv`/`.tsv`)
+Layer:        Data Studio — CellMatrix (`.xlsx`/`.ods`/`.csv`/`.tsv`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; optional `openpyxl` for `.xlsx` interop
 
 Purpose:
-    Implements GridCalc's offline multi-sheet sparse workbook engine
+    Implements CellMatrix's offline multi-sheet sparse workbook engine
     (`CalcWorkbook`, `CalcSheet`, `CalcCell`) with topological DAG formula
     recalculation, 40+ spreadsheet functions, pivot tables, Goal Seek
     root-finding, conditional formatting, and `.ods`/`.xlsx`/`.csv`/`.tsv`

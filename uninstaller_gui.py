@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 r"""
-Multi-Writer — CareKit: Cross-Platform 4-Step Graceful Uninstall Wizard
+Multi-Writer — HealthBeacon: Cross-Platform 4-Step Graceful Uninstall Wizard
 ==============================================================================
 Module:       uninstaller_gui.py
-Layer:        Packaging & Scripts — CareKit Uninstall Wizard
+Layer:        Packaging & Scripts — HealthBeacon Uninstall Wizard
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; optional PySide6 (LGPLv3) or stdlib tkinter
 

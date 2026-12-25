@@ -1,8 +1,8 @@
 """
-Multi-Writer — CipherGate Vault v2 AEAD Engine (`MWVAULT2`) & v1 Compatibility
+Multi-Writer — KeystoneLock Vault v2 AEAD Engine (`MWVAULT2`) & v1 Compatibility
 ==============================================================================
 Module:       multi_writer.security.vault_v2
-Layer:        Security — CipherGate Vault v2 AEAD & Legacy v1/MWV1/MWFB Reader
+Layer:        Security — KeystoneLock Vault v2 AEAD & Legacy v1/MWV1/MWFB Reader
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`datetime`, `hashlib`, `hmac`, `io`, `json`, `os`,
               `secrets`, `struct`, `zipfile`); `multi_writer.core.{logging_utils,
@@ -79,7 +79,7 @@ VAULT_V2_HEADER_SIZE: int = VAULT_V2_HEADER_STRUCT.size  # 48 bytes
 
 class VaultV2:
     """
-    CipherGate Vault v2 (`MWVAULT2`) AEAD Engine with 100% v1/MWV1/MWFB Backward Compatibility.
+    KeystoneLock Vault v2 (`MWVAULT2`) AEAD Engine with 100% v1/MWV1/MWFB Backward Compatibility.
 
     Binary Header Layout (48 bytes, network big-endian `>8sBBBBIHBB16s12s`):
       - Bytes  0..7  : Magic `b"MWVAULT2"`

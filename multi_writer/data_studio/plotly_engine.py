@@ -1,15 +1,15 @@
 """
-Multi-Writer — VectorPlot & MetricBoard: Pure-Python SVG/HTML Charting Engine
+Multi-Writer — ChromaPlot & ScoreGlass: Pure-Python SVG/HTML Charting Engine
 ==============================================================================
 Module:       multi_writer.data_studio.plotly_engine
-Layer:        Data Studio — VectorPlot / MetricBoard
+Layer:        Data Studio — ChromaPlot / ScoreGlass
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (math, html, typing)
 
 Purpose:
     Renders 20 standalone offline SVG/HTML interactive chart families and
-    LaTeX TikZ/PGFPlots snippets directly in pure Python for VectorPlot and
-    MetricBoard previews without external browser CDNs.
+    LaTeX TikZ/PGFPlots snippets directly in pure Python for ChromaPlot and
+    ScoreGlass previews without external browser CDNs.
 
 Security & Rootless Invariants:
     - 100% offline pure-stdlib rendering: zero external scripts/CDNs, zero

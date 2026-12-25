@@ -1,15 +1,15 @@
 """
-Multi-Writer — QuillBinder: Chapter & Scene Decomposition & Compilation Engine
+Multi-Writer — BookSpine: Chapter & Scene Decomposition & Compilation Engine
 ==============================================================================
 Module:       multi_writer.core.chapter_scene_manager
-Layer:        Core — QuillBinder / InkFlow / Typeset Studio
+Layer:        Core — BookSpine / VellumMark / TeXAtelier
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only; integrates with `multi_writer.core.project`
 
 Purpose:
     Handles structural decomposition and reassembly of manuscripts across
     Markdown (`.md`), plain-text, and multi-file LaTeX (`.tex`) formats:
-    splitting monolithic drafts into QuillBinder chapters/scenes, subset-safe
+    splitting monolithic drafts into BookSpine chapters/scenes, subset-safe
     scene merging, balanced-brace LaTeX splitting, and full manuscript
     compilation excluding Trash and unused drafts.
 

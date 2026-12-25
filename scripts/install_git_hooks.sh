@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — ChronoDiff & CareKit: Opt-In Git Pre-Push Local CI Hook Installer
+# Multi-Writer — DeltaTrace & HealthBeacon: Opt-In Git Pre-Push Local CI Hook Installer
 # ==============================================================================
 # Script:       scripts/install_git_hooks.sh
-# Layer / Role: Local CI & Operations — ChronoDiff / CareKit
+# Layer / Role: Local CI & Operations — DeltaTrace / HealthBeacon
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: bash, git, scripts/run_local_ci.sh
 #

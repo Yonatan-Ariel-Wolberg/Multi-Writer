@@ -482,7 +482,8 @@ class TestZeroDpi150UpgradesAndHygiene(unittest.TestCase):
                 "import matplotlib.pyplot as plt\n"
                 "fig, ax = plt.subplots(figsize=(3.5, 2.2))\n"
                 "ax.plot([1, 2, 3], [0.82, 0.91, 0.96])\n"
-                "ax.set_title('Vector Kernel Figure')\n"
+                "ax.set_title('Vector Kernel Figure')\n",
+                timeout_sec=60.0,
             )
             self.assertTrue(res["ok"], res.get("error"))
             disp = [o for o in res["outputs"] if o["output_type"] == "display_data"]

@@ -1,15 +1,15 @@
 """
-Multi-Writer — LocalMuse & CastBook: Context Tracker & Offline AI Dock
+Multi-Writer — ScribeMind & PersonaIndex: Context Tracker & Offline AI Dock
 ==============================================================================
 Module:       multi_writer.ui.assistant_pane
-Layer:        Desktop UI — LocalMuse / CastBook Assistant Dock
+Layer:        Desktop UI — ScribeMind / PersonaIndex Assistant Dock
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`threading`); `multi_writer.{ai,analysis}`;
               optional LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Implements the right-hand `LocalContextDock` (CastBook live entity
-    extraction) and `AntigravityDock` (LocalMuse air-gapped offline AI dock
+    Implements the right-hand `LocalContextDock` (PersonaIndex live entity
+    extraction) and `AntigravityDock` (ScribeMind air-gapped offline AI dock
     with 16 GB RAM Turbo-Eco `mistral.rs`/Ollama/Zero-LLM backends, 65 auto-
     routed skills, custom `<project>/ai_skills/*.md` editor, and strictly
     opt-in remote mode).

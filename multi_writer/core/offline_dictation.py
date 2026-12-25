@@ -1,5 +1,5 @@
 """
-Multi-Writer — LocalMuse: Offline Local Voice Dictation Engine
+Multi-Writer — ScribeMind: Offline Local Voice Dictation Engine
 ==============================================================================
 Module:       multi_writer.core.offline_dictation
 Layer:        Core — Accessibility & Offline Speech-to-Text

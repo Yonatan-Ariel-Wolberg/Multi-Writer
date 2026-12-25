@@ -1,23 +1,23 @@
 """
-Multi-Writer — PageLens: Offline PDF Reader & Highlight-to-Note Extractor
+Multi-Writer — PaperScope: Offline PDF Reader & Highlight-to-Note Extractor
 ==============================================================================
 Module:       multi_writer.references.pdf_reader
-Layer:        References — PageLens <-> CiteVault
+Layer:        References — PaperScope <-> BiblioDesk
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib; optional `pypdf`, local `pdftoppm`/`gs`,
               LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`
 
 Purpose:
-    Provides PageLens's embedded 100% offline local PDF reader
+    Provides PaperScope's embedded 100% offline local PDF reader
     (`LocalPdfDocument`, `LocalPdfReaderWidget`) with `pypdf`/pure-Python text
     extraction, optional local rasterization (`pdftoppm` / `gs -dSAFER`),
     persistent highlights & margin notes, search-within-PDF, optional local
-    OCR hook, and 1-click Quote + Citation extraction into InkFlow / Typeset
+    OCR hook, and 1-click Quote + Citation extraction into VellumMark / Typeset
     Studio.
 
 Security & Rootless Invariants:
     - Strictly air-gapped with zero network calls; writes highlight sidecars
-      atomically via SafeLedger `atomic_write`.
+      atomically via AnchorWAL `atomic_write`.
     - Invokes local `pdftoppm`/`gs -dSAFER` strictly with `shell=False` on
       validated paths, cleans render caches on shutdown, and supports headless
       stub execution via LGPLv3 `PySide6`-first `qt_compat`.

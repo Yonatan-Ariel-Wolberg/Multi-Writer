@@ -1,8 +1,8 @@
 """
-Multi-Writer — Folio Canvas: OpenXML Page Layout, Margins & Section Breaks
+Multi-Writer — CodexPage: OpenXML Page Layout, Margins & Section Breaks
 ==============================================================================
 Module:       multiwriter.docx_engine.page_layout
-Layer:        Dual-Engine Compiler — Folio Canvas Geometry & Sections
+Layer:        Dual-Engine Compiler — CodexPage Geometry & Sections
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: `python-docx` (`Document`, `shared`, `enum`, `oxml`)
 

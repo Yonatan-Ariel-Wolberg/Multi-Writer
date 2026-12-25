@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — CareKit: Rootless Fail-Closed macOS & Linux Installer
+# Multi-Writer — HealthBeacon: Rootless Fail-Closed macOS & Linux Installer
 # ==============================================================================
 # Script:       install.sh (byte-identical mirror: docs/install.sh)
-# Layer / Role: Packaging & Setup — CareKit Automated Installer
+# Layer / Role: Packaging & Setup — HealthBeacon Automated Installer
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: bash, curl, tar, sha256sum / shasum; optional python3 (>= 3.9)
 #

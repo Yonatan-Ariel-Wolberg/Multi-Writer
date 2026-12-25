@@ -1,8 +1,8 @@
 """
-Multi-Writer — ProsePulse & CastBook: Story Analytics & Pacing Extractor
+Multi-Writer — CadenceMeter & PersonaIndex: Story Analytics & Pacing Extractor
 ==============================================================================
 Module:       multi_writer.data_studio.story_analytics
-Layer:        Data Studio — ProsePulse / CastBook
+Layer:        Data Studio — CadenceMeter / PersonaIndex
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (typing); internal `dataset` (`TabularDataset`),
               `core.project` (`MultiWriterProject`, `BinderItem`)
@@ -10,8 +10,8 @@ Dependencies: Python stdlib (typing); internal `dataset` (`TabularDataset`),
 Purpose:
     Extracts structured narrative telemetry (sequential scene pacing arcs,
     tension ratings, word counts, and POV character distributions) from a
-    QuillBinder project into `TabularDataset` objects for VectorPlot and
-    StatLens analysis.
+    BookSpine project into `TabularDataset` objects for ChromaPlot and
+    InferLab analysis.
 
 Security & Rootless Invariants:
     - Strictly offline, read-only, cycle-safe traversal excluding Trash and

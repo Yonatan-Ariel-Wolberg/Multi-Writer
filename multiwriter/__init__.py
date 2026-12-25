@@ -1,8 +1,8 @@
 """
-Multi-Writer — Typeset Studio & Folio Canvas: Dual-Engine Compiler Package Root
+Multi-Writer — TeXAtelier & CodexPage: Dual-Engine Compiler Package Root
 ==============================================================================
 Module:       multiwriter
-Layer:        Dual-Engine Compiler — Typeset Studio <-> Folio Canvas
+Layer:        Dual-Engine Compiler — TeXAtelier <-> CodexPage
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`importlib`, `typing`); lazy-loads parser,
               `docx_engine`, and `auditor`
@@ -10,7 +10,7 @@ Dependencies: Python stdlib (`importlib`, `typing`); lazy-loads parser,
 Purpose:
     Public package facade for Multi-Writer's Dual-Engine Academic Authoring &
     Formatting Framework enforcing structural and typographic parity between
-    Typeset Studio LaTeX PDFs (`.tex`/`.zip`) and Folio Canvas ISO/IEC 29500
+    TeXAtelier LaTeX PDFs (`.tex`/`.zip`) and CodexPage ISO/IEC 29500
     `.docx` manuscripts.
 
 Security & Rootless Invariants:

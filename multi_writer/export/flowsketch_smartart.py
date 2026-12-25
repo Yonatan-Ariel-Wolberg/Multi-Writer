@@ -1,8 +1,8 @@
 """
-Multi-Writer — FlowSketch: SmartArt Visual Gallery (Pure-Python Vector SVG)
+Multi-Writer — Schematica: SmartArt Visual Gallery (Pure-Python Vector SVG)
 ==============================================================================
 Module:       multi_writer.export.flowsketch_smartart
-Layer:        Exporters — FlowSketch (Publication Vector Diagrams)
+Layer:        Exporters — Schematica (Publication Vector Diagrams)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (dataclasses, html, math, re, typing,
               xml.etree.ElementTree); multi_writer.core.logging_utils
@@ -505,7 +505,7 @@ def _wrap_svg(
             f'<line x1="{width * 0.36:.1f}" y1="49.0" x2="{width * 0.64:.1f}" y2="49.0" '
             f'stroke="{palette["colors"][0]}" stroke-width="2.2" stroke-linecap="round"/>'
         )
-    accessible_title = title.strip() or SMARTART_LAYOUT_SPECS.get(layout_id, {}).get("name", "FlowSketch Diagram")
+    accessible_title = title.strip() or SMARTART_LAYOUT_SPECS.get(layout_id, {}).get("name", "Schematica Diagram")
     svg = (
         f'<svg xmlns="{SVG_NS}" viewBox="0 0 {width} {height}" '
         f'width="{width}" height="{height}" role="img" '
@@ -1499,7 +1499,7 @@ _LAYOUT_DISPATCH = {
 
 
 def list_smartart_layouts() -> List[Dict[str, str]]:
-    """Return metadata records for all 9 supported FlowSketch SmartArt SVG layouts."""
+    """Return metadata records for all 9 supported Schematica SmartArt SVG layouts."""
     return [dict(spec) for spec in SMARTART_LAYOUT_SPECS.values()]
 
 

@@ -1,14 +1,14 @@
 """
-Multi-Writer — CiteVault: Offline CSL 1.0.2 XML Citation Engine & Clipper
+Multi-Writer — BiblioDesk: Offline CSL 1.0.2 XML Citation Engine & Clipper
 ==============================================================================
 Module:       multi_writer.references.csl_engine
-Layer:        References — CiteVault CSL Engine
+Layer:        References — BiblioDesk CSL Engine
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`xml.etree.ElementTree`, `json`, `re`, `html`,
               `datetime`, `uuid`); optional `defusedxml` for hardened XML parse
 
 Purpose:
-    Implements CiteVault's 100% offline Citation Style Language (CSL 1.0.2)
+    Implements BiblioDesk's 100% offline Citation Style Language (CSL 1.0.2)
     XML parser and formatter (`OfflineCslEngine`) shipping built-in XML styles
     for APA 7th, Nature, Vancouver, IEEE, Chicago Author-Date, and Harvard,
     plus an offline bookmarklet clipper generator and JSON clipper importer.

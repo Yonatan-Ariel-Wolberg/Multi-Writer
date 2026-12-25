@@ -1,8 +1,8 @@
 """
-Multi-Writer — GridCalc: Pure-Python MIT Native `.xlsx` Exporter & Importer
+Multi-Writer — CellMatrix: Pure-Python MIT Native `.xlsx` Exporter & Importer
 ==============================================================================
 Module:       multi_writer.data_studio.xlsx_export
-Layer:        Data Studio — GridCalc (ECMA-376 `.xlsx` Compatibility)
+Layer:        Data Studio — CellMatrix (ECMA-376 `.xlsx` Compatibility)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (`zipfile`, `xml.etree.ElementTree`, `io`,
               `re`, `math`)

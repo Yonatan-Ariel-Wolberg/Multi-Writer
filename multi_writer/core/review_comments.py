@@ -1,5 +1,5 @@
 """
-Multi-Writer — Folio Canvas & ChronoDiff: Margin Comments & Track Changes Engine
+Multi-Writer — CodexPage & DeltaTrace: Margin Comments & Track Changes Engine
 ==============================================================================
 Module:       multi_writer.core.review_comments
 Layer:        Core — Editorial Review & Tracked Changes
@@ -10,11 +10,11 @@ Purpose:
     Owns project-wide threaded margin comments (`ReviewComment`) and tracked
     insertions/deletions (`TrackChange`) persisted under `<project_root>/
     review_comments.json`, bridging Multi-Writer's review pane with Typeset
-    Studio LaTeX (`todonotes`/`changes`) and Folio Canvas ISO/IEC 29500 `.docx`
+    Studio LaTeX (`todonotes`/`changes`) and CodexPage ISO/IEC 29500 `.docx`
     OOXML exports.
 
 Security & Rootless Invariants:
-    - Persists every mutation atomically via SafeLedger `atomic_write` and
+    - Persists every mutation atomically via AnchorWAL `atomic_write` and
       isolates malformed JSON entries on load so one corrupt item cannot drop
       the rest of the review log.
     - Strips illegal XML 1.0 control characters, emits valid `ST_DecimalNumber`

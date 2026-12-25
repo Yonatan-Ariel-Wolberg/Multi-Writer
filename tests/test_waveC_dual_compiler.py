@@ -1336,8 +1336,21 @@ class TestP1HardeningRasterizerTikzOmmlAndLatexEditor(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(proc.returncode, 0, f"`python3 -m multiwriter --help` failed: {proc.stderr}")
+        for core_cmd in ("thesis", "dual", "audit", "--help-all"):
+            self.assertIn(core_cmd, proc.stdout, f"Missing core command {core_cmd!r} in CLI help output")
+
+        proc_all = subprocess.run(
+            [sys.executable, "-m", "multiwriter", "--help-all"],
+            cwd=str(REPO_ROOT),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc_all.returncode, 0, f"`python3 -m multiwriter --help-all` failed: {proc_all.stderr}")
         for subcmd in ("build", "dual", "audit", "parity"):
-            self.assertIn(subcmd, proc.stdout, f"Missing subcommand {subcmd!r} in CLI help output")
+            self.assertIn(subcmd, proc_all.stdout, f"Missing subcommand {subcmd!r} in CLI --help-all output")
 
     def test_zero_silent_except_pass_in_all_waveC_owned_files(self):
         owned = [

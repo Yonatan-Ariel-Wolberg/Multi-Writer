@@ -1,5 +1,5 @@
 """
-Multi-Writer — Folio Canvas & CareKit: ISO/IEC 29500 OpenXML Compliance Auditor
+Multi-Writer — CodexPage & HealthBeacon: ISO/IEC 29500 OpenXML Compliance Auditor
 ==============================================================================
 Module:       multiwriter.auditor.openxml_compliance
 Layer:        Dual-Engine Compiler — OpenXML Structural Auditor

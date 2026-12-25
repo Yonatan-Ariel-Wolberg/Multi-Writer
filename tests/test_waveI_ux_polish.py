@@ -118,6 +118,14 @@ class TestFocusPresetsOnMainWindowAndI18n(unittest.TestCase):
     """Tests all 5 Focus Presets on real MultiWriterApp including live es/ar/en i18n."""
 
     EXPECTED_PRESET_TABS = {
+        "academic_focus": (
+            {"Markdown", "LaTeX", "Data Studio", "References"},
+            "LaTeX",
+        ),
+        "zen_writer": (
+            {"Markdown"},
+            "Markdown",
+        ),
         "academic_latex": (
             {"Markdown", "LaTeX", "Word (DOCX)", "References", "Data Studio", "Diff Viewer"},
             "LaTeX",
@@ -220,6 +228,8 @@ class TestFocusPresetsOnMainWindowAndI18n(unittest.TestCase):
                 for req_id in (
                     "view:welcome_hub",
                     "help:shortcut_cheatsheet",
+                    "preset:academic_focus",
+                    "preset:zen_writer",
                     "preset:academic_latex",
                     "preset:novel_scrivener",
                     "preset:data_sql_notebooks",
@@ -230,6 +240,12 @@ class TestFocusPresetsOnMainWindowAndI18n(unittest.TestCase):
 
                 self.assertIsNotNone(getattr(win, "focus_preset_combo", None))
                 self.assertEqual(win.focus_preset_combo.objectName(), "focusPresetCombo")
+                self.assertIsNotNone(getattr(win, "tools_drawer_btn", None))
+                # Verify + Tools drawer single-tab reveal keeps other non-preset tabs hidden
+                win.apply_focus_preset("academic_focus", persist=False)
+                self.assertEqual(len(self._visible_canonical_tabs(win, orig_tabs)), 4)
+                self.assertTrue(win.reveal_and_activate_tab("Slide Studio"))
+                self.assertEqual(len(self._visible_canonical_tabs(win, orig_tabs)), 5)
                 self.assertIsNotNone(getattr(win, "_menu_focus_presets", None))
                 self.assertIsNotNone(getattr(win, "_act_welcome_hub", None))
                 self.assertIsNotNone(getattr(win, "_act_shortcut_cheatsheet", None))
@@ -320,8 +336,8 @@ class TestFocusPresetAtomicPersistence(unittest.TestCase):
                     fh.write(raw)
                 self.assertEqual(
                     load_focus_preset(cfg),
-                    "full_studio",
-                    f"Expected 'full_studio' fallback for payload {raw!r}",
+                    DEFAULT_FOCUS_PRESET_ID,
+                    f"Expected {DEFAULT_FOCUS_PRESET_ID!r} fallback for payload {raw!r}",
                 )
 
 
@@ -360,7 +376,7 @@ class TestWelcomeHubDialog(unittest.TestCase):
             self.assertEqual(dlg.offline_badge.text(), OFFLINE_STATUS_BADGE_TEXT)
             self.assertIn("100% Offline", dlg.offline_badge.text())
             self.assertIn("MIT", dlg.offline_badge.text())
-            self.assertEqual(len(dlg.preset_cards), 5)
+            self.assertEqual(len(dlg.preset_cards), len(FOCUS_PRESET_IDS))
             self.assertEqual(set(dlg.preset_cards.keys()), set(FOCUS_PRESET_IDS))
             self.assertTrue(dlg.preset_cards["academic_latex"].isChecked())
 

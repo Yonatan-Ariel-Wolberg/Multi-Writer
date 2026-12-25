@@ -1,14 +1,14 @@
 """
-Multi-Writer — QuillBinder: 12-Column Tabular Outliner View
+Multi-Writer — BookSpine: 12-Column Tabular Outliner View
 ==============================================================================
 Module:       multi_writer.scrivener.outliner
-Layer:        Narrative — QuillBinder Outliner UI
+Layer:        Narrative — BookSpine Outliner UI
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
               `multi_writer.core.{project,chronology}`
 
 Purpose:
-    Provides QuillBinder's 12-column manuscript Outliner table (`OutlinerView`)
+    Provides BookSpine's 12-column manuscript Outliner table (`OutlinerView`)
     with toggleable Column Chooser, typed pure-Python column sorting, inline
     Status/Label/Action combos, word-target progress bars, and Binder-synced
     reordering.

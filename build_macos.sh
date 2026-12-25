@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — CareKit: macOS .app Bundle Build Script (--onedir)
+# Multi-Writer — HealthBeacon: macOS .app Bundle Build Script (--onedir)
 # ==============================================================================
 # Script:       build_macos.sh
-# Layer / Role: Packaging & Distribution — CareKit macOS Builder
+# Layer / Role: Packaging & Distribution — HealthBeacon macOS Builder
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: bash, python3 (>= 3.9), pip, pyinstaller, requirements.lock
 #
@@ -11,7 +11,7 @@
 #   Packages the standalone macOS `Multi-Writer.app` bundle for the host
 #   architecture (arm64 or x86_64) with native `.icns` icon, offline UI assets,
 #   `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SECURITY.md`, `licenses/`, and the
-#   dual-engine Typeset Studio <-> Folio Canvas compiler.
+#   dual-engine TeXAtelier <-> CodexPage compiler.
 #
 # Security & Rootless Invariants:
 #   - Strictly rootless build & installation targeting `~/Applications`.

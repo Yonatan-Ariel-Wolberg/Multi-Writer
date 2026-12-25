@@ -1,5 +1,5 @@
 """
-Multi-Writer — CareKit: Rootless Opt-In TeX/Typst & Local AI Bootstrapper
+Multi-Writer — HealthBeacon: Rootless Opt-In TeX/Typst & Local AI Bootstrapper
 ==============================================================================
 Module:       multi_writer.ops.bootstrap
 Layer:        Operations — Rootless Optional Runtime Detection & Bootstrapping
@@ -1322,7 +1322,7 @@ def markdown_to_typst(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    """CLI entrypoint for CareKit Rootless Runtime Bootstrapper (dry-run default)."""
+    """CLI entrypoint for HealthBeacon Rootless Runtime Bootstrapper (dry-run default)."""
     parser = argparse.ArgumentParser(
         prog="multi_writer.ops.bootstrap",
         description="Multi-Writer Rootless Opt-In TeX/Typst & Local AI Runtime Bootstrapper.",

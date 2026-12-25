@@ -10,7 +10,7 @@ Dependencies: Python stdlib (`os`, `typing`); `multi_writer.core.logging_utils`,
 
 Purpose:
     Provides `WelcomeHubDialog`, displaying the offline MIT privacy badge,
-    all 5 Workspace Focus Preset cards, 5 Quick-Start FormCast project
+    all 5 Workspace Focus Preset cards, 5 Quick-Start BlueprintShelf project
     templates, Recent Projects list, and "Show on startup" toggle.
 
 Security & Rootless Invariants:

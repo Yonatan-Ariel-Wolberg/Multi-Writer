@@ -1,5 +1,5 @@
 """
-Multi-Writer — InkFlow / Folio Canvas / Typeset Studio: Typography & 509 Symbols
+Multi-Writer — VellumMark / CodexPage / TeXAtelier: Typography & 509 Symbols
 ==============================================================================
 Module:       multi_writer.core.typography_symbols
 Layer:        Core — Shared Typography, Fonts & Symbol Catalog

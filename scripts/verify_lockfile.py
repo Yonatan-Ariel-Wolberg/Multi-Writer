@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Multi-Writer — CareKit & ShieldScan: Reproducible Lockfile & License Verifier
+Multi-Writer — HealthBeacon & SentinelScan: Reproducible Lockfile & License Verifier
 ==============================================================================
 Module:       scripts/verify_lockfile.py
-Layer:        Packaging & CI Security — CareKit / ShieldScan
+Layer:        Packaging & CI Security — HealthBeacon / SentinelScan
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (argparse, pathlib, re, sys)
 

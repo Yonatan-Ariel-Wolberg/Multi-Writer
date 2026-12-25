@@ -1,15 +1,15 @@
 """
-Multi-Writer — Atlas Explorer: Nested Physical Project File Tree Side Panel
+Multi-Writer — FileCompass: Nested Physical Project File Tree Side Panel
 ==============================================================================
 Module:       multi_writer.ui.project_file_explorer
-Layer:        Desktop UI — Atlas Explorer
+Layer:        Desktop UI — FileCompass
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`os`, `pathlib`, `time`, `typing`);
               `multi_writer.core.{logging_utils,security}`;
               `multi_writer.ui.{qt_compat,theme}`
 
 Purpose:
-    Implements Atlas Explorer (`ProjectFileExplorerWidget`,
+    Implements FileCompass (`ProjectFileExplorerWidget`,
     `ProjectFileExplorerDock`), the nested physical project file tree side
     panel with extension routing to studio editors, file-type badges, live
     filtering, 6-locale i18n/RTL support, and 3-theme parity.

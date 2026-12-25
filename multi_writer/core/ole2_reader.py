@@ -1,8 +1,8 @@
 """
-Multi-Writer — Folio Canvas: Pure-Python OLE2 Compound Binary (MS-CFB) Parser
+Multi-Writer — CodexPage: Pure-Python OLE2 Compound Binary (MS-CFB) Parser
 ==============================================================================
 Module:       multi_writer.core.ole2_reader
-Layer:        Core — Folio Canvas (Legacy `.doc`/`.dot` Compatibility)
+Layer:        Core — CodexPage (Legacy `.doc`/`.dot` Compatibility)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (dataclasses, os, re, struct, typing);
               multi_writer.core.logging_utils

@@ -1,17 +1,17 @@
 """
-Multi-Writer — FormCast, TabulaPress & VectorPlot: Template Gallery Dialog
+Multi-Writer — BlueprintShelf, Tabularium & ChromaPlot: Template Gallery Dialog
 ==============================================================================
 Module:       multi_writer.ui.template_gallery_dialog
-Layer:        Desktop UI — FormCast / TabulaPress / VectorPlot Gallery
+Layer:        Desktop UI — BlueprintShelf / Tabularium / ChromaPlot Gallery
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: `multi_writer.core.template_library`,
               `multi_writer.ui.{headless_qt,theme}`
 
 Purpose:
     Provides the unified 3-tab modal `TemplateGalleryDialog` browsing all 50
-    FormCast document templates (with live Markdown, LaTeX, and QuillBinder
-    previews + project scaffolding), TabulaPress publication table presets,
-    and VectorPlot multi-panel figure presets.
+    BlueprintShelf document templates (with live Markdown, LaTeX, and BookSpine
+    previews + project scaffolding), Tabularium publication table presets,
+    and ChromaPlot multi-panel figure presets.
 
 Security & Rootless Invariants:
     - 100% offline, LGPLv3 `PySide6`-first via `headless_qt` stubs, full

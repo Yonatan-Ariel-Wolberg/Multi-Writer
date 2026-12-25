@@ -1,15 +1,15 @@
 """
-Multi-Writer — Typeset Studio: Offline LaTeX Editor & Hardened Compiler Studio
+Multi-Writer — TeXAtelier: Offline LaTeX Editor & Hardened Compiler Studio
 ==============================================================================
 Module:       multi_writer.editors.latex_editor
-Layer:        Editors — Typeset Studio (`.tex`/`.ltx`/`.zip`)
+Layer:        Editors — TeXAtelier (`.tex`/`.ltx`/`.zip`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (gzip, os, re, shutil, subprocess, tempfile);
               optional LGPLv3 `PySide6` via `qt_compat`
 
 Purpose:
-    Provides Typeset Studio's offline multi-file LaTeX authoring workspace:
-    40+ package catalog, symbol/math toolbar, FormCast LaTeX templates,
+    Provides TeXAtelier's offline multi-file LaTeX authoring workspace:
+    40+ package catalog, symbol/math toolbar, BlueprintShelf LaTeX templates,
     real-time diagnostics drawer, offline math preview, SyncTeX navigation,
     and hardened local PDF compilation (`pdflatex`/`xelatex`/`lualatex`/
     `tectonic` + zero-TeX native fallback).

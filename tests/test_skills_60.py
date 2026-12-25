@@ -1,5 +1,5 @@
 """
-Comprehensive Unit & Integration Tests for Multi-Writer LocalMuse 60-Skill
+Comprehensive Unit & Integration Tests for Multi-Writer ScribeMind 60-Skill
 Unified Catalogue (Suites A–J, including 14 Fiction & Narrative Craft Skills),
 Always-On Auto-Skill Router, Whole-Project Cross-Module Context Indexing, and
 Rootless Project-Jailed Manuscript & Cross-Module Interaction.
@@ -783,8 +783,8 @@ class TestAlwaysOnAutoSkillRouter(unittest.TestCase):
 
         # (d) App/security/sync help prompt
         r_ops = route_relevant_skills(
-            "Help with CipherGate encryption, SafeLedger recovery, CareKit health, and OmniSync safety",
-            "CareKit check and SafeLedger WAL status",
+            "Help with KeystoneLock encryption, AnchorWAL recovery, HealthBeacon health, and MirrorLink safety",
+            "HealthBeacon check and AnchorWAL WAL status",
             top_k=3,
         )
         ops_ids = [r["skill_id"] for r in r_ops]
@@ -807,7 +807,7 @@ class TestAlwaysOnAutoSkillRouter(unittest.TestCase):
         self.assertEqual(auto_res["mode"], "auto")
         self.assertEqual(len(auto_res["selected_skills"]), 3)
         self.assertLessEqual(auto_res["combined_prompt_tokens"], 450)
-        self.assertIn("LocalMuse Auto-Skill Router", auto_res["transparency_markdown"])
+        self.assertIn("ScribeMind Auto-Skill Router", auto_res["transparency_markdown"])
         self.assertEqual(len(auto_res["prechecks"]), 3)
 
     def test_custom_project_skill_participates_in_auto_routing_and_stays_jailed(self):
@@ -899,7 +899,7 @@ class TestActiveManuscriptInteractionAndCrossModuleContext(unittest.TestCase):
             "Verify British spelling consistency.",
             anchor_text="analyzed quickly",
         )
-        self.assertIn("analyzed quickly{>>LocalMuse: Verify British spelling consistency.<<}", res_cmt["text"])
+        self.assertIn("analyzed quickly{>>ScribeMind: Verify British spelling consistency.<<}", res_cmt["text"])
         res_blk = inter.insert_block(
             original,
             "> **Key Takeaway:** Verified benchmark summary.",
@@ -919,7 +919,7 @@ class TestActiveManuscriptInteractionAndCrossModuleContext(unittest.TestCase):
         )
         self.assertIn("{--The model was analyzed quickly by the team.--}", tracked["text"])
         self.assertIn("{++The team analysed the model systematically.++}", tracked["text"])
-        self.assertIn("{>>LocalMuse: Active voice + en-GB<<}", tracked["text"])
+        self.assertIn("{>>ScribeMind: Active voice + en-GB<<}", tracked["text"])
 
         accepted = accept_criticmarkup_changes(tracked["text"])
         self.assertEqual(
@@ -950,7 +950,7 @@ class TestActiveManuscriptInteractionAndCrossModuleContext(unittest.TestCase):
                 "figures/flow.mmd": "flowchart LR\n    A[Input] --> B[Output]\n",
                 "references/library.bib": "@article{smith2024,\n  title={Exome CNV},\n  year={2024}\n}\n",
                 "pagelens/highlights.json": json.dumps([{"citekey": "smith2024", "quote": "Recall 96%"}]),
-                "diagnostics/carekit.log": "CareKit status: OK\n",
+                "diagnostics/carekit.log": "HealthBeacon status: OK\n",
                 "reviews/supervisor.mwreview": "{>>Supervisor: Tighten paragraph 1.<<}\n",
                 "ai_skills/custom_gate.md": "---\nname: Custom Gate\n---\nCheck domain terminology.\n",
             }
@@ -1044,7 +1044,7 @@ class TestActiveManuscriptInteractionAndCrossModuleContext(unittest.TestCase):
                 # Verify updated contents landed on disk
                 self.assertIn("Revised crystal-clear", pathlib.Path(td, "chapters/ch1_intro.md").read_text(encoding="utf-8"))
                 self.assertIn("jones2025", pathlib.Path(td, "references/library.bib").read_text(encoding="utf-8"))
-                self.assertIn("{>>LocalMuse: Add sensory sound cue.<<}", pathlib.Path(td, "screenplays/pilot.fountain").read_text(encoding="utf-8"))
+                self.assertIn("{>>ScribeMind: Add sensory sound cue.<<}", pathlib.Path(td, "screenplays/pilot.fountain").read_text(encoding="utf-8"))
 
                 # Undo every cross-module edit and prove byte-identical SHA-256 restoration!
                 for rel, sid in reversed(snap_ids):

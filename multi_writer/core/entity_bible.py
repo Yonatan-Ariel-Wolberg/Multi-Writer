@@ -1,13 +1,13 @@
 """
-Multi-Writer — CastBook: Entity Bible, Dialogue Tracker & Hierarchy Engine
+Multi-Writer — PersonaIndex: Entity Bible, Dialogue Tracker & Hierarchy Engine
 ==============================================================================
 Module:       multi_writer.core.entity_bible
-Layer:        Core — CastBook / QuillBinder
+Layer:        Core — PersonaIndex / BookSpine
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only; integrates with `core.recovery.atomic_write`
 
 Purpose:
-    Implements CastBook's four offline narrative-intelligence subsystems:
+    Implements PersonaIndex's four offline narrative-intelligence subsystems:
     (1) `EntityBible` for character/location/item profiles and alias-aware
     occurrence counting, (2) `DialogueTracker` for multi-style quote extraction
     and speaker attribution, (3) `ManuscriptStructureEngine` for 4-tier
@@ -16,7 +16,7 @@ Purpose:
 
 Security & Rootless Invariants:
     - Strictly offline pure-stdlib engine; persists `world_bible.json`
-      atomically via SafeLedger `atomic_write`.
+      atomically via AnchorWAL `atomic_write`.
     - Longest-first non-word-boundary regex alternation prevents double-counting
       overlapping entity aliases; structural parsing preserves preamble prose.
 

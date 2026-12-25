@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — CareKit: Full Local CI Verification Suite
+# Multi-Writer — HealthBeacon: Full Local CI Verification Suite
 # ==============================================================================
 # Script:       scripts/run_local_ci.sh
-# Layer / Role: Local CI & Verification — CareKit
+# Layer / Role: Local CI & Verification — HealthBeacon
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: bash, python3 (>= 3.9); optional node (for JS syntax checks)
 #

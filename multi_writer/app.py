@@ -15,7 +15,7 @@ Security & Rootless Invariants:
     - Strictly LGPLv3 `PySide6`-first via `multi_writer.ui.qt_compat` with an
       actionable `ImportError` when no Qt runtime is installed.
     - Anchors `QSettings` under `MultiWriterStudio` / `Multi-Writer` in user
-      space so CareKit uninstallers can cleanly preserve or purge config.
+      space so HealthBeacon uninstallers can cleanly preserve or purge config.
 
 Key Exports:
     - `main`

@@ -1,21 +1,21 @@
 """
-Multi-Writer — ArcBoard: Interactive Visual Plot Timeline Workspace Tab
+Multi-Writer — ThreadLine: Interactive Visual Plot Timeline Workspace Tab
 ==============================================================================
 Module:       multi_writer.plottr.ui_tab
-Layer:        Narrative — ArcBoard Workspace UI
+Layer:        Narrative — ThreadLine Workspace UI
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: optional LGPLv3 `PySide6` via `multi_writer.ui.qt_compat`;
               `multi_writer.plottr.timeline`, `multi_writer.core.{project,recovery}`
 
 Purpose:
-    Provides ArcBoard's interactive 2D Plotlines x Story Beats workspace tab
+    Provides ThreadLine's interactive 2D Plotlines x Story Beats workspace tab
     (`PlottrTimelineTab`, `SceneCardDialog`) with template gallery, live
     multi-facet filtering, non-destructive card drag-and-drop, Series Bible
-    import/export, offline HTML/SVG/Markdown export, and QuillBinder linking.
+    import/export, offline HTML/SVG/Markdown export, and BookSpine linking.
 
 Security & Rootless Invariants:
     - LGPLv3 `PySide6`-first via `qt_compat` with full headless widget stubs,
-      SafeLedger atomic timeline saves, clean cross-project state reset, and
+      AnchorWAL atomic timeline saves, clean cross-project state reset, and
       3-theme parity (`get_theme_tokens()`).
 
 Key Exports:

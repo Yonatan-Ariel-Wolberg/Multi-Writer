@@ -1,15 +1,15 @@
 r"""
-Multi-Writer — OmniSync & Typeset Studio: Unified Manuscript Export Bridge
+Multi-Writer — MirrorLink & TeXAtelier: Unified Manuscript Export Bridge
 ==============================================================================
 Module:       multi_writer.export.exporter
-Layer:        Exporters — InkFlow / Typeset Studio / Folio Canvas Round-Trip
+Layer:        Exporters — VellumMark / TeXAtelier / CodexPage Round-Trip
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`os`, `re`, `shutil`, `tempfile`, `zipfile`,
               `subprocess`); `DocxEngine`, `multi_writer.utils.syntax_highlighter`
 
 Purpose:
-    Provides the top-level manuscript export and import facade across InkFlow
-    Markdown (`.md`), Typeset Studio LaTeX (`.tex`/`.zip` with BibTeX), Folio
+    Provides the top-level manuscript export and import facade across VellumMark
+    Markdown (`.md`), TeXAtelier LaTeX (`.tex`/`.zip` with BibTeX), Folio
     Canvas `.docx`, and optional local Quarto CLI rendering, preserving math,
     citations, figures, tables, and syntax-highlighted code listings cleanly.
 

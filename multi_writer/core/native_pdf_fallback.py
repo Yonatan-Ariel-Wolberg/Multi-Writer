@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — PressForge & Typeset Studio: Zero-TeX Pure-Python PDF 1.4 Engine
+Multi-Writer — Bookwright & TeXAtelier: Zero-TeX Pure-Python PDF 1.4 Engine
 ==============================================================================
 Module:       multi_writer.core.native_pdf_fallback
-Layer:        Core — PressForge / Typeset Studio (Zero-TeX PDF Fallback)
+Layer:        Core — Bookwright / TeXAtelier (Zero-TeX PDF Fallback)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (dataclasses, datetime, os, re, typing, zlib);
               multi_writer.core.{logging_utils,recovery}
@@ -24,7 +24,7 @@ Purpose:
 
 Security & Rootless Invariants:
     - Strictly offline, rootless, pure-stdlib: zero external executables, zero
-      network calls, zero dynamic code evaluation, and atomic SafeLedger writes.
+      network calls, zero dynamic code evaluation, and atomic AnchorWAL writes.
     - Every emitted PDF begins with `%PDF-1.4` plus the ISO 32000 binary marker
       and terminates with exact 20-byte `xref` offsets, `trailer`, `startxref`,
       and `%%EOF`.

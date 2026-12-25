@@ -1,20 +1,20 @@
 """
-Multi-Writer — FractalPlan: Iterative Novel Blueprint & Outline Wizard
+Multi-Writer — SeedOutline: Iterative Novel Blueprint & Outline Wizard
 ==============================================================================
 Module:       multi_writer.core.snowflake_wizard
-Layer:        Core — FractalPlan / QuillBinder
+Layer:        Core — SeedOutline / BookSpine
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only; integrates with `core.{project,recovery}`
 
 Purpose:
-    Implements FractalPlan's iterative narrative blueprint engine (logline,
+    Implements SeedOutline's iterative narrative blueprint engine (logline,
     three-disaster arc, character dossiers, synopsis, POV arcs, and scene
     sheets) with atomic JSON persistence, Markdown treatment export, and
-    idempotent synchronization into QuillBinder.
+    idempotent synchronization into BookSpine.
 
 Security & Rootless Invariants:
     - Strictly offline pure-stdlib engine; writes outline JSON atomically via
-      SafeLedger `atomic_write`.
+      AnchorWAL `atomic_write`.
     - `sync_to_project_binder()` matches existing items case-insensitively so
       repeated syncs update metadata without duplicating items or clobbering
       drafted prose.

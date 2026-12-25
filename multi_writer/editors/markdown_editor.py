@@ -1,17 +1,17 @@
 """
-Multi-Writer — InkFlow: Split-Pane Live Markdown & CriticMarkup Editor
+Multi-Writer — VellumMark: Split-Pane Live Markdown & CriticMarkup Editor
 ==============================================================================
 Module:       multi_writer.editors.markdown_editor
-Layer:        Editors — InkFlow (`.md`/`.txt`)
+Layer:        Editors — VellumMark (`.md`/`.txt`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (hashlib, json, os, re); optional LGPLv3 `PySide6`
               via `qt_compat`; `live_preview`, `spellcheck`
 
 Purpose:
-    Implements InkFlow's split-pane Markdown authoring tab
-    (`OverleafMarkdownEditor`) with live rendered preview, StyleGuard inline
+    Implements VellumMark's split-pane Markdown authoring tab
+    (`OverleafMarkdownEditor`) with live rendered preview, Orthograph inline
     spellcheck and readability overlays, slash-command & autocomplete helpers,
-    focus/typewriter modes, review comments, and OmniSync synchronization.
+    focus/typewriter modes, review comments, and MirrorLink synchronization.
 
 Security & Rootless Invariants:
     - Strictly offline air-gap preview: guards `QWebEngineView` behind

@@ -1,5 +1,5 @@
 """
-Multi-Writer — InkFlow & Typeset Studio: Inline Editor Find & Replace Bar
+Multi-Writer — VellumMark & TeXAtelier: Inline Editor Find & Replace Bar
 ==============================================================================
 Module:       multi_writer.ui.find_replace
 Layer:        Desktop UI — Inline Editor Search & Replace

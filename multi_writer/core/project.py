@@ -1,22 +1,22 @@
 """
-Multi-Writer — QuillBinder & SafeLedger: Project Container & Snapshot Manager
+Multi-Writer — BookSpine & AnchorWAL: Project Container & Snapshot Manager
 ==============================================================================
 Module:       multi_writer.core.project
-Layer:        Core — QuillBinder / SafeLedger / ChronoDiff
+Layer:        Core — BookSpine / AnchorWAL / DeltaTrace
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only; optional LGPLv3 `PySide6` `QStandardPaths`
               via `multi_writer.ui.qt_compat`
 
 Purpose:
     Owns Multi-Writer's hierarchical project model (`MultiWriterProject`,
-    `BinderItem`), QuillBinder CRUD/split/merge operations, SHA-256 verified
+    `BinderItem`), BookSpine CRUD/split/merge operations, SHA-256 verified
     content-deduplicated snapshots, orphan file repair, external-edit conflict
     detection, and cross-platform writable user workspace resolution.
 
 Security & Rootless Invariants:
     - All paths and snapshot IDs pass through `PathSecurity.sanitize_filename`
       and `PathSecurity.safe_join` before disk I/O; saves deduplicate via
-      SHA-256 and persist atomically via SafeLedger `atomic_write`.
+      SHA-256 and persist atomically via AnchorWAL `atomic_write`.
     - `get_default_user_projects_dir()` rejects Program Files paths and runs a
       live probe to ensure rootless user-writable storage.
     - `restore_snapshot()` verifies snapshot SHA-256 and takes a pre-restore

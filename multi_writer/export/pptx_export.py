@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — SlideCraft: Pure-Python MIT OOXML `.pptx` Export & Import Engine
+Multi-Writer — PodiumStage: Pure-Python MIT OOXML `.pptx` Export & Import Engine
 ==============================================================================
 Module:       multi_writer.export.pptx_export
-Layer:        Exporters — SlideCraft (ISO/IEC 29500 `.pptx`)
+Layer:        Exporters — PodiumStage (ISO/IEC 29500 `.pptx`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib only (`base64`, `dataclasses`, `datetime`, `html`,
               `io`, `os`, `re`, `struct`, `tempfile`, `typing`,
@@ -10,7 +10,7 @@ Dependencies: Python stdlib only (`base64`, `dataclasses`, `datetime`, `html`,
               `multiwriter.docx_engine.svg_vector`, `mermaid_renderer`
 
 Purpose:
-    Provides SlideCraft's zero-dependency ISO/IEC 29500 PresentationML (`.pptx`)
+    Provides PodiumStage's zero-dependency ISO/IEC 29500 PresentationML (`.pptx`)
     deck compiler, Markdown <-> Slides converter, and `.pptx` importer with 6
     layouts, 3 themes, 16:9/4:3 ratios, `<a:tbl>` tables, speaker notes, and
     paired 600-DPI PNG + native `<asvg:svgBlip>` vector SVG embedding.
@@ -18,7 +18,7 @@ Purpose:
 Security & Rootless Invariants:
     - Pure-stdlib offline XML emitter sanitizing XML 1.0 control bytes,
       enforcing `os.path.realpath` containment on local images when `base_dir`
-      is given, writing atomically via SafeLedger `atomic_write_bytes`, and
+      is given, writing atomically via AnchorWAL `atomic_write_bytes`, and
       logging all recoverable fallbacks via `log_suppressed`.
 
 Key Exports:

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer — CareKit: Rootless Linux XDG Desktop Integration Script
+# Multi-Writer — HealthBeacon: Rootless Linux XDG Desktop Integration Script
 # ==============================================================================
 # Script:       install_linux_desktop.sh
-# Layer / Role: Packaging & Setup — CareKit Linux Desktop Integrator
+# Layer / Role: Packaging & Setup — HealthBeacon Linux Desktop Integrator
 # License:      MIT — Commercial-Safe, Rootless Open Source
 # Dependencies: bash, cp, mkdir, rm; optional update-desktop-database,
 #               gtk-update-icon-cache

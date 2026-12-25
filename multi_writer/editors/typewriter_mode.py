@@ -1,8 +1,8 @@
 """
-Multi-Writer — InkFlow & ProsePulse: Distraction-Free Typewriter & Sprint Mode
+Multi-Writer — VellumMark & CadenceMeter: Distraction-Free Typewriter & Sprint Mode
 ==============================================================================
 Module:       multi_writer.editors.typewriter_mode
-Layer:        Editors — InkFlow / ProsePulse Focus & Sprint Mode
+Layer:        Editors — VellumMark / CadenceMeter Focus & Sprint Mode
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (time); optional LGPLv3 `PySide6` via `qt_compat`
 

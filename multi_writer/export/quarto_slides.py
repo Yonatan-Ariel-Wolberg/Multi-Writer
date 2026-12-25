@@ -1,8 +1,8 @@
 r"""
-Multi-Writer — SlideCraft & LabBench: Executable Chunks, Beamer/HTML5 & Typst
+Multi-Writer — PodiumStage & KernelPad: Executable Chunks, Beamer/HTML5 & Typst
 ==============================================================================
 Module:       multi_writer.export.quarto_slides
-Layer:        Exporters — SlideCraft / LabBench / Typeset Studio (`.typ`)
+Layer:        Exporters — PodiumStage / KernelPad / TeXAtelier (`.typ`)
 License:      MIT — Commercial-Safe, Rootless Open Source
 Dependencies: Python stdlib (`re`, `html`, `os`, `shutil`, `subprocess`, `sys`,
               `tempfile`); `multi_writer.core.recovery`,
@@ -10,7 +10,7 @@ Dependencies: Python stdlib (`re`, `html`, `os`, `shutil`, `subprocess`, `sys`,
 
 Purpose:
     Provides opt-in `{python}`/`{r}` executable code-chunk evaluation,
-    SlideCraft LaTeX Beamer (`.tex`) and zero-CDN offline HTML5 presentation
+    PodiumStage LaTeX Beamer (`.tex`) and zero-CDN offline HTML5 presentation
     deck export (`SlideDeckExporter`), and clean-room Typst (`.typ`) document
     export (`TypstExporter`) with optional local `typst compile`.
 
@@ -19,7 +19,7 @@ Security & Rootless Invariants:
       `allow_execute=False` and runs opted-in chunks only in an isolated temp
       directory (`MPLBACKEND=Agg`, `--vanilla`, bounded timeout, `shell=False`).
     - Auto-flags Beamer `[fragile]` code frames, produces zero-CDN HTML5
-      slides, and persists Typst outputs atomically via SafeLedger.
+      slides, and persists Typst outputs atomically via AnchorWAL.
 
 Key Exports:
     - `ExecutedChunk`, `CodeChunkExecutionResult`, `execute_code_chunks`,

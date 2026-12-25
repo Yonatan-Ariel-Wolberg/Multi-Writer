@@ -40,7 +40,7 @@ from ..core.logging_utils import get_logger, log_suppressed
 
 _logger = get_logger("ui.focus_presets")
 
-DEFAULT_FOCUS_PRESET_ID: str = "full_studio"
+DEFAULT_FOCUS_PRESET_ID: str = "academic_focus"
 MAX_FOCUS_PRESET_CONFIG_BYTES: int = 64 * 1024  # 64 KB defensive cap
 
 
@@ -63,10 +63,43 @@ class FocusPreset:
 
 FOCUS_PRESET_LIST: Tuple[FocusPreset, ...] = (
     FocusPreset(
+        id="academic_focus",
+        label="Academic Focus (4 Tabs)",
+        short_label="Academic Focus",
+        description="Calm 4-tab academic workspace (Write, LaTeX, Data & Figures, References); all other modules stay one click away in + Tools and Ctrl+K.",
+        visible_tabs=(
+            "Markdown",
+            "LaTeX",
+            "Data Studio",
+            "References",
+        ),
+        default_tab="LaTeX",
+        show_all_tabs=False,
+        recommended_binder_visible=True,
+        recommended_inspector_visible=False,
+        compact_chrome=True,
+        badge="Write · LaTeX · Data · Refs",
+    ),
+    FocusPreset(
+        id="zen_writer",
+        label="Zen Writer (1 Tab)",
+        short_label="Zen",
+        description="Distraction-free single-tab writing canvas with binder and inspector tucked away.",
+        visible_tabs=(
+            "Markdown",
+        ),
+        default_tab="Markdown",
+        show_all_tabs=False,
+        recommended_binder_visible=False,
+        recommended_inspector_visible=False,
+        compact_chrome=True,
+        badge="Distraction-Free",
+    ),
+    FocusPreset(
         id="academic_latex",
-        label="Academic & LaTeX",
-        short_label="Academic",
-        description="Scholarly manuscripts, BibTeX references, empirical data tables, and revision diffs.",
+        label="Academic & TeXAtelier",
+        short_label="Academic+",
+        description="Extended scholarly workspace with Markdown, LaTeX, Word (DOCX), BiblioDesk references, CellMatrix/ChromaPlot data, and DeltaTrace diffs.",
         visible_tabs=(
             "Markdown",
             "LaTeX",
@@ -84,9 +117,9 @@ FOCUS_PRESET_LIST: Tuple[FocusPreset, ...] = (
     ),
     FocusPreset(
         id="novel_scrivener",
-        label="Novel & Scrivener",
-        short_label="Novel",
-        description="Long-form fiction studio with Scrivenings, corkboard cards, outliner, timeline, and characters.",
+        label="Fiction & BookSpine",
+        short_label="Fiction",
+        description="Long-form fiction studio with BookSpine binder, corkboard cards, outliner, ThreadLine plotlines, and PersonaIndex characters.",
         visible_tabs=(
             "Markdown",
             "Scrivenings",
@@ -104,9 +137,9 @@ FOCUS_PRESET_LIST: Tuple[FocusPreset, ...] = (
     ),
     FocusPreset(
         id="data_sql_notebooks",
-        label="Data, SQL & Notebooks",
+        label="Data, StrataSQL & KernelPad",
         short_label="Data & SQL",
-        description="Reproducible analytics combining Data Studio, SQLite queries, notebooks, and presentation slides.",
+        description="Reproducible analytics combining CellMatrix/ChromaPlot, StrataSQL queries, KernelPad notebooks, and PodiumStage slides.",
         visible_tabs=(
             "Data Studio",
             "Notebook Studio",
@@ -122,9 +155,9 @@ FOCUS_PRESET_LIST: Tuple[FocusPreset, ...] = (
     ),
     FocusPreset(
         id="office_suite",
-        label="Office Suite",
+        label="CodexPage & PodiumStage",
         short_label="Office",
-        description="Calm everyday office suite for Word documents, slide decks, spreadsheets, Markdown, and diffs.",
+        description="Calm everyday office suite for CodexPage documents, PodiumStage decks, CellMatrix sheets, VellumMark, and DeltaTrace diffs.",
         visible_tabs=(
             "Word (DOCX)",
             "Slide Studio",
@@ -141,8 +174,8 @@ FOCUS_PRESET_LIST: Tuple[FocusPreset, ...] = (
     ),
     FocusPreset(
         id="full_studio",
-        label="Full Studio (All Tabs)",
-        short_label="Full Studio",
+        label="Full Suite (All 14 Tabs)",
+        short_label="Full Suite",
         description="Show every workspace studio tab simultaneously for unrestricted multi-modal workflows.",
         visible_tabs=(),
         default_tab="Markdown",
@@ -153,6 +186,14 @@ FOCUS_PRESET_LIST: Tuple[FocusPreset, ...] = (
         badge="All 14 Studios",
     ),
 )
+
+_PRESET_ALIASES: Dict[str, str] = {
+    "academic": "academic_focus",
+    "zen": "zen_writer",
+    "fiction": "novel_scrivener",
+    "fiction_script": "novel_scrivener",
+    "full": "full_studio",
+}
 
 FOCUS_PRESETS: Dict[str, FocusPreset] = {p.id: p for p in FOCUS_PRESET_LIST}
 FOCUS_PRESET_IDS: Tuple[str, ...] = tuple(p.id for p in FOCUS_PRESET_LIST)
@@ -167,7 +208,8 @@ def normalize_focus_preset_id(preset_id: Optional[str]) -> str:
     """Normalize a preset identifier string (preserving empty/unknown values for validation)."""
     if preset_id is None:
         return ""
-    return str(preset_id).strip().lower().replace("-", "_").replace(" ", "_")
+    norm = str(preset_id).strip().lower().replace("-", "_").replace(" ", "_")
+    return _PRESET_ALIASES.get(norm, norm)
 
 
 def _read_config_payload(target: str) -> Dict[str, Any]:
