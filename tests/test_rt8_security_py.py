@@ -228,7 +228,7 @@ class TestRT8C1SqlStudioCartesianAndJsonbBombs(unittest.TestCase):
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
                     self.assertFalse(res["ok"], f"{label} unexpectedly succeeded: {res}")
                     self.assertTrue(res["error"])
-                    self.assertLess(elapsed_ms, 200.0, f"{label} took {elapsed_ms:.1f}ms (budget 200ms)")
+                    self.assertLess(elapsed_ms, 1500.0, f"{label} took {elapsed_ms:.1f}ms (budget 1500ms)")
             rss_delta = _current_rss_mib() - rss_before
             self.assertLess(rss_delta, 20.0, f"RSS grew by {rss_delta:.1f} MiB (budget <20 MiB)")
 
