@@ -14,7 +14,7 @@ No strong-copyleft (`GPLv3` / `AGPLv3`) packages are bundled in official Multi-W
 - **Dynamic Linking & Relinking Compliance (LGPLv3 Section 4(d)(1) & Section 4(e)):**
   - Official Multi-Writer standalone desktop distributions are packaged via PyInstaller **`--onedir`** mode so that `PySide6` and Qt 6 shared libraries (`*.dll` on Windows, `*.dylib` / `.framework` on macOS, `*.so*` on Linux) remain separate, dynamically linked shared libraries inside the application directory (`_internal/PySide6/` or `Contents/Frameworks/`).
   - Multi-Writer does **not** statically link Qt 6 / PySide6 binaries. End users may inspect, replace, or relink these shared libraries with a binary-compatible modified version of Qt 6 / PySide6.
-  - Multi-Writer's own source code (`multi_writer/`, `multiwriter/`, `nextgen/`) is licensed under the permissive **MIT License** (see `LICENSE`).
+  - Multi-Writer's own source code (`multi_writer/`, `multiwriter/`, `nextgen/`) is **Proprietary — All Rights Reserved** (Copyright (c) 2026 Yonatan Ariel Wolberg; see `LICENSE`).
   - Official release builds explicitly exclude `PyQt6` (`--exclude-module PyQt6`). An optional legacy developer extra (`pip install -e ".[pyqt6]"`) exists solely for local developer environments and is never shipped in official Multi-Writer releases.
 - **Corresponding Source Code & Verbatim License Texts (LGPLv3 Section 4(b)):**
   - Qt 6 Official Source Archives: <https://download.qt.io/official_releases/qt/>
@@ -43,7 +43,7 @@ Licensed under the Apache License, Version 2.0 (the "License"); you may not use 
 
 The following core application modules, bundled runtimes, and Python dependencies are distributed under the **MIT License**:
 
-- **Multi-Writer** (`multiwriter/`, `multi_writer/`, `nextgen/`, Web PWA) — Copyright (c) Yonatan Ariel Wolberg (**MIT**, see [LICENSE](LICENSE))
+- **Multi-Writer** (`multiwriter/`, `multi_writer/`, `nextgen/`, Web PWA) — Copyright (c) 2026 Yonatan Ariel Wolberg (**Proprietary — All Rights Reserved**, see [LICENSE](LICENSE))
 - **Ollama** (portable rootless local LLM runtime, CPU-only Eco bundle) — Copyright (c) Ollama (**MIT**, <https://github.com/ollama/ollama/blob/main/LICENSE>)
 - **KaTeX** (fast math typesetting library used in Web Studio / Live Preview) — Copyright (c) Khan Academy (**MIT License**, <https://github.com/KaTeX/KaTeX/blob/main/LICENSE>)
 - **Tectonic** (optional self-contained TeX/LaTeX compilation engine) — Copyright (c) The Tectonic Project (**MIT**)

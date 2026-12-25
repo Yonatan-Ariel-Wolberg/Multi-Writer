@@ -6,7 +6,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![Tests: 1,110/1,110 PASS](https://img.shields.io/badge/Tests-1%2C110%2F1%2C110%20PASS-brightgreen.svg)](#testing--verification)
 [![OpenXML ISO/IEC 29500](https://img.shields.io/badge/OpenXML-ISO%2FIEC%2029500-green.svg)](https://www.iso.org/standard/71691.html)
-[![Zero-GPL Commercial-Safe: MIT + LGPLv3 + Apache-2.0](https://img.shields.io/badge/License-MIT%20%2B%20LGPLv3%20%2B%20Apache--2.0-brightgreen.svg)](THIRD_PARTY_NOTICES.md)
+[![Proprietary — All Rights Reserved (Zero-GPL Deps: LGPLv3 + MIT + Apache-2.0)](https://img.shields.io/badge/License-Proprietary%20%28All%20Rights%20Reserved%29-blue.svg)](LICENSE)
 [![Rootless & Air-Gapped](https://img.shields.io/badge/Security-Rootless%20%7C%20600k%20PBKDF2%20%7C%20WAL-0ea5e9.svg)](docs/SECURITY_ROOTLESS_AND_TROUBLESHOOTING.md)
 [![Web Studio PWA](https://img.shields.io/badge/Web%20Studio-Offline%20PWA-indigo.svg)](https://yonatan-ariel-wolberg.github.io/Multi-Writer/)
 
@@ -237,7 +237,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify_windows.ps1
 
 ## License, Supply-Chain Security & Commercial Compliance
 
-- **Core Codebase (`multiwriter/`, `multi_writer/`, Web Studio PWA, `nextgen/` prototype):** Released under the **MIT License** ([LICENSE](LICENSE)).
+- **Core Codebase (`multiwriter/`, `multi_writer/`, Web Studio PWA, `nextgen/` prototype):** **Proprietary — All Rights Reserved**, Copyright © 2026 **Yonatan Ariel Wolberg** ([LICENSE](LICENSE)). No copying, modification, redistribution, or commercial use is permitted without prior written permission.
 - **Official Desktop GUI (`PySide6` / `PySide6-Addons` / Qt 6):** Dynamically linked under **LGPLv3** via PyInstaller `--onedir` (LGPLv3 §4(d)(1) replaceable shared libraries). GPLv3 `PyQt6` is strictly excluded from official builds and audited by `scripts/audit_zero_gpl_sbom.py --check`.
 - **Supply-Chain Integrity & Malware Scanning:** Every release artifact is scanned with **ClamAV**, ships a signed **SPDX** bill of materials (`Multi-Writer-sbom.spdx.json`), publishes `SHA256SUMS.txt` checksums (verified automatically by the rootless installers unless explicitly bypassed via `--skip-checksum` on Unix or `-SkipChecksum` on PowerShell), and supports GitHub build provenance verification via `gh attestation verify`. See [SECURITY.md](SECURITY.md) for the vulnerability disclosure and verification guide.
 - **Offline AI Stack:** Commercially-safe open runtimes (`mistral.rs` MIT/Apache-2.0, portable `Ollama` MIT) and verified US/EU permissive open-weight models (SmolLM2 1.7B / `smollm2:1.7b`, `smollm2:360m`, `granite3.1-dense:2b`, `phi4-mini`, `mistral:7b-instruct`, `mistral-nemo:12b`).

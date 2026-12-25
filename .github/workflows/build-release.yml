@@ -119,7 +119,9 @@ jobs:
   build:
     name: Build on ${{ matrix.os }}
     needs: [ test, prepare-release ]
-    if: ${{ always() && needs.test.result == 'success' && (needs.prepare-release.result == 'success' || needs.prepare-release.result == 'skipped') }}
+    # Gate heavy 4-OS PyInstaller + macOS/Windows builds to release tags (v*) and manual workflow_dispatch
+    # so routine pushes to main run only fast Linux unit tests (saving private-repo Actions minutes).
+    if: ${{ needs.test.result == 'success' && needs.prepare-release.result == 'success' }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
@@ -957,9 +959,9 @@ jobs:
                   "downloadLocation": f"https://github.com/{repo}/releases/tag/{release_tag}",
                   "supplier": "Person: Yonatan Ariel Wolberg",
                   "filesAnalyzed": False,
-                  "licenseConcluded": "MIT",
-                  "licenseDeclared": "MIT",
-                  "copyrightText": "Copyright (c) Yonatan Ariel Wolberg",
+                  "licenseConcluded": "LicenseRef-Proprietary",
+                  "licenseDeclared": "LicenseRef-Proprietary",
+                  "copyrightText": "Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.",
                   "externalRefs": [
                       {
                           "referenceCategory": "PACKAGE-MANAGER",
@@ -1074,8 +1076,8 @@ jobs:
                       "versionInfo": release_tag,
                       "downloadLocation": f"https://github.com/{repo}/releases/download/{release_tag}/{asset.name}",
                       "filesAnalyzed": False,
-                      "licenseConcluded": "MIT AND LGPL-3.0-only AND Apache-2.0",
-                      "licenseDeclared": "MIT AND LGPL-3.0-only AND Apache-2.0",
+                      "licenseConcluded": "LicenseRef-Proprietary AND LGPL-3.0-only AND Apache-2.0",
+                      "licenseDeclared": "LicenseRef-Proprietary AND LGPL-3.0-only AND Apache-2.0",
                       "copyrightText": "Copyright (c) Yonatan Ariel Wolberg and Third-Party Contributors",
                       "checksums": [{"algorithm": "SHA256", "checksumValue": file_sha256(asset)}],
                   })

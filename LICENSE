@@ -1,21 +1,39 @@
-MIT License
+Proprietary License — All Rights Reserved
 
-Copyright (c) 2026 Yonatan Ariel Wolberg
+Copyright (c) 2026 Yonatan Ariel Wolberg. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+This software, including its source code, compiled binaries, desktop and web
+interfaces, documentation, scripts, and associated assets (collectively, the
+"Software"), is the exclusive proprietary intellectual property of Yonatan
+Ariel Wolberg.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+No license or right is granted to any person or entity, whether express,
+implied, or otherwise. Without the prior express written permission of the
+copyright holder, you may NOT:
+  1. Copy, reproduce, or mirror any part of the Software;
+  2. Modify, adapt, translate, reverse-engineer, or create derivative works
+     based on the Software;
+  3. Distribute, publish, sublicense, rent, lease, lend, or transfer the
+     Software to any third party; or
+  4. Use the Software for any commercial or non-commercial purpose outside
+     the scope of a written license agreement executed by Yonatan Ariel Wolberg.
+
+All copyright, trademark, and proprietary notices must remain intact on all
+authorized copies.
+
+THIRD-PARTY COMPONENTS:
+Multi-Writer dynamically links Qt for Python (PySide6 / Qt 6, LGPLv3) and
+uses permissive open-source libraries, fonts, and optional offline models
+(MIT, Apache-2.0, BSD, PSF-2.0, SIL OFL 1.1). Those third-party components
+remain subject to their respective open-source licenses as detailed in
+THIRD_PARTY_NOTICES.md and the accompanying licenses/ directory. Nothing in
+this proprietary notice restricts your rights under those separate open-source
+licenses, including relinking or replacing dynamically linked LGPLv3 libraries.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF,
+OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.

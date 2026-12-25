@@ -33,7 +33,7 @@ setup(
         "Native Microsoft Word OpenXML (DOCX) Framework"
     ),
     author="Yonatan Ariel Wolberg",
-    license="MIT",
+    license="Proprietary (All Rights Reserved — Copyright (c) 2026 Yonatan Ariel Wolberg)",
     packages=find_packages(include=["multiwriter*", "multi_writer*"]),
     include_package_data=True,
     package_data={"multi_writer": ["ui/assets/*"]},

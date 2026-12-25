@@ -53,7 +53,7 @@ from .theme import get_theme_tokens, normalize_theme_mode
 
 _logger = get_logger("ui.welcome_hub")
 
-OFFLINE_STATUS_BADGE_TEXT: str = "100% Offline • Zero Telemetry • Commercial-Safe MIT"
+OFFLINE_STATUS_BADGE_TEXT: str = "100% Offline • Zero Telemetry • All Rights Reserved"
 
 QUICK_START_TEMPLATES: Tuple[Dict[str, str], ...] = (
     {

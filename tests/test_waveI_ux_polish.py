@@ -375,7 +375,7 @@ class TestWelcomeHubDialog(unittest.TestCase):
             # Offline badge & 5 Focus Preset cards
             self.assertEqual(dlg.offline_badge.text(), OFFLINE_STATUS_BADGE_TEXT)
             self.assertIn("100% Offline", dlg.offline_badge.text())
-            self.assertIn("MIT", dlg.offline_badge.text())
+            self.assertIn("All Rights Reserved", dlg.offline_badge.text())
             self.assertEqual(len(dlg.preset_cards), len(FOCUS_PRESET_IDS))
             self.assertEqual(set(dlg.preset_cards.keys()), set(FOCUS_PRESET_IDS))
             self.assertTrue(dlg.preset_cards["academic_latex"].isChecked())
