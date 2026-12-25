@@ -626,7 +626,7 @@ jobs:
             unset GH_TOKEN GITHUB_TOKEN
             "$PY_BIN" scripts/bundle_offline_ollama.py \
               --out-dir dist/offline_stage/ollama_bundle \
-              --model smollm2:1.7b \
+              --model smollm2:1.7b-instruct-q4_K_M \
               --platform "$BUNDLE_PLATFORM" \
               --cpu-only-eco
           )
@@ -647,7 +647,7 @@ jobs:
           import os, sys, zipfile
           stage_root, out_zip = sys.argv[1], sys.argv[2]
           src_folder = os.path.join(stage_root, "Multi-Writer")
-          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as zf:
+          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as zf:
               for root, _, files in os.walk(src_folder):
                   for fname in files:
                       fpath = os.path.join(root, fname)
@@ -656,10 +656,14 @@ jobs:
           PYEOF
           elif [[ "$RUNNER_OS_MATRIX" == macos-* ]]; then
             cp -a dist/Multi-Writer.app dist/offline_stage/Multi-Writer.app
-            mv dist/offline_stage/ollama_bundle dist/offline_stage/Multi-Writer.app/Contents/MacOS/ollama_bundle
-            # Re-sign macOS .app ad-hoc AFTER staging ollama_bundle so the arm64 bundle seal remains valid
+            # Keep ollama_bundle as a sibling of Multi-Writer.app (discovered automatically by
+            # multi_writer/ai/offline_ai.py) so dot-named manifest dirs like registry.ollama.ai
+            # inside Contents/MacOS never break Apple's `codesign --deep` bundle validator.
             codesign --force --deep --sign - dist/offline_stage/Multi-Writer.app
             codesign --verify --deep --strict dist/offline_stage/Multi-Writer.app
+            if [ -f dist/offline_stage/ollama_bundle/bin/ollama ]; then
+              codesign --force --sign - dist/offline_stage/ollama_bundle/bin/ollama
+            fi
             cp uninstall.sh dist/offline_stage/uninstall.sh
             cp LICENSE dist/offline_stage/LICENSE
             cp THIRD_PARTY_NOTICES.md dist/offline_stage/THIRD_PARTY_NOTICES.md
@@ -667,7 +671,7 @@ jobs:
             rm -rf dist/offline_stage/licenses
             cp -R licenses dist/offline_stage/licenses
             chmod +x dist/offline_stage/uninstall.sh
-            (cd dist/offline_stage && zip -y -1 -r "../../${OFFLINE_ARCHIVE}" "Multi-Writer.app" "uninstall.sh" "LICENSE" "THIRD_PARTY_NOTICES.md" "SECURITY.md" "licenses")
+            (cd dist/offline_stage && zip -y -6 -r "../../${OFFLINE_ARCHIVE}" "Multi-Writer.app" "ollama_bundle" "uninstall.sh" "LICENSE" "THIRD_PARTY_NOTICES.md" "SECURITY.md" "licenses")
           else
             cp -a dist/Multi-Writer dist/offline_stage/Multi-Writer
             cp uninstall.sh dist/offline_stage/Multi-Writer/uninstall.sh
@@ -681,7 +685,7 @@ jobs:
             # Scan uncompressed staging tree BEFORE building 1.25 GB archive (never silently skip!)
             echo "Running ClamAV scan on uncompressed Linux Offline-AI staging tree..."
             clamscan --recursive --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M --max-scantime=0 --max-files=0 dist/offline_stage/Multi-Writer/
-            (cd dist/offline_stage && GZIP=-1 tar -czf "../../${OFFLINE_ARCHIVE}" "Multi-Writer")
+            (cd dist/offline_stage && GZIP=-6 tar -czf "../../${OFFLINE_ARCHIVE}" "Multi-Writer")
           fi
 
           rm -rf dist/offline_stage

@@ -969,6 +969,19 @@ def pull_and_verify_model(
             if last_err is not None:
                 raise last_err
 
+            # When pulling a quantized variant (e.g. smollm2:1.7b-instruct-q4_K_M), also create a
+            # zero-extra-bytes manifest alias for the default tag (smollm2:1.7b) so offline defaults match.
+            if model.lower().startswith("smollm2:1.7b-") and model.lower() != DEFAULT_MODEL.lower():
+                subprocess.run(
+                    [ollama_bin, "cp", model, DEFAULT_MODEL],
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+
             list_res = subprocess.run(
                 [ollama_bin, "list"],
                 env=env,
