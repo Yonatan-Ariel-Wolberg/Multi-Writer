@@ -790,6 +790,7 @@
         function escapeLatexUrl(rawUrl) {
             return String(rawUrl == null ? "" : rawUrl)
                 .trim()
+                .replace(/\\/g, "\\\\")
                 .replace(/%/g, "\\%")
                 .replace(/#/g, "\\#");
         }

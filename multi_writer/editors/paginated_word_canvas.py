@@ -2157,7 +2157,7 @@ class PaginatedWordCanvas(QWidget):
                 self._viewport.setHtml(full_html)
             elif hasattr(self._viewport, "setHtml"):
                 # Strip <script> blocks for QTextBrowser to prevent any Qt RichText warnings
-                browser_html = re.sub(r"<script\b[^>]*>.*?</script>", "", full_html, flags=re.DOTALL | re.IGNORECASE)
+                browser_html = re.sub(r"<script\b[^>]*>.*?</script\b[^>]*>", "", full_html, flags=re.DOTALL | re.IGNORECASE)
                 self._viewport.setHtml(browser_html)
         except Exception as exc:
             log_suppressed(_logger, "PaginatedWordCanvas viewport setHtml failed", exc)

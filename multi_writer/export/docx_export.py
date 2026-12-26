@@ -249,7 +249,7 @@ def _sanitize_docx_bookmark(raw_anchor: str) -> str:
         return "section"
     name = cleaned if cleaned[0].isalpha() else f"bm_{cleaned}"
     if len(name) > 40:
-        digest = hashlib.sha1(cleaned.encode("utf-8")).hexdigest()[:8]
+        digest = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:8]
         name = f"{name[:31]}_{digest}"
     return name
 

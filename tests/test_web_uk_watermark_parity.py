@@ -66,7 +66,7 @@ def _find_node_binary() -> str | None:
 
 def _extract_inline_scripts(html_text: str) -> List[str]:
     scripts: List[str] = []
-    for m in re.finditer(r"<script(?P<attrs>[^>]*)>(?P<body>[\s\S]*?)</script>", html_text, re.IGNORECASE):
+    for m in re.finditer(r"<script(?P<attrs>[^>]*)>(?P<body>[\s\S]*?)</script\b[^>]*>", html_text, re.IGNORECASE):
         attrs = m.group("attrs") or ""
         if re.search(r"\bsrc\s*=", attrs, re.IGNORECASE):
             continue

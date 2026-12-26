@@ -1278,7 +1278,7 @@ class _ParsedPdfDocument:
                 if length is not None and stream_start + length <= lexer.n:
                     end_pos = stream_start + length
                     tail_slice = self.raw[end_pos : end_pos + 20]
-                    if re.match(rb"^(?:\r\n|\n|\r|\s)*endstream\b", tail_slice):
+                    if re.match(rb"^\s*endstream\b", tail_slice):
                         stream_data = self.raw[stream_start:end_pos]
                         m_es = re.search(rb"endstream\b", tail_slice)
                         if m_es:

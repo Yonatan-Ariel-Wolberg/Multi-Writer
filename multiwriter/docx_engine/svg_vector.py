@@ -63,7 +63,7 @@ _INCLUDEGRAPHICS_RE = re.compile(
     r"(\\includegraphics\*?(?:\[[^\]]*\])?\{)([^}]+)(\})",
     re.DOTALL,
 )
-_GRAPHICSPATH_RE = re.compile(r"\\graphicspath\{((?:\s*\{[^}]+\}\s*)+)\}")
+_GRAPHICSPATH_RE = re.compile(r"\\graphicspath\{((?:\s*\{[^}]+\})+\s*)\}")
 _DIM_TOKEN_RE = re.compile(
     r"^\s*([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)\s*(px|pt|in|mm|cm|pc|em|rem|ex)?\s*$",
     re.IGNORECASE,

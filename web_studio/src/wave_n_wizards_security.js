@@ -808,7 +808,7 @@
             if (dataUri && !wnValidateSafeImageDataUri(dataUri)) {
                 return { ok: false, error: "Unsupported or unsafe image data URI rejected.", snippet: "" };
             }
-            const cleanLof = String(opts.shortLof || "").replace(/[\r\n]+/g, " ").replace(/-->/g, "").replace(/<!--/g, "").trim();
+            const cleanLof = String(opts.shortLof || "").replace(/[\r\n]+/g, " ").replace(/[<>]/g, "").trim();
             const stemLabel = safeFile.replace(/\.[^.]+$/, "").replace(/_/g, " ");
             const cleanCaption = String(opts.caption || "").replace(/[\r\n]+/g, " ").trim() || cleanLof || stemLabel || "Inserted Figure";
             const mode = String(opts.targetMode || "markdown").toLowerCase();
@@ -1316,7 +1316,13 @@
             const htmlLinkRe = /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
             while ((m = htmlLinkRe.exec(src)) !== null) {
                 const target = m[1].trim();
-                const visible = m[2].replace(/<[^>]+>/g, "").trim();
+                let visible = m[2];
+                let prevVisible;
+                do {
+                    prevVisible = visible;
+                    visible = visible.replace(/<[^>]+>/g, "");
+                } while (visible !== prevVisible);
+                visible = visible.replace(/[<>]/g, "").trim();
                 if (/^(?:javascript|vbscript|file|ms-msdt|search-ms):|^data:text\/html/i.test(target)) {
                     addFinding("dangerous_scheme", "CRITICAL", target, `Dangerous HTML link scheme: ${target.split(":")[0]}:`);
                 }
@@ -2240,7 +2246,7 @@
             const built = generateSmartArtSvg(layout, outline, { palette, title });
             const filename = `smartart_${built.layout}.svg`;
             const relPath = `figures/${filename}`;
-            const safeLof = built.title.replace(/[\r\n]+/g, " ").replace(/-->/g, "").replace(/<!--/g, "").trim();
+            const safeLof = built.title.replace(/[\r\n]+/g, " ").replace(/[<>]/g, "").trim();
             const safeAlt = safeLof.replace(/\[/g, "(").replace(/\]/g, ")");
             let snippet = "";
 

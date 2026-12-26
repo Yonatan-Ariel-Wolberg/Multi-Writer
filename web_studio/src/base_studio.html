@@ -23911,11 +23911,19 @@ Leadership approved the cross-editor template library and multi-panel figure com
         }
 
         function escapeLatexTableCell(val) {
-            return String(val == null ? "" : val)
-                .replace(/\\/g, "\\textbackslash{}")
-                .replace(/([&%$#_{}])/g, "\\$1")
-                .replace(/~/g, "\\textasciitilde{}")
-                .replace(/\^/g, "\\textasciicircum{}");
+            const MAP = {
+                "\\": "\\textbackslash{}",
+                "&": "\\&",
+                "%": "\\%",
+                "$": "\\$",
+                "#": "\\#",
+                "_": "\\_",
+                "{": "\\{",
+                "}": "\\}",
+                "~": "\\textasciitilde{}",
+                "^": "\\textasciicircum{}",
+            };
+            return String(val == null ? "" : val).replace(/[\\&%$#_{}~^]/g, (ch) => MAP[ch]);
         }
 
         function generateComplexTableLatex(stateOverride) {
@@ -24020,7 +24028,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     } else if (cell.hidden) {
                         txt = "";
                     } else {
-                        txt = String(cell.text || "").replace(/\|/g, "\\|");
+                        txt = String(cell.text || "").replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
                     }
                     if (isHl && txt) txt = `**${txt}**`;
                     rowCells.push(txt);

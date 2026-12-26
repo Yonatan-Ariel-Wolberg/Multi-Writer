@@ -523,7 +523,7 @@ class ManuscriptExporter:
     _LATEX_META_CHAR_RE = re.compile(r"[\\{}%&#_$^~]")
 
     _SAFE_RELATIVE_TEX_INPUT_RE = re.compile(
-        r"\\input\{([A-Za-z0-9_][A-Za-z0-9_/-]*(?:/[A-Za-z0-9_][A-Za-z0-9_/-]*)*\.tex)\}"
+        r"\\input\{([A-Za-z0-9_][A-Za-z0-9_-]*(?:/[A-Za-z0-9_][A-Za-z0-9_-]*)*\.tex)\}"
     )
 
     @classmethod

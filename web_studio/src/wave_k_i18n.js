@@ -517,8 +517,11 @@
             let restoredCount = 0;
             const visited = new Set();
 
+            const origNodesMap = (applyWebLocaleTwoLayer._origNodesMap =
+                applyWebLocaleTwoLayer._origNodesMap || (typeof WeakMap === "function" ? new WeakMap() : null));
+
             if (typeof document.querySelectorAll === "function") {
-                // Layer A1: [data-i18n] textContent (preserving rich inline HTML when switching back to UK English / en)
+                // Layer A1: [data-i18n] textContent (preserving rich inline DOM nodes via WeakMap when switching back to UK English / en)
                 document.querySelectorAll("[data-i18n]").forEach((el) => {
                     visited.add(el);
                     const key = el.getAttribute ? el.getAttribute("data-i18n") : null;
@@ -526,15 +529,25 @@
                     const hasInlineChildren = el.children && el.children.length > 0;
                     if (el.getAttribute && el.setAttribute && el.getAttribute("data-i18n-orig") === null) {
                         el.setAttribute("data-i18n-orig", el.textContent || "");
-                        if (hasInlineChildren && typeof el.innerHTML === "string") {
-                            el.setAttribute("data-i18n-orig-html", el.innerHTML);
+                        if (
+                            hasInlineChildren &&
+                            origNodesMap &&
+                            el.childNodes &&
+                            typeof el.replaceChildren === "function"
+                        ) {
+                            const clones = Array.from(el.childNodes, (n) =>
+                                typeof n.cloneNode === "function" ? n.cloneNode(true) : n
+                            );
+                            origNodesMap.set(el, clones);
                         }
                     }
                     if (isUkStyleEnglish) {
-                        const origHtml = el.getAttribute ? el.getAttribute("data-i18n-orig-html") : null;
+                        const savedNodes = origNodesMap ? origNodesMap.get(el) : null;
                         const origTxt = el.getAttribute ? el.getAttribute("data-i18n-orig") : null;
-                        if (origHtml !== null) {
-                            el.innerHTML = origHtml;
+                        if (savedNodes && typeof el.replaceChildren === "function") {
+                            el.replaceChildren(
+                                ...savedNodes.map((n) => (typeof n.cloneNode === "function" ? n.cloneNode(true) : n))
+                            );
                             if (origTxt !== null && el.textContent !== origTxt) {
                                 el.textContent = origTxt;
                             }

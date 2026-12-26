@@ -38,7 +38,7 @@ def _sha256_file(path: str) -> str:
 def _extract_inline_scripts(html_text: str):
     """Extract all inline <script> blocks (excluding external src= scripts)."""
     blocks = []
-    for match in re.finditer(r"<script(?P<attrs>[^>]*)>(?P<body>[\s\S]*?)</script>", html_text, re.IGNORECASE):
+    for match in re.finditer(r"<script(?P<attrs>[^>]*)>(?P<body>[\s\S]*?)</script\b[^>]*>", html_text, re.IGNORECASE):
         attrs = match.group("attrs") or ""
         if re.search(r"\bsrc\s*=", attrs, re.IGNORECASE):
             continue

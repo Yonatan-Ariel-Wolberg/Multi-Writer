@@ -200,7 +200,7 @@ class ChapterSceneManager:
             ):
                 # Strip leading blockquote/comment markers
                 cleaned = re.sub(r'^(?:>|<!--|[-*]|%)\s*', '', s)
-                cleaned = re.sub(r'-->$', '', cleaned).strip()
+                cleaned = re.sub(r'--!?>$', '', cleaned).strip()
                 cleaned = cleaned.replace("**", "")
                 structured_lines.append(cleaned)
 
@@ -636,8 +636,8 @@ class ChapterSceneManager:
         result = "\n".join(output_chunks).strip()
         if include_scene_breaks:
             if target_format == "latex":
-                result = re.sub(r'(?:\s*\\bigskip\\noindent\\centerline\{\* \* \*\}\\bigskip\s*)+$', '', result).strip()
+                result = re.sub(r'(?:\s*\\bigskip\\noindent\\centerline\{\* \* \*\}\\bigskip)+\s*$', '', result).strip()
             elif scene_divider in result:
-                result = re.sub(r'(\s*' + re.escape(scene_divider) + r'\s*)+$', '', result).strip()
+                result = re.sub(r'(?:\s*' + re.escape(scene_divider) + r')+\s*$', '', result).strip()
 
         return result

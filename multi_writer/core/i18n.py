@@ -73,11 +73,11 @@ LOCALE_DISPLAY_NAMES: Dict[str, str] = {
 _LEAD_TRAIL_WS_RE = re.compile(r"^(\s*)(.*?)(\s*)$", re.DOTALL)
 _MNEMONIC_AMP_RE = re.compile(r"&(?=[^\s&])")
 _TRAILING_PAREN_SHORTCUT_RE = re.compile(
-    r"(\s*\((?:Ctrl|Alt|Shift|Cmd|Meta|F\d+)(?:[+\-][^\s)]+)*\))$",
+    r"(\s*\((?:Ctrl|Alt|Shift|Cmd|Meta|F\d+)(?:[+\-][^\s)+\-]+)*(?:[+\-][+\-])?\))$",
     re.IGNORECASE,
 )
 _TRAILING_SPACED_SHORTCUT_RE = re.compile(
-    r"(\s{2,}(?:Ctrl|Alt|Shift|Cmd|Meta|F\d+)(?:[+\-][^\s)]+)*)$",
+    r"(\s{2,}(?:Ctrl|Alt|Shift|Cmd|Meta|F\d+)(?:[+\-][^\s+\-]+)*(?:[+\-][+\-])?)$",
     re.IGNORECASE,
 )
 _TRAILING_DROPDOWN_RE = re.compile(r"(\s*[▾▸▼►])$")

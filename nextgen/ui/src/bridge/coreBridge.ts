@@ -285,7 +285,8 @@ function fallbackPreviewLatex(doc: DocumentIR, standalone: boolean): string {
 function fallbackPreviewTypst(doc: DocumentIR, standalone: boolean): string {
   const lines: string[] = [];
   if (standalone) {
-    lines.push(`#set document(title: "${doc.title.replace(/"/g, '\\"')}")`);
+    const safeTitle = doc.title.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    lines.push(`#set document(title: "${safeTitle}")`);
   }
   for (const b of doc.blocks) {
     if (b.type === "heading") {

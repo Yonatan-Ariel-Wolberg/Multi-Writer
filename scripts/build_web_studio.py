@@ -48,7 +48,7 @@ EXT_LINK_RE = re.compile(
     r'<link\b[^>]*\bhref\s*=\s*["\']https?://[^"\']+["\'][^>]*>', re.IGNORECASE
 )
 INLINE_SCRIPT_RE = re.compile(
-    r"<script(?P<attrs>[^>]*)>(?P<body>[\s\S]*?)</script>", re.IGNORECASE
+    r"<script(?P<attrs>[^>]*)>(?P<body>[\s\S]*?)</script\b[^>]*>", re.IGNORECASE
 )
 FORBIDDEN_EVAL_RE = re.compile(r"\beval\s*\(")
 FORBIDDEN_NEW_FN_RE = re.compile(r"\bnew\s+Function\s*\(")

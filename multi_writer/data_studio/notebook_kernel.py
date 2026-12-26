@@ -396,7 +396,7 @@ def _make_md_fence(text: str, lang: str = "text") -> str:
 def _sanitize_inline_svg(svg_str: str) -> str:
     """Strips script/foreignObject/event handlers/javascript URIs from inline SVG."""
     cleaned = re.sub(r"<!(?:DOCTYPE|ENTITY)[^>]*>", "", svg_str, flags=re.IGNORECASE)
-    cleaned = re.sub(r"<\s*(?:script|foreignObject|iframe|object|embed)\b[^>]*>[\s\S]*?<\s*/\s*(?:script|foreignObject|iframe|object|embed)\s*>", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<\s*(?:script|foreignObject|iframe|object|embed)\b[^>]*>[\s\S]*?<\s*/\s*(?:script|foreignObject|iframe|object|embed)\b[^>]*>", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+on[a-zA-Z0-9_-]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"(?:href|xlink:href)\s*=\s*(['\"])\s*(?:javascript|vbscript|data\s*:\s*text/html|data\s*:\s*image/svg\+xml)[^'\"]*\1", 'href="#"', cleaned, flags=re.IGNORECASE)
     return cleaned
