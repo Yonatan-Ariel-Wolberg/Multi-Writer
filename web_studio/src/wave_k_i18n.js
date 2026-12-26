@@ -529,21 +529,25 @@
                     const hasInlineChildren = el.children && el.children.length > 0;
                     if (el.getAttribute && el.setAttribute && el.getAttribute("data-i18n-orig") === null) {
                         el.setAttribute("data-i18n-orig", el.textContent || "");
-                        if (
-                            hasInlineChildren &&
-                            origNodesMap &&
-                            el.childNodes &&
-                            typeof el.replaceChildren === "function"
-                        ) {
-                            const clones = Array.from(el.childNodes, (n) =>
-                                typeof n.cloneNode === "function" ? n.cloneNode(true) : n
-                            );
-                            origNodesMap.set(el, clones);
+                        if (hasInlineChildren) {
+                            el.setAttribute("data-i18n-has-children", "1");
+                            if (
+                                origNodesMap &&
+                                el.childNodes &&
+                                typeof el.replaceChildren === "function"
+                            ) {
+                                const clones = Array.from(el.childNodes, (n) =>
+                                    typeof n.cloneNode === "function" ? n.cloneNode(true) : n
+                                );
+                                origNodesMap.set(el, clones);
+                            }
                         }
                     }
                     if (isUkStyleEnglish) {
                         const savedNodes = origNodesMap ? origNodesMap.get(el) : null;
                         const origTxt = el.getAttribute ? el.getAttribute("data-i18n-orig") : null;
+                        const hadChildren =
+                            (el.getAttribute && el.getAttribute("data-i18n-has-children") === "1") || hasInlineChildren;
                         if (savedNodes && typeof el.replaceChildren === "function") {
                             el.replaceChildren(
                                 ...savedNodes.map((n) => (typeof n.cloneNode === "function" ? n.cloneNode(true) : n))
@@ -551,6 +555,8 @@
                             if (origTxt !== null && el.textContent !== origTxt) {
                                 el.textContent = origTxt;
                             }
+                        } else if (hadChildren && origTxt !== null) {
+                            el.textContent = origTxt;
                         } else if (Object.prototype.hasOwnProperty.call(dict, key)) {
                             el.textContent = dict[key];
                         } else if (origTxt !== null) {
