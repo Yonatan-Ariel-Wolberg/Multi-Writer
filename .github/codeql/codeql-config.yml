@@ -1,0 +1,4 @@
+name: "Multi-Writer CodeQL Config"
+
+paths-ignore:
+  - multi_writer/ui/assets/mermaid.min.js

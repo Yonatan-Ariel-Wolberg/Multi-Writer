@@ -29,16 +29,16 @@ jobs:
         python-version: [ '3.10', '3.12' ]
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: 'pip'
 
       - name: Set up Node.js (JS syntax verification)
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
 
@@ -200,10 +200,10 @@ jobs:
       QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -304,53 +304,81 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for f in \
-            tests/test_wave1_safety_and_integrity.py \
-            tests/test_wave2_architecture_and_theming.py \
-            tests/test_wave3_streaming_pdf_and_lockfile.py \
-            tests/test_wave4_productivity_and_release.py \
-            tests/test_wave5_terminology_backup_and_ux.py \
-            tests/test_waveA_shell_safety.py \
-            tests/test_waveA_sync_roundtrip.py \
-            tests/test_waveB_widgets_and_theme.py \
-            tests/test_waveB_shell_wiring_and_dialogs.py \
-            tests/test_waveD_editor_templates_ui.py \
-            tests/test_waveD_multipanel_composer.py \
-            tests/test_waveE_sections_and_docx.py \
-            tests/test_waveF_pptx_studio.py \
-            tests/test_waveF_notebook_studio.py \
-            tests/test_waveF_sql_excel_tableau.py \
-            tests/test_waveG_word_odt_track.py \
-            tests/test_waveG_zotero_mendeley.py \
-            tests/test_waveG_scrivener_io.py \
-            tests/test_datastudio_persistence.py \
-            tests/test_latex_editor_module.py \
-            tests/test_phase0_core_hardening.py \
-            tests/test_phase0_gui_data_hardening.py \
-            tests/test_plottr_docx_epub_fountain.py \
-            tests/test_scrivener_ywriter_aeon.py \
-            tests/test_waveM_publication_plotter.py \
-            tests/test_waveH_word_canvas.py \
-            tests/test_waveH_calc_csl_ai.py \
-            tests/test_waveH_collab_i18n.py \
-            tests/test_waveH_visual_screenshots.py \
-            tests/test_waveJ_pagenum_tables.py \
-            tests/test_waveJ_svg_annotator_pdfa.py \
-            tests/test_waveJ_vault_spell_plugins.py \
-            tests/test_waveK_math_code_fonts.py \
-            tests/test_waveK_tex_dictation_grammar.py \
-            tests/test_waveK_slides_dbg_etl_ops.py \
-            tests/test_waveK_i18n_live.py \
-            tests/test_waveI_ux_polish.py \
-            tests/test_waveL_hyperlinks_hyperref.py \
-            tests/test_waveM2_project_explorer.py \
-            tests/test_waveN_dual_export_hardening.py \
-            tests/test_waveN_security_wal_inputs.py \
-            tests/test_waveN_data_ref_ai_hardening.py \
-            tests/test_waveN_ui_wizards_web.py; do
-            echo "=== Standalone PySide6 isolation run: $f ==="
-            xvfb-run -a python -m unittest "$f" -v || exit 1
-          done
+          xvfb-run -a python - <<'PYEOF'
+          import concurrent.futures, subprocess, sys
+
+          SUITES = [
+              "tests/test_wave1_safety_and_integrity.py",
+              "tests/test_wave2_architecture_and_theming.py",
+              "tests/test_wave3_streaming_pdf_and_lockfile.py",
+              "tests/test_wave4_productivity_and_release.py",
+              "tests/test_wave5_terminology_backup_and_ux.py",
+              "tests/test_waveA_shell_safety.py",
+              "tests/test_waveA_sync_roundtrip.py",
+              "tests/test_waveB_widgets_and_theme.py",
+              "tests/test_waveB_shell_wiring_and_dialogs.py",
+              "tests/test_waveD_editor_templates_ui.py",
+              "tests/test_waveD_multipanel_composer.py",
+              "tests/test_waveE_sections_and_docx.py",
+              "tests/test_waveF_pptx_studio.py",
+              "tests/test_waveF_notebook_studio.py",
+              "tests/test_waveF_sql_excel_tableau.py",
+              "tests/test_waveG_word_odt_track.py",
+              "tests/test_waveG_zotero_mendeley.py",
+              "tests/test_waveG_scrivener_io.py",
+              "tests/test_datastudio_persistence.py",
+              "tests/test_latex_editor_module.py",
+              "tests/test_phase0_core_hardening.py",
+              "tests/test_phase0_gui_data_hardening.py",
+              "tests/test_plottr_docx_epub_fountain.py",
+              "tests/test_scrivener_ywriter_aeon.py",
+              "tests/test_waveM_publication_plotter.py",
+              "tests/test_waveH_word_canvas.py",
+              "tests/test_waveH_calc_csl_ai.py",
+              "tests/test_waveH_collab_i18n.py",
+              "tests/test_waveH_visual_screenshots.py",
+              "tests/test_waveJ_pagenum_tables.py",
+              "tests/test_waveJ_svg_annotator_pdfa.py",
+              "tests/test_waveJ_vault_spell_plugins.py",
+              "tests/test_waveK_math_code_fonts.py",
+              "tests/test_waveK_tex_dictation_grammar.py",
+              "tests/test_waveK_slides_dbg_etl_ops.py",
+              "tests/test_waveK_i18n_live.py",
+              "tests/test_waveI_ux_polish.py",
+              "tests/test_waveL_hyperlinks_hyperref.py",
+              "tests/test_waveM2_project_explorer.py",
+              "tests/test_waveN_dual_export_hardening.py",
+              "tests/test_waveN_security_wal_inputs.py",
+              "tests/test_waveN_data_ref_ai_hardening.py",
+              "tests/test_waveN_ui_wizards_web.py",
+          ]
+
+          def run_isolated(suite: str):
+              proc = subprocess.run(
+                  [sys.executable, "-m", "unittest", suite, "-v"],
+                  capture_output=True,
+                  text=True,
+              )
+              return suite, proc.returncode, proc.stdout, proc.stderr
+
+          failures = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              for suite, rc, out, err in pool.map(run_isolated, SUITES):
+                  if rc == 0:
+                      print(f"[PASS] Standalone PySide6 isolation: {suite}")
+                  else:
+                      print(f"[FAIL rc={rc}] Standalone PySide6 isolation: {suite}")
+                      if out:
+                          print(out[-2000:])
+                      if err:
+                          print(err[-2000:])
+                      failures.append((suite, rc))
+
+          if failures:
+              print("Standalone PySide6 isolation failures:", failures)
+              sys.exit(1)
+          print(f"All {len(SUITES)} standalone PySide6 isolation suites PASSED (0 SIGABRT/failures).")
+          PYEOF
 
       - name: Launch MultiWriterApp (MainWindow) Headless Offscreen Smoke Check
         run: |
@@ -390,10 +418,10 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -424,10 +452,10 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - name: Check out repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
           cache: 'pip'

@@ -3,6 +3,11 @@
 > **Offline-First Academic, Scientific, Technical & Creative Writing Studio and Dual-Engine LaTeX PDF ↔ Native ISO/IEC 29500 `.docx` Framework**
 > *32 proprietary offline modules, 65 auto-routed `ScribeMind` AI skills, 50 `BlueprintShelf` templates, 536/506 cross-editor symbols (including Hebrew, Niqqud & Rashi script), 9 `Schematica` SmartArt layouts, 7 `ChromaPlot` physical print presets (Business Card → ISO A0 Poster), pure-Python `PaperScope` PDF Toolkit, bidirectional multiline `<m:eqArr>` OMML equations, and 100% rootless user-space security.*
 
+[![CI](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/actions/workflows/ci.yml/badge.svg)](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/actions/workflows/ci.yml)
+[![Cross-OS Certification](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/actions/workflows/ci-cross-os.yml/badge.svg)](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/actions/workflows/ci-cross-os.yml)
+[![CodeQL](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/actions/workflows/codeql.yml/badge.svg)](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/actions/workflows/codeql.yml)
+[![Release](https://img.shields.io/github/v/release/Yonatan-Ariel-Wolberg/Multi-Writer)](https://github.com/Yonatan-Ariel-Wolberg/Multi-Writer/releases/latest)
+
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![Tests: 1,110/1,110 PASS](https://img.shields.io/badge/Tests-1%2C110%2F1%2C110%20PASS-brightgreen.svg)](#testing--verification)
 [![OpenXML ISO/IEC 29500](https://img.shields.io/badge/OpenXML-ISO%2FIEC%2029500-green.svg)](https://www.iso.org/standard/71691.html)

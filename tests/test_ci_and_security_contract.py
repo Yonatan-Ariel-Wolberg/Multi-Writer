@@ -53,6 +53,7 @@ class TestWorkflowSecurityAndCIContract(unittest.TestCase):
         wf_files = sorted(f for f in os.listdir(wf_dir) if f.endswith((".yml", ".yaml")))
         self.assertIn("ci.yml", wf_files)
         self.assertIn("build-release.yml", wf_files)
+        self.assertIn("codeql.yml", wf_files)
 
         for fname in wf_files:
             rel = os.path.join(".github", "workflows", fname)
@@ -64,8 +65,11 @@ class TestWorkflowSecurityAndCIContract(unittest.TestCase):
             )
             for deprecated_action in (
                 "actions/checkout@v4",
+                "actions/checkout@v6",
                 "actions/setup-python@v5",
+                "actions/setup-python@v6",
                 "actions/setup-node@v4",
+                "actions/setup-node@v6",
                 "actions/attest-build-provenance@v2",
             ):
                 self.assertNotIn(
