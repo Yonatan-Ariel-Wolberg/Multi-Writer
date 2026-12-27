@@ -1,11 +1,14 @@
 """Tests for advanced plotting engines (3D, Geo, Datashader/Hexbin, Force Network, Polar, Circos, Ternary, Broken Axis, Interactive HTML5)."""
 
+import contextlib
+import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 from multi_writer.data_studio.advanced_visuals import (
@@ -14,6 +17,23 @@ from multi_writer.data_studio.advanced_visuals import (
     render_advanced_chart,
     render_interactive_html,
 )
+from multiwriter.cli import main as cli_main
+
+
+@contextlib.contextmanager
+def _unprivileged_cli_ctx():
+    """On elevated Windows CI runners (runneradmin), simulate an unprivileged Windows
+    user strictly for in-process functional subcommand tests without weakening production
+    `enforce_rootless_unprivileged()`.
+    """
+    if os.name == "nt":
+        from multi_writer.core import doctor as _doctor_mod
+
+        if _doctor_mod._is_windows_admin_default():
+            with mock.patch.object(_doctor_mod, "_is_windows_admin_default", return_value=False):
+                yield
+            return
+    yield
 
 
 class TestAdvancedPlottingGaps(unittest.TestCase):
@@ -91,9 +111,10 @@ class TestAdvancedPlottingGaps(unittest.TestCase):
             out_png = os.path.join(tmp, "c.png")
             out_html = os.path.join(tmp, "c.html")
             out_tex = os.path.join(tmp, "c.tex")
-            proc = subprocess.run(
-                [
-                    sys.executable, "-B", "-m", "multiwriter", "chart",
+            buf = io.StringIO()
+            with _unprivileged_cli_ctx(), redirect_stdout(buf):
+                rc = cli_main([
+                    "chart",
                     "--spec", sp_path,
                     "--svg", out_svg,
                     "--pdf", out_pdf,
@@ -101,12 +122,8 @@ class TestAdvancedPlottingGaps(unittest.TestCase):
                     "--html", out_html,
                     "--pgfplots", out_tex,
                     "--json",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            self.assertEqual(proc.returncode, 0, f"CLI failed: {proc.stdout}\n{proc.stderr}")
+                ])
+            self.assertEqual(rc, 0, f"CLI failed: {buf.getvalue()}")
             for p in (out_svg, out_pdf, out_png, out_html, out_tex):
                 self.assertTrue(os.path.isfile(p) and os.path.getsize(p) > 100, f"missing/empty {p}")
         self.assertGreaterEqual(len(ADVANCED_CHART_KINDS), 16)
