@@ -1,4 +1,4 @@
-# Multi-Writer v1.4.0
+# Multi-Writer v1.4.4
 
 > **Offline-First Academic, Scientific, Technical & Creative Writing Studio and Dual-Engine LaTeX PDF ↔ Native ISO/IEC 29500 `.docx` Framework**
 > *32 proprietary offline modules, 65 auto-routed `ScribeMind` AI skills, 50 `BlueprintShelf` templates, 536/506 cross-editor symbols (including Hebrew, Niqqud & Rashi script), 9 `Schematica` SmartArt layouts, 7 `ChromaPlot` physical print presets (Business Card → ISO A0 Poster), pure-Python `PaperScope` PDF Toolkit, bidirectional multiline `<m:eqArr>` OMML equations, and 100% rootless user-space security.*
@@ -39,8 +39,8 @@ All Multi-Writer capabilities are organized into **32** proprietary modules acro
 
 ### 1. Core Writing & Publishing (8 Modules)
 - **`VellumMark`** — Markdown, plain-text, and CriticMarkup drafting with slash commands, typewriter sprint mode, and live preview (`.md`, `.txt`).
-- **`CodexPage`** — Rich paginated WYSIWYG editing with styles, section breaks, Roman/Arabic page numbering, tracked changes, and pure-Python legacy OLE2 import (`.docx`, `.odt`, `.rtf`, `.doc`, `.dot`).
-- **`TeXAtelier`** — Multi-file LaTeX editing, syntax/log diagnostics, SyncTeX bidirectional navigation, dual-engine PDF ↔ ISO/IEC 29500 `.docx` compilation, bidirectional multiline `<m:eqArr>` OMML equation parity, and air-gap TeX cache packs (`.tex`, `.ltx`, `.zip`).
+- **`CodexPage`** — Rich paginated WYSIWYG editing and exact Overleaf-to-Word replication (full monograph + canonical 13-part front matter, chapters, consolidated references & appendices) with exact A4 geometry, `\onehalfspacing`, zero-reset Microsoft Word LOF/LOT via bookmark-anchored live `PAGEREF` fields, outline-free `TOC Heading`, chapter-reset `SEQ \r <n>`, Roman/Arabic page numbering, tracked changes, and pure-Python legacy OLE2 import (`.docx`, `.odt`, `.rtf`, `.doc`, `.dot`).
+- **`TeXAtelier`** — Multi-file LaTeX editing, syntax/log diagnostics, SyncTeX bidirectional navigation, dual-engine PDF ↔ ISO/IEC 29500 `.docx` compilation (full + canonical 13-part split with multi-cite `\parencites` Consolidated References), bidirectional multiline `<m:eqArr>` OMML equation parity, and air-gap TeX cache packs (`.tex`, `.ltx`, `.zip`).
 - **`BookSpine`** — Hierarchical manuscript binder, index-card corkboard, metadata outliner, scrivenings view, smart collections, and project compiler (`.scriv` compatible).
 - **`PodiumStage`** — Presentation deck builder with transitions, speaker notes, pacing estimates, and embedded vector graphics (`.pptx`, Beamer `.tex`, HTML).
 - **`Bookwright`** — Reflowable EPUB 3 export and structural validation, PDF/A-2b preflight, zero-TeX native PDF 1.4 writer, and print paperback spine/cover calculator (`.epub`, `.pdf`).
@@ -59,7 +59,7 @@ All Multi-Writer capabilities are organized into **32** proprietary modules acro
 - **`StrataSQL`** — Safe read-only SQLite browser, schema inspector, and optional DuckDB Parquet SQL studio (`.sqlite`, `.db`).
 - **`NodeStream`** — Visual DAG data-cleaning and reproducible ETL pipeline builder (joins, filters, normalizers, group-by aggregations, safe math formulas).
 - **`InferLab`** — Non-parametric and parametric hypothesis testing (Mann–Whitney U, Wilcoxon, Kruskal–Wallis, Fisher exact, Clopper–Pearson exact CI, multiple-testing adjustment), IRLS logistic/Poisson regression, matrix algebra, and Simplex LP optimization.
-- **`ChromaPlot`** — Multi-panel publication figure composer with **7** physical medium presets spanning **Business Card (`85 × 55 mm`) → ISO A0 Conference Poster (`841 × 1,189 mm`)**, Type-42 vector fonts (zero Type-3 bitmaps), optical legibility auditor, effective raster DPI verifier, and SVG annotation canvas.
+- **`ChromaPlot`** — Multi-panel publication figure composer covering **27+** scientific chart families plus 3D, offline Geo, Datashader/Hexbin, Force Networks, GRCh38 Circos, Polar, Ternary, Broken Axes, LaTeX PGFPlots & Zero-CDN XSS-safe HTML5, unified by a 4-pillar universal pipeline (`symlog`/`logit`/`log2`/`datetime` scales, SI/sci/%/fixed/date ticks, asymmetric error bars, confidence bands, shaded regions, OLS trendlines + $R^2$, significance brackets, `n=` badges, auto-repelled annotations, `inset_zoom`, redundant hatches/linestyles/markers, `legend_position`, subtitle/footnote, SVG ARIA `<title>`/`<desc>`, `transparent: true`), **7** physical medium presets (**Business Card → ISO A0 Poster**), Type-42 vector fonts (zero Type-3 bitmaps), optical legibility auditor, and effective raster DPI verifier.
 - **`Schematica`** — **9** native geometric SVG SmartArt layouts (`chevron_process`, `circular_cycle`, `pyramid`, `inverted_funnel`, `venn_diagram`, `matrix_2x2`, `radial_hub`, `concentric_target`, `pillar_cards`) across **4** accessible palettes, plus **7** smart diagram families and offline Mermaid rendering.
 - **`Tabularium`** — Publication table builder emitting `booktabs`, `tabularx`, `longtable`, landscape `sidewaystable`, merged cells, and repeating Word `<w:tblHeader/>` / `<w:cantSplit/>` XML.
 - **`ScoreGlass`** — Interactive offline multi-chart KPI cards, control slices, and research dashboards.
