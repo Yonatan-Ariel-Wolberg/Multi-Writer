@@ -382,7 +382,9 @@ jobs:
 
       - name: Launch MultiWriterApp (MainWindow) Headless Offscreen Smoke Check
         run: |
-          xvfb-run -a python - <<'PYEOF'
+          SMOKE_XDG="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_XDG"' EXIT
+          XDG_CONFIG_HOME="$SMOKE_XDG" xvfb-run -a python - <<'PYEOF'
           import os, tempfile
           os.environ["QT_QPA_PLATFORM"] = "offscreen"
           from multi_writer.ui.qt_compat import QtWidgets
