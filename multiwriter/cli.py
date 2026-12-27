@@ -1689,55 +1689,118 @@ def calc_command(args: argparse.Namespace) -> int:
 # ==============================================================================
 
 def table_command(args: argparse.Namespace) -> int:
-    """Tabularium: export CSV/TSV/JSON to Booktabs LaTeX, Markdown, CSV, TSV, HTML, DOCX, XLSX."""
+    """Tabularium: export CSV/TSV/JSON or `--from-tex` LaTeX tables to Booktabs LaTeX, Markdown, CSV, TSV, HTML, DOCX, XLSX."""
     from multi_writer.data_studio.table_exporter import TableExporter, TableFormatSpec
 
     as_json = _as_json(args)
-    ds = _load_tabular_dataset(args.input)
     fmt = args.format.lower()
-    spec = TableFormatSpec(
-        caption=args.caption,
-        short_caption=args.short_caption or "",
-        label=args.label,
-        landscape=bool(args.landscape),
-    )
+    from_tex = getattr(args, "from_tex", None)
+    all_tables_flag = bool(getattr(args, "all_tables", False))
+    table_index = getattr(args, "table_index", None)
+
+    selected_pairs: List[Tuple[Any, TableFormatSpec]] = []
+    if from_tex:
+        if not os.path.isfile(from_tex):
+            raise FileNotFoundError(f"LaTeX table source not found: {from_tex}")
+        with open(from_tex, "r", encoding="utf-8", errors="replace") as tfh:
+            parsed = TableExporter.parse_latex_tables(tfh.read())
+        if not parsed:
+            raise ValueError(f"No LaTeX table environments found in {from_tex}")
+        if all_tables_flag:
+            selected_pairs = parsed
+        elif table_index is not None:
+            if table_index < 0 or table_index >= len(parsed):
+                raise ValueError(f"--table-index {table_index} out of range (found {len(parsed)} table(s))")
+            selected_pairs = [parsed[table_index]]
+        else:
+            selected_pairs = [parsed[0]]
+    else:
+        if not args.input:
+            raise ValueError("Provide an input CSV/TSV/JSON path or --from-tex <file.tex>.")
+        ds_in = _load_tabular_dataset(args.input)
+        n_rows_in = ds_in.row_count() if callable(ds_in.row_count) else int(ds_in.row_count)
+        n_cols_in = len(args.columns or ds_in.columns)
+        req_env = (getattr(args, "env", None) or "").strip().lower()
+        auto_lt = (req_env in ("longtable", "xltabular")) or (not req_env and n_rows_in > 35)
+        auto_fit = bool(getattr(args, "fit_to_width", False)) or (not auto_lt and n_cols_in >= 6)
+        spec_in = TableFormatSpec(
+            caption=args.caption,
+            short_caption=args.short_caption or "",
+            label=args.label,
+            landscape=bool(args.landscape),
+            table_env=req_env or ("longtable" if auto_lt else "tabular"),
+            use_longtable=auto_lt,
+            use_tabularx=(req_env in ("tabularx", "xltabular")),
+            fit_to_width=auto_fit,
+            font_size=(getattr(args, "font_size", None) or ("scriptsize" if n_cols_in >= 9 else ("footnotesize" if n_cols_in >= 6 else ""))),
+            tabcolsep_pt=(3.0 if n_cols_in >= 9 else (4.0 if n_cols_in >= 6 else None)),
+        )
+        selected_pairs = [(ds_in, spec_in)]
+
+    # Apply explicit CLI overrides (only if user explicitly passed them when using --from-tex)
+    for _ds, sp in selected_pairs:
+        if from_tex:
+            if args.caption and args.caption != "Dataset Summary":
+                sp.caption = args.caption
+            if args.short_caption:
+                sp.short_caption = args.short_caption
+            if args.label and args.label != "tab:dataset":
+                sp.label = args.label
+            if args.landscape:
+                sp.landscape = True
+            req_env = (getattr(args, "env", None) or "").strip().lower()
+            if req_env:
+                sp.table_env = req_env
+                sp.use_longtable = req_env in ("longtable", "xltabular")
+                sp.use_tabularx = req_env in ("tabularx", "xltabular")
+            if getattr(args, "fit_to_width", False):
+                sp.fit_to_width = True
+            if getattr(args, "font_size", None):
+                sp.font_size = args.font_size
+
+    def _render_pair(ds_p: Any, sp_p: TableFormatSpec) -> Optional[str]:
+        if fmt in ("latex", "booktabs"):
+            return TableExporter.to_latex(
+                ds_p,
+                max_rows=args.max_rows,
+                cols=args.columns,
+                caption=sp_p.caption or args.caption,
+                label=sp_p.label or args.label,
+                use_booktabs=True,
+                spec=sp_p,
+                short_caption=sp_p.short_caption or args.short_caption,
+            )
+        if fmt in ("markdown", "md"):
+            return TableExporter.to_markdown(
+                ds_p,
+                max_rows=args.max_rows,
+                cols=args.columns,
+                spec=sp_p,
+                caption=sp_p.caption or args.caption,
+                short_caption=sp_p.short_caption or args.short_caption,
+            )
+        if fmt == "csv":
+            return TableExporter.to_csv(ds_p, cols=args.columns)
+        if fmt == "tsv":
+            return TableExporter.to_tsv(ds_p, cols=args.columns)
+        if fmt == "html":
+            return TableExporter.to_html(
+                ds_p,
+                max_rows=args.max_rows,
+                cols=args.columns,
+                caption=sp_p.caption or args.caption,
+                spec=sp_p,
+                standalone=bool(args.standalone),
+            )
+        return None
 
     content: Optional[str] = None
     out_written: Optional[str] = None
+    ds, spec = selected_pairs[0]
 
-    if fmt in ("latex", "booktabs"):
-        content = TableExporter.to_latex(
-            ds,
-            max_rows=args.max_rows,
-            cols=args.columns,
-            caption=args.caption,
-            label=args.label,
-            use_booktabs=True,
-            spec=spec,
-            short_caption=args.short_caption,
-        )
-    elif fmt in ("markdown", "md"):
-        content = TableExporter.to_markdown(
-            ds,
-            max_rows=args.max_rows,
-            cols=args.columns,
-            spec=spec,
-            caption=args.caption,
-            short_caption=args.short_caption,
-        )
-    elif fmt == "csv":
-        content = TableExporter.to_csv(ds, cols=args.columns)
-    elif fmt == "tsv":
-        content = TableExporter.to_tsv(ds, cols=args.columns)
-    elif fmt == "html":
-        content = TableExporter.to_html(
-            ds,
-            max_rows=args.max_rows,
-            cols=args.columns,
-            caption=args.caption,
-            spec=spec,
-            standalone=bool(args.standalone),
-        )
+    if fmt in ("latex", "booktabs", "markdown", "md", "csv", "tsv", "html"):
+        rendered_chunks = [_render_pair(d_p, s_p) or "" for d_p, s_p in selected_pairs]
+        content = "\n\n".join(c for c in rendered_chunks if c) if fmt != "csv" and fmt != "tsv" else rendered_chunks[0]
     elif fmt == "docx":
         if not args.output:
             raise ValueError("-o/--output <file.docx> is required for --format docx.")
@@ -1745,8 +1808,8 @@ def table_command(args: argparse.Namespace) -> int:
             ds,
             output_path=args.output,
             spec=spec,
-            caption=args.caption,
-            short_caption=args.short_caption,
+            caption=spec.caption or args.caption,
+            short_caption=spec.short_caption or args.short_caption,
             max_rows=args.max_rows,
             cols=args.columns,
         )
@@ -1772,11 +1835,12 @@ def table_command(args: argparse.Namespace) -> int:
     payload = {
         "ok": True,
         "format": fmt,
+        "table_count": len(selected_pairs),
         "rows": ds_rows,
         "columns": list(args.columns or ds.columns),
-        "caption": args.caption,
-        "short_caption": args.short_caption or "",
-        "label": args.label,
+        "caption": spec.caption,
+        "short_caption": spec.short_caption or "",
+        "label": spec.label,
         "output": out_written,
         "content": content,
     }
@@ -1789,13 +1853,192 @@ def table_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _build_panel_from_json_spec(
+    p_spec: Dict[str, Any],
+    *,
+    default_palette: str = "okabe_ito",
+    default_theme: str = "light",
+    medium_preset: Optional[str] = None,
+    dpi: int = 600,
+) -> Tuple[Any, Any]:
+    """Convert a declarative chart panel JSON spec into `(TabularDataset, PublicationPlotConfig)`."""
+    from multi_writer.data_studio.dataset import TabularDataset
+    from multi_writer.data_studio.publication_plotter import PublicationPlotConfig
+
+    kind_raw = str(p_spec.get("kind") or p_spec.get("chart_type") or "bar").strip().lower()
+    title = str(p_spec.get("title") or "").strip()
+    x_label = str(p_spec.get("x_label") or "").strip() or None
+    y_label = str(p_spec.get("y_label") or "").strip() or None
+    palette = str(p_spec.get("palette") or default_palette)
+    theme = str(p_spec.get("theme") or default_theme)
+    series_list = list(p_spec.get("series") or [])
+    categories = list(p_spec.get("categories") or [])
+
+    if kind_raw == "forest" or p_spec.get("forest_rows") or (kind_raw == "forest" and p_spec.get("rows")):
+        frows = list(p_spec.get("forest_rows") or p_spec.get("rows") or [])
+        rows = [
+            [
+                str(r.get("label", "")),
+                float(r.get("estimate", 0.0)),
+                float(r.get("ci_low", r.get("estimate", 0.0))),
+                float(r.get("ci_high", r.get("estimate", 0.0))),
+            ]
+            for r in frows
+        ]
+        ds = TabularDataset(name=title or "forest", columns=["Label", "Estimate", "ci_low", "ci_high"], rows=rows)
+        null_v = p_spec.get("null_value")
+        extra = {"null_value": float(null_v)} if null_v is not None else {}
+        cfg = PublicationPlotConfig(
+            chart_type="forest",
+            x_col="Label",
+            y_col="Estimate",
+            ci_low_col="ci_low",
+            ci_high_col="ci_high",
+            title=title,
+            # _plot_forest maps cfg.y_label -> X-axis (effect size) and cfg.x_label -> Y-axis (study/label)
+            x_label=y_label,
+            y_label=x_label,
+            palette=palette,
+            theme=theme,
+            medium_preset=medium_preset,
+            dpi=dpi,
+            extra_options=extra,
+        )
+        return ds, cfg
+
+    if kind_raw in ("heatmap", "annotated_heatmap") or p_spec.get("matrix") or (p_spec.get("row_labels") and p_spec.get("values")):
+        row_labels = list(p_spec.get("row_labels") or categories)
+        col_labels = list(p_spec.get("col_labels") or [])
+        matrix = list(p_spec.get("matrix") or p_spec.get("values") or [])
+        rows = []
+        for ri, r_lbl in enumerate(row_labels):
+            r_vals = matrix[ri] if ri < len(matrix) else []
+            for ci, c_lbl in enumerate(col_labels):
+                val = float(r_vals[ci]) if ci < len(r_vals) else 0.0
+                rows.append([str(r_lbl), str(c_lbl), val])
+        ds = TabularDataset(name=title or "heatmap", columns=["Row", "Col", "Value"], rows=rows)
+        cfg = PublicationPlotConfig(
+            chart_type="annotated_heatmap",
+            x_col="Row",
+            y_col="Col",
+            value_col="Value",
+            title=title,
+            x_label=x_label or "",
+            y_label=y_label or "",
+            palette="viridis",
+            theme=theme,
+            medium_preset=medium_preset,
+            dpi=dpi,
+        )
+        return ds, cfg
+
+    if kind_raw == "gantt" or p_spec.get("gantt_rows"):
+        grows = list(p_spec.get("gantt_rows") or p_spec.get("rows") or [])
+        rows = [
+            [
+                str(r.get("task", r.get("label", ""))),
+                float(r.get("start", 0.0)),
+                float(r.get("end", 1.0)),
+                str(r.get("group", "Phase")),
+            ]
+            for r in grows
+        ]
+        ds = TabularDataset(name=title or "gantt", columns=["Task", "Start", "End", "Group"], rows=rows)
+        cfg = PublicationPlotConfig(
+            chart_type="gantt",
+            x_col="Task",
+            start_col="Start",
+            end_col="End",
+            color_col="Group",
+            title=title,
+            x_label=x_label,
+            y_label=y_label,
+            palette=palette,
+            theme=theme,
+            medium_preset=medium_preset,
+            dpi=dpi,
+        )
+        return ds, cfg
+
+    if kind_raw in ("line", "scatter") and any(("x_values" in s or "x" in s) for s in series_list):
+        rows = []
+        multi_s = len(series_list) > 1
+        for s in series_list:
+            sname = str(s.get("name") or "Series")
+            xs = list(s.get("x_values") if "x_values" in s else (s.get("x") or []))
+            ys = list(s.get("values") if "values" in s else (s.get("y") or []))
+            for xv, yv in zip(xs, ys):
+                if multi_s:
+                    rows.append([float(xv), float(yv), sname])
+                else:
+                    rows.append([float(xv), float(yv)])
+        cols = ["X", "Y", "Series"] if multi_s else ["X", "Y"]
+        ds = TabularDataset(name=title or kind_raw, columns=cols, rows=rows)
+        cfg = PublicationPlotConfig(
+            chart_type=kind_raw,
+            x_col="X",
+            y_col="Y",
+            color_col="Series" if multi_s else None,
+            title=title,
+            x_label=x_label,
+            y_label=y_label,
+            palette=palette,
+            theme=theme,
+            medium_preset=medium_preset,
+            dpi=dpi,
+            show_legend=multi_s,
+        )
+        return ds, cfg
+
+    # Categorical bar / grouped_bar / stacked_bar / horizontal_bar / categorical line
+    rows = []
+    multi_s = len(series_list) > 1
+    for s in series_list:
+        sname = str(s.get("name") or "Value")
+        vals = list(s.get("values") if "values" in s else (s.get("y") or []))
+        for ci, val in enumerate(vals):
+            cat = str(categories[ci]) if ci < len(categories) else f"Item {ci + 1}"
+            if multi_s:
+                rows.append([cat, float(val), sname])
+            else:
+                rows.append([cat, float(val)])
+    cols = ["Category", "Value", "Series"] if multi_s else ["Category", "Value"]
+    ds = TabularDataset(name=title or kind_raw, columns=cols, rows=rows)
+    chart_type_mapped = {
+        "bar": "bar",
+        "grouped_bar": "grouped_bar",
+        "stacked_bar": "stacked_bar",
+        "horizontal_bar": "horizontal_bar",
+        "hbar": "horizontal_bar",
+        "line": "line",
+        "scatter": "scatter",
+    }.get(kind_raw, "bar")
+    cfg = PublicationPlotConfig(
+        chart_type=chart_type_mapped,
+        x_col="Category",
+        y_col="Value",
+        color_col="Series" if multi_s else None,
+        title=title,
+        x_label=x_label,
+        y_label=y_label,
+        palette=palette,
+        theme=theme,
+        medium_preset=medium_preset,
+        dpi=dpi,
+        show_legend=multi_s,
+        show_labels=(not multi_s and len(categories) <= 10 and chart_type_mapped in ("bar", "horizontal_bar")),
+    )
+    return ds, cfg
+
+
 # ==============================================================================
 # 11. `chart` (ChromaPlot -> multi_writer.data_studio.publication_plotter)
 # ==============================================================================
 
 def chart_command(args: argparse.Namespace) -> int:
-    """ChromaPlot: publication-grade SVG/PDF/PNG chart generation."""
+    """ChromaPlot: publication-grade SVG/PDF/PNG chart generation (single CSV or rich multi-panel --spec JSON)."""
     from multi_writer.data_studio.publication_plotter import (
+        PanelSpec,
         PublicationPlotConfig,
         PublicationPlotterEngine,
         format_figure_caption_markup,
@@ -1810,6 +2053,185 @@ def chart_command(args: argparse.Namespace) -> int:
             exit_code=1,
         )
 
+    spec_path = getattr(args, "spec", None)
+    if spec_path:
+        if not os.path.isfile(spec_path):
+            raise FileNotFoundError(f"Chart JSON spec not found: {spec_path}")
+        with open(spec_path, "r", encoding="utf-8") as sfh:
+            spec_obj = json.load(sfh)
+        kind_top = str(spec_obj.get("kind") or "").strip().lower()
+        targets: List[Tuple[str, str]] = []
+        if getattr(args, "svg", None):
+            targets.append(("svg", os.path.abspath(args.svg)))
+        if getattr(args, "pdf", None):
+            targets.append(("pdf", os.path.abspath(args.pdf)))
+        if getattr(args, "png", None):
+            targets.append(("png", os.path.abspath(args.png)))
+        html_out = os.path.abspath(args.html) if getattr(args, "html", None) else None
+        pgf_out = os.path.abspath(args.pgfplots) if getattr(args, "pgfplots", None) else None
+        if args.output:
+            ext = (args.format or os.path.splitext(args.output)[1].lstrip(".") or "svg").lower()
+            targets.append((ext if ext in ("svg", "pdf", "png", "html") else "svg", os.path.abspath(args.output)))
+        if not targets and not html_out and not pgf_out:
+            raise ValueError("Provide -o/--output and/or --svg/--pdf/--png/--html/--pgfplots with --spec.")
+
+        from multi_writer.data_studio.advanced_visuals import (
+            is_advanced_chart_spec,
+            render_advanced_chart,
+            render_interactive_html,
+        )
+
+        written_outputs: Dict[str, str] = {}
+        base_svg_for_html = ""
+        if is_advanced_chart_spec(spec_obj):
+            if args.title and args.title != "Visual Analytics":
+                spec_obj = {**spec_obj, "title": args.title}
+            svg_p = next((p for f, p in targets if f == "svg"), None)
+            pdf_p = next((p for f, p in targets if f == "pdf"), None)
+            png_p = next((p for f, p in targets if f == "png"), None)
+            base_svg_for_html = render_advanced_chart(
+                spec_obj,
+                svg_path=svg_p,
+                pdf_path=pdf_p,
+                png_path=png_p,
+                dpi=int(args.dpi),
+            )
+            if svg_p:
+                written_outputs["svg"] = svg_p
+            if pdf_p:
+                written_outputs["pdf"] = pdf_p
+            if png_p:
+                written_outputs["png"] = png_p
+        elif kind_top == "multipanel" and spec_obj.get("panels"):
+            raw_panels = list(spec_obj.get("panels") or [])
+            cols = max(1, int(spec_obj.get("cols", 2)))
+            nrows = (len(raw_panels) + cols - 1) // cols
+            panel_objs: List[PanelSpec] = []
+            for p_idx, p_raw in enumerate(raw_panels):
+                p_ds, p_cfg = _build_panel_from_json_spec(
+                    p_raw,
+                    default_palette=args.palette,
+                    default_theme=args.theme,
+                    medium_preset=args.medium,
+                    dpi=int(args.dpi),
+                )
+                # Avoid duplicate "A. A." panel labels if panel title already starts with "A."
+                p_lbl = chr(ord("A") + (p_idx % 26))
+                if p_cfg.title.startswith(f"{p_lbl}.") or p_cfg.title.startswith(f"{p_lbl}:"):
+                    p_cfg.title = p_cfg.title[2:].strip()
+                panel_objs.append(PanelSpec(dataset=p_ds, config=p_cfg, label=p_lbl))
+            suptitle = args.title if (args.title and args.title != "Visual Analytics") else str(spec_obj.get("title") or "")
+            # Size multi-panel canvas proportionally to columns & rows so optical font floors never crowd panels
+            w_mm = max(180.0, min(320.0, 145.0 * cols))
+            h_mm = max(112.0, min(250.0, 100.0 * nrows + (16.0 if suptitle else 0.0)))
+            layout_str = f"{nrows}x{cols}"
+            for fmt_t, out_p in targets:
+                os.makedirs(os.path.dirname(out_p), exist_ok=True)
+                PublicationPlotterEngine.export_multi_panel(
+                    panel_objs,
+                    out_p,
+                    layout=layout_str,
+                    width_mm=w_mm,
+                    height_mm=h_mm,
+                    suptitle=suptitle,
+                    theme=args.theme,
+                    dpi=int(args.dpi),
+                    medium_preset=args.medium,
+                )
+                written_outputs[fmt_t] = out_p
+        else:
+            p_ds, p_cfg = _build_panel_from_json_spec(
+                spec_obj,
+                default_palette=args.palette,
+                default_theme=args.theme,
+                medium_preset=args.medium,
+                dpi=int(args.dpi),
+            )
+            if args.title and args.title != "Visual Analytics":
+                p_cfg.title = args.title
+            for fmt_t, out_p in targets:
+                if fmt_t == "html":
+                    html_out = out_p
+                    continue
+                os.makedirs(os.path.dirname(out_p), exist_ok=True)
+                if fmt_t == "pdf":
+                    PublicationPlotterEngine.export_pdf(p_ds, p_cfg, out_p, medium_preset=args.medium)
+                elif fmt_t == "png":
+                    PublicationPlotterEngine.export_png(p_ds, p_cfg, out_p, dpi=int(args.dpi), medium_preset=args.medium)
+                else:
+                    PublicationPlotterEngine.export_svg(p_ds, p_cfg, out_p, medium_preset=args.medium)
+                    with open(out_p, "r", encoding="utf-8") as svf:
+                        base_svg_for_html = svf.read()
+                written_outputs[fmt_t] = out_p
+
+        if html_out:
+            if not base_svg_for_html:
+                if "svg" in written_outputs and os.path.isfile(written_outputs["svg"]):
+                    with open(written_outputs["svg"], "r", encoding="utf-8") as svf:
+                        base_svg_for_html = svf.read()
+                else:
+                    base_svg_for_html = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360" viewBox="0 0 600 360"></svg>'
+            frame_svgs_list: List[Tuple[str, str]] = []
+            for fi, f_raw in enumerate(list(spec_obj.get("frames") or [])[:60]):
+                flbl = str(f_raw.get("label") or f_raw.get("name") or f"Frame {fi + 1}")
+                if is_advanced_chart_spec(f_raw):
+                    f_svg = render_advanced_chart(f_raw, dpi=int(args.dpi))
+                else:
+                    fds, fcfg = _build_panel_from_json_spec(
+                        f_raw,
+                        default_palette=args.palette,
+                        default_theme=args.theme,
+                        medium_preset=args.medium,
+                        dpi=int(args.dpi),
+                    )
+                    f_svg = PublicationPlotterEngine.render_svg(fds, fcfg, medium_preset=args.medium)
+                frame_svgs_list.append((flbl, f_svg))
+            html_doc = render_interactive_html(spec_obj, base_svg_for_html, frame_svgs=frame_svgs_list)
+            os.makedirs(os.path.dirname(html_out), exist_ok=True)
+            _write_text_file(html_out, html_doc)
+            written_outputs["html"] = html_out
+
+        if pgf_out:
+            from multi_writer.data_studio.plotly_engine import PlotlyEngine
+
+            pgf_kind = str(spec_obj.get("kind") or "bar").strip().lower()
+            raw_vals = spec_obj.get("values")
+            pgf_data: Dict[str, Any] = {
+                "title": str(spec_obj.get("title") or ""),
+                "x_label": str(spec_obj.get("x_label") or ""),
+                "y_label": str(spec_obj.get("y_label") or ""),
+                "categories": list(spec_obj.get("categories") or []),
+                "labels": list(spec_obj.get("categories") or (raw_vals.keys() if isinstance(raw_vals, dict) else [])),
+                "series": list(spec_obj.get("series") or []),
+                "values": list(raw_vals.values()) if isinstance(raw_vals, dict) else list(raw_vals or []),
+            }
+            if isinstance(spec_obj.get("x"), list):
+                pgf_data["x"] = list(spec_obj["x"])[:500]
+            if isinstance(spec_obj.get("y"), list):
+                pgf_data["y"] = list(spec_obj["y"])[:500]
+            pgf_tex = PlotlyEngine.generate_latex_pgfplots(
+                pgf_kind, pgf_data, caption=pgf_data["title"] or "Figure"
+            )
+            os.makedirs(os.path.dirname(pgf_out), exist_ok=True)
+            _write_text_file(pgf_out, pgf_tex)
+            written_outputs["pgfplots"] = pgf_out
+
+        payload = {
+            "ok": True,
+            "mode": "spec",
+            "spec": os.path.abspath(spec_path),
+            "medium": args.medium,
+            "dpi": int(args.dpi),
+            "outputs": written_outputs,
+        }
+        if as_json:
+            _emit_json(payload)
+        else:
+            print(f"[SUCCESS] Rendered spec chart -> {', '.join(written_outputs.values())}")
+        return 0
+
+    if not args.input:
+        raise ValueError("Provide an input CSV/TSV/JSON dataset or --spec <chart.json>.")
     ds = _load_tabular_dataset(args.input)
     if not ds.columns:
         raise ValueError("Dataset has no columns.")
@@ -3698,6 +4120,15 @@ def _stage_latex_thesis_source(
                     img_dst = os.path.join(img_dir, fname)
                     if not os.path.exists(img_dst):
                         shutil.copy2(src_f, img_dst)
+                    # Also stage sibling formats (e.g. .svg / .png next to existing figures/chXX/*.pdf)
+                    # so CodexPage upgrades figures to native <asvg:svgBlip> vector art cleanly!
+                    fstem = os.path.splitext(fname)[0]
+                    for ex_root, _ex_dirs, ex_files in os.walk(dest_sub, followlinks=False):
+                        for ex_f in ex_files:
+                            if os.path.splitext(ex_f)[0] == fstem and ex_f != fname:
+                                sib_dst = os.path.join(ex_root, fname)
+                                if not os.path.exists(sib_dst):
+                                    shutil.copy2(src_f, sib_dst)
 
     _overlay_asset_dir(figures_dir, "figures")
     _overlay_asset_dir(tables_dir, "tables")
@@ -3733,8 +4164,12 @@ def _split_latex_thesis_to_chapter_docxs(
     aux_path: Optional[str] = None,
     render_dpi: int = 300,
 ) -> List[Dict[str, Any]]:
-    """Split LaTeX/Overleaf thesis into per-chapter `.docx` files each with scoped TOC/LOF/LOT."""
-    import tempfile
+    """Split LaTeX/Overleaf thesis into canonical doctoral parts:
+    - `00_front_matter.docx` (Title Page, Declaration, Publications, Abstract, Acknowledgements, TOC/LOF/LOT, Nomenclature; Roman pages)
+    - `01_chapter_1_...docx` .. `08_chapter_8_...docx` (preserving Overleaf Chapter N, Figure N.k, Table N.k, Arabic page 1, per-chapter References)
+    - `09_consolidated_references.docx` (complete Harvard-sorted thesis bibliography when present)
+    - `10_appendix_a_...docx` .. (preserving Overleaf Appendix A/B/C, Figure A.k, Table C.k, Arabic page 1)
+    """
     from multi_writer.core.chapter_scene_manager import ChapterSceneManager
     from multiwriter.compiler import compile_overleaf_docx
     from multiwriter.parser.overleaf_project import load_overleaf_project
@@ -3742,66 +4177,263 @@ def _split_latex_thesis_to_chapter_docxs(
     os.makedirs(chapters_out_dir, exist_ok=True)
     proj = load_overleaf_project(staged_source, aux_path=aux_path, extra_bib=extra_bib)
     try:
-        full_expanded = f"{proj.preamble}\n\\begin{{document}}\n{proj.expanded_body}\n\\end{{document}}\n"
-        split_data = ChapterSceneManager.split_latex_into_chapters(full_expanded)
-        preamble = split_data.get("preamble") or "\\documentclass[11pt,a4paper]{report}\n\\begin{document}"
-        chapters = list(split_data.get("chapters") or [])
+        preamble_raw = (proj.preamble or "\\documentclass[11pt,a4paper]{report}").rstrip()
+        preamble = preamble_raw if "\\begin{document}" in preamble_raw else f"{preamble_raw}\n\\begin{{document}}"
+        exp_body = proj.expanded_body or ""
 
-        # Fallback for article-class theses using top-level \section{...} instead of \chapter{...}
-        if not chapters:
-            body = split_data.get("frontmatter") or ""
-            sec_matches = list(re.finditer(r"(?m)^[^%\n]*?(\\section\*?\{)", body))
+        # Collect all cited keys across the full thesis for standalone Consolidated References
+        # (including single-key \parencite/\textcite/\cite AND multi-key \parencites/\textcites/\cites)
+        all_thesis_cite_keys: List[str] = []
+        _seen_ck = set()
+        for _cm in re.finditer(
+            r"\\(?:cite|parencite|textcite|autocite|citep|citet|citeauthor|citeyear|fullcite|footcite)\*?(?:\[[^\]]*\]){0,2}\{([^}]+)\}",
+            exp_body,
+        ):
+            for _k in _cm.group(1).split(","):
+                _kc = _k.strip()
+                if _kc and _kc not in _seen_ck:
+                    _seen_ck.add(_kc)
+                    all_thesis_cite_keys.append(_kc)
+        for _mc in re.finditer(
+            r"\\(?:cites|parencites|textcites|autocites|footcites)\*?(?:(?:\[[^\]]*\]){0,2}\{[^}]+\})+",
+            exp_body,
+        ):
+            for _grp in re.finditer(r"\{([^}]+)\}", _mc.group(0)):
+                for _k in _grp.group(1).split(","):
+                    _kc = _k.strip()
+                    if _kc and _kc not in _seen_ck:
+                        _seen_ck.add(_kc)
+                        all_thesis_cite_keys.append(_kc)
+
+        # Locate `\appendix` boundary (outside comments)
+        app_m = re.search(r"(?m)^[^%\n]*?\\appendix(?![a-zA-Z])", exp_body)
+        app_pos = app_m.start() if app_m else len(exp_body)
+
+        # Find all numbered `\chapter{...}` headings (NOT starred front-matter `\chapter*{...}`)
+        ch_matches = list(re.finditer(r"(?m)^[^%\n]*?(\\chapter(?:\[[^\]]*\])?\{)", exp_body))
+
+        parts: List[Dict[str, Any]] = []
+        if ch_matches:
+            first_ch_start = ch_matches[0].start(1)
+            fm_body = exp_body[:first_ch_start].strip()
+            # Emit `00_front_matter.docx` whenever substantive front matter exists (titlepage, declaration, abstract, nomenclature)
+            fm_plain = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?(?:\{[^}]*\})?", "", fm_body)
+            has_substantive_fm = bool(
+                re.search(r"\\begin\{titlepage\}|\\chapter\*\{|\\printnomenclature", fm_body)
+                or len(fm_plain.strip()) >= 80
+            )
+            if has_substantive_fm:
+                parts.append({
+                    "kind": "frontmatter",
+                    "index": 0,
+                    "slug": "front_matter",
+                    "title": proj.title or "Front Matter",
+                    "body": fm_body,
+                    "chapter_num": 0,
+                    "is_appendix": False,
+                })
+
+            main_ch_num = 0
+            app_ch_num = 0
+            consolidated_bib_cmd = ""
+            consolidated_bib_title = "Consolidated References"
+
+            for ci, m in enumerate(ch_matches):
+                start_pos = m.start(1)
+                end_pos = ch_matches[ci + 1].start(1) if ci + 1 < len(ch_matches) else len(exp_body)
+                brace_idx = m.end(1) - 1
+                raw_title, _ = ChapterSceneManager._extract_braced_arg(exp_body, brace_idx)
+                clean_title = re.sub(r"\s+", " ", (raw_title or "").strip())
+                chunk = exp_body[start_pos:end_pos]
+                is_app_ch = start_pos >= app_pos
+
+                # Separate any top-level consolidated `\printbibliography` sitting between the last main chapter and `\appendix`
+                if not is_app_ch and end_pos >= app_pos:
+                    # Clip chunk at `\appendix` if `\appendix` appears at the tail of this main chapter
+                    if app_m and start_pos < app_pos < end_pos:
+                        chunk = exp_body[start_pos:app_pos]
+                    cb_m = re.search(
+                        r"\\printbibliography\[([^\]]*(?:Consolidated|Complete|Full)[^\]]*)\]",
+                        chunk,
+                        re.IGNORECASE,
+                    )
+                    if cb_m:
+                        consolidated_bib_cmd = cb_m.group(0)
+                        tm = re.search(r"title\s*=\s*\{([^}]+)\}", cb_m.group(1))
+                        if tm:
+                            consolidated_bib_title = tm.group(1).strip()
+                        chunk = (chunk[: cb_m.start()] + chunk[cb_m.end() :]).strip()
+
+                if not is_app_ch:
+                    main_ch_num += 1
+                    ch_title = clean_title or f"Chapter {main_ch_num}"
+                    parts.append({
+                        "kind": "chapter",
+                        "index": main_ch_num,
+                        "slug": f"chapter_{main_ch_num}_{_slugify_chapter(ch_title, main_ch_num)}",
+                        "title": f"Chapter {main_ch_num}: {ch_title}",
+                        "body": chunk.strip(),
+                        "chapter_num": main_ch_num,
+                        "is_appendix": False,
+                    })
+                else:
+                    if consolidated_bib_cmd:
+                        parts.append({
+                            "kind": "consolidated_references",
+                            "index": main_ch_num + 1,
+                            "slug": "consolidated_references",
+                            "title": consolidated_bib_title,
+                            "body": consolidated_bib_cmd,
+                            "chapter_num": 0,
+                            "is_appendix": False,
+                        })
+                        consolidated_bib_cmd = ""
+                    app_ch_num += 1
+                    app_letter = chr(ord("A") + ((app_ch_num - 1) % 26))
+                    app_title = clean_title or f"Appendix {app_letter}"
+                    part_idx = (parts[-1]["index"] + 1) if parts else (main_ch_num + app_ch_num)
+                    parts.append({
+                        "kind": "appendix",
+                        "index": part_idx,
+                        "slug": f"appendix_{app_letter.lower()}_{_slugify_chapter(app_title, app_ch_num)}",
+                        "title": f"Appendix {app_letter}: {app_title}",
+                        "body": chunk.strip(),
+                        "chapter_num": app_ch_num,
+                        "is_appendix": True,
+                    })
+
+            if consolidated_bib_cmd:
+                part_idx = (parts[-1]["index"] + 1) if parts else (main_ch_num + 1)
+                parts.append({
+                    "kind": "consolidated_references",
+                    "index": part_idx,
+                    "slug": "consolidated_references",
+                    "title": consolidated_bib_title,
+                    "body": consolidated_bib_cmd,
+                    "chapter_num": 0,
+                    "is_appendix": False,
+                })
+        else:
+            # Fallback for article-class theses using top-level \section{...}
+            sec_matches = list(re.finditer(r"(?m)^[^%\n]*?(\\section\*?\{)", exp_body))
             if sec_matches:
-                for idx, m in enumerate(sec_matches):
+                for idx, m in enumerate(sec_matches, 1):
                     start_pos = m.start(1)
-                    end_pos = sec_matches[idx + 1].start(1) if idx + 1 < len(sec_matches) else len(body)
+                    end_pos = sec_matches[idx].start(1) if idx < len(sec_matches) else len(exp_body)
                     brace_idx = m.end(1) - 1
-                    title, _ = ChapterSceneManager._extract_braced_arg(body, brace_idx)
-                    chapters.append({
-                        "title": title.strip() or f"Section {idx + 1}",
-                        "content": body[start_pos:end_pos].strip(),
+                    title, _ = ChapterSceneManager._extract_braced_arg(exp_body, brace_idx)
+                    ch_t = (title or "").strip() or f"Section {idx}"
+                    parts.append({
+                        "kind": "chapter",
+                        "index": idx,
+                        "slug": _slugify_chapter(ch_t, idx),
+                        "title": ch_t,
+                        "body": exp_body[start_pos:end_pos].strip(),
+                        "chapter_num": idx,
+                        "is_appendix": False,
                     })
             else:
-                chapters.append({
+                parts.append({
+                    "kind": "chapter",
+                    "index": 1,
+                    "slug": _slugify_chapter(proj.title or "chapter_1", 1),
                     "title": proj.title or "Chapter 1",
-                    "content": body.strip(),
+                    "body": exp_body.strip(),
+                    "chapter_num": 1,
+                    "is_appendix": False,
                 })
 
         work_root = proj.root_dir
         emitted: List[Dict[str, Any]] = []
-        with tempfile.TemporaryDirectory(prefix="mw_ch_tex_", dir=work_root) as ch_tmp:
-            for idx, ch in enumerate(chapters, 1):
-                ch_title = str(ch.get("title") or f"Chapter {idx}").strip()
-                slug = _slugify_chapter(ch_title, idx)
-                ch_body = str(ch.get("content") or "")
-                # Remove any inherited full-thesis \tableofcontents/\listoffigures/\listoftables inside body
-                cleaned_body = re.sub(r"\\(?:tableofcontents|listoffigures|listoftables)\b", "", ch_body)
-                ch_tex = (
-                    f"{preamble}\n"
-                    "\\tableofcontents\n"
-                    "\\listoffigures\n"
-                    "\\listoftables\n"
-                    f"{cleaned_body}\n"
-                    "\\end{document}\n"
-                )
-                ch_tex_path = os.path.join(ch_tmp, f"ch_{idx:02d}_{slug}.tex")
-                _write_text_file(ch_tex_path, ch_tex)
+        # Synthesize a shared thesis-wide `.aux` from `proj.label_map` when no external `.aux`
+        # was supplied so cross-chapter \ref{} pointers inside split chapters resolve cleanly!
+        shared_aux_path = aux_path
+        created_shared_aux = False
+        if not shared_aux_path and getattr(proj, "label_map", None):
+            shared_aux_path = os.path.join(work_root, "_mw_split_shared.aux")
+            aux_lines = []
+            for k_lbl, v_num in proj.label_map.items():
+                title_lbl = (proj.nameref_map.get(k_lbl, "") if getattr(proj, "nameref_map", None) else "")
+                aux_lines.append(f"\\newlabel{{{k_lbl}}}{{{{{v_num}}}{{1}}{{{title_lbl}}}{{}}{{}}}}")
+            _write_text_file(shared_aux_path, "\n".join(aux_lines) + "\n")
+            created_shared_aux = True
+        try:
+            for part in parts:
+                p_idx = int(part["index"])
+                p_kind = str(part["kind"])
+                p_title = str(part["title"])
+                p_slug = str(part["slug"])
+                p_body = str(part["body"])
 
-                out_docx = os.path.join(chapters_out_dir, f"{idx:02d}_{slug}.docx")
-                res = compile_overleaf_docx(
-                    source_path=ch_tex_path,
-                    output_docx=out_docx,
-                    aux_path=None,
-                    extra_bib=extra_bib,
-                    title_override=ch_title,
-                    render_dpi=render_dpi,
-                )
+                if p_kind == "frontmatter":
+                    # Preserve Overleaf titlepage, Roman numbering, declaration, abstract, TOC/LOF/LOT, nomenclature
+                    fm_clean = re.sub(r"\\pagenumbering\{arabic\}", "", p_body)
+                    if "\\tableofcontents" not in fm_clean:
+                        fm_clean = f"{fm_clean}\n\\tableofcontents\n\\listoffigures\n\\listoftables\n"
+                    ch_tex = f"{preamble}\n{fm_clean}\n\\end{{document}}\n"
+                elif p_kind == "consolidated_references":
+                    nocite_line = (
+                        "\\nocite{" + ",".join(all_thesis_cite_keys) + "}\n"
+                        if all_thesis_cite_keys
+                        else "\\nocite{*}\n"
+                    )
+                    ch_tex = (
+                        f"{preamble}\n"
+                        "\\pagenumbering{arabic}\n"
+                        "\\tableofcontents\n"
+                        "\\listoffigures\n"
+                        "\\listoftables\n"
+                        f"{nocite_line}"
+                        f"{p_body}\n"
+                        "\\end{document}\n"
+                    )
+                else:
+                    cleaned_body = re.sub(r"\\(?:tableofcontents|listoffigures|listoftables)\b", "", p_body)
+                    cleaned_body = re.sub(r"\\pagenumbering\{[^}]+\}", "", cleaned_body)
+                    prefix_cmds = "\\pagenumbering{arabic}\n"
+                    if part.get("is_appendix"):
+                        prefix_cmds += "\\appendix\n"
+                    ch_n = int(part.get("chapter_num") or 1)
+                    if ch_n > 1:
+                        prefix_cmds += f"\\setcounter{{chapter}}{{{ch_n - 1}}}\n"
+                    ch_tex = (
+                        f"{preamble}\n"
+                        f"{prefix_cmds}"
+                        "\\tableofcontents\n"
+                        "\\listoffigures\n"
+                        "\\listoftables\n"
+                        f"{cleaned_body}\n"
+                        "\\end{document}\n"
+                    )
+
+                ch_tex_path = os.path.join(work_root, f"_mw_split_{p_idx:02d}_{p_slug[:40]}.tex")
+                _write_text_file(ch_tex_path, ch_tex)
+                try:
+                    out_docx = os.path.join(chapters_out_dir, f"{p_idx:02d}_{p_slug[:55]}.docx")
+                    res = compile_overleaf_docx(
+                        source_path=ch_tex_path,
+                        output_docx=out_docx,
+                        aux_path=shared_aux_path,
+                        extra_bib=extra_bib,
+                        title_override=p_title,
+                        render_dpi=render_dpi,
+                    )
+                finally:
+                    try:
+                        os.remove(ch_tex_path)
+                    except OSError as rm_exc:
+                        import logging as _logging
+
+                        _logging.getLogger(__name__).debug(
+                            "Could not remove temporary split chapter TeX %s: %s", ch_tex_path, rm_exc
+                        )
                 st = res.get("stats", {})
                 emitted.append(
                     {
-                        "index": idx,
-                        "title": ch_title,
-                        "slug": slug,
+                        "index": p_idx,
+                        "kind": p_kind,
+                        "title": p_title,
+                        "slug": p_slug,
                         "docx_path": os.path.abspath(out_docx),
                         "bytes": os.path.getsize(out_docx),
                         "headings": int(st.get("headings", 0)),
@@ -3812,7 +4444,17 @@ def _split_latex_thesis_to_chapter_docxs(
                         "has_lot": True,
                     }
                 )
-        return emitted
+            return emitted
+        finally:
+            if created_shared_aux and shared_aux_path:
+                try:
+                    os.remove(shared_aux_path)
+                except OSError as rm_exc:
+                    import logging as _logging
+
+                    _logging.getLogger(__name__).debug(
+                        "Could not remove temporary shared aux %s: %s", shared_aux_path, rm_exc
+                    )
     finally:
         proj.cleanup()
 
@@ -3833,12 +4475,28 @@ def _split_docx_thesis_to_chapter_docxs(
     doc = PythonDocxDocument(docx_path)
 
     w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    m_ns = "http://schemas.openxmlformats.org/officeDocument/2006/math"
     a_ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
     r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     v_ns = "urn:schemas-microsoft-com:vml"
 
     def _p_text(p_el: Any) -> str:
-        return "".join(t.text or "" for t in p_el.iter(f"{{{w_ns}}}t")).strip()
+        return "".join(
+            el.text or ""
+            for el in p_el.iter()
+            if el.tag in (f"{{{w_ns}}}t", f"{{{m_ns}}}t")
+        ).strip()
+
+    def _p_has_omml(el: Any) -> bool:
+        return el.find(f".//{{{m_ns}}}oMath") is not None or el.find(f".//{{{m_ns}}}oMathPara") is not None
+
+    def _is_equation_layout_table(tbl_el: Any) -> bool:
+        rows_el = tbl_el.findall(f"{{{w_ns}}}tr")
+        if not rows_el or not _p_has_omml(tbl_el):
+            return False
+        if len(rows_el) == 1:
+            return True
+        return all(_p_has_omml(r) for r in rows_el)
 
     def _p_style_name(p_el: Any) -> str:
         pPr = p_el.find(f"{{{w_ns}}}pPr")
@@ -3924,11 +4582,20 @@ def _split_docx_thesis_to_chapter_docxs(
                         fh.write(blob)
                     rid_to_file[rid] = img_file
 
-        # Walk body children into ordered chapters
+        # Walk body children into ordered chapters (preserving Front Matter and native OMML equations!)
+        import copy as _copy
+
+        _FRONTMATTER_H1 = frozenset({
+            "declaration", "declarations", "plagiarism declaration", "dedication",
+            "abstract", "acknowledgements", "acknowledgments", "preface",
+            "nomenclature", "nomenclature and abbreviations", "list of abbreviations",
+            "abbreviations", "publications and presentations",
+        })
         chapters: List[Dict[str, Any]] = []
         current: Optional[Dict[str, Any]] = None
         skip_list_section = False
         pending_table_caption: Optional[str] = None
+        saw_main_chapter = False
 
         body_children = list(doc.element.body)
         idx_child = 0
@@ -3940,8 +4607,12 @@ def _split_docx_thesis_to_chapter_docxs(
                 txt = _p_text(el)
                 hlvl = _heading_level(el)
                 rids = _extract_image_rids(el)
+                has_omml = _p_has_omml(el)
 
-                if hlvl == 1 and txt.lower() in _SKIP_LIST_TITLES:
+                ppr_el = el.find(f"{{{w_ns}}}pPr")
+                pstyle_el = ppr_el.find(f"{{{w_ns}}}pStyle") if ppr_el is not None else None
+                pstyle_val = (pstyle_el.get(f"{{{w_ns}}}val") or "").strip().lower() if pstyle_el is not None else ""
+                if (hlvl == 1 or pstyle_val in ("tocheading", "toc heading")) and txt.lower() in _SKIP_LIST_TITLES:
                     skip_list_section = True
                     idx_child += 1
                     continue
@@ -3949,7 +4620,19 @@ def _split_docx_thesis_to_chapter_docxs(
                 if hlvl == 1 and txt:
                     skip_list_section = False
                     pending_table_caption = None
-                    current = {"title": txt, "items": []}
+                    low_h = txt.strip().lower()
+                    is_fm_h1 = (not saw_main_chapter) and (
+                        low_h in _FRONTMATTER_H1 or low_h.startswith("nomenclature")
+                    )
+                    if is_fm_h1:
+                        if current is None or not current.get("is_frontmatter"):
+                            current = {"title": "Front Matter", "is_frontmatter": True, "items": []}
+                            chapters.append(current)
+                        current["items"].append({"kind": "heading", "level": 1, "text": txt})
+                        idx_child += 1
+                        continue
+                    saw_main_chapter = True
+                    current = {"title": txt, "is_frontmatter": False, "items": []}
                     chapters.append(current)
                     current["items"].append({"kind": "heading", "level": 1, "text": txt})
                     idx_child += 1
@@ -3959,8 +4642,9 @@ def _split_docx_thesis_to_chapter_docxs(
                     idx_child += 1
                     continue
 
-                if current is None and (txt or rids):
-                    current = {"title": "Chapter 1", "items": [{"kind": "heading", "level": 1, "text": "Chapter 1"}]}
+                if current is None and (txt or rids or has_omml):
+                    # Pre-H1 content (e.g. Title Page with university crest) belongs in Front Matter
+                    current = {"title": "Front Matter", "is_frontmatter": True, "items": []}
                     chapters.append(current)
 
                 if rids and current is not None:
@@ -3978,8 +4662,14 @@ def _split_docx_thesis_to_chapter_docxs(
                             current["items"].append({
                                 "kind": "figure",
                                 "path": rid_to_file[rid],
-                                "caption": cap_txt or "Figure",
+                                "caption": cap_txt.strip(),
                             })
+                    idx_child += 1
+                    continue
+
+                if has_omml and current is not None:
+                    # Preserve full paragraph XML (including native <m:oMath> / <m:oMathPara> runs!)
+                    current["items"].append({"kind": "raw_p_xml", "el": _copy.deepcopy(el)})
                     idx_child += 1
                     continue
 
@@ -3994,10 +4684,17 @@ def _split_docx_thesis_to_chapter_docxs(
                         current["items"].append({"kind": "paragraph", "text": txt})
 
             elif tag == "tbl" and not skip_list_section:
+                if _is_equation_layout_table(el):
+                    if current is None:
+                        current = {"title": "Chapter 1", "is_frontmatter": False, "items": [{"kind": "heading", "level": 1, "text": "Chapter 1"}]}
+                        chapters.append(current)
+                    current["items"].append({"kind": "raw_tbl_xml", "el": _copy.deepcopy(el)})
+                    idx_child += 1
+                    continue
                 rows = _extract_table_rows(el)
                 if rows:
                     if current is None:
-                        current = {"title": "Chapter 1", "items": [{"kind": "heading", "level": 1, "text": "Chapter 1"}]}
+                        current = {"title": "Chapter 1", "is_frontmatter": False, "items": [{"kind": "heading", "level": 1, "text": "Chapter 1"}]}
                         chapters.append(current)
                     cap = pending_table_caption
                     pending_table_caption = None
@@ -4008,17 +4705,26 @@ def _split_docx_thesis_to_chapter_docxs(
                             if _TAB_CAP_RE.match(nxt_txt):
                                 cap = nxt_txt
                                 idx_child += 1
-                    current["items"].append({"kind": "table", "rows": rows, "caption": cap or "Table"})
+                    current["items"].append({"kind": "table", "rows": rows, "caption": (cap or "").strip()})
 
             idx_child += 1
 
         if not chapters:
-            chapters = [{"title": "Chapter 1", "items": [{"kind": "heading", "level": 1, "text": "Chapter 1"}]}]
+            chapters = [{"title": "Chapter 1", "is_frontmatter": False, "items": [{"kind": "heading", "level": 1, "text": "Chapter 1"}]}]
 
         emitted: List[Dict[str, Any]] = []
-        for idx, ch in enumerate(chapters, 1):
-            ch_title = str(ch["title"]).strip()
-            slug = _slugify_chapter(ch_title, idx)
+        ch_num_counter = 0
+        for ch in chapters:
+            is_fm = bool(ch.get("is_frontmatter"))
+            if is_fm and len(chapters) > 1:
+                idx = 0
+                ch_title = "Front Matter"
+                slug = "front_matter"
+            else:
+                ch_num_counter += 1
+                idx = ch_num_counter
+                ch_title = str(ch["title"]).strip()
+                slug = _slugify_chapter(ch_title, idx)
             out_docx = os.path.join(chapters_out_dir, f"{idx:02d}_{slug}.docx")
 
             # Build chapter-scoped TOC, LOF, LOT entry lists
@@ -4030,16 +4736,22 @@ def _split_docx_thesis_to_chapter_docxs(
             for item in ch["items"]:
                 if item["kind"] == "heading" and int(item["level"]) <= 3:
                     toc_entries.append({"level": int(item["level"]), "title": item["text"], "number": "", "page": ""})
-                elif item["kind"] == "figure":
+                elif item["kind"] == "figure" and item["caption"]:
                     fig_n += 1
                     m = _FIG_CAP_RE.match(item["caption"])
-                    short_cap = (m.group(2).strip() if m and m.group(2) else item["caption"]).split(".")[0][:110]
-                    lof_entries.append({"level": 1, "number": f"Figure {idx}.{fig_n}", "title": short_cap, "page": ""})
-                elif item["kind"] == "table":
+                    raw_num = (m.group(1) or "").strip(" .:-") if m else ""
+                    fnum = raw_num if raw_num else f"{idx}.{fig_n}"
+                    full_cap = m.group(2).strip() if (m and m.group(2)) else item["caption"]
+                    short_cap = re.split(r"\.(?:\s+|$)", full_cap)[0].strip()[:120]
+                    lof_entries.append({"level": 1, "number": f"Figure {fnum}", "title": short_cap, "page": ""})
+                elif item["kind"] == "table" and item["caption"]:
                     tab_n += 1
                     m = _TAB_CAP_RE.match(item["caption"])
-                    short_cap = (m.group(2).strip() if m and m.group(2) else item["caption"]).split(".")[0][:110]
-                    lot_entries.append({"level": 1, "number": f"Table {idx}.{tab_n}", "title": short_cap, "page": ""})
+                    raw_num = (m.group(1) or "").strip(" .:-") if m else ""
+                    tnum = raw_num if raw_num else f"{idx}.{tab_n}"
+                    full_cap = m.group(2).strip() if (m and m.group(2)) else item["caption"]
+                    short_cap = re.split(r"\.(?:\s+|$)", full_cap)[0].strip()[:120]
+                    lot_entries.append({"level": 1, "number": f"Table {tnum}", "title": short_cap, "page": ""})
 
             builder = DocxBuilder(title=ch_title, render_dpi=render_dpi)
             try:
@@ -4055,26 +4767,53 @@ def _split_docx_thesis_to_chapter_docxs(
                         builder.add_heading(item["text"], level=int(item["level"]))
                     elif kind == "paragraph":
                         builder.add_paragraph(item["text"])
+                    elif kind in ("raw_p_xml", "raw_tbl_xml"):
+                        # Clone native OMML paragraph or equation layout table directly into body
+                        # (strip any inline <w:sectPr> so split chapter page geometry stays clean).
+                        cloned = _copy.deepcopy(item["el"])
+                        for sp in list(cloned.findall(f".//{{{w_ns}}}sectPr")):
+                            parent_sp = sp.getparent()
+                            if parent_sp is not None:
+                                parent_sp.remove(sp)
+                        body_el = builder.doc.element.body
+                        sect_tail = body_el.find(f"{{{w_ns}}}sectPr")
+                        if sect_tail is not None:
+                            sect_tail.addprevious(cloned)
+                        else:
+                            body_el.append(cloned)
+                        builder._has_body_content = True
                     elif kind == "figure":
-                        fig_i += 1
-                        m = _FIG_CAP_RE.match(item["caption"])
-                        clean_cap = m.group(2).strip() if (m and m.group(2)) else item["caption"]
-                        builder.add_image(
-                            item["path"],
-                            caption=clean_cap,
-                            fig_num=f"{idx}.{fig_i}",
-                            short_caption=clean_cap.split(".")[0][:110],
-                        )
+                        if item["caption"]:
+                            fig_i += 1
+                            m = _FIG_CAP_RE.match(item["caption"])
+                            raw_num = (m.group(1) or "").strip(" .:-") if m else ""
+                            fnum = raw_num if raw_num else f"{idx}.{fig_i}"
+                            clean_cap = m.group(2).strip() if (m and m.group(2)) else item["caption"]
+                            short_cap = re.split(r"\.(?:\s+|$)", clean_cap)[0].strip()[:120]
+                            builder.add_image(
+                                item["path"],
+                                caption=clean_cap,
+                                fig_num=fnum,
+                                short_caption=short_cap,
+                            )
+                        else:
+                            builder.add_image(item["path"], caption=None)
                     elif kind == "table":
-                        tab_i += 1
-                        m = _TAB_CAP_RE.match(item["caption"])
-                        clean_cap = m.group(2).strip() if (m and m.group(2)) else item["caption"]
-                        builder.add_table(
-                            caption=clean_cap,
-                            rows=item["rows"],
-                            tab_num=f"{idx}.{tab_i}",
-                            short_caption=clean_cap.split(".")[0][:110],
-                        )
+                        if item["caption"]:
+                            tab_i += 1
+                            m = _TAB_CAP_RE.match(item["caption"])
+                            raw_num = (m.group(1) or "").strip(" .:-") if m else ""
+                            tnum = raw_num if raw_num else f"{idx}.{tab_i}"
+                            clean_cap = m.group(2).strip() if (m and m.group(2)) else item["caption"]
+                            short_cap = re.split(r"\.(?:\s+|$)", clean_cap)[0].strip()[:120]
+                            builder.add_table(
+                                caption=clean_cap,
+                                rows=item["rows"],
+                                tab_num=tnum,
+                                short_caption=short_cap,
+                            )
+                        else:
+                            builder.add_table(caption=None, rows=item["rows"])
                 builder.save(out_docx)
             finally:
                 builder.cleanup()
@@ -4641,8 +5380,14 @@ def build_parser() -> argparse.ArgumentParser:
     # ------------------------------------------------------------------
     # 10. `table` (Tabularium)
     # ------------------------------------------------------------------
-    tab_p = subparsers.add_parser("table", help="Tabularium: .csv/.tsv -> Booktabs LaTeX, Markdown, CSV, HTML with LOF/LOT caption")
-    tab_p.add_argument("input", help="Input .csv/.tsv/.json file")
+    tab_p = subparsers.add_parser("table", help="Tabularium: .csv/.tsv or --from-tex -> Booktabs LaTeX, Markdown, CSV, HTML with LOF/LOT caption")
+    tab_p.add_argument("input", nargs="?", help="Input .csv/.tsv/.json file (omit when using --from-tex)")
+    tab_p.add_argument("--from-tex", dest="from_tex", help="Parse authoritative table(s) directly from a LaTeX .tex file")
+    tab_p.add_argument("--table-index", dest="table_index", type=int, default=None, help="0-based table index inside --from-tex")
+    tab_p.add_argument("--all-tables", dest="all_tables", action="store_true", help="Export all tables found inside --from-tex")
+    tab_p.add_argument("--env", choices=["tabular", "tabularx", "longtable", "xltabular"], help="Explicit LaTeX table environment")
+    tab_p.add_argument("--fit-to-width", dest="fit_to_width", action="store_true", help="Fit wide tabular cleanly inside \\linewidth")
+    tab_p.add_argument("--font-size", dest="font_size", help="Optional LaTeX font size (tiny, scriptsize, footnotesize, small, normalsize)")
     tab_p.add_argument("-f", "--format", choices=["latex", "booktabs", "markdown", "md", "csv", "tsv", "html", "docx", "xlsx"], default="latex", help="Output format (default: latex)")
     tab_p.add_argument("--caption", default="Dataset Summary", help="Full table caption")
     tab_p.add_argument("--short-caption", default="", help="Short LOT/LOF caption for \\caption[short]{full}")
@@ -4658,10 +5403,16 @@ def build_parser() -> argparse.ArgumentParser:
     # ------------------------------------------------------------------
     # 11. `chart` (ChromaPlot)
     # ------------------------------------------------------------------
-    ch_p = subparsers.add_parser("chart", help="ChromaPlot: publication SVG/PDF/PNG chart generator")
-    ch_p.add_argument("input", help="Input .csv/.tsv/.json dataset")
+    ch_p = subparsers.add_parser("chart", help="ChromaPlot: publication SVG/PDF/PNG chart generator (CSV or multi-panel --spec JSON)")
+    ch_p.add_argument("input", nargs="?", help="Input .csv/.tsv/.json dataset (omit when using --spec)")
+    ch_p.add_argument("--spec", help="Rich declarative single- or multi-panel chart JSON specification")
     ch_p.add_argument("-o", "--output", help="Output .svg, .pdf, or .png file path")
-    ch_p.add_argument("--format", choices=["svg", "pdf", "png"], help="Output format (auto-detected from -o extension)")
+    ch_p.add_argument("--svg", help="Companion vector .svg output path (with --spec)")
+    ch_p.add_argument("--pdf", help="Companion Type-42 vector .pdf output path (with --spec)")
+    ch_p.add_argument("--png", help="Companion lossless .png output path (with --spec)")
+    ch_p.add_argument("--html", help="Companion zero-CDN interactive HTML5 output path (with --spec)")
+    ch_p.add_argument("--pgfplots", help="Companion LaTeX TikZ/PGFPlots .tex output path (with --spec)")
+    ch_p.add_argument("--format", choices=["svg", "pdf", "png", "html"], help="Output format (auto-detected from -o extension)")
     ch_p.add_argument("--type", "--chart-type", dest="chart_type", default="bar", help="Chart type (bar, line, scatter, hist, box, violin, etc.)")
     ch_p.add_argument("--x", help="X-axis column name")
     ch_p.add_argument("--y", help="Y-axis column name")

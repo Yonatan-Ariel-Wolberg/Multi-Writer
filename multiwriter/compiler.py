@@ -573,22 +573,43 @@ def _pdf_sanitize_text(text: str) -> str:
         return ""
     repl = [
         ("\u2014", "--"), ("\u2013", "-"), ("\u2212", "-"), ("\u00a0", " "),
+        ("\u2009", " "), ("\u202f", " "), ("\u200b", ""), ("\ufeff", ""),
         ("\u2018", "'"), ("\u2019", "'"), ("\u201c", '"'), ("\u201d", '"'),
         ("\u2265", ">="), ("\u2264", "<="), ("\u2260", "!="), ("\u2248", "~="),
-        ("\u2261", "==="), ("\u2243", "~="), ("\u00b1", "+/-"), ("\u00d7", "x"),
-        ("\u00b7", "*"), ("\u2192", "->"), ("\u2190", "<-"), ("\u21d2", "=>"),
-        ("\u21d4", "<=>"), ("\u221e", "inf"), ("\u221a", "sqrt"), ("\u2211", "sum"),
+        ("\u2261", "==="), ("\u2243", "~="), ("\u221d", "~"), ("\u00b1", "+/-"), ("\u00d7", "x"),
+        ("\u00b7", "*"), ("\u22c5", "*"), ("\u2217", "*"),
+        ("\u2192", "->"), ("\u27f6", "->"), ("\u2190", "<-"), ("\u27f5", "<-"),
+        ("\u2194", "<->"), ("\u27f7", "<->"),
+        ("\u21d2", "=>"), ("\u27f9", "=>"), ("\u21d0", "<="), ("\u27f8", "<="),
+        ("\u21d4", "<=>"), ("\u27fa", "<=>"),
+        ("\u221e", "inf"), ("\u221a", "sqrt"), ("\u2211", "sum"),
         ("\u220f", "prod"), ("\u222b", "int"), ("\u2202", "d"), ("\u2207", "nabla"),
         ("\u2208", " in "), ("\u2209", " not in "), ("\u2282", " subset "),
         ("\u2286", " subseteq "), ("\u222a", " U "), ("\u2229", " cap "),
+        ("\u2205", "{}"), ("\u2200", "forall "), ("\u2203", "exists "),
+        ("\u2227", " AND "), ("\u2228", " OR "),
         ("\u2026", "..."), ("\u22ef", "..."), ("\u2022", "*"),
+        ("\u2020", "*"), ("\u2021", "**"), ("\u2713", "[ok]"), ("\u2714", "[ok]"),
         ("\u03b1", "alpha"), ("\u03b2", "beta"), ("\u03b3", "gamma"), ("\u03b4", "delta"),
-        ("\u03b5", "epsilon"), ("\u03b8", "theta"), ("\u03bb", "lambda"), ("\u03bc", "mu"),
-        ("\u03c0", "pi"), ("\u03c1", "rho"), ("\u03c3", "sigma"), ("\u03c4", "tau"),
-        ("\u03c6", "phi"), ("\u03c7", "chi"), ("\u03c8", "psi"), ("\u03c9", "omega"),
-        ("\u0394", "Delta"), ("\u03a3", "Sigma"), ("\u03a9", "Omega"),
-        ("\u00b2", "2"), ("\u00b3", "3"), ("\u00b9", "1"), ("\u2070", "0"),
-        ("\u2080", "0"), ("\u2081", "1"), ("\u2082", "2"), ("\u2083", "3"),
+        ("\u03b5", "epsilon"), ("\u03f5", "epsilon"), ("\u03b6", "zeta"), ("\u03b7", "eta"),
+        ("\u03b8", "theta"), ("\u03d1", "theta"), ("\u03ba", "kappa"), ("\u03bb", "lambda"),
+        ("\u03bc", "mu"), ("\u03bd", "nu"), ("\u03be", "xi"), ("\u03c0", "pi"),
+        ("\u03c1", "rho"), ("\u03c3", "sigma"), ("\u03c4", "tau"),
+        ("\u03c6", "phi"), ("\u03d5", "phi"), ("\u03c7", "chi"), ("\u03c8", "psi"), ("\u03c9", "omega"),
+        ("\u0393", "Gamma"), ("\u0394", "Delta"), ("\u0398", "Theta"), ("\u039b", "Lambda"),
+        ("\u03a0", "Pi"), ("\u03a3", "Sigma"), ("\u03a6", "Phi"), ("\u03a8", "Psi"), ("\u03a9", "Omega"),
+        ("\U0001d4ae", "S"), ("\U0001d4ad", "R"), ("\U0001d4ab", "P"), ("\U0001d4ac", "Q"),
+        ("\U0001d49e", "C"), ("\U0001d49f", "D"), ("\U0001d4a9", "N"),
+        ("\u211d", "R"), ("\u2115", "N"), ("\u2124", "Z"),
+        ("\u0304", "_bar"), ("\u0302", "^"), ("\u0303", "~"),
+        ("\u2070", "^0"), ("\u00b9", "^1"), ("\u00b2", "^2"), ("\u00b3", "^3"),
+        ("\u2074", "^4"), ("\u2075", "^5"), ("\u2076", "^6"), ("\u2077", "^7"),
+        ("\u2078", "^8"), ("\u2079", "^9"), ("\u207a", "^+"), ("\u207b", "^-"),
+        ("\u207f", "^n"), ("\u2071", "^i"),
+        ("\u2080", "_0"), ("\u2081", "_1"), ("\u2082", "_2"), ("\u2083", "_3"),
+        ("\u2084", "_4"), ("\u2085", "_5"), ("\u2086", "_6"), ("\u2087", "_7"),
+        ("\u2088", "_8"), ("\u2089", "_9"), ("\u208a", "_+"), ("\u208b", "_-"),
+        ("\u1d62", "_i"), ("\u2c7c", "_j"),
     ]
     out = text
     for old, new in repl:
@@ -613,21 +634,30 @@ def _pdf_escape_literal(s: str) -> bytes:
 
 
 def _wrap_pdf_lines(text: str, max_chars: int) -> List[str]:
-    """Word-wrap paragraph text cleanly to `max_chars` preserving explicit newlines."""
-    max_c = max(20, int(max_chars))
+    """Word-wrap paragraph text cleanly to `max_chars` preserving explicit newlines and breaking long tokens."""
+    max_c = max(6, int(max_chars))
     out_lines: List[str] = []
     for raw_line in (text or "").splitlines():
         words = raw_line.split()
         if not words:
             continue
-        cur = words[0]
-        for w in words[1:]:
-            if len(cur) + 1 + len(w) <= max_c:
+        cur = ""
+        for w in words:
+            if not cur:
+                while len(w) > max_c:
+                    out_lines.append(w[:max_c])
+                    w = w[max_c:]
+                cur = w
+            elif len(cur) + 1 + len(w) <= max_c:
                 cur = f"{cur} {w}"
             else:
                 out_lines.append(cur)
+                while len(w) > max_c:
+                    out_lines.append(w[:max_c])
+                    w = w[max_c:]
                 cur = w
-        out_lines.append(cur)
+        if cur:
+            out_lines.append(cur)
     return out_lines
 
 
@@ -693,7 +723,14 @@ def render_docx_to_builtin_pdf(
             from PIL import Image
 
             with Image.open(io.BytesIO(raw_bytes)) as im:
-                rgb = im.convert("RGB")
+                # Composite RGBA / LA / transparent palette images over pure white so logos never turn black!
+                if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                    rgba = im.convert("RGBA")
+                    bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                    bg.paste(rgba, mask=rgba.split()[3])
+                    rgb = bg
+                else:
+                    rgb = im.convert("RGB")
                 iw, ih = rgb.size
                 if iw <= 0 or ih <= 0:
                     return None
@@ -703,7 +740,7 @@ def render_docx_to_builtin_pdf(
                     scale_f = max_dim / float(max(iw, ih))
                     iw = max(1, int(round(iw * scale_f)))
                     ih = max(1, int(round(ih * scale_f)))
-                    rgb = rgb.resize((iw, ih))
+                    rgb = rgb.resize((iw, ih), Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS)
                 comp = zlib.compress(rgb.tobytes(), level=6)
                 return {"width": iw, "height": ih, "data": comp}
         except Exception as exc:
@@ -760,33 +797,104 @@ def render_docx_to_builtin_pdf(
             except Exception as exc:
                 log_suppressed(_logger, "Failed parsing word/_rels/document.xml.rels in built-in PDF writer", exc)
 
-        # Read actual section dimensions from DOCX when layout wasn't explicitly passed
-        sectPr = root.find(f".//{W}sectPr")
-        if sectPr is not None and not layout:
-            pgSz = sectPr.find(f"{W}pgSz")
+        default_geom = (w_pt, h_pt, m_top, m_bot, m_left, m_right)
+
+        def _parse_sect_geom(sect_el: Optional[ET.Element]) -> Tuple[float, float, float, float, float, float]:
+            if sect_el is None or layout:
+                return default_geom
+            gw, gh, gmt, gmb, gml, gmr = default_geom
+            pgSz = sect_el.find(f"{W}pgSz")
             if pgSz is not None:
                 try:
                     w_tw = int(pgSz.get(f"{W}w", "11906"))
                     h_tw = int(pgSz.get(f"{W}h", "16838"))
-                    w_pt = w_tw / 20.0
-                    h_pt = h_tw / 20.0
+                    gw = w_tw / 20.0
+                    gh = h_tw / 20.0
+                    if (pgSz.get(f"{W}orient") or "").lower() == "landscape" and gw < gh:
+                        gw, gh = gh, gw
                 except ValueError as exc:
                     log_suppressed(_logger, "Failed parsing DOCX pgSz in built-in PDF writer", exc)
-            pgMar = sectPr.find(f"{W}pgMar")
+            pgMar = sect_el.find(f"{W}pgMar")
             if pgMar is not None:
                 try:
-                    m_top = int(pgMar.get(f"{W}top", "1440")) / 20.0
-                    m_bot = int(pgMar.get(f"{W}bottom", "1440")) / 20.0
-                    m_left = int(pgMar.get(f"{W}left", "1728")) / 20.0
-                    m_right = int(pgMar.get(f"{W}right", "1440")) / 20.0
+                    gmt = int(pgMar.get(f"{W}top", "1440")) / 20.0
+                    gmb = int(pgMar.get(f"{W}bottom", "1440")) / 20.0
+                    gml = int(pgMar.get(f"{W}left", "1440")) / 20.0
+                    gmr = int(pgMar.get(f"{W}right", "1440")) / 20.0
                 except ValueError as exc:
                     log_suppressed(_logger, "Failed parsing DOCX pgMar in built-in PDF writer", exc)
+            return (gw, gh, gmt, gmb, gml, gmr)
+
+        def _extract_omml_readable(el: ET.Element) -> str:
+            tag = el.tag
+            if tag == f"{M}t":
+                return el.text or ""
+            if tag == f"{M}d":
+                dPr = el.find(f"{M}dPr")
+                beg = "("
+                end = ")"
+                sep = ","
+                if dPr is not None:
+                    bc = dPr.find(f"{M}begChr")
+                    ec = dPr.find(f"{M}endChr")
+                    sc = dPr.find(f"{M}sepChr")
+                    if bc is not None and bc.get(f"{M}val") is not None:
+                        beg = bc.get(f"{M}val") or ""
+                    if ec is not None and ec.get(f"{M}val") is not None:
+                        end = ec.get(f"{M}val") or ""
+                    if sc is not None and sc.get(f"{M}val") is not None:
+                        sep = sc.get(f"{M}val") or ","
+                inner = sep.join(_extract_omml_readable(e) for e in el.findall(f"{M}e"))
+                return f"{beg}{inner}{end}"
+            if tag == f"{M}f":
+                num_el = el.find(f"{M}num")
+                den_el = el.find(f"{M}den")
+                num = _extract_omml_readable(num_el) if num_el is not None else ""
+                den = _extract_omml_readable(den_el) if den_el is not None else ""
+                return f"({num})/({den})"
+            if tag == f"{M}sSup":
+                base = _extract_omml_readable(el.find(f"{M}e")) if el.find(f"{M}e") is not None else ""
+                sup = _extract_omml_readable(el.find(f"{M}sup")) if el.find(f"{M}sup") is not None else ""
+                return f"{base}^({sup})" if len(sup) > 1 else f"{base}^{sup}"
+            if tag == f"{M}sSub":
+                base = _extract_omml_readable(el.find(f"{M}e")) if el.find(f"{M}e") is not None else ""
+                sub = _extract_omml_readable(el.find(f"{M}sub")) if el.find(f"{M}sub") is not None else ""
+                return f"{base}_({sub})" if len(sub) > 1 else f"{base}_{sub}"
+            if tag == f"{M}sSubSup":
+                base = _extract_omml_readable(el.find(f"{M}e")) if el.find(f"{M}e") is not None else ""
+                sub = _extract_omml_readable(el.find(f"{M}sub")) if el.find(f"{M}sub") is not None else ""
+                sup = _extract_omml_readable(el.find(f"{M}sup")) if el.find(f"{M}sup") is not None else ""
+                return f"{base}_{sub}^{sup}"
+            if tag == f"{M}rad":
+                e_el = el.find(f"{M}e")
+                inner = _extract_omml_readable(e_el) if e_el is not None else ""
+                return f"sqrt({inner})"
+            if tag == f"{M}nary":
+                naryPr = el.find(f"{M}naryPr")
+                chr_el = naryPr.find(f"{M}chr") if naryPr is not None else None
+                sym = (chr_el.get(f"{M}val") if chr_el is not None else None) or "sum"
+                sub_el = el.find(f"{M}sub")
+                sup_el = el.find(f"{M}sup")
+                e_el = el.find(f"{M}e")
+                sub_s = f"_({ _extract_omml_readable(sub_el) })" if sub_el is not None and _extract_omml_readable(sub_el) else ""
+                sup_s = f"^({ _extract_omml_readable(sup_el) })" if sup_el is not None and _extract_omml_readable(sup_el) else ""
+                body_s = _extract_omml_readable(e_el) if e_el is not None else ""
+                return f"{sym}{sub_s}{sup_s} {body_s}"
+            return "".join(_extract_omml_readable(ch) for ch in el)
 
         def _extract_p_text(p_el: ET.Element) -> str:
             parts: List[str] = []
-            for el in p_el.iter():
-                if el.tag in (f"{W}t", f"{M}t") and el.text:
-                    parts.append(el.text)
+            for child in p_el:
+                if child.tag in (f"{M}oMath", f"{M}oMathPara"):
+                    parts.append(_extract_omml_readable(child))
+                elif child.tag == f"{W}pPr":
+                    continue
+                else:
+                    for sub in child.iter():
+                        if sub.tag == f"{W}t" and sub.text:
+                            parts.append(sub.text)
+                        elif sub.tag in (f"{M}oMath", f"{M}oMathPara"):
+                            parts.append(_extract_omml_readable(sub))
             return "".join(parts).strip()
 
         def _is_data_table_el(tbl_el: ET.Element) -> bool:
@@ -813,23 +921,30 @@ def render_docx_to_builtin_pdf(
             return True
 
         body = root.find(f"{W}body")
+        section_blocks: List[Dict[str, Any]] = []
         if body is not None:
             for child in body:
-                if child.tag == f"{W}p":
+                if child.tag == f"{W}sectPr":
+                    blocks.append({"kind": "section", "geom": _parse_sect_geom(child)})
+                    blocks.extend(section_blocks)
+                    section_blocks = []
+                elif child.tag == f"{W}p":
                     pPr = child.find(f"{W}pPr")
                     style_id = ""
                     pbb = False
+                    inline_sect = None
                     if pPr is not None:
                         ps = pPr.find(f"{W}pStyle")
                         if ps is not None:
                             style_id = ps.get(f"{W}val", "")
                         if pPr.find(f"{W}pageBreakBefore") is not None:
                             pbb = True
+                        inline_sect = pPr.find(f"{W}sectPr")
                     has_br_page = any(
                         br.get(f"{W}type") == "page" for br in child.findall(f".//{W}br")
                     )
                     if pbb:
-                        blocks.append({"kind": "pagebreak"})
+                        section_blocks.append({"kind": "pagebreak"})
 
                     # Detect embedded drawings/images (<a:blip r:embed="...">)
                     for blip in child.findall(f".//{A}blip"):
@@ -842,57 +957,109 @@ def render_docx_to_builtin_pdf(
                                 if img_payload is not None:
                                     img_idx = len(embedded_image_payloads)
                                     embedded_image_payloads.append(img_payload)
-                                    blocks.append({"kind": "image", "img_idx": img_idx})
+                                    section_blocks.append({"kind": "image", "img_idx": img_idx})
 
                     txt = _extract_p_text(child)
                     if txt:
                         sl = style_id.lower()
                         if "heading1" in sl or sl == "title":
-                            blocks.append({"kind": "heading", "level": 1, "text": txt})
+                            section_blocks.append({"kind": "heading", "level": 1, "text": txt})
                         elif "heading2" in sl:
-                            blocks.append({"kind": "heading", "level": 2, "text": txt})
+                            section_blocks.append({"kind": "heading", "level": 2, "text": txt})
                         elif "heading3" in sl:
-                            blocks.append({"kind": "heading", "level": 3, "text": txt})
+                            section_blocks.append({"kind": "heading", "level": 3, "text": txt})
                         elif "heading" in sl:
-                            blocks.append({"kind": "heading", "level": 4, "text": txt})
+                            section_blocks.append({"kind": "heading", "level": 4, "text": txt})
                         elif "code" in sl:
-                            blocks.append({"kind": "code", "text": txt})
+                            section_blocks.append({"kind": "code", "text": txt})
                         elif "caption" in sl or "tablenote" in sl:
-                            blocks.append({"kind": "caption", "text": txt})
+                            section_blocks.append({"kind": "caption", "text": txt})
                         else:
-                            blocks.append({"kind": "body", "text": txt})
+                            section_blocks.append({"kind": "body", "text": txt})
                     if has_br_page:
-                        blocks.append({"kind": "pagebreak"})
+                        section_blocks.append({"kind": "pagebreak"})
+                    if inline_sect is not None:
+                        blocks.append({"kind": "section", "geom": _parse_sect_geom(inline_sect)})
+                        blocks.extend(section_blocks)
+                        section_blocks = []
                 elif child.tag == f"{W}tbl":
-                    if _is_data_table_el(child):
+                    is_data = _is_data_table_el(child)
+                    if is_data:
                         flattened_tables_count += 1
+                    tbl_rows: List[List[str]] = []
+                    header_row_count = 0
+                    in_header = True
                     for tr in child.findall(f"./{W}tr"):
+                        trPr = tr.find(f"{W}trPr")
+                        is_hdr_tr = trPr is not None and trPr.find(f"{W}tblHeader") is not None
                         cell_strs: List[str] = []
                         for tc in tr.findall(f"./{W}tc"):
                             ct = " ".join(_extract_p_text(tp) for tp in tc.findall(f".//{W}p"))
                             ct = re.sub(r"\s+", " ", ct).strip()
-                            if ct:
-                                cell_strs.append(ct)
-                        if cell_strs:
-                            blocks.append({"kind": "table_row", "text": "   ".join(cell_strs)})
+                            cell_strs.append(ct)
+                        if any(cell_strs):
+                            tbl_rows.append(cell_strs)
+                            if in_header and is_hdr_tr:
+                                header_row_count += 1
+                            else:
+                                in_header = False
+                    if tbl_rows:
+                        if is_data and header_row_count == 0:
+                            header_row_count = 1
+                        has_math = child.find(f".//{M}oMath") is not None
+                        section_blocks.append({
+                            "kind": "table",
+                            "rows": tbl_rows,
+                            "header_rows": header_row_count,
+                            "is_data": is_data,
+                            "has_math": has_math,
+                        })
+            if section_blocks:
+                blocks.extend(section_blocks)
 
     if not blocks:
         blocks.append({"kind": "body", "text": "Empty document."})
 
-    # Layout into pages of PDF drawing commands + per-page XObject image references
+    # Layout into per-section pages of PDF drawing commands + per-page MediaBox & XObject refs
+    first_geom = default_geom
+    for b in blocks:
+        if b.get("kind") == "section":
+            first_geom = b["geom"]
+            break
+
+    w_pt, h_pt, m_top, m_bot, m_left, m_right = first_geom
     usable_w = max(180.0, w_pt - m_left - m_right)
     usable_h = max(180.0, h_pt - m_top - m_bot - 24.0)
     pages_ops: List[List[bytes]] = [[]]
     pages_images: List[List[int]] = [[]]
+    pages_geom: List[Tuple[float, float, float, float, float, float]] = [first_geom]
     y = h_pt - m_top
     page_has_content = False
 
-    def _new_page() -> None:
-        nonlocal y, page_has_content
+    def _new_page(geom: Optional[Tuple[float, float, float, float, float, float]] = None) -> None:
+        nonlocal w_pt, h_pt, m_top, m_bot, m_left, m_right, usable_w, usable_h, y, page_has_content
+        if geom is not None:
+            w_pt, h_pt, m_top, m_bot, m_left, m_right = geom
+            usable_w = max(180.0, w_pt - m_left - m_right)
+            usable_h = max(180.0, h_pt - m_top - m_bot - 24.0)
         pages_ops.append([])
         pages_images.append([])
+        pages_geom.append((w_pt, h_pt, m_top, m_bot, m_left, m_right))
         y = h_pt - m_top
         page_has_content = False
+
+    def _apply_section_geom(geom: Tuple[float, float, float, float, float, float]) -> None:
+        nonlocal w_pt, h_pt, m_top, m_bot, m_left, m_right, usable_w, usable_h, y
+        cur_g = (w_pt, h_pt, m_top, m_bot, m_left, m_right)
+        geom_changed = any(abs(a - b) > 1.0 for a, b in zip(cur_g, geom))
+        if not page_has_content:
+            w_pt, h_pt, m_top, m_bot, m_left, m_right = geom
+            usable_w = max(180.0, w_pt - m_left - m_right)
+            usable_h = max(180.0, h_pt - m_top - m_bot - 24.0)
+            pages_geom[-1] = geom
+            y = h_pt - m_top
+        elif geom_changed:
+            _new_page(geom)
 
     def _draw_line(font_key: str, font_sz: float, text_line: str, x_pos: float) -> None:
         nonlocal y, page_has_content
@@ -906,8 +1073,108 @@ def render_docx_to_builtin_pdf(
         y -= (line_h - font_sz)
         page_has_content = True
 
+    def _draw_rule(x1: float, y_pos: float, x2: float, lw: float = 0.6) -> None:
+        nonlocal page_has_content
+        pages_ops[-1].append(
+            f"q {lw:.2f} w 0.15 0.18 0.22 RG {x1:.2f} {y_pos:.2f} m {x2:.2f} {y_pos:.2f} l S Q".encode("ascii")
+        )
+        page_has_content = True
+
+    def _render_booktabs_table(tbl_rows: List[List[str]], header_rows: int) -> None:
+        nonlocal y, page_has_content
+        n_cols = max(len(r) for r in tbl_rows)
+        if n_cols <= 0:
+            return
+        norm_rows = [r + [""] * (n_cols - len(r)) for r in tbl_rows]
+        if n_cols >= 10:
+            fsz = 6.5
+        elif n_cols >= 7:
+            fsz = 7.5
+        else:
+            fsz = 8.5
+        lead = fsz * 1.25
+        pad_x = 3.5
+        pad_y = 2.5
+
+        # Proportional column widths bounded so every column remains legible inside usable_w
+        weights: List[float] = []
+        for ci in range(n_cols):
+            lens = [len(r[ci]) for r in norm_rows]
+            lens_sorted = sorted(lens)
+            p85 = lens_sorted[int(0.85 * (len(lens_sorted) - 1))] if lens_sorted else 6
+            w_est = max(6.0, min(42.0, float(max(lens[0] if lens else 6, p85))))
+            weights.append(w_est)
+        w_sum = sum(weights) or 1.0
+        min_col = min(32.0, usable_w / float(n_cols))
+        col_ws = [max(min_col, usable_w * (wt / w_sum)) for wt in weights]
+        scale_c = usable_w / sum(col_ws)
+        col_ws = [cw * scale_c for cw in col_ws]
+
+        def _wrap_row(row: List[str], is_hdr: bool) -> Tuple[List[List[str]], float]:
+            char_w = fsz * (0.58 if is_hdr else 0.53)
+            wrapped_cells: List[List[str]] = []
+            max_lines = 1
+            for cell, cw in zip(row, col_ws):
+                mc = max(4, int((cw - 2.0 * pad_x) / max(1.0, char_w)))
+                lines = _wrap_pdf_lines(cell, mc) if cell.strip() else [""]
+                wrapped_cells.append(lines)
+                max_lines = max(max_lines, len(lines))
+            row_h = max_lines * lead + 2.0 * pad_y
+            return wrapped_cells, row_h
+
+        hdr_count = min(max(1, header_rows), len(norm_rows))
+        hdr_wrapped = [_wrap_row(r, True) for r in norm_rows[:hdr_count]]
+        hdr_total_h = sum(rh for _, rh in hdr_wrapped) + 4.0
+
+        def _draw_row_cells(wrapped_cells: List[List[str]], row_h: float, is_hdr: bool) -> None:
+            nonlocal y, page_has_content
+            top_y = y
+            font_k = b"F2" if is_hdr else b"F1"
+            cx = m_left
+            for lines, cw in zip(wrapped_cells, col_ws):
+                for li, ln in enumerate(lines):
+                    if ln:
+                        ty = top_y - pad_y - fsz * 0.85 - li * lead
+                        esc = _pdf_escape_literal(ln)
+                        pages_ops[-1].append(
+                            b"BT /" + font_k + f" {fsz:.1f} Tf 1 0 0 1 {cx + pad_x:.2f} {ty:.2f} Tm (".encode("ascii") + esc + b") Tj ET"
+                        )
+                cx += cw
+            y = top_y - row_h
+            page_has_content = True
+
+        def _start_table_header() -> None:
+            nonlocal y
+            _draw_rule(m_left, y, m_left + usable_w, lw=1.0)
+            y -= 2.0
+            for wc, rh in hdr_wrapped:
+                _draw_row_cells(wc, rh, True)
+            _draw_rule(m_left, y, m_left + usable_w, lw=0.6)
+            y -= 2.0
+
+        # Ensure header + at least 1 body row fit on current page
+        first_body_h = _wrap_row(norm_rows[hdr_count], False)[1] if len(norm_rows) > hdr_count else 14.0
+        if y - (hdr_total_h + first_body_h + 6.0) < m_bot + 16.0 and page_has_content:
+            _new_page()
+        y -= 4.0
+        _start_table_header()
+
+        for row in norm_rows[hdr_count:]:
+            wc, rh = _wrap_row(row, False)
+            if y - rh - 4.0 < m_bot + 16.0 and page_has_content:
+                _draw_rule(m_left, y, m_left + usable_w, lw=0.8)
+                _new_page()
+                _start_table_header()
+            _draw_row_cells(wc, rh, False)
+
+        _draw_rule(m_left, y, m_left + usable_w, lw=1.0)
+        y -= 8.0
+
     for blk in blocks:
         kind = blk["kind"]
+        if kind == "section":
+            _apply_section_geom(blk["geom"])
+            continue
         if kind == "pagebreak":
             if page_has_content:
                 _new_page()
@@ -918,8 +1185,8 @@ def render_docx_to_builtin_pdf(
             payload = embedded_image_payloads[img_idx]
             iw = float(payload["width"])
             ih = float(payload["height"])
-            max_draw_w = min(usable_w, 420.0)
-            max_draw_h = min(usable_h * 0.55, 320.0)
+            max_draw_w = min(usable_w, 460.0)
+            max_draw_h = min(usable_h * 0.58, 360.0)
             aspect = ih / max(1.0, iw)
             draw_w = min(max_draw_w, iw * 0.72)
             draw_h = draw_w * aspect
@@ -940,16 +1207,48 @@ def render_docx_to_builtin_pdf(
             page_has_content = True
             continue
 
+        if kind == "table":
+            tbl_rows = blk["rows"]
+            if not blk.get("is_data") and blk.get("has_math"):
+                # Borderless equation layout table: center formula + right-align equation tag
+                for r in tbl_rows:
+                    non_empty = [c for c in r if c.strip()]
+                    if not non_empty:
+                        continue
+                    eq_txt = non_empty[0]
+                    tag_txt = non_empty[-1] if len(non_empty) > 1 and non_empty[-1].startswith("(") else ""
+                    fsz = 10.0
+                    max_chars = int((usable_w - 60.0) / (fsz * 0.55))
+                    lines = _wrap_pdf_lines(eq_txt, max_chars)
+                    for li, ln in enumerate(lines):
+                        lw_est = len(_pdf_sanitize_text(ln)) * fsz * 0.50
+                        x_eq = max(m_left + 8.0, m_left + (usable_w - lw_est) * 0.5)
+                        _draw_line("F1", fsz, ln, x_eq)
+                        if li == 0 and tag_txt:
+                            tag_x = m_left + usable_w - len(tag_txt) * fsz * 0.55
+                            esc_t = _pdf_escape_literal(tag_txt)
+                            pages_ops[-1].append(
+                                b"BT /F1 9.5 Tf 1 0 0 1 "
+                                + f"{tag_x:.2f} {y + (fsz * max(1.15, line_spacing) - fsz):.2f} Tm (".encode("ascii")
+                                + esc_t
+                                + b") Tj ET"
+                            )
+                y -= 4.0
+            else:
+                _render_booktabs_table(tbl_rows, int(blk.get("header_rows", 1)))
+            continue
+
         txt = blk.get("text", "")
         if kind == "heading":
             lvl = blk.get("level", 1)
-            fsz = {1: 16.0, 2: 13.5, 3: 12.0, 4: 11.0}.get(lvl, 11.5)
+            fsz = {1: 15.0, 2: 13.0, 3: 11.5, 4: 11.0}.get(lvl, 11.5)
             sp_before = 12.0 if page_has_content else 0.0
             if y - sp_before - fsz * 2.2 < m_bot + 16.0 and page_has_content:
                 _new_page()
             elif page_has_content:
                 y -= sp_before
-            max_chars = int(usable_w / (fsz * 0.54))
+            # Conservative bold uppercase character width factor prevents right-margin clipping
+            max_chars = int(usable_w / (fsz * 0.62))
             for ln in _wrap_pdf_lines(txt, max_chars):
                 _draw_line("F2", fsz, ln, m_left)
             y -= 4.0
@@ -961,19 +1260,13 @@ def render_docx_to_builtin_pdf(
             y -= 3.0
         elif kind == "caption":
             fsz = 9.5
-            max_chars = int(usable_w / (fsz * 0.52))
+            max_chars = int(usable_w / (fsz * 0.54))
             for ln in _wrap_pdf_lines(txt, max_chars):
                 _draw_line("F1", fsz, ln, m_left)
             y -= 4.0
-        elif kind == "table_row":
-            fsz = 9.0
-            max_chars = int(usable_w / (fsz * 0.52))
-            for ln in _wrap_pdf_lines(txt, max_chars):
-                _draw_line("F1", fsz, ln, m_left + 4.0)
-            y -= 2.0
         else:
             fsz = max(8.0, min(18.0, base_font_pt))
-            max_chars = int(usable_w / (fsz * 0.52))
+            max_chars = int(usable_w / (fsz * 0.54))
             for ln in _wrap_pdf_lines(txt, max_chars):
                 _draw_line("F1", fsz, ln, m_left)
             y -= 5.0
@@ -982,12 +1275,14 @@ def render_docx_to_builtin_pdf(
     if len(pages_ops) > 1 and not pages_ops[-1]:
         pages_ops.pop()
         pages_images.pop()
+        pages_geom.pop()
 
     total_pages = len(pages_ops)
-    for p_idx, ops in enumerate(pages_ops, start=1):
+    for p_idx, (ops, pgeom) in enumerate(zip(pages_ops, pages_geom), start=1):
+        pw_p, _ph_p, _pmt, pmb, pml, _pmr = pgeom
         footer_txt = str(p_idx)
-        fx = max(m_left, w_pt / 2.0 - 4.0)
-        fy = max(18.0, m_bot / 2.0)
+        fx = max(pml, pw_p / 2.0 - 4.0)
+        fy = max(18.0, pmb / 2.0)
         ops.append(
             b"BT /F1 9.0 Tf 1 0 0 1 "
             + f"{fx:.2f} {fy:.2f} Tm (".encode("ascii")
@@ -1017,7 +1312,8 @@ def render_docx_to_builtin_pdf(
         objects.append(hdr + comp_bytes + b"\nendstream")
 
     page_obj_ids: List[int] = []
-    for ops, pg_imgs in zip(pages_ops, pages_images):
+    for ops, pg_imgs, pgeom in zip(pages_ops, pages_images, pages_geom):
+        pw_p, ph_p = pgeom[0], pgeom[1]
         stream_data = b"\n".join(ops) + b"\n"
         content_obj_id = len(objects) + 1
         objects.append(
@@ -1032,7 +1328,7 @@ def render_docx_to_builtin_pdf(
         page_obj_id = len(objects) + 1
         page_obj_ids.append(page_obj_id)
         objects.append(
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w_pt:.2f} {h_pt:.2f}] "
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw_p:.2f} {ph_p:.2f}] "
             f"/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >>{xobj_res} >> "
             f"/Contents {content_obj_id} 0 R >>".encode("ascii")
         )
@@ -1793,6 +2089,18 @@ def compile_overleaf_docx(
             }
 
         all_cited_keys: List[str] = []
+        # Pre-seed `\nocite{...}` keys cleanly for standalone Consolidated References splits
+        for _nm in re.finditer(r"\\nocite\{([^}]+)\}", project.expanded_body):
+            raw_nk = _nm.group(1).strip()
+            if raw_nk == "*":
+                for bk in bib_db.keys():
+                    if bk not in all_cited_keys:
+                        all_cited_keys.append(bk)
+            else:
+                for nk in raw_nk.split(","):
+                    nk_c = nk.strip()
+                    if nk_c and nk_c not in all_cited_keys:
+                        all_cited_keys.append(nk_c)
         segment_cited_keys: Optional[List[str]] = None
 
         # Optionally read exact page numbers (Roman i..N / Arabic 1..N) from .aux / .toc / .lof / .lot if present
@@ -1864,6 +2172,11 @@ def compile_overleaf_docx(
                         d_fig = int(elm.get("value", 0))
                     elif elm.get("counter") == "table":
                         d_tab = int(elm.get("value", 0))
+                    elif elm.get("counter") == "chapter":
+                        if d_app:
+                            d_ap = max(0, int(elm.get("value", 0)))
+                        else:
+                            d_ch = max(0, int(elm.get("value", 0)))
                 elif et == "tikz" and elm.get("is_figure"):
                     d_fig += 1
                     tb_o = elm.get("tikz_block")
@@ -2092,6 +2405,11 @@ def compile_overleaf_docx(
                     tab_idx = val
                 elif cnt == "equation":
                     eq_idx = val
+                elif cnt == "chapter":
+                    if is_appendix:
+                        app_idx = val
+                    else:
+                        ch_idx = val
 
             elif t == "tableofcontents":
                 builder.add_toc_section("Table of Contents", effective_toc_entries)

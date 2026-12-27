@@ -1189,7 +1189,7 @@ class TableExporter:
             lines.append(f"  \\label{{{eff_label}}}")
             use_fit = bool(spec and spec.fit_to_width)
             if use_fit:
-                lines.append(r"  \resizebox{\linewidth}{!}{%")
+                lines.append(r"  \resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%")
             if env_name == "tabularx":
                 lines.append(f"  \\begin{{tabularx}}{{{table_width}}}{{{col_format}}}")
             else:
@@ -1239,6 +1239,377 @@ class TableExporter:
         if use_landscape:
             lines.append(r"\end{landscape}")
         return "\n".join(lines)
+
+    # ------------------------------------------------------------------
+    # 2b. Authoritative LaTeX Table Parser (`--from-tex` round-trip)
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def parse_latex_tables(cls, tex_text: str) -> List[Tuple[TabularDataset, TableFormatSpec]]:
+        """
+        Parse every table environment (`table`, `sidewaystable`, `longtable`, `xltabular`,
+        and standalone `tabular`/`tabularx`) from a LaTeX `.tex` file into `(TabularDataset, TableFormatSpec)`
+        pairs preserving real `\\caption[short]{full}`, `\\label`, `landscape`, environment type,
+        `threeparttable`/`TableNotes` footnotes, and clean Unicode math symbols.
+        """
+        from multiwriter.parser.bib_resolver import extract_balanced_arg
+
+        if not tex_text:
+            return []
+
+        # Strip unescaped % comments line-by-line
+        clean_lines: List[str] = []
+        for raw_ln in tex_text.splitlines():
+            out_chars: List[str] = []
+            esc = False
+            for ch in raw_ln:
+                if esc:
+                    out_chars.append(ch)
+                    esc = False
+                    continue
+                if ch == "\\":
+                    out_chars.append(ch)
+                    esc = True
+                    continue
+                if ch == "%":
+                    break
+                out_chars.append(ch)
+            clean_lines.append("".join(out_chars))
+        cleaned_tex = "\n".join(clean_lines)
+
+        def _clean_cell_tex(raw: str) -> str:
+            s = raw.strip()
+            # Unwrap \multicolumn{N}{align}{body}, \multirow{N}{w}{body}, \makecell[...]{body}, \shortstack{body}
+            for _ in range(4):
+                changed = False
+                m_mc = re.match(r"^\\multicolumn\s*\{[^}]*\}\s*\{[^}]*\}\s*\{", s)
+                if m_mc:
+                    inner, endp = extract_balanced_arg(s, m_mc.end() - 1)
+                    if inner is not None and endp == len(s):
+                        s = inner.strip()
+                        changed = True
+                m_mr = re.match(r"^\\multirow(?:\[[^\]]*\])?\s*\{[^}]*\}\s*\{[^}]*\}\s*\{", s)
+                if m_mr:
+                    inner, endp = extract_balanced_arg(s, m_mr.end() - 1)
+                    if inner is not None and endp == len(s):
+                        s = inner.strip()
+                        changed = True
+                m_mk = re.match(r"^\\(?:makecell|shortstack)(?:\[[^\]]*\])?\s*\{", s)
+                if m_mk:
+                    inner, endp = extract_balanced_arg(s, m_mk.end() - 1)
+                    if inner is not None and endp == len(s):
+                        s = inner.replace(r"\\", " ").strip()
+                        changed = True
+                if not changed:
+                    break
+            # Common math & typographic macros -> clean Unicode (so escape_latex roundtrips cleanly!)
+            sym_repls = [
+                (r"\pm", "\u00b1"), (r"\times", "\u00d7"), (r"\le", "\u2264"), (r"\leq", "\u2264"),
+                (r"\ge", "\u2265"), (r"\geq", "\u2265"), (r"\neq", "\u2260"), (r"\ne", "\u2260"),
+                (r"\approx", "\u2248"), (r"\Delta", "\u0394"), (r"\sigma", "\u03c3"), (r"\mu", "\u03bc"),
+                (r"\to", "\u2192"), (r"\rightarrow", "\u2192"), (r"\cap", "\u2229"),
+                (r"\dagger", "\u2020"), (r"\ddagger", "\u2021"), (r"\textdaggerdbl{}", "\u2021"),
+                (r"\textdagger{}", "\u2020"), (r"\S~", "\u00a7 "), (r"\S{}", "\u00a7"), (r"\S ", "\u00a7 "),
+                (r"\infty", "inf"), (r"\in", "in"), (r"\alpha", "alpha"), (r"\beta", "beta"),
+                (r"\phi", "phi"), (r"\varphi", "phi"), (r"\Omega", "Omega"), (r"\epsilon", "eps"),
+                (r"\varepsilon", "eps"), (r"\quad", " "), (r"\qquad", " "), (r"\,", " "),
+                (r"\;", " "), (r"\left", ""), (r"\right", ""), (r"\displaystyle", ""),
+            ]
+            for old, new in sym_repls:
+                s = re.sub(re.escape(old) + (r"(?![A-Za-z])" if old[-1].isalpha() else ""), new, s)
+            # Unwrap \frac{A}{B} -> (A)/(B)
+            for _ in range(4):
+                mf = re.search(r"\\frac\s*\{", s)
+                if not mf:
+                    break
+                num, p1 = extract_balanced_arg(s, mf.end() - 1)
+                if num is None:
+                    break
+                while p1 < len(s) and s[p1].isspace():
+                    p1 += 1
+                den, p2 = extract_balanced_arg(s, p1) if p1 < len(s) and s[p1] == "{" else (None, p1)
+                if den is None:
+                    break
+                s = s[: mf.start()] + f"({num})/({den})" + s[p2:]
+            # Unwrap formatting commands
+            for cmd in (
+                "textbf", "textit", "emph", "texttt", "code", "textrm", "textsf",
+                "text", "mathrm", "mathbf", "mathit", "mathcal", "mathbb", "operatorname",
+                "mbox", "enquote", "url", "nolinkurl", "underline", "overline", "bar", "hat",
+            ):
+                pat_c = re.compile(r"\\" + cmd + r"\s*\{")
+                for _ in range(12):
+                    mc = pat_c.search(s)
+                    if not mc:
+                        break
+                    inner, endp = extract_balanced_arg(s, mc.end() - 1)
+                    if inner is None:
+                        break
+                    s = s[: mc.start()] + inner + s[endp:]
+            # Strip size/style switch declarations
+            s = re.sub(
+                r"\\(?:tiny|scriptsize|footnotesize|small|normalsize|large|Large|bfseries|itshape|ttfamily|sffamily|rmfamily|centering|raggedright|raggedleft|noindent)\b",
+                "",
+                s,
+            )
+            # Replace \textcolor{c}{txt} -> txt and \href{u}{txt} -> txt
+            for cmd2 in ("textcolor", "href"):
+                pat2 = re.compile(r"\\" + cmd2 + r"\s*\{")
+                for _ in range(8):
+                    m2 = pat2.search(s)
+                    if not m2:
+                        break
+                    _, p1 = extract_balanced_arg(s, m2.end() - 1)
+                    if p1 is None:
+                        break
+                    while p1 < len(s) and s[p1].isspace():
+                        p1 += 1
+                    inner2, p2 = extract_balanced_arg(s, p1) if p1 < len(s) and s[p1] == "{" else (None, p1)
+                    if inner2 is None:
+                        break
+                    s = s[: m2.start()] + inner2 + s[p2:]
+            # Clean math $ and LaTeX escapes
+            s = s.replace(r"\&", "&").replace(r"\%", "%").replace(r"\_", "_").replace(r"\#", "#")
+            s = s.replace(r"\{", "{").replace(r"\}", "}").replace(r"\$", "$").replace("~", " ")
+            s = s.replace("$", "").replace("---", "—").replace("--", "–")
+            s = re.sub(r"\^\{([^}]*)\}", r"^\1", s)
+            s = re.sub(r"_\{([^}]*)\}", r"_\1", s)
+            s = s.replace("{", "").replace("}", "")
+            s = re.sub(r"\s+", " ", s).strip()
+            return s
+
+        def _split_row_cells(row_str: str) -> List[str]:
+            cells: List[str] = []
+            buf: List[str] = []
+            depth = 0
+            esc = False
+            for ch in row_str:
+                if esc:
+                    buf.append(ch)
+                    esc = False
+                    continue
+                if ch == "\\":
+                    buf.append(ch)
+                    esc = True
+                    continue
+                if ch == "{":
+                    depth += 1
+                    buf.append(ch)
+                elif ch == "}":
+                    depth = max(0, depth - 1)
+                    buf.append(ch)
+                elif ch == "&" and depth == 0:
+                    cells.append("".join(buf))
+                    buf = []
+                else:
+                    buf.append(ch)
+            cells.append("".join(buf))
+            return cells
+
+        def _split_unnested_rows(body_str: str) -> List[str]:
+            rows_out: List[str] = []
+            buf: List[str] = []
+            depth = 0
+            i = 0
+            n = len(body_str)
+            while i < n:
+                ch = body_str[i]
+                if ch == "{":
+                    depth += 1
+                    buf.append(ch)
+                    i += 1
+                elif ch == "}":
+                    depth = max(0, depth - 1)
+                    buf.append(ch)
+                    i += 1
+                elif ch == "\\" and i + 1 < n and body_str[i + 1] == "\\" and depth == 0:
+                    rows_out.append("".join(buf))
+                    buf = []
+                    i += 2
+                    if i < n and body_str[i] == "*":
+                        i += 1
+                    # Skip optional \\[0.3em]
+                    if i < n and body_str[i] == "[":
+                        cl = body_str.find("]", i)
+                        if cl != -1:
+                            i = cl + 1
+                elif ch == "\\" and i + 1 < n and body_str[i + 1] in ("{", "}"):
+                    buf.append(body_str[i : i + 2])
+                    i += 2
+                else:
+                    buf.append(ch)
+                    i += 1
+            tail = "".join(buf).strip()
+            if tail:
+                rows_out.append(tail)
+            return rows_out
+
+        # Locate top-level table blocks in document order
+        outer_pat = re.compile(
+            r"\\begin\{(sidewaystable\*?|table\*?|longtable|xltabular)\}"
+        )
+        results: List[Tuple[TabularDataset, TableFormatSpec]] = []
+        pos = 0
+        # Track landscape ranges
+        land_ranges: List[Tuple[int, int]] = []
+        for lm in re.finditer(r"\\begin\{landscape\}(.*?)\\end\{landscape\}", cleaned_tex, flags=re.DOTALL):
+            land_ranges.append((lm.start(), lm.end()))
+
+        while True:
+            m = outer_pat.search(cleaned_tex, pos)
+            if not m:
+                break
+            env_tag = m.group(1)
+            end_tok = f"\\end{{{env_tag}}}"
+            end_idx = cleaned_tex.find(end_tok, m.end())
+            if end_idx == -1:
+                pos = m.end()
+                continue
+            chunk = cleaned_tex[m.start() : end_idx + len(end_tok)]
+            chunk_start = m.start()
+            pos = end_idx + len(end_tok)
+
+            is_land = env_tag.startswith("sidewaystable") or any(
+                ls <= chunk_start <= le for ls, le in land_ranges
+            )
+
+            # Extract \caption[short]{full}
+            short_cap = ""
+            full_cap = ""
+            cm = re.search(r"\\caption\*?\s*", chunk)
+            if cm:
+                cpos = cm.end()
+                if cpos < len(chunk) and chunk[cpos] == "[":
+                    depth_b = 1
+                    j = cpos + 1
+                    while j < len(chunk) and depth_b > 0:
+                        if chunk[j] == "[":
+                            depth_b += 1
+                        elif chunk[j] == "]":
+                            depth_b -= 1
+                        j += 1
+                    short_cap = _clean_cell_tex(chunk[cpos + 1 : j - 1])
+                    cpos = j
+                    while cpos < len(chunk) and chunk[cpos].isspace():
+                        cpos += 1
+                if cpos < len(chunk) and chunk[cpos] == "{":
+                    raw_fc, _ = extract_balanced_arg(chunk, cpos)
+                    if raw_fc:
+                        full_cap = _clean_cell_tex(raw_fc)
+
+            # Extract \label{...}
+            lbl_val: Optional[str] = None
+            lm_lbl = re.search(r"\\label\s*\{([^}]+)\}", chunk)
+            if lm_lbl:
+                lbl_val = lm_lbl.group(1).strip()
+
+            # Extract tablenotes / footnote lines
+            notes: List[str] = []
+            tn_m = re.search(r"\\begin\{(?:tablenotes|TableNotes)\}(.*?)\\end\{(?:tablenotes|TableNotes)\}", chunk, flags=re.DOTALL)
+            if tn_m:
+                for it_m in re.split(r"\\item(?:\[[^\]]*\])?", tn_m.group(1)):
+                    nt = _clean_cell_tex(it_m)
+                    if nt:
+                        notes.append(nt)
+
+            # Extract inner tabular/tabularx/longtable/xltabular body
+            inner_env = env_tag
+            inner_body = chunk
+            for sub_env in ("xltabular", "longtable", "tabularx", "tabular"):
+                sm = re.search(r"\\begin\{" + sub_env + r"\}", chunk)
+                if sm:
+                    inner_env = sub_env
+                    se = chunk.rfind(f"\\end{{{sub_env}}}")
+                    if se > sm.end():
+                        body_after = chunk[sm.end() : se]
+                        # Skip optional [pos], optional {width}, and required {colspec}
+                        bpos = 0
+                        while bpos < len(body_after) and body_after[bpos].isspace():
+                            bpos += 1
+                        if bpos < len(body_after) and body_after[bpos] == "[":
+                            cl = body_after.find("]", bpos)
+                            if cl != -1:
+                                bpos = cl + 1
+                        n_braces = 2 if sub_env in ("tabularx", "xltabular") else 1
+                        for _ in range(n_braces):
+                            while bpos < len(body_after) and body_after[bpos].isspace():
+                                bpos += 1
+                            if bpos < len(body_after) and body_after[bpos] == "{":
+                                _, bpos = extract_balanced_arg(body_after, bpos)
+                        inner_body = body_after[bpos:]
+                        break
+
+            # Strip longtable continuation headers/footers cleanly
+            lt_body = inner_body
+            if r"\endfirsthead" in lt_body:
+                before_efh, after_efh = lt_body.split(r"\endfirsthead", 1)
+                if r"\endlastfoot" in after_efh:
+                    body_after_foot = after_efh.split(r"\endlastfoot", 1)[1]
+                elif r"\endfoot" in after_efh:
+                    body_after_foot = after_efh.split(r"\endfoot", 1)[1]
+                elif r"\endhead" in after_efh:
+                    body_after_foot = after_efh.split(r"\endhead", 1)[1]
+                else:
+                    body_after_foot = after_efh
+                lt_body = before_efh + "\n\\midrule\n" + body_after_foot
+
+            raw_rows = _split_unnested_rows(lt_body)
+            parsed_rows: List[List[str]] = []
+            for rr in raw_rows:
+                # Strip leading/trailing rules, caption, label, continued markers
+                rt = rr.strip()
+                rt = re.sub(r"\\(?:toprule|midrule|bottomrule|hline|addlinespace(?:\[[^\]]*\])?|cmidrule(?:\([^)]*\))?\{[^}]*\}|cline\{[^}]*\}|caption\*?(?:\[[^\]]*\])?\{.*?\}|label\{[^}]*\})", "", rt, flags=re.DOTALL).strip()
+                if not rt or rt.startswith(r"\end") or "continued on next" in rt.lower() or "continued from previous" in rt.lower():
+                    continue
+                if "&" not in rt:
+                    # Capture single-cell note lines starting with Note:
+                    nc = _clean_cell_tex(rt)
+                    if nc and nc.lower().startswith("note"):
+                        notes.append(nc)
+                    continue
+                cells = [_clean_cell_tex(c) for c in _split_row_cells(rt)]
+                if any(cells):
+                    parsed_rows.append(cells)
+
+            if not parsed_rows:
+                continue
+
+            max_cols = max(len(r) for r in parsed_rows)
+            headers = parsed_rows[0] + [f"Col {k + 1}" for k in range(len(parsed_rows[0]), max_cols)]
+            seen_h: Dict[str, int] = {}
+            norm_headers: List[str] = []
+            for hi, h in enumerate(headers):
+                base_h = h.strip() or f"Col_{hi + 1}"
+                if base_h in seen_h:
+                    seen_h[base_h] += 1
+                    norm_headers.append(f"{base_h} ({seen_h[base_h]})")
+                else:
+                    seen_h[base_h] = 1
+                    norm_headers.append(base_h)
+            data_rows = [
+                (r + [""] * (max_cols - len(r)))[:max_cols]
+                for r in parsed_rows[1:]
+            ]
+            ds = TabularDataset(columns=norm_headers, rows=data_rows, name=lbl_val or "table")
+            use_lt = inner_env in ("longtable", "xltabular") or len(data_rows) > 32
+            use_tx = inner_env in ("tabularx", "xltabular")
+            spec = TableFormatSpec(
+                caption=full_cap or short_cap or (lbl_val or "Table"),
+                short_caption=short_cap,
+                label=lbl_val,
+                landscape=is_land,
+                table_env=inner_env if inner_env in ("tabular", "tabularx", "longtable", "xltabular") else "tabular",
+                use_longtable=use_lt,
+                use_tabularx=use_tx,
+                table_notes=notes,
+                use_threeparttable=bool(notes),
+                fit_to_width=(not use_lt and max_cols >= 6),
+                font_size="scriptsize" if max_cols >= 9 else ("footnotesize" if max_cols >= 6 else ""),
+                tabcolsep_pt=3.0 if max_cols >= 9 else (4.0 if max_cols >= 6 else None),
+            )
+            results.append((ds, spec))
+
+        return results
 
     @classmethod
     def to_latex_booktabs(

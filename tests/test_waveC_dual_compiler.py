@@ -630,11 +630,16 @@ class TestP0_19SeqFieldsAndCompileProjectRouting(unittest.TestCase):
                 doc_xml = ET.fromstring(zf.read("word/document.xml"))
 
             instrs = [el.text or "" for el in doc_xml.findall(".//w:instrText", NS)]
+            fld_simples = [el.attrib.get(f"{{{NS['w']}}}instr", "") for el in doc_xml.findall(".//w:fldSimple", NS)]
             joined_instr = "\n".join(instrs)
-            self.assertIn(r'TOC \h \z \c "Figure"', joined_instr)
-            self.assertIn(r'TOC \h \z \c "Table"', joined_instr)
-            self.assertIn(r"SEQ Figure \* ARABIC", joined_instr)
-            self.assertIn(r"SEQ Table \* ARABIC", joined_instr)
+            joined_simple = "\n".join(fld_simples)
+            self.assertNotIn(r'TOC \h \z \c "Figure"', joined_instr)
+            self.assertNotIn(r'TOC \h \z \c "Table"', joined_instr)
+            self.assertIn("PAGEREF", joined_simple)
+            self.assertIn("fig_1_1", joined_simple)
+            self.assertIn("tab_1_1", joined_simple)
+            self.assertIn(r"SEQ Figure \* ARABIC \r 1", joined_instr)
+            self.assertIn(r"SEQ Table \* ARABIC \r 1", joined_instr)
 
             # Cached visible text still reads "Figure 1.1: ..." and "Table 1.1: ..."
             full_txt = "".join(t.text or "" for t in doc_xml.findall(".//w:t", NS))

@@ -418,7 +418,7 @@ def extract_document_layout(tex_source: str) -> Dict[str, Any]:
     # Scan only the preamble and pre-section body opening so local spacing overrides inside
     # tables, figures, or minipages do not corrupt the document-wide line_spacing setting.
     body_prefix = early_body
-    first_struct = re.search(r"\\(?:chapter|section|begin\{table|begin\{figure|begin\{minipage)", body_prefix)
+    first_struct = re.search(r"\\(?:chapter|section|begin\{titlepage|begin\{table|begin\{figure|begin\{minipage)", body_prefix)
     if first_struct:
         body_prefix = body_prefix[: first_struct.start()]
     spacing_scan = preamble + "\n" + body_prefix
@@ -3635,7 +3635,7 @@ def parse_latex_document(
         r"\\printbibliography(?:\[([^\]]*)\])?|"
         r"\\bibliography\s*\{([^}]+)\}|"
         r"\\includepdf(?:\[([^\]]*)\])?\{([^}]+)\}|"
-        r"\\setcounter\{(figure|table|equation)\}\{(-?\d+)\}|"
+        r"\\setcounter\{(figure|table|equation|chapter)\}\{(-?\d+)\}|"
         r"\\(chapter|section|subsection|subsubsection|paragraph)(\*?)(?:\[[^\]]*\])?\s*\{",
         re.DOTALL,
     )
@@ -3926,7 +3926,7 @@ def parse_latex_document(
             pos = m.end()
             continue
 
-        if m.group(12):  # \setcounter{figure|table|equation}
+        if m.group(12):  # \setcounter{figure|table|equation|chapter}
             elements.append({"type": "setcounter", "counter": m.group(12), "value": int(m.group(13))})
             pos = m.end()
             continue

@@ -41,6 +41,7 @@ import os
 import re
 import struct
 import tempfile
+import textwrap
 import xml.etree.ElementTree as ET
 import zlib
 from dataclasses import dataclass, field
@@ -809,20 +810,44 @@ class PublicationPlotterEngine:
         panel_sz = round(preset.min_title_font_pt * 1.05, 2) if preset is not None else 11.5
         title_txt = str(cfg.title or "").strip()
         sub_txt = str(cfg.subtitle or "").strip()
+        # Wrap long titles proportionally to the axis physical width so they NEVER clip off margins
+        fig = ax.get_figure()
+        ax_w_in = 5.5
+        if fig is not None:
+            try:
+                fw, _fh = fig.get_size_inches()
+                pos = ax.get_position()
+                ax_w_in = max(1.8, float(fw) * max(0.28, float(pos.width)))
+            except Exception:
+                ax_w_in = 5.5
+        wrap_chars = max(26, min(72, int(round((ax_w_in * 72.0) / max(6.0, title_sz * 0.56)))))
+        if title_txt and "\n" not in title_txt and len(title_txt) > wrap_chars:
+            title_txt = textwrap.fill(title_txt, width=wrap_chars)
+        if sub_txt and "\n" not in sub_txt and len(sub_txt) > wrap_chars:
+            sub_txt = textwrap.fill(sub_txt, width=wrap_chars)
         full_title = f"{title_txt}\n{sub_txt}" if (title_txt and sub_txt) else (title_txt or sub_txt)
         if full_title:
-            ax.set_title(full_title, fontsize=title_sz, fontweight="bold", color=t["text"], pad=7.5, loc="left" if panel_label else "center")
+            pad_pt = 26.0 if getattr(ax, "_mw_top_legend", False) else 10.0
+            ax.set_title(
+                full_title,
+                fontsize=title_sz,
+                fontweight="bold",
+                color=t["text"],
+                pad=pad_pt,
+                loc="left" if panel_label else "center",
+            )
         if panel_label:
+            lbl_y = 1.11 if getattr(ax, "_mw_top_legend", False) else 1.04
             ax.text(
-                -0.12,
-                1.06,
+                -0.06,
+                lbl_y,
                 panel_label,
                 transform=ax.transAxes,
                 fontsize=panel_sz,
                 fontweight="bold",
                 color=t["text"],
                 va="bottom",
-                ha="left",
+                ha="right",
             )
 
     @classmethod
@@ -1125,6 +1150,8 @@ class PublicationPlotterEngine:
 
         dispatch: Dict[str, Callable[..., Dict[str, float]]] = {
             "bar": cls._plot_bar,
+            "grouped_bar": cls._plot_bar,
+            "stacked_bar": cls._plot_stacked_bar,
             "horizontal_bar": cls._plot_horizontal_bar,
             "line": cls._plot_line,
             "area": cls._plot_area,
@@ -1204,11 +1231,28 @@ class PublicationPlotterEngine:
                         ax.text(bx, bv, cls._format_val(bv, cfg.label_fmt), ha="center", va=va, fontsize=7.2, color=t["text"])
             ax.axhline(0.0, color=t["spine"], linewidth=0.85)
             ax.set_xticks(x_idx)
-            ax.set_xticklabels(cats, rotation=22 if len(cats) > 5 else 0, ha="right" if len(cats) > 5 else "center")
+            max_cat_len = max((len(c) for c in cats), default=0)
+            rot = 25 if (len(cats) > 4 or max_cat_len > 11) else 0
+            ax.set_xticklabels(cats, rotation=rot, ha="right" if rot else "center")
             if cfg.show_legend:
-                ax.legend(title=hue_col, frameon=False, fontsize=7.8)
+                leg = ax.legend(
+                    loc="lower center",
+                    bbox_to_anchor=(0.5, 1.01),
+                    ncol=min(len(hues), 4),
+                    frameon=False,
+                    fontsize=7.6,
+                    columnspacing=0.8,
+                    handletextpad=0.35,
+                )
+                if leg is not None and hasattr(leg, "set_in_layout"):
+                    leg.set_in_layout(False)
+                ax._mw_top_legend = True
+            # Add clean top headroom so value labels never touch top edge
+            ymin, ymax = ax.get_ylim()
+            if ymax > 0:
+                ax.set_ylim(ymin, ymax * 1.12)
             ax.set_xlabel(cfg.x_label or x_col)
-            ax.set_ylabel(cfg.y_label or f"{cfg.agg_func.capitalize()}({y_col})")
+            ax.set_ylabel(cfg.y_label or y_col)
             return {c: float(i) for i, c in enumerate(cats)}
 
         agg_data = dataset.aggregate(x_col, y_col, cfg.agg_func)
@@ -1268,7 +1312,57 @@ class PublicationPlotterEngine:
         rot = 25 if (len(cats) > 5 or max_len > 12) else 0
         ax.set_xticklabels(cats, rotation=rot, ha="right" if rot else "center")
         ax.set_xlabel(cfg.x_label or x_col)
-        ax.set_ylabel(cfg.y_label or f"{cfg.agg_func.capitalize()}({y_col})")
+        ax.set_ylabel(cfg.y_label or y_col)
+        ymin, ymax = ax.get_ylim()
+        if ymax > 0 and cfg.show_labels:
+            ax.set_ylim(ymin, ymax * 1.12)
+        return {c: float(i) for i, c in enumerate(cats)}
+
+    # ------------------------------------------------------------------
+    # 1b. Stacked Bar Chart
+    # ------------------------------------------------------------------
+    @classmethod
+    def _plot_stacked_bar(cls, fig: Any, ax: Any, dataset: TabularDataset, cfg: PublicationPlotConfig) -> Dict[str, float]:
+        cls._apply_despine_and_grid(ax, cfg, grid_axis="y")
+        x_col = cfg.x_col or (dataset.columns[0] if dataset.columns else "")
+        y_col = cfg.y_col or (dataset.columns[1] if len(dataset.columns) > 1 else x_col)
+        hue_col = cfg.color_col if (cfg.color_col and cfg.color_col in dataset.columns) else None
+        if not x_col or not hue_col:
+            return cls._plot_bar(fig, ax, dataset, cfg)
+        cats = list(dict.fromkeys(str(v) for v in dataset.get_column_values(x_col) if v is not None))[:20]
+        hues = list(dict.fromkeys(str(v) for v in dataset.get_column_values(hue_col) if v is not None))[:8]
+        if not cats or not hues:
+            return cls._draw_empty_notice(ax, cfg, "No data available for Stacked Bar Chart")
+        colors = cls.get_colors(cfg.palette, len(hues))
+        x_idx = np.arange(len(cats), dtype=float)
+        bottom = np.zeros(len(cats), dtype=float)
+        for h_i, h_val in enumerate(hues):
+            sub = dataset.filter_rows(lambda r, hv=h_val: str(r.get(hue_col)) == hv)
+            agg = sub.aggregate(x_col, y_col, cfg.agg_func)
+            vals = np.array([max(0.0, float(agg.get(c, 0.0))) for c in cats], dtype=float)
+            bars = ax.bar(x_idx, vals, width=0.62, bottom=bottom, color=colors[h_i], alpha=0.92, label=h_val)
+            for b in bars:
+                b.set_gid("mw_bar")
+            bottom = bottom + vals
+        ax.set_xticks(x_idx)
+        max_len = max((len(c) for c in cats), default=0)
+        rot = 25 if (len(cats) > 4 or max_len > 11) else 0
+        ax.set_xticklabels(cats, rotation=rot, ha="right" if rot else "center")
+        if cfg.show_legend:
+            leg = ax.legend(
+                loc="lower center",
+                bbox_to_anchor=(0.5, 1.01),
+                ncol=min(len(hues), 3),
+                frameon=False,
+                fontsize=7.6,
+                columnspacing=0.9,
+                handletextpad=0.4,
+            )
+            if leg is not None and hasattr(leg, "set_in_layout"):
+                leg.set_in_layout(False)
+            ax._mw_top_legend = True
+        ax.set_xlabel(cfg.x_label or x_col)
+        ax.set_ylabel(cfg.y_label or y_col)
         return {c: float(i) for i, c in enumerate(cats)}
 
     # ------------------------------------------------------------------
@@ -3455,9 +3549,38 @@ class PublicationPlotterEngine:
 
                 if suptitle:
                     sup_sz = get_medium_preset(medium_preset).min_title_font_pt if medium_preset else 11.5
-                    fig.suptitle(suptitle, fontsize=sup_sz, fontweight="bold", color=cls.get_theme_tokens(theme)["text"])
+                    sup_wrap = max(36, min(80, int(round((w_in * 72.0) / max(6.0, sup_sz * 0.56)))))
+                    sup_clean = textwrap.fill(str(suptitle).strip(), width=sup_wrap) if "\n" not in str(suptitle) else str(suptitle).strip()
+                    fig.suptitle(sup_clean, fontsize=sup_sz, fontweight="bold", color=cls.get_theme_tokens(theme)["text"], y=0.98)
                 if medium_preset:
                     cls._enforce_medium_preset_floors(fig, medium_preset)
+                try:
+                    if hasattr(fig, "set_layout_engine"):
+                        fig.set_layout_engine("none")
+                    top_rect = 0.87 if suptitle else 0.96
+                    # Figures with auxiliary colorbar axes (e.g. annotated heatmaps) are not
+                    # reliably placed by tight_layout; apply clean deterministic margins instead.
+                    if len(fig.axes) > len(panels):
+                        fig.subplots_adjust(
+                            left=0.11,
+                            right=0.97,
+                            top=0.77 if suptitle else 0.88,
+                            bottom=0.19,
+                            wspace=0.30,
+                            hspace=0.42,
+                        )
+                    else:
+                        fig.tight_layout(rect=(0.01, 0.01, 0.99, top_rect), h_pad=2.0, w_pad=2.2)
+                except Exception as exc:
+                    log_suppressed(_logger, "Multi-panel tight_layout fallback skipped", exc)
+                    fig.subplots_adjust(
+                        left=0.11,
+                        right=0.97,
+                        top=0.77 if suptitle else 0.88,
+                        bottom=0.19,
+                        wspace=0.30,
+                        hspace=0.42,
+                    )
             except Exception:
                 plt.close(fig)
                 raise

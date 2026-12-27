@@ -243,9 +243,16 @@ def _esc(text: Any) -> str:
     return html.escape(_strip_xml_ctrl(text), quote=True)
 
 
+def _strip_inline_md(s: str) -> str:
+    s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+    s = re.sub(r"__([^_]+)__", r"\1", s)
+    s = re.sub(r"`([^`]+)`", r"\1", s)
+    return s.strip()
+
+
 def _split_title_subtitle_metric(raw_line: str) -> Tuple[str, str, str]:
     """Parse optional `Title: Subtitle` or `Title | Subtitle` and trailing `(metric)`/`[metric]`."""
-    text = _strip_xml_ctrl(raw_line).strip()
+    text = _strip_inline_md(_strip_xml_ctrl(raw_line)).strip()
     metric = ""
     m_met = _METRIC_TAIL_RE.match(text)
     if m_met:
@@ -290,6 +297,9 @@ def parse_smartart_outline(text: str) -> List[SmartArtItem]:
     raw = _strip_xml_ctrl(text).replace("\r\n", "\n").replace("\r", "\n")
     items: List[SmartArtItem] = []
     min_top_indent: Optional[int] = None
+    has_bullet_lines = any(
+        re.match(r"^\s*(?:[-*+]|\d+[.)])\s+\S", ln) for ln in raw.splitlines()
+    )
 
     for raw_line in raw.splitlines():
         if not raw_line.strip():
@@ -297,8 +307,13 @@ def parse_smartart_outline(text: str) -> List[SmartArtItem]:
         stripped = raw_line.strip()
         if stripped.startswith("<!--") and stripped.endswith("-->"):
             continue
+        # Skip declarative SmartArt metadata lines such as `@layout: pillar_cards`, `@palette: okabe_ito`, `@label: ...`
+        if re.match(r"^@[a-zA-Z_][a-zA-Z0-9_-]*\s*:", stripped):
+            continue
         if stripped.startswith("#"):
-            # Treat markdown headings in outline as top-level items if no items yet or separate sections
+            # Skip single-# diagram title header when bullet items follow; otherwise treat headings as items
+            if has_bullet_lines and stripped.startswith("# ") and not stripped.startswith("##"):
+                continue
             clean_h = stripped.lstrip("#").strip()
             if clean_h:
                 t, sub, met = _split_title_subtitle_metric(clean_h)
@@ -311,7 +326,7 @@ def parse_smartart_outline(text: str) -> List[SmartArtItem]:
 
         m_bullet = re.match(r"^(?:[-*+]|\d+[.)])\s+(.*)$", content)
         is_bullet = bool(m_bullet)
-        body = m_bullet.group(1).strip() if m_bullet else content.strip()
+        body = _strip_inline_md(m_bullet.group(1).strip() if m_bullet else content.strip())
         if not body:
             continue
 
@@ -1466,7 +1481,7 @@ def _render_pillar_cards(
             entries.append(f"Pillar {i + 1}")
 
         for entry in entries:
-            for wln in _wrap_text(entry, max_bc, max_lines=2):
+            for wln in _wrap_text(entry, max_bc, max_lines=8):
                 if cur_y > top_y + card_h - 14.0:
                     break
                 elems.append(

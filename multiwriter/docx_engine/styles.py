@@ -236,6 +236,41 @@ def setup_document_styles(doc: Document) -> None:
     bib_style.paragraph_format.space_after = Pt(4)
     bib_style.paragraph_format.widow_control = True
 
+    # TOC / LOF / LOT heading (outlineLvl=9 = Body Text so Word never pulls it into TOC)
+    toc_h = _get_or_add_style(doc, "TOC Heading")
+    toc_h.font.name = "Calibri"
+    toc_h.font.size = Pt(18.0)
+    toc_h.font.bold = True
+    toc_h.font.color.rgb = RGBColor(30, 58, 138)
+    toc_h.paragraph_format.space_before = Pt(14)
+    toc_h.paragraph_format.space_after = Pt(6)
+    toc_h.paragraph_format.keep_with_next = True
+    toc_h.paragraph_format.widow_control = True
+    th_pPr = toc_h._element.get_or_add_pPr()
+    th_ol = th_pPr.find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}outlineLvl")
+    if th_ol is None:
+        th_pPr.append(parse_xml(f'<w:outlineLvl {nsdecls("w")} w:val="9"/>'))
+    else:
+        th_ol.set(qn("w:val"), "9")
+
+    # Built-in TOC 1-3 & Table of Figures styles so Word field updates preserve clean typography
+    for toc_name, sz_pt, bold_flag, ind_in in [
+        ("TOC 1", 10.0, True, 0.0),
+        ("TOC 2", 9.5, False, 0.25),
+        ("TOC 3", 9.5, False, 0.50),
+        ("Table of Figures", 9.5, False, 0.0),
+    ]:
+        t_st = _get_or_add_style(doc, toc_name)
+        t_st.font.name = "Calibri"
+        t_st.font.size = Pt(sz_pt)
+        t_st.font.bold = bold_flag
+        t_st.font.color.rgb = RGBColor(30, 58, 138) if bold_flag else RGBColor(31, 41, 55)
+        t_st.paragraph_format.left_indent = Inches(ind_in)
+        t_st.paragraph_format.line_spacing = 1.15
+        t_st.paragraph_format.space_before = Pt(3 if bold_flag else 1.5)
+        t_st.paragraph_format.space_after = Pt(2)
+        t_st.paragraph_format.widow_control = True
+
     # TOC / LOF / LOT entry style
     toc_style = _get_or_add_style(doc, "TOCEntry")
     toc_style.font.name = "Calibri"

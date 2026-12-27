@@ -47,6 +47,7 @@ from PIL import Image
 from multiwriter.docx_engine.styles import (
     add_bookmarks_to_paragraph,
     append_styled_run_or_hyperlink,
+    sanitize_bookmark_name,
     setup_document_styles,
 )
 from multiwriter.docx_engine.page_layout import (
@@ -334,11 +335,11 @@ def _configure_section_footer_for_numbering(
     """Configure unlinked section header/footer and `<w:titlePg/>` according to page-numbering mode."""
     sec.header.is_linked_to_previous = False
     sec.footer.is_linked_to_previous = False
-    sec.first_page_header.is_linked_to_previous = False
-    sec.first_page_footer.is_linked_to_previous = False
 
     if suppress_first_page:
         sec.different_first_page_header_footer = True
+        sec.first_page_header.is_linked_to_previous = False
+        sec.first_page_footer.is_linked_to_previous = False
         _clear_header_or_footer_story(sec.first_page_header)
         _clear_header_or_footer_story(sec.first_page_footer)
     else:
@@ -1664,6 +1665,14 @@ class DocxBuilder:
         target_cols = max(1, target_cols)
         is_wide = force_landscape or (target_cols >= 6)
 
+        # Always include canonical float bookmark (e.g. tab_4_3 -> ref_tab_4_3) alongside LaTeX \label{} keys
+        # so zero-reset LOT PAGEREF links resolve 100% cleanly on open in Microsoft Word.
+        merged_labels: List[str] = list(labels or [])
+        if tab_num:
+            canon_tab_bm = self._canonical_float_bookmark("Table", tab_num)
+            if canon_tab_bm and canon_tab_bm not in merged_labels:
+                merged_labels.append(canon_tab_bm)
+
         if is_wide and not self.is_landscape:
             self.start_landscape()
             format_docx_table(
@@ -1678,7 +1687,7 @@ class DocxBuilder:
                 footnotes=footnotes,
                 tab_num=tab_num,
                 raw_caption=raw_caption,
-                labels=labels,
+                labels=merged_labels or None,
                 bookmark_state=self._bookmark_state,
                 header_row_count=header_row_count,
             )
@@ -1716,7 +1725,7 @@ class DocxBuilder:
                 footnotes=footnotes,
                 tab_num=tab_num,
                 raw_caption=raw_caption,
-                labels=labels,
+                labels=merged_labels or None,
                 bookmark_state=self._bookmark_state,
                 header_row_count=header_row_count,
             )
@@ -2379,8 +2388,13 @@ class DocxBuilder:
             if short_txt:
                 tc_list_id = "F" if eff_seq_label == "Figure" else "T"
                 _append_tc_field(p_cap, f"{eff_seq_label} {eff_seq_num}: {short_txt}", tc_list_id, level=1)
-        if labels:
-            add_bookmarks_to_paragraph(p_cap, labels, self._bookmark_state)
+        bm_labels = list(labels) if labels else []
+        if eff_seq_label in ("Figure", "Table") and eff_seq_num:
+            canon_bm = self._canonical_float_bookmark(eff_seq_label, eff_seq_num)
+            if canon_bm and canon_bm not in bm_labels:
+                bm_labels.append(canon_bm)
+        if bm_labels:
+            add_bookmarks_to_paragraph(p_cap, bm_labels, self._bookmark_state)
         self._has_body_content = True
         self._at_fresh_page = False
 
@@ -2782,33 +2796,203 @@ class DocxBuilder:
             force_landscape=False,
         )
 
+    @staticmethod
+    def _canonical_float_bookmark(kind_label: str, num_str: str) -> str:
+        """Return a deterministic Word bookmark name for a Figure/Table caption (e.g. `fig_2_1`, `tab_c_3`)."""
+        prefix = "fig" if str(kind_label or "").strip().lower().startswith("fig") else "tab"
+        raw = str(num_str or "").strip()
+        raw = re.sub(r"^(?:figure|table|fig\.?|tab\.?)\s*", "", raw, flags=re.IGNORECASE).strip(" :")
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", raw.lower()).strip("_")
+        return f"{prefix}_{slug}" if slug else ""
+
+    @staticmethod
+    def _append_pageref_field(paragraph, bookmark_name: str, cached_page: str, *, font_size_pt: float = 9.5) -> None:
+        """Append a live ISO/IEC 29500 `<w:fldSimple w:instr=" PAGEREF ... \\h ">` field."""
+        bm = _strip_xml_illegal_chars(bookmark_name).strip()
+        if not bm:
+            return
+        fld = OxmlElement("w:fldSimple")
+        fld.set(qn("w:instr"), f" PAGEREF {bm} \\h ")
+        r = OxmlElement("w:r")
+        rPr = OxmlElement("w:rPr")
+        rf = OxmlElement("w:rFonts")
+        rf.set(qn("w:ascii"), "Calibri")
+        rf.set(qn("w:hAnsi"), "Calibri")
+        rf.set(qn("w:cs"), "Calibri")
+        rPr.append(rf)
+        col = OxmlElement("w:color")
+        col.set(qn("w:val"), "475569")
+        rPr.append(col)
+        sz_half = str(int(round(font_size_pt * 2)))
+        sz = OxmlElement("w:sz")
+        sz.set(qn("w:val"), sz_half)
+        rPr.append(sz)
+        szCs = OxmlElement("w:szCs")
+        szCs.set(qn("w:val"), sz_half)
+        rPr.append(szCs)
+        r.append(rPr)
+        t = OxmlElement("w:t")
+        t.text = _strip_xml_illegal_chars(cached_page).strip() or "\u2014"
+        r.append(t)
+        fld.append(r)
+        paragraph._p.append(fld)
+
+    @staticmethod
+    def _append_internal_hyperlink_runs(
+        paragraph,
+        anchor: str,
+        num_prefix: str,
+        title_text: str,
+        *,
+        entry_pt: float = 9.5,
+    ) -> None:
+        """Append a clickable internal `<w:hyperlink w:anchor="...">` for an LOF/LOT row."""
+        hl = OxmlElement("w:hyperlink")
+        hl.set(qn("w:anchor"), anchor)
+        hl.set(qn("w:history"), "1")
+        sz_half = str(int(round(entry_pt * 2)))
+
+        def _make_run(txt: str, *, bold: bool, hex_color: str) -> Any:
+            r = OxmlElement("w:r")
+            rPr = OxmlElement("w:rPr")
+            rf = OxmlElement("w:rFonts")
+            rf.set(qn("w:ascii"), "Calibri")
+            rf.set(qn("w:hAnsi"), "Calibri")
+            rf.set(qn("w:cs"), "Calibri")
+            rPr.append(rf)
+            if bold:
+                rPr.append(OxmlElement("w:b"))
+            c = OxmlElement("w:color")
+            c.set(qn("w:val"), hex_color)
+            rPr.append(c)
+            sz = OxmlElement("w:sz")
+            sz.set(qn("w:val"), sz_half)
+            rPr.append(sz)
+            szCs = OxmlElement("w:szCs")
+            szCs.set(qn("w:val"), sz_half)
+            rPr.append(szCs)
+            u = OxmlElement("w:u")
+            u.set(qn("w:val"), "none")
+            rPr.append(u)
+            r.append(rPr)
+            t = OxmlElement("w:t")
+            if txt and (txt[0].isspace() or txt[-1].isspace()):
+                t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+            t.text = txt
+            r.append(t)
+            return r
+
+        if num_prefix:
+            lbl = num_prefix if num_prefix.endswith(":") else f"{num_prefix}:"
+            hl.append(_make_run(f"{lbl} ", bold=True, hex_color="1E3A8A"))
+        if title_text:
+            hl.append(_make_run(title_text, bold=False, hex_color="1F2937"))
+        paragraph._p.append(hl)
+
     def add_toc_section(
         self,
         title: str,
         entries: List[Dict[str, Any]],
         field_instr: Optional[str] = None,
     ) -> None:
-        """Render Table of Contents / List of Figures / List of Tables with dot-leader tabs and Word fields."""
-        self.add_heading(title, level=1)
+        """Render Table of Contents (Word TOC field) or zero-reset PAGEREF-anchored List of Figures / Tables."""
+        # Use outline-free `TOC Heading` so Word never pulls TOC/LOF/LOT titles into the TOC itself.
+        try:
+            p_head = self.doc.add_paragraph(style="TOC Heading")
+            r_h = p_head.add_run(_strip_xml_illegal_chars(title))
+            r_h.bold = True
+            r_h.font.name = "Calibri"
+            r_h.font.size = Pt(18.0)
+            r_h.font.color.rgb = RGBColor(30, 58, 138)
+            p_head.paragraph_format.keep_with_next = True
+            p_head.paragraph_format.widow_control = True
+        except KeyError:
+            self.add_heading(title, level=1)
         enable_update_fields_on_open(self.doc)
 
         tl = title.lower()
         is_lof = "figure" in tl
         is_lot = ("table" in tl) and ("content" not in tl)
+        is_float_section = (is_lof or is_lot) and field_instr is None
+
+        if is_float_section:
+            # Zero-reset Microsoft Word LOF/LOT: individual `<w:hyperlink>` + right-aligned dot-leader
+            # `<w:tab/>` + live `<w:fldSimple w:instr=" PAGEREF ... \h ">` rows. Microsoft Word's
+            # `<w:updateFields w:val="true"/>` updates every live page number on open without EVER
+            # resetting, wiping, or replacing LOF/LOT entries with headings or "No entries found".
+            if not entries:
+                p = self.doc.add_paragraph(style="TOCEntry")
+                pPr = p._p.get_or_add_pPr()
+                pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+                r_ph = p.add_run("No figures in this section." if is_lof else "No tables in this section.")
+                r_ph.font.name = "Calibri"
+                r_ph.font.size = Pt(10.0)
+                r_ph.italic = True
+                r_ph.font.color.rgb = RGBColor(100, 116, 139)
+                self.add_page_break()
+                return
+
+            printable_width_dxa = self._available_content_width_dxa()
+            kind_lbl = "Figure" if is_lof else "Table"
+            for ent in entries:
+                p = self.doc.add_paragraph(style="TOCEntry")
+                pPr = p._p.get_or_add_pPr()
+                if pPr.find(qn("w:widowControl")) is None:
+                    pPr.append(parse_xml(f'<w:widowControl {nsdecls("w")}/>'))
+                pPr.append(
+                    parse_xml(
+                        f'<w:tabs {nsdecls("w")}>'
+                        f'<w:tab w:val="right" w:leader="dot" w:pos="{printable_width_dxa}"/>'
+                        f"</w:tabs>"
+                    )
+                )
+                p.paragraph_format.left_indent = Inches(0.85)
+                p.paragraph_format.first_line_indent = Inches(-0.85)
+                p.paragraph_format.space_before = Pt(3)
+                p.paragraph_format.space_after = Pt(2)
+
+                num = _strip_xml_illegal_chars(ent.get("number") or "").strip()
+                txt = _strip_xml_illegal_chars(
+                    ent.get("short_caption") or ent.get("title") or ent.get("caption") or ""
+                ).strip()
+                page_str = _strip_xml_illegal_chars(ent.get("page") or "").strip()
+
+                raw_bm = _strip_xml_illegal_chars(ent.get("bookmark") or "").strip()
+                if not raw_bm:
+                    raw_bm = self._canonical_float_bookmark(kind_lbl, num)
+                bm_anchor = sanitize_bookmark_name(raw_bm) if raw_bm else ""
+
+                if bm_anchor:
+                    self._append_internal_hyperlink_runs(p, bm_anchor, num, txt, entry_pt=9.5)
+                    r_tab = p.add_run("\t")
+                    r_tab.font.name = "Calibri"
+                    r_tab.font.size = Pt(9.5)
+                    r_tab.font.color.rgb = RGBColor(148, 163, 184)
+                    self._append_pageref_field(p, bm_anchor, page_str, font_size_pt=9.5)
+                else:
+                    if num:
+                        rn = p.add_run(f"{num}: ")
+                        rn.bold = True
+                        rn.font.name = "Calibri"
+                        rn.font.size = Pt(9.5)
+                        rn.font.color.rgb = RGBColor(30, 58, 138)
+                    rt = p.add_run(txt)
+                    rt.font.name = "Calibri"
+                    rt.font.size = Pt(9.5)
+                    rt.font.color.rgb = RGBColor(31, 41, 55)
+                    if page_str:
+                        r_tab = p.add_run("\t")
+                        r_tab.font.name = "Calibri"
+                        r_tab.font.size = Pt(9.5)
+                        r_pg = p.add_run(page_str)
+                        r_pg.font.name = "Calibri"
+                        r_pg.font.size = Pt(9.5)
+                        r_pg.font.color.rgb = RGBColor(71, 85, 105)
+            self.add_page_break()
+            return
 
         if field_instr is None:
-            if is_lof:
-                if entries and all(ent.get("use_tc_field") is False for ent in entries):
-                    field_instr = 'TOC \\h \\z \\c "Figure"'
-                else:
-                    field_instr = 'TOC \\h \\z \\f F'
-            elif is_lot:
-                if entries and all(ent.get("use_tc_field") is False for ent in entries):
-                    field_instr = 'TOC \\h \\z \\c "Table"'
-                else:
-                    field_instr = 'TOC \\h \\z \\f T'
-            else:
-                field_instr = 'TOC \\o "1-3" \\h \\z \\u'
+            field_instr = 'TOC \\o "1-3" \\h \\z \\u'
 
         if not entries:
             p = self.doc.add_paragraph(style="TOCEntry")

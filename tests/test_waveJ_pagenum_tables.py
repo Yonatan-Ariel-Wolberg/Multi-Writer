@@ -583,7 +583,9 @@ ExomeDepth & 0.89 & 0.85 \\
             self.assertGreaterEqual(len(dot_tabs), 3, "Expected right-aligned dot-leader tabs on TOC/LOF/LOT entries")
 
             # 2. Verify TC field markers (hidden vanished) for both Figure (\f F) and Table (\f T)
+            # AND zero-reset PAGEREF-anchored LOF/LOT (no self-resetting outer TOC \f F / \f T wrapper!)
             instr_texts = [el.text or "" for el in root.findall(f".//{W_NS}instrText")]
+            fld_simple_instrs = [el.attrib.get(f"{W_NS}instr", "") for el in root.findall(f".//{W_NS}fldSimple")]
             self.assertTrue(
                 any('TC "' in s and "\\f F" in s and "Multi-Caller Pipeline Architecture" in s for s in instr_texts),
                 f"Expected Figure TC marker in {instr_texts}",
@@ -592,8 +594,10 @@ ExomeDepth & 0.89 & 0.85 \\
                 any('TC "' in s and "\\f T" in s and "Cohort CNV Accuracy Summary" in s for s in instr_texts),
                 f"Expected Table TC marker in {instr_texts}",
             )
-            self.assertTrue(any("\\f F" in s and "TOC" in s for s in instr_texts))
-            self.assertTrue(any("\\f T" in s and "TOC" in s for s in instr_texts))
+            self.assertFalse(any("\\f F" in s and "TOC" in s for s in instr_texts), "LOF must not use Word-resetting TOC \\f F")
+            self.assertFalse(any("\\f T" in s and "TOC" in s for s in instr_texts), "LOT must not use Word-resetting TOC \\f T")
+            self.assertTrue(any("PAGEREF" in s and "fig_1_1" in s for s in fld_simple_instrs), f"Missing LOF PAGEREF in {fld_simple_instrs}")
+            self.assertTrue(any("PAGEREF" in s and "tab_1_1" in s for s in fld_simple_instrs), f"Missing LOT PAGEREF in {fld_simple_instrs}")
 
             # 3. Verify LOF/LOT paragraphs (those carrying dot-leader tabs) NEVER contain the long body caption tails
             for p in root.findall(f".//{W_NS}p"):

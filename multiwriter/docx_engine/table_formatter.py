@@ -139,15 +139,19 @@ def append_seq_caption_prefix(
         paragraph._p.append(r_el)
 
     _add_styled_caption_run(f"{seq_clean} ")
-    if "." in num_clean:
+    has_ch_prefix = "." in num_clean
+    if has_ch_prefix:
         ch_prefix, seq_val = num_clean.rsplit(".", 1)
         _add_styled_caption_run(f"{ch_prefix}.")
     else:
         seq_val = num_clean or "1"
 
     seq_tok = f'"{seq_clean.replace(chr(34), "")}"' if any(ch.isspace() for ch in seq_clean) else seq_clean
+    # Pin chapter-scoped sequence counters via `\r <n>` so Microsoft Word's
+    # `<w:updateFields w:val="true"/>` never drifts Figure 3.1 -> Figure 3.3 on open.
+    seq_reset = f" \\r {seq_val}" if (has_ch_prefix and seq_val.isdigit()) else ""
     _append_fld_char("begin")
-    _append_instr(f"SEQ {seq_tok} \\* ARABIC")
+    _append_instr(f"SEQ {seq_tok} \\* ARABIC{seq_reset}")
     _append_fld_char("separate")
     _add_styled_caption_run(seq_val)
     _append_fld_char("end")

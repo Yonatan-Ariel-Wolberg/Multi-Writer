@@ -1278,6 +1278,16 @@ def _render_flowchart_svg(ast: _FlowchartAST, theme: str, uid: str) -> str:
         l_gap = 68.0 if has_labeled_edge else (52.0 if container_id is not None else 58.0)
         s_gap = 30.0 if container_id is not None else 38.0
         cw, ch = _sugiyama_layout(items, projected_edges, direction=direction, layer_gap=l_gap, sibling_gap=s_gap)
+        # Prevent unreadable panoramic ribbons (>3.6:1 aspect) on large top-level LR flowcharts
+        # (e.g. 6-phase bioinformatics pipelines) by reflowing root containers top-to-bottom while
+        # keeping internal subgraphs horizontal!
+        if (
+            container_id is None
+            and (direction or "TD").upper() in ("LR", "RL")
+            and len(items) >= 4
+            and cw / max(ch, 1.0) > 3.6
+        ):
+            cw, ch = _sugiyama_layout(items, projected_edges, direction="TD", layer_gap=52.0, sibling_gap=32.0)
 
         for it in items:
             rel_pos[it.id] = (it.x, it.y)
@@ -1426,7 +1436,10 @@ def _render_flowchart_svg(ast: _FlowchartAST, theme: str, uid: str) -> str:
         else:
             dx = cx2 - cx1
             dy = cy2 - cy1
-            if not is_horiz_global:
+            # When top-level LR subgraphs reflow vertically (TD), route clearly vertical edges
+            # cleanly from bottom-center to top-center instead of looping backward out the top.
+            vert_separated = (y2 >= y1 + h1 + 8.0) or (y1 >= y2 + h2 + 8.0)
+            if (not is_horiz_global) or vert_separated:
                 if abs(dy) >= 16.0:
                     if dy > 0:
                         sx = cx1 + o_frac * min(w1 * 0.55, 64.0)
