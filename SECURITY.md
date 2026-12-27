@@ -8,8 +8,8 @@
 
 | Version | Supported | Security & Supply-Chain Controls |
 |---|---|---|
-| **1.3.x** | :white_check_mark: Active | Fail-closed SHA-256 installers, ClamAV release gate, SLSA Build Provenance, SPDX 2.3 SBOM, LGPLv3 `PySide6`, pure Apache-2.0 `smollm2:1.7b` |
-| `< 1.3.0` | :x: End of Life | Upgrade to `v1.3.0` or newer |
+| **1.4.x** | :white_check_mark: Active | Fail-closed SHA-256 installers (`--source` / `-FromSource` explicit opt-in), pinned & SHA-256-verified Ollama bundle, component-level ClamAV release gate (`--alert-exceeds-max=yes`), SLSA Build Provenance, accurate SPDX 2.3 SBOM, LGPLv3 `PySide6`, pure Apache-2.0 `smollm2:1.7b`, Dependabot (`.github/dependabot.yml`) |
+| `< 1.4.0` | :x: End of Life | Upgrade to `v1.4.0` or newer |
 
 ---
 
@@ -142,10 +142,10 @@ for pkg in sbom["packages"]:
 ```
 
 ### F. Local ClamAV Malware Scan Verification
-CI scans every release archive and installer with fresh ClamAV signatures before publishing `SHA256SUMS.txt`. You can independently re-scan any downloaded file locally:
+CI unpacks and scans every release payload across all platforms with fresh ClamAV signatures and `--alert-exceeds-max=yes` before publishing `SHA256SUMS.txt` so large Offline-AI bundles (~1.25 GB) are never silently skipped. You can independently re-scan any downloaded file locally:
 ```bash
 freshclam
-clamscan --infected --max-filesize=500M --max-scansize=500M Multi-Writer-Linux.tar.gz
+clamscan --infected --alert-exceeds-max=yes --max-filesize=4000M --max-scansize=4000M Multi-Writer-Linux.tar.gz
 ```
 
 ---
@@ -154,9 +154,9 @@ clamscan --infected --max-filesize=500M --max-scansize=500M Multi-Writer-Linux.t
 
 Maintainers enforce the following GitHub repository security controls alongside automated CI (`.github/workflows/ci.yml`) and hardened release pipelines (`.github/workflows/build-release.yml`):
 
-- [x] **GitHub Immutable Releases:** Enable *Immutable Releases* in Repository Settings → General → Releases so published `v*` tags, binary installers, `Multi-Writer-sbom.spdx.json`, and `SHA256SUMS.txt` cannot be silently edited or replaced after publication.
+- [x] **GitHub Immutable Releases:** Enable *Immutable Releases* in Repository Settings → General → Releases and enforce the `prepare-release` immutability guard in `.github/workflows/build-release.yml` so published `v*` tags, binary installers, `Multi-Writer-sbom.spdx.json`, and `SHA256SUMS.txt` cannot be silently edited or replaced after publication (`allow_overwrite_prerelease` applies strictly to `-rc`/`-beta`/`-alpha` tags).
 - [x] **Signed Commits & Tags:** Sign release commits and annotated `v*` tags using GPG or SSH commit signing (`git config commit.gpgsign true`, `git config tag.gpgSign true`) and require verified signatures in branch/tag rulesets.
 - [x] **Branch Protection Ruleset (`main`):** Require pull requests, passing status checks (`unit-and-parity-matrix`, `pyside6-gui-smoke`, `performance-and-memory-gate`, `security-sast-and-audit`), `.github/CODEOWNERS` approval, linear history, and disallow force-pushes/deletions.
 - [x] **Tag Protection Ruleset (`v*`):** Restrict creation of `v*` release tags strictly to repository administrators and block tag deletion or force-updates.
 - [x] **Least-Privilege Workflows:** Top-level `permissions: contents: read` on all workflows; elevate `contents: write`, `id-token: write`, and `attestations: write` strictly on trusted release/attestation jobs; zero Actions artifact storage leakage.
-- [x] **Automated SAST, Dependency & Secret Scanning:** Enable GitHub Secret Scanning + Push Protection, Dependabot Security Updates, and CI `bandit` SAST + `pip-audit` CVE auditing on every push and pull request.
+- [x] **Automated SAST, Dependency & Secret Scanning:** Enable GitHub Secret Scanning + Push Protection, Dependabot Security Updates (`.github/dependabot.yml` weekly `pip` + `github-actions`), and CI `bandit` SAST (`multi_writer`, `multiwriter`, `scripts`, `installer_gui.py`) + `pip-audit` CVE auditing (`PySide6`/`plotly` + `requirements.lock`) on every push and pull request.

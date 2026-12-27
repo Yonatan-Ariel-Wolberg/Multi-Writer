@@ -1,16 +1,31 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Multi-Writer Automated One-Line Installer (macOS & Linux, Rootless, Fail-Closed)
-# Usage:
-#   curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash
-# Optional flags:
-#   --source          Explicitly install from GitHub source into an isolated .venv
-#                     (required for Intel macOS x86_64 or Linux aarch64/ARM64)
-#   --prefix <dir>    Custom rootless per-user installation directory
-#   --no-shortcuts    Skip Desktop and Applications menu shortcut creation
-#   --dry-run         Print exact planned actions without downloading or modifying disk
-#   --skip-checksum   Bypass mandatory fail-closed SHA256SUMS.txt verification
-#                     (NOT recommended)
+# Multi-Writer — HealthBeacon: Rootless Fail-Closed macOS & Linux Installer
+# ==============================================================================
+# Script:       install.sh (byte-identical mirror: docs/install.sh)
+# Layer / Role: Packaging & Setup — HealthBeacon Automated Installer
+# License:      MIT — Commercial-Safe, Rootless Open Source
+# Dependencies: bash, curl, tar, sha256sum / shasum; optional python3 (>= 3.9)
+#
+# Purpose:
+#   Downloads, verifies, and installs Multi-Writer into per-user space on macOS
+#   and Linux, optionally building from source into an isolated `.venv`:
+#     curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash
+#
+# Security & Rootless Invariants:
+#   - 100% rootless per-user installation (`~/Applications`,
+#     `~/.local/share/multi-writer`, `~/.local/bin`); never requires elevated
+#     administrator privileges or writes outside `$HOME` / custom `--prefix`.
+#   - Fail-closed SHA-256 verification against `SHA256SUMS.txt` prior to
+#     extracting any release archive (override requires explicit `--skip-checksum`).
+#   - Rejects unsafe control characters, root/home prefixes, and architecture
+#     mismatches before mutating disk; `--dry-run` performs zero disk writes.
+#
+# Key Exports / Entrypoints:
+#   - CLI flags: `--source`, `--prefix <dir>`, `--no-shortcuts`, `--dry-run`,
+#                `--skip-checksum`, `-h|--help`
+#   - Shell helpers: `shell_quote_single`, `escape_desktop_arg`,
+#                    `verify_checksum`, `check_binary_arch_compat`
 # ==============================================================================
 set -euo pipefail
 
@@ -27,10 +42,12 @@ DRY_RUN=0
 NO_SHORTCUTS=0
 CUSTOM_PREFIX=""
 
+# POSIX single-quote escaping: protects custom paths against shell metacharacter injection.
 shell_quote_single() {
     printf "'%s'" "${1//\'/\'\\\'\'}"
 }
 
+# Freedesktop .desktop Exec= argument quoting (escapes \, ", $, and backticks).
 escape_desktop_arg() {
     local s="$1"
     s="${s//\\/\\\\}"
@@ -90,7 +107,7 @@ while [ "$#" -gt 0 ]; do
         -h|--help)
             echo "Multi-Writer Automated Installer (Rootless, Fail-Closed SHA-256)"
             echo "Usage: install.sh [--source] [--prefix <dir>] [--no-shortcuts] [--dry-run] [--skip-checksum]"
-            echo "  --source          Explicitly install from source into an isolated .venv (required on Intel Mac x86_64 or Linux ARM64/aarch64)."
+            echo "  --source          Explicitly install from source into an isolated .venv (required on Linux ARM64/aarch64 or unsupported architectures)."
             echo "  --prefix <dir>    Install into a custom per-user directory (rootless)."
             echo "  --no-shortcuts    Skip Desktop & Applications shortcut creation."
             echo "  --dry-run         Preview exact install actions without modifying disk or downloading."
@@ -113,6 +130,8 @@ trap cleanup EXIT
 
 UNINSTALL_URL="https://yonatan-ariel-wolberg.github.io/Multi-Writer/uninstall.sh"
 
+# Fail-closed SHA-256 verifier: refuses extraction if SHA256SUMS.txt is unreachable,
+# lacks a 64-hex digest for the artifact, lacks a local hasher, or mismatches.
 verify_checksum() {
     local file_path="$1"
     local artifact_name="$2"
@@ -165,8 +184,8 @@ check_binary_arch_compat() {
     local os_name="$1"
     local arch_name="$2"
     if [ "$os_name" = "Darwin" ]; then
-        if [ "$arch_name" != "arm64" ]; then
-            echo -e "${RED}ERROR: Prebuilt macOS binary (Multi-Writer-macOS.zip) targets Apple Silicon (arm64) only; detected host architecture '${arch_name}'.${NC}" >&2
+        if [ "$arch_name" != "arm64" ] && [ "$arch_name" != "x86_64" ]; then
+            echo -e "${RED}ERROR: Prebuilt macOS binaries target Apple Silicon (arm64) or Intel (x86_64) only; detected host architecture '${arch_name}'.${NC}" >&2
             echo -e "${YELLOW}Refusing to download an incompatible binary. Re-run explicitly with '--source' to install in an isolated Python .venv:${NC}" >&2
             echo -e "  ${CYAN}curl -fsSL https://yonatan-ariel-wolberg.github.io/Multi-Writer/install.sh | bash -s -- --source${NC}" >&2
             exit 1
@@ -295,7 +314,7 @@ if [ "$OS" = "Darwin" ]; then
             prepare_git_clone_target "$DEST_DIR"
             git clone "https://github.com/${REPO}.git" "$DEST_DIR"
         else
-            (cd "$DEST_DIR" && git pull --ff-only)
+            (cd "$DEST_DIR" && if git symbolic-ref -q HEAD >/dev/null 2>&1; then git pull --ff-only; else echo "Detached HEAD checkout preserved at $(git rev-parse --short HEAD)."; fi)
         fi
         python3 -m venv "$DEST_DIR/.venv"
         "$DEST_DIR/.venv/bin/pip" install --upgrade pip
@@ -320,7 +339,11 @@ EOF
     else
         check_binary_arch_compat "$OS" "$ARCH"
 
-        ARTIFACT="Multi-Writer-macOS.zip"
+        if [ "$ARCH" = "x86_64" ]; then
+            ARTIFACT="Multi-Writer-macOS-Intel.zip"
+        else
+            ARTIFACT="Multi-Writer-macOS.zip"
+        fi
         RELEASE_URL="https://github.com/${REPO}/releases/latest/download/${ARTIFACT}"
         TMP_ZIP="$TMP_DIR/${ARTIFACT}"
 
@@ -371,7 +394,7 @@ elif [ "$OS" = "Linux" ]; then
             prepare_git_clone_target "$INSTALL_DIR"
             git clone "https://github.com/${REPO}.git" "$INSTALL_DIR"
         else
-            (cd "$INSTALL_DIR" && git pull --ff-only)
+            (cd "$INSTALL_DIR" && if git symbolic-ref -q HEAD >/dev/null 2>&1; then git pull --ff-only; else echo "Detached HEAD checkout preserved at $(git rev-parse --short HEAD)."; fi)
         fi
         python3 -m venv "$INSTALL_DIR/.venv"
         "$INSTALL_DIR/.venv/bin/pip" install --upgrade pip
