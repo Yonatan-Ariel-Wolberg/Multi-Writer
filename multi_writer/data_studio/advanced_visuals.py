@@ -1583,6 +1583,8 @@ def _render_multipanel(fig: Any, spec: Dict[str, Any]) -> None:
     shared_leg = list(spec.get("shared_legend") or [])
     sleg_pos = str(spec.get("shared_legend_pos") or "top").strip().lower()
     has_foot = bool(str(spec.get("footnote") or spec.get("caption") or "").strip())
+    foot_str = str(spec.get("footnote") or spec.get("caption") or "").strip()
+    foot_lines = foot_str.count("\n") + 1 if foot_str else 0
     top_row_has_top_leg = any(
         r0 == 0 and str(p.get("legend_position") or "").strip().lower() == "top"
         for p, (r0, _, _, _) in zip(panels_raw, placements)
@@ -1594,7 +1596,7 @@ def _render_multipanel(fig: Any, spec: Dict[str, Any]) -> None:
     top_m = 0.94 - (0.055 if has_title else 0.0) - (0.085 if (shared_leg and sleg_pos == "top") else 0.0)
     if top_row_has_top_leg and not has_title and not (shared_leg and sleg_pos == "top"):
         top_m = min(top_m, 0.88)
-    bot_m = 0.06 + (0.075 if (shared_leg and sleg_pos == "bottom") else 0.0) + (0.04 if has_foot else 0.0)
+    bot_m = 0.06 + (0.075 if (shared_leg and sleg_pos == "bottom") else 0.0) + (0.042 + 0.022 * max(0, foot_lines - 1) if has_foot else 0.0)
     eff_hspace = float(spec.get("hspace", 0.42))
     if nrows > 1 and (lower_row_has_top_leg or any("\n" in str(p.get("title") or "") for p in panels_raw)):
         eff_hspace = max(eff_hspace, 0.50)
@@ -1644,11 +1646,23 @@ def _render_multipanel(fig: Any, spec: Dict[str, Any]) -> None:
         loc_leg = "upper center" if sleg_pos == "top" else "lower center"
         fig.legend(handles=leg_handles, loc=loc_leg, bbox_to_anchor=(0.5, y_leg), ncol=min(4, len(leg_handles)), frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.5)
     if has_foot:
-        fig.text(0.02, 0.008, str(spec.get("footnote") or spec.get("caption")).strip(), fontsize=7.8, style="italic", color="#475569", ha="left", va="bottom")
+        f_txt = str(spec.get("footnote") or spec.get("caption")).strip()
+        max_fl = max((len(ln) for ln in f_txt.splitlines()), default=0)
+        f_fs = 6.7 if max_fl > 135 else (7.2 if max_fl > 105 else 7.7)
+        fig.text(0.02, 0.008, f_txt, fontsize=f_fs, style="italic", color="#475569", ha="left", va="bottom", linespacing=1.22)
 
 
 def inject_svg_accessibility(svg_text: str, spec: Dict[str, Any]) -> str:
     """Inject ARIA role='img', aria-labelledby, <title>, and <desc> into exported SVG XML."""
+    # Strip Matplotlib's benign W3C SVG 1.1 DOCTYPE prolog so strict XXE-hardened OOXML
+    # consumers (e.g. svg_vector.embed_svg_blip_in_docx_run) accept the exported vector SVG natively.
+    svg_text = re.sub(
+        r"<!DOCTYPE\s+svg\s+PUBLIC\s+\"-//W3C//DTD\s+SVG\s+[\d.]+//EN\"\s+\"https?://www\.w3\.org/Graphics/SVG/[\d.]+/DTD/svg\d+\.dtd\">\s*",
+        "",
+        svg_text,
+        count=1,
+        flags=re.IGNORECASE,
+    )
     if 'role="img"' in svg_text and "<title " in svg_text:
         return svg_text
     kind = str(spec.get("kind") or spec.get("chart_type") or "chart").strip()
