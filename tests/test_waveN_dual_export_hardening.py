@@ -300,7 +300,7 @@ class TestWaveNDualEngineAndDocxEngine(unittest.TestCase):
             [("Cohort A", 1, 2), ("Recall", 1, 1), ("0.95", 1, 1)],
             [("", 1, 1), ("Precision", 1, 1), ("0.93", 1, 1)],
             {"is_panel": True, "text": "Panel B: Validation", "span": 3},
-            [("Cohort B", 1, 1), ("F1", 1, 1), ("0.94", 1, 1)],
+            {"is_highlighted": True, "cells": [("Cohort B", 1, 1), ("F1", 1, 1), ("0.94", 1, 1)]},
         ]
         format_docx_table(doc, "Multirow table", rows, header_row_count=1)
         self.assertEqual(len(doc.tables), 1)
