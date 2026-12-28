@@ -118,6 +118,60 @@ class TestGranularFrontmatterSplit(unittest.TestCase):
                 nom_xml = zf.read("word/document.xml").decode("utf-8", errors="replace")
             self.assertIn("Copy Number Variation", nom_xml)
 
+    def test_negative_setcounter_zero_indexed_appendix_and_equations(self) -> None:
+        """Verify \\setcounter{table}{-1}/\\setcounter{figure}{-1} yield A.0 labels/captions and lossless OMML equations."""
+        png_1x1 = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\xd7c\xf8\xcf\xc0"
+            b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        main_tex = (
+            "\\documentclass[11pt,a4paper]{report}\n"
+            "\\begin{document}\n"
+            "\\chapter{Methods}\\label{ch:meth}\n"
+            "See Table~\\ref{tab:a0}, Figure~\\ref{fig:a0}, and Eq.~\\eqref{eq:sub}.\n"
+            "\\begin{subequations}\n"
+            "\\label{eq:sub}\n"
+            "\\begin{align}\n"
+            "\\text{Recall} &= \\frac{\\text{TP}}{\\text{TP} + \\text{FN}} \\\\[0.35em]\n"
+            "N_{\\text{events}} &= \\left\\lceil \\frac{\\bigl(a + b\\bigr)^2}{c} \\right\\rceil = \\mathbf{66\\text{ truth events}}\n"
+            "\\end{align}\n"
+            "\\end{subequations}\n"
+            "\\appendix\n"
+            "\\chapter{Supplementary Benchmarks}\\label{app:bench}\n"
+            "\\setcounter{figure}{-1}\n"
+            "\\setcounter{table}{-1}\n"
+            "\\begin{table}\\caption[Master overview]{Master overview table.}\\label{tab:a0}\n"
+            "\\begin{tabular}{ll}\\toprule Key & Val \\\\\\midrule A & 1 \\\\\\bottomrule\\end{tabular}\n"
+            "\\end{table}\n"
+            "\\begin{figure}\\includegraphics{images/logo.png}"
+            "\\caption[Master fig]{Master overview figure.}\\label{fig:a0}\\end{figure}\n"
+            "\\begin{table}\\caption[Second table]{Second table.}\\label{tab:a1}\n"
+            "\\begin{tabular}{ll}\\toprule Key & Val \\\\\\midrule B & 2 \\\\\\bottomrule\\end{tabular}\n"
+            "\\end{table}\n"
+            "\\end{document}\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="mw_neg_cnt_") as tmp:
+            zpath = os.path.join(tmp, "thesis.zip")
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("main.tex", main_tex)
+                zf.writestr("images/logo.png", png_1x1)
+            out_docx = os.path.join(tmp, "out.docx")
+            compile_overleaf_docx(source_path=zpath, output_docx=out_docx)
+            with zipfile.ZipFile(out_docx) as zf:
+                doc_xml = zf.read("word/document.xml").decode("utf-8", errors="replace")
+            plain = re.sub(r"<[^>]+>", "", doc_xml)
+            plain_norm = plain.replace("\u00a0", " ")
+            self.assertIn("Table A.0", plain_norm)
+            self.assertIn("Figure A.0", plain_norm)
+            self.assertIn("Table A.1", plain_norm)
+            self.assertIn("See Table A.0, Figure A.0, and Eq. (1.1).", plain_norm)
+            self.assertIn("(1.1a)", plain_norm)
+            self.assertIn("(1.1b)", plain_norm)
+            self.assertIn("<m:oMathPara", doc_xml)
+            for leaked in ("bigl", "bigr", "lceil", "rceil", "\\text"):
+                self.assertNotIn(leaked, plain_norm)
+
 
 if __name__ == "__main__":
     unittest.main()

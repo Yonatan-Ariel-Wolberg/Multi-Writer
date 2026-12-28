@@ -2410,14 +2410,15 @@ def compile_overleaf_docx(
 
             elif t == "setcounter":
                 cnt = el.get("counter")
-                val = max(0, int(el.get("value", 0)))
+                raw_val = int(el.get("value", 0))
                 if cnt == "figure":
-                    fig_idx = val
+                    fig_idx = raw_val
                 elif cnt == "table":
-                    tab_idx = val
+                    tab_idx = raw_val
                 elif cnt == "equation":
-                    eq_idx = val
+                    eq_idx = raw_val
                 elif cnt == "chapter":
+                    val = max(0, raw_val)
                     if is_appendix:
                         app_idx = val
                     else:

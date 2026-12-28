@@ -794,7 +794,7 @@ def build_ast_metadata(
 
         if m.group(1):  # \setcounter
             cnt_name = m.group(1)
-            cnt_val = max(0, int(m.group(2)))
+            cnt_val = int(m.group(2))
             if cnt_name == "figure":
                 fig_idx = cnt_val
             elif cnt_name == "table":

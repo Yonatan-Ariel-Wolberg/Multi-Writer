@@ -207,6 +207,45 @@ def _render_pdf_page_to_png(pdf_path: str, cache_dir: str, page: int = 1, dpi: i
     return None
 
 
+def _discover_pdf_svg_converter() -> Tuple[Optional[str], Optional[str]]:
+    """Locate an optional PDF-to-SVG vector converter (`pdftocairo`, `pdf2svg`, or `mutool`)."""
+    path_env = os.environ.get("PATH", "")
+    if not path_env:
+        return None, None
+    for cand in ("pdftocairo", "pdf2svg", "mutool"):
+        found = shutil.which(cand, path=path_env)
+        if found:
+            return cand, found
+    return None, None
+
+
+def _render_pdf_page_to_svg(pdf_path: str, cache_dir: str, page: int = 1) -> Optional[str]:
+    """Convert a single PDF page to a native SVG file when `pdftocairo`, `pdf2svg`, or `mutool` is installed."""
+    if not os.path.isfile(pdf_path):
+        return None
+    conv_name, conv_bin = _discover_pdf_svg_converter()
+    if not conv_name or not conv_bin:
+        return None
+    os.makedirs(cache_dir, exist_ok=True)
+    key = hashlib.sha256(f"{os.path.abspath(pdf_path)}|{page}|svg|{os.path.getmtime(pdf_path)}".encode()).hexdigest()[:16]
+    out_svg = os.path.join(cache_dir, f"fig_{key}_p{page}.svg")
+    if os.path.isfile(out_svg) and os.path.getsize(out_svg) > 64:
+        return out_svg
+    try:
+        if conv_name == "pdftocairo":
+            cmd = [conv_bin, "-svg", "-f", str(page), "-l", str(page), pdf_path, out_svg]
+        elif conv_name == "pdf2svg":
+            cmd = [conv_bin, pdf_path, out_svg, str(page)]
+        else:  # mutool
+            cmd = [conv_bin, "draw", "-F", "svg", "-o", out_svg, pdf_path, str(page)]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        if res.returncode == 0 and os.path.isfile(out_svg) and os.path.getsize(out_svg) > 64:
+            return out_svg
+    except Exception as exc:
+        log_suppressed(_logger, f"PDF-to-SVG vector conversion via {conv_name} failed for {pdf_path!r}", exc)
+    return None
+
+
 # OOXML complex field helpers: begin (w:dirty="true") -> instrText -> separate -> cached text -> end
 def _append_fld_char(paragraph, fld_type: str, dirty: bool = False) -> None:
     r_el = OxmlElement("w:r")
@@ -1077,6 +1116,10 @@ class DocxBuilder:
                             log_suppressed(_logger, f"Failed checking PDF page count for {cand!r}", exc)
                     if is_single_page_pdf:
                         _record_sibling_svg(cand, rendered)
+                    if os.path.abspath(rendered) not in self._svg_sibling_map:
+                        conv_svg = _render_pdf_page_to_svg(cand, self._cache_tmp.name, page=page_num)
+                        if conv_svg:
+                            self._svg_sibling_map[os.path.abspath(rendered)] = os.path.abspath(conv_svg)
                     return rendered
                 continue
             _record_sibling_svg(cand, cand)
