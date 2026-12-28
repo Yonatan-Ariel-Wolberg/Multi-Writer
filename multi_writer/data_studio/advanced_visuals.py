@@ -549,11 +549,13 @@ def apply_universal_plot_layers(
             if axis_r == "x":
                 ax.axvspan(lo_r, hi_r, color=col, alpha=alpha, zorder=0)
                 if lbl:
-                    ax.text(0.5 * (lo_r + hi_r), ax.get_ylim()[1], lbl, ha="center", va="top", fontsize=8.5, fontweight="bold", color=col)
+                    lcol = str(reg.get("label_color") or ("#475569" if col.upper() in ("#E2E8F0", "#F1F5F9", "#ECFDF5", "#FEF9C3") else col))
+                    ax.text(0.5 * (lo_r + hi_r), ax.get_ylim()[1] - 0.02 * (ax.get_ylim()[1] - ax.get_ylim()[0]), lbl, ha="center", va="top", fontsize=8.2, fontweight="bold", color=lcol, zorder=5)
             else:
                 ax.axhspan(lo_r, hi_r, color=col, alpha=alpha, zorder=0)
                 if lbl:
-                    ax.text(ax.get_xlim()[1], hi_r, f" {lbl}", ha="right", va="top", fontsize=8.5, fontweight="bold", color=col)
+                    lcol = str(reg.get("label_color") or ("#475569" if col.upper() in ("#E2E8F0", "#F1F5F9", "#ECFDF5", "#FEF9C3") else col))
+                    ax.text(ax.get_xlim()[1], hi_r, f" {lbl}", ha="right", va="top", fontsize=8.2, fontweight="bold", color=lcol, zorder=5)
 
         # Confidence bands
         for bi, band in enumerate(list(spec.get("confidence_bands") or [])):
@@ -637,24 +639,26 @@ def apply_universal_plot_layers(
             lbl = str(ref.get("label") or "").strip()
             in_leg = bool(ref.get("in_legend", False))
             leg_lbl = lbl if in_leg else None
+            ref_pill = {"boxstyle": "round,pad=0.18", "facecolor": "#FFFFFF", "edgecolor": "none", "alpha": 0.88}
             if ax_r in ("diag", "diagonal", "identity"):
                 sl = float(ref.get("slope", 1.0))
                 ic = float(ref.get("intercept", 0.0))
                 xd = np.linspace(xlo_ax, xhi_ax, 20)
                 ax.plot(xd, sl * xd + ic, color=col, linestyle=ls, linewidth=lw, label=leg_lbl, zorder=3)
                 if lbl and not in_leg:
-                    ax.text(xhi_ax, sl * xhi_ax + ic, f" {lbl}", ha="right", va="bottom", fontsize=8.0, fontweight="bold", color=col)
+                    ax.text(xhi_ax, sl * xhi_ax + ic, f" {lbl}", ha="right", va="bottom", fontsize=7.8, fontweight="bold", color=col, bbox=ref_pill, zorder=6)
             elif ax_r == "x":
                 xv = float(ref.get("value", 0.0))
                 ax.axvline(xv, color=col, linestyle=ls, linewidth=lw, label=leg_lbl, zorder=3)
                 if lbl and not in_leg:
                     va_r = "top" if not ax.yaxis_inverted() else "bottom"
-                    ax.text(xv, yhi_ax, f" {lbl}", ha="left", va=va_r, fontsize=8.0, fontweight="bold", color=col)
+                    y_txt = yhi_ax - 0.03 * (yhi_ax - ylo_ax) if not ax.yaxis_inverted() else yhi_ax + 0.03 * (ylo_ax - yhi_ax)
+                    ax.text(xv + 0.01 * (xhi_ax - xlo_ax), y_txt, lbl, ha="left", va=va_r, fontsize=7.8, fontweight="bold", color=col, bbox=ref_pill, zorder=6)
             else:
                 yv = float(ref.get("value", 0.0))
                 ax.axhline(yv, color=col, linestyle=ls, linewidth=lw, label=leg_lbl, zorder=3)
                 if lbl and not in_leg:
-                    ax.text(xhi_ax, yv, f"{lbl} ", ha="right", va="bottom", fontsize=8.0, fontweight="bold", color=col)
+                    ax.text(xhi_ax - 0.01 * (xhi_ax - xlo_ax), yv, lbl, ha="right", va="bottom", fontsize=7.8, fontweight="bold", color=col, bbox=ref_pill, zorder=6)
 
         # Significance brackets
         for bi, br in enumerate(list(spec.get("significance_brackets") or [])):
@@ -840,7 +844,16 @@ def apply_universal_plot_layers(
                 kw_leg["edgecolor"] = "#CBD5E1"
                 kw_leg["framealpha"] = 0.92
             if lpos == "top":
-                ax.legend(handles, labels_leg, loc="lower center", bbox_to_anchor=(0.5, 1.015), ncol=lncol or min(4, len(handles)), **kw_leg)
+                eff_ncol = lncol or min(4, len(handles))
+                # Shrink ncol if labels are very long so top legend wraps cleanly instead of clipping horizontally
+                tot_ch = sum(len(str(lb)) + 5 for lb in labels_leg)
+                if not lncol and tot_ch > 90 and len(handles) >= 3:
+                    eff_ncol = min(2, len(handles))
+                n_leg_rows = max(1, math.ceil(len(handles) / max(1, eff_ncol)))
+                ax.legend(handles, labels_leg, loc="lower center", bbox_to_anchor=(0.5, 1.015), ncol=eff_ncol, **kw_leg)
+                cur_title = ax.get_title()
+                if cur_title:
+                    ax.set_title(cur_title, fontsize=10.2 if is_multipanel else 11.5, fontweight="bold", pad=12 + 16 * n_leg_rows, loc=str(spec.get("title_loc") or "center"))
             elif lpos == "bottom":
                 ax.legend(handles, labels_leg, loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=lncol or min(4, len(handles)), **kw_leg)
             elif lpos == "right":
@@ -865,7 +878,8 @@ def apply_universal_plot_layers(
             ax.set_title(subtitle, fontsize=9.2, color="#475569", fontweight="normal", pad=20 if is_top_leg else 8)
         footnote = str(spec.get("footnote") or spec.get("caption") or "").strip()
         if footnote:
-            fig.text(0.02, 0.005, footnote, fontsize=8.2, style="italic", color="#475569", ha="left", va="bottom")
+            fig.subplots_adjust(bottom=0.13)
+            fig.text(0.02, 0.008, footnote, fontsize=8.0, style="italic", color="#475569", ha="left", va="bottom")
 
 
 def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
@@ -877,6 +891,9 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
     ax.axis("off")
     bg = str(spec.get("bg") or "#FFFFFF")
     ax.set_facecolor(bg)
+    # Match SVG viewBox proportional font scaling so Matplotlib text matches hey-ho's exact box fit
+    fig_w_pt = float(ax.figure.get_figwidth()) * 72.0 if ax.figure is not None else 648.0
+    pt_scale = max(0.54, min(0.84, (fig_w_pt / max(200.0, vw)) * 0.80))
 
     # 1. Background zones / containers
     for z in list(spec.get("zones") or []):
@@ -907,14 +924,14 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
                 ax.add_patch(hb)
                 ax.text(
                     zx + 10.0, zy + hb_h * 0.5, ztitle,
-                    fontsize=float(z.get("title_size", 9.0)) * 0.80, fontweight="bold",
+                    fontsize=float(z.get("title_size", 9.0)) * pt_scale, fontweight="bold",
                     color=str(z.get("title_color") or "#FFFFFF"),
                     ha="left", va="center", zorder=3,
                 )
             else:
                 ax.text(
                     zx + 10.0, zy + 14.0, ztitle,
-                    fontsize=float(z.get("title_size", 9.0)) * 0.78, fontweight="bold",
+                    fontsize=float(z.get("title_size", 9.0)) * pt_scale, fontweight="bold",
                     color=str(z.get("title_color") or "#0B3C5D"),
                     ha="left", va="center", zorder=3,
                 )
@@ -931,7 +948,7 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
             my = float(d.get("label_y", 0.5 * (y1 + y2)))
             ax.text(
                 mx, my, dlbl,
-                fontsize=float(d.get("fontsize", 8.0)) * 0.76, fontweight="bold",
+                fontsize=float(d.get("fontsize", 8.0)) * pt_scale, fontweight="bold",
                 color=str(d.get("label_color") or col), ha="center", va="center",
                 bbox={"boxstyle": "round,pad=0.22", "facecolor": str(d.get("label_bg") or "#FFFFFF"), "edgecolor": "none"},
                 zorder=5,
@@ -966,7 +983,7 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
         if blbl:
             ax.text(
                 bx + bw * 0.5, by + bh * 0.5, blbl,
-                fontsize=float(b.get("fontsize", 8.0)) * 0.80,
+                fontsize=float(b.get("fontsize", 8.0)) * pt_scale,
                 fontweight="bold" if b.get("bold", False) else "normal",
                 color=str(b.get("text_color") or "#0F172A"),
                 ha="center", va="center", zorder=5,
@@ -999,7 +1016,7 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
             ax.add_patch(mpatches.Rectangle((bx + 0.5, by + 0.5), bw - 1.0, hh, facecolor=str(box.get("header_fill") or "#0B3C5D"), edgecolor="none", zorder=5))
             ax.text(
                 bx + bw * 0.5, by + hh * 0.5 + 0.5, header,
-                fontsize=float(box.get("title_size", 8.5)) * 0.78, fontweight="bold",
+                fontsize=float(box.get("title_size", 8.5)) * pt_scale, fontweight="bold",
                 color=str(box.get("header_color") or "#FFFFFF"),
                 ha="center", va="center", zorder=6,
             )
@@ -1015,7 +1032,7 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
             ))
             ax.text(
                 bx + bw - bg_w * 0.5 - 8.0, by + 15.0, badge,
-                fontsize=6.4, fontweight="bold", color="#FFFFFF", ha="center", va="center", zorder=7,
+                fontsize=7.2 * pt_scale, fontweight="bold", color="#FFFFFF", ha="center", va="center", zorder=7,
             )
         title_b = str(box.get("title") or "").strip()
         lines_b = [str(ln) for ln in (box.get("lines") or [])]
@@ -1023,8 +1040,8 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
         tx = bx + (bw * 0.5 if align_b == "center" else (10.0 if align_b == "left" else bw - 10.0))
         tcol_b = str(box.get("title_color") or box.get("text_color") or "#0B3C5D")
         bcol_t = str(box.get("body_color") or box.get("text_color") or "#1E293B")
-        tsize = float(box.get("title_size", 8.6)) * 0.74
-        bsize = float(box.get("body_size", 7.4)) * 0.72
+        tsize = float(box.get("title_size", 8.6)) * pt_scale
+        bsize = float(box.get("body_size", 7.4)) * pt_scale
         avail_h = (by + bh) - content_top
         if title_b and lines_b:
             body_txt = "\n".join(lines_b)
@@ -1053,7 +1070,7 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
                 "",
                 xy=(float(p_end[0]), float(p_end[1])),
                 xytext=(float(p_prev[0]), float(p_prev[1])),
-                arrowprops={"arrowstyle": "-|>", "color": col, "lw": lw, "linestyle": ls, "mutation_scale": 11},
+                arrowprops={"arrowstyle": "-|>", "color": col, "lw": lw, "linestyle": ls, "mutation_scale": 10},
                 zorder=7,
             )
         else:
@@ -1064,7 +1081,7 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
             ly = float(ar.get("label_y", 0.5 * (float(pts[0][1]) + float(pts[-1][1]))))
             ax.text(
                 lx, ly, albl,
-                fontsize=float(ar.get("fontsize", 7.6)) * 0.78, fontweight="bold",
+                fontsize=float(ar.get("fontsize", 7.6)) * pt_scale, fontweight="bold",
                 color=str(ar.get("label_color") or col), ha="center", va="center",
                 bbox={"boxstyle": "round,pad=0.22", "facecolor": str(ar.get("label_bg") or "#FFFFFF"), "edgecolor": str(ar.get("label_border") or col), "linewidth": 0.9},
                 zorder=8,
@@ -1085,14 +1102,14 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
             col_xs.append(col_xs[-1] + tw * (f / cw_sum))
         top_y = ty
         if mt.get("title"):
-            ax.text(tx + tw * 0.5, ty + 11.0, str(mt["title"]), fontsize=8.0, fontweight="bold", color="#0B3C5D", ha="center", va="center", zorder=6)
+            ax.text(tx + tw * 0.5, ty + 11.0, str(mt["title"]), fontsize=8.4 * pt_scale, fontweight="bold", color="#0B3C5D", ha="center", va="center", zorder=6)
             top_y += 20.0
         n_rows_tot = len(rows) + (1 if headers else 0)
         rh = ((ty + th) - top_y) / max(1, n_rows_tot)
         if headers:
             ax.add_patch(mpatches.Rectangle((tx + 0.5, top_y), tw - 1.0, rh, facecolor=str(mt.get("header_fill") or "#EBF3FA"), edgecolor="none", zorder=5))
             for ci, htxt in enumerate(headers):
-                ax.text(col_xs[ci] + 4.0, top_y + rh * 0.5, str(htxt), fontsize=7.0, fontweight="bold", color="#0B3C5D", ha="left", va="center", zorder=6)
+                ax.text(col_xs[ci] + 4.0, top_y + rh * 0.5, str(htxt), fontsize=7.6 * pt_scale, fontweight="bold", color="#0B3C5D", ha="left", va="center", zorder=6)
             top_y += rh
         for ri, row in enumerate(rows):
             ry = top_y + ri * rh
@@ -1102,7 +1119,7 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
                 is_last = ri == len(rows) - 1
                 ax.text(
                     col_xs[ci] + 4.0, ry + rh * 0.5, str(cell),
-                    fontsize=6.8, fontweight="bold" if (ci == 0 or is_last) else "normal",
+                    fontsize=7.3 * pt_scale, fontweight="bold" if (ci == 0 or is_last) else "normal",
                     color="#157A75" if is_last else "#1E293B", ha="left", va="center", zorder=6,
                 )
 
@@ -1110,7 +1127,7 @@ def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
     for tx_item in list(spec.get("texts") or []):
         ax.text(
             float(tx_item["x"]), float(tx_item["y"]), str(tx_item.get("text") or ""),
-            fontsize=float(tx_item.get("size", 8.5)),
+            fontsize=float(tx_item.get("size", 8.5)) * pt_scale,
             fontweight="bold" if tx_item.get("bold", False) else "normal",
             fontstyle="italic" if tx_item.get("italic", False) else "normal",
             color=str(tx_item.get("color") or "#0F172A"),
@@ -1147,7 +1164,7 @@ def _render_panel_into_ax(
         n_c = max(1, len(cards))
         if hdr:
             ax.add_patch(mpatches.FancyBboxPatch((0.0, 0.78), 1.0, 0.20, boxstyle="round,pad=0,rounding_size=0.02", facecolor=hbg, edgecolor="none"))
-            hdr_fs = 6.3 if (len(hdr) > 48 and n_c >= 5) else (7.4 if len(hdr) > 48 else 8.2)
+            hdr_fs = 6.0 if (len(hdr) > 48 and n_c >= 5) else (7.1 if len(hdr) > 48 else 8.2)
             ax.text(0.015, 0.88, hdr, fontsize=hdr_fs, fontweight="bold", color="#FFFFFF", ha="left", va="center", clip_on=True)
             top_y = 0.72
         gap = 0.018
@@ -1259,6 +1276,8 @@ def _render_panel_into_ax(
             vlbls = s.get("value_labels")
             if isinstance(vlbls, list):
                 xspan_est = max(1e-6, float(np.max(np.abs(vals))))
+                has_refs = bool(spec.get("reference_lines"))
+                v_bbox = {"boxstyle": "round,pad=0.14", "facecolor": "#FFFFFF", "edgecolor": "none", "alpha": 0.86} if has_refs else None
                 for bi, (yv_b, xv_b) in enumerate(zip(offs, vals)):
                     if bi >= len(vlbls) or not str(vlbls[bi]):
                         continue
@@ -1273,7 +1292,7 @@ def _render_panel_into_ax(
                     else:
                         tx_pos = xv_b - 0.015 * xspan_est
                         ha_v = "right"
-                    ax.text(tx_pos, yv_b, vtxt, ha=ha_v, va="center", fontsize=7.6, fontweight="bold", color=tcol_v, zorder=6)
+                    ax.text(tx_pos, yv_b, vtxt, ha=ha_v, va="center", fontsize=7.6, fontweight="bold", color=tcol_v, bbox=v_bbox, zorder=6)
         ax.set_yticks(y_idx)
         ax.set_yticklabels(cats, fontsize=float(spec.get("y_tick_fontsize", 8.2)))
         if spec.get("invert_y", True):
@@ -1398,12 +1417,15 @@ def _render_panel_into_ax(
             vlbls = s.get("value_labels")
             if isinstance(vlbls, list):
                 ymax_est = max(1e-6, float(np.max(vals + err_top)))
+                v_fs = 6.6 if (n_s >= 2 and n_c >= 3) else 7.4
+                has_refs = bool(spec.get("reference_lines"))
+                v_bbox = {"boxstyle": "round,pad=0.14", "facecolor": "#FFFFFF", "edgecolor": "none", "alpha": 0.86} if has_refs else None
                 for bi, (xv_b, yv_b) in enumerate(zip(offs, vals)):
                     if bi >= len(vlbls) or not str(vlbls[bi]):
                         continue
                     tcol_v = str(s.get("value_label_color") or cols[bi])
                     ty_pos = (max(yv_b, 1e-6) * 1.15) if is_log_y else (yv_b + err_top[bi] + 0.025 * ymax_est)
-                    ax.text(xv_b, ty_pos, str(vlbls[bi]), ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=tcol_v, zorder=6)
+                    ax.text(xv_b, ty_pos, str(vlbls[bi]), ha="center", va="bottom", fontsize=v_fs, fontweight="bold", color=tcol_v, bbox=v_bbox, zorder=6)
             if kind == "stacked_bar":
                 bottoms = bottoms + vals
         if not spec.get("x_ticks") and len(cats) <= 30:
@@ -1561,14 +1583,27 @@ def _render_multipanel(fig: Any, spec: Dict[str, Any]) -> None:
     shared_leg = list(spec.get("shared_legend") or [])
     sleg_pos = str(spec.get("shared_legend_pos") or "top").strip().lower()
     has_foot = bool(str(spec.get("footnote") or spec.get("caption") or "").strip())
+    top_row_has_top_leg = any(
+        r0 == 0 and str(p.get("legend_position") or "").strip().lower() == "top"
+        for p, (r0, _, _, _) in zip(panels_raw, placements)
+    )
+    lower_row_has_top_leg = any(
+        r0 > 0 and str(p.get("legend_position") or "").strip().lower() == "top"
+        for p, (r0, _, _, _) in zip(panels_raw, placements)
+    )
     top_m = 0.94 - (0.055 if has_title else 0.0) - (0.085 if (shared_leg and sleg_pos == "top") else 0.0)
+    if top_row_has_top_leg and not has_title and not (shared_leg and sleg_pos == "top"):
+        top_m = min(top_m, 0.88)
     bot_m = 0.06 + (0.075 if (shared_leg and sleg_pos == "bottom") else 0.0) + (0.04 if has_foot else 0.0)
+    eff_hspace = float(spec.get("hspace", 0.42))
+    if nrows > 1 and (lower_row_has_top_leg or any("\n" in str(p.get("title") or "") for p in panels_raw)):
+        eff_hspace = max(eff_hspace, 0.50)
 
     gs = fig.add_gridspec(
         nrows, cols,
         width_ratios=w_rats[:cols],
         height_ratios=h_rats[:nrows],
-        hspace=float(spec.get("hspace", 0.42)),
+        hspace=eff_hspace,
         wspace=float(spec.get("wspace", 0.30)),
         top=top_m,
         bottom=bot_m,
