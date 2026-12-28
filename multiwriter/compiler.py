@@ -2037,6 +2037,11 @@ def compile_overleaf_docx(
     extra_bib: Optional[str] = None,
     title_override: Optional[str] = None,
     render_dpi: int = 300,
+    toc_entries_override: Optional[List[Dict[str, Any]]] = None,
+    lof_entries_override: Optional[List[Dict[str, Any]]] = None,
+    lot_entries_override: Optional[List[Dict[str, Any]]] = None,
+    nomenclature_entries_override: Optional[List[Tuple[str, str]]] = None,
+    static_toc_entries: bool = False,
 ) -> Dict[str, Any]:
     """Compile an Overleaf .zip, modular LaTeX directory, or standalone .tex into native .docx."""
     project: OverleafProject = load_overleaf_project(
@@ -2285,6 +2290,13 @@ def compile_overleaf_docx(
                     if t_title in heading_pages_by_title:
                         t_ent["page"] = heading_pages_by_title[t_title]
 
+        if lof_entries_override is not None:
+            effective_lof_entries = [dict(e) for e in lof_entries_override]
+        if lot_entries_override is not None:
+            effective_lot_entries = [dict(e) for e in lot_entries_override]
+        if toc_entries_override is not None:
+            effective_toc_entries = [dict(e) for e in toc_entries_override]
+
         thm_counters: Dict[str, int] = {}
 
         is_appendix = False
@@ -2412,17 +2424,34 @@ def compile_overleaf_docx(
                         ch_idx = val
 
             elif t == "tableofcontents":
-                builder.add_toc_section("Table of Contents", effective_toc_entries)
+                builder.add_toc_section(
+                    "Table of Contents",
+                    effective_toc_entries,
+                    static_entries=static_toc_entries,
+                )
 
             elif t == "listoffigures":
-                builder.add_toc_section("List of Figures", effective_lof_entries)
+                builder.add_toc_section(
+                    "List of Figures",
+                    effective_lof_entries,
+                    static_entries=static_toc_entries,
+                )
 
             elif t == "listoftables":
-                builder.add_toc_section("List of Tables", effective_lot_entries)
+                builder.add_toc_section(
+                    "List of Tables",
+                    effective_lot_entries,
+                    static_entries=static_toc_entries,
+                )
 
             elif t == "printnomenclature":
+                nom_list = (
+                    list(nomenclature_entries_override)
+                    if (nomenclature_entries_override is not None and not project.nomenclature_entries)
+                    else project.nomenclature_entries
+                )
                 builder.add_nomenclature_table(
-                    project.nomenclature_entries,
+                    nom_list,
                     title=project.nomname,
                     bib_db=bib_db,
                     cited_keys=step_keys,
@@ -2783,6 +2812,9 @@ def compile_overleaf_docx(
             "documentclass": project.documentclass,
             "layout_geometry": layout_geometry,
             "stats": stats,
+            "toc_entries": effective_toc_entries,
+            "lof_entries": effective_lof_entries,
+            "lot_entries": effective_lot_entries,
         }
     finally:
         builder.cleanup()

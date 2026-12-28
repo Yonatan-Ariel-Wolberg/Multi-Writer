@@ -2894,6 +2894,8 @@ class DocxBuilder:
         title: str,
         entries: List[Dict[str, Any]],
         field_instr: Optional[str] = None,
+        *,
+        static_entries: bool = False,
     ) -> None:
         """Render Table of Contents (Word TOC field) or zero-reset PAGEREF-anchored List of Figures / Tables."""
         # Use outline-free `TOC Heading` so Word never pulls TOC/LOF/LOT titles into the TOC itself.
@@ -2952,13 +2954,18 @@ class DocxBuilder:
                 p.paragraph_format.space_after = Pt(2)
 
                 num = _strip_xml_illegal_chars(ent.get("number") or "").strip()
-                txt = _strip_xml_illegal_chars(
-                    ent.get("short_caption") or ent.get("title") or ent.get("caption") or ""
-                ).strip()
+                txt = (
+                    _strip_xml_illegal_chars(
+                        ent.get("short_caption") or ent.get("title") or ent.get("caption") or ""
+                    )
+                    .replace("---", "—")
+                    .replace("--", "–")
+                    .strip()
+                )
                 page_str = _strip_xml_illegal_chars(ent.get("page") or "").strip()
 
-                raw_bm = _strip_xml_illegal_chars(ent.get("bookmark") or "").strip()
-                if not raw_bm:
+                raw_bm = "" if static_entries else _strip_xml_illegal_chars(ent.get("bookmark") or "").strip()
+                if not static_entries and not raw_bm:
                     raw_bm = self._canonical_float_bookmark(kind_lbl, num)
                 bm_anchor = sanitize_bookmark_name(raw_bm) if raw_bm else ""
 
@@ -3026,7 +3033,7 @@ class DocxBuilder:
                 )
             )
 
-            if idx == 0:
+            if idx == 0 and not static_entries:
                 # dirty=False preserves crisp pre-populated short-caption dot-leader entries immediately on open
                 _append_fld_char(p, "begin", dirty=False)
                 _append_instr_text(p, field_instr)
@@ -3037,7 +3044,12 @@ class DocxBuilder:
             except (TypeError, ValueError):
                 lvl = 1
             num = _strip_xml_illegal_chars(ent.get("number") or "").strip()
-            txt = _strip_xml_illegal_chars(ent.get("short_caption") or ent.get("title") or ent.get("caption") or "").strip()
+            txt = (
+                _strip_xml_illegal_chars(ent.get("short_caption") or ent.get("title") or ent.get("caption") or "")
+                .replace("---", "—")
+                .replace("--", "–")
+                .strip()
+            )
             page_str = _strip_xml_illegal_chars(ent.get("page") or "").strip()
 
             p.paragraph_format.right_indent = Inches(0.55)
@@ -3101,7 +3113,7 @@ class DocxBuilder:
 
             last_p = p
 
-        if last_p is not None:
+        if last_p is not None and not static_entries:
             _append_fld_char(last_p, "end")
 
         self.add_page_break()

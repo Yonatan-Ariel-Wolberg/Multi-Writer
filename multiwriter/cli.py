@@ -4156,6 +4156,125 @@ def _stage_latex_thesis_source(
     return staged_target
 
 
+def _partition_frontmatter_subparts(fm_body: str, proj_title: str) -> List[Dict[str, Any]]:
+    """Split LaTeX front matter into individual ordered sections:
+    Title Page, each starred chapter (Declaration, Publications, Abstract, Acknowledgements, ...),
+    Table of Contents, List of Figures, List of Tables, and Nomenclature.
+    """
+    from multi_writer.core.chapter_scene_manager import ChapterSceneManager
+    from multiwriter.parser.latex_ast import clean_plain_text
+
+    lines = (fm_body or "").splitlines()
+    raw_sections: List[Dict[str, Any]] = []
+    cur_title: Optional[str] = None
+    cur_lines: List[str] = []
+    i = 0
+
+    def _flush() -> None:
+        nonlocal cur_title, cur_lines
+        if cur_title is not None:
+            body_txt = "\n".join(cur_lines).strip()
+            if body_txt:
+                raw_sections.append(
+                    {"title": cur_title, "body": body_txt, "is_titlepage": False, "is_index": False}
+                )
+        cur_title = None
+        cur_lines = []
+
+    while i < len(lines):
+        raw_ln = lines[i]
+        stripped = re.sub(r"(?<!\\)%.*$", "", raw_ln).strip()
+
+        if stripped.startswith(r"\begin{titlepage}"):
+            _flush()
+            tp_lines: List[str] = []
+            while i < len(lines):
+                tp_lines.append(lines[i])
+                if r"\end{titlepage}" in re.sub(r"(?<!\\)%.*$", "", lines[i]):
+                    i += 1
+                    break
+                i += 1
+            raw_sections.append(
+                {
+                    "title": "Title Page",
+                    "body": "\n".join(tp_lines),
+                    "is_titlepage": True,
+                    "is_index": False,
+                }
+            )
+            continue
+
+        m_star = re.match(r"^\\chapter\*(?:\[[^\]]*\])?\s*\{", stripped)
+        if m_star:
+            _flush()
+            raw_t, _ = ChapterSceneManager._extract_braced_arg(stripped, m_star.end() - 1)
+            clean_t = clean_plain_text(raw_t or "").strip() or "Front Matter Section"
+            cur_title = clean_t
+            cur_lines.append(raw_ln)
+            i += 1
+            continue
+
+        if stripped == r"\tableofcontents":
+            _flush()
+            raw_sections.append(
+                {"title": "Table of Contents", "body": "\\tableofcontents\n", "is_titlepage": False, "is_index": True}
+            )
+            i += 1
+            continue
+
+        if stripped == r"\listoffigures":
+            _flush()
+            raw_sections.append(
+                {"title": "List of Figures", "body": "\\listoffigures\n", "is_titlepage": False, "is_index": True}
+            )
+            i += 1
+            continue
+
+        if stripped == r"\listoftables":
+            _flush()
+            raw_sections.append(
+                {"title": "List of Tables", "body": "\\listoftables\n", "is_titlepage": False, "is_index": True}
+            )
+            i += 1
+            continue
+
+        if stripped.startswith(r"\printnomenclature") or (
+            stripped.startswith(r"\renewcommand{\nomname}") and cur_title != "Nomenclature"
+        ):
+            if cur_title != "Nomenclature":
+                _flush()
+                cur_title = "Nomenclature"
+            cur_lines.append(raw_ln)
+            i += 1
+            continue
+
+        if cur_title is not None:
+            cur_lines.append(raw_ln)
+        i += 1
+
+    _flush()
+
+    out_parts: List[Dict[str, Any]] = []
+    for idx, sec in enumerate(raw_sections):
+        letter = chr(ord("a") + (idx % 26))
+        slug_tail = re.sub(r"[^a-z0-9]+", "_", sec["title"].lower()).strip("_") or f"part_{idx + 1}"
+        out_parts.append(
+            {
+                "kind": "frontmatter_subpart",
+                "index": 0,
+                "file_prefix": f"00{letter}",
+                "slug": slug_tail,
+                "title": (proj_title or "Title Page") if sec["is_titlepage"] else sec["title"],
+                "body": sec["body"],
+                "chapter_num": 0,
+                "is_appendix": False,
+                "is_titlepage": sec["is_titlepage"],
+                "is_index": sec["is_index"],
+            }
+        )
+    return out_parts
+
+
 def _split_latex_thesis_to_chapter_docxs(
     staged_source: str,
     chapters_out_dir: str,
@@ -4163,9 +4282,13 @@ def _split_latex_thesis_to_chapter_docxs(
     extra_bib: Optional[str] = None,
     aux_path: Optional[str] = None,
     render_dpi: int = 300,
+    split_frontmatter: bool = False,
+    full_toc_entries: Optional[List[Dict[str, Any]]] = None,
+    full_lof_entries: Optional[List[Dict[str, Any]]] = None,
+    full_lot_entries: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Split LaTeX/Overleaf thesis into canonical doctoral parts:
-    - `00_front_matter.docx` (Title Page, Declaration, Publications, Abstract, Acknowledgements, TOC/LOF/LOT, Nomenclature; Roman pages)
+    - `00_front_matter.docx` (or individual `00a_title_page.docx` .. `00i_nomenclature.docx` when `split_frontmatter=True`)
     - `01_chapter_1_...docx` .. `08_chapter_8_...docx` (preserving Overleaf Chapter N, Figure N.k, Table N.k, Arabic page 1, per-chapter References)
     - `09_consolidated_references.docx` (complete Harvard-sorted thesis bibliography when present)
     - `10_appendix_a_...docx` .. (preserving Overleaf Appendix A/B/C, Figure A.k, Table C.k, Arabic page 1)
@@ -4180,6 +4303,28 @@ def _split_latex_thesis_to_chapter_docxs(
         preamble_raw = (proj.preamble or "\\documentclass[11pt,a4paper]{report}").rstrip()
         preamble = preamble_raw if "\\begin{document}" in preamble_raw else f"{preamble_raw}\n\\begin{{document}}"
         exp_body = proj.expanded_body or ""
+
+        # If caller did not pass precomputed full-thesis TOC/LOF/LOT entries (e.g. standalone --split
+        # without --docx), derive them once from the full thesis so split front matter never renders
+        # empty "No figures/tables in this section" placeholders.
+        eff_full_toc = full_toc_entries
+        eff_full_lof = full_lof_entries
+        eff_full_lot = full_lot_entries
+        if eff_full_toc is None or eff_full_lof is None or eff_full_lot is None:
+            with tempfile.TemporaryDirectory(prefix="mw_split_idx_") as _idx_tmp:
+                _idx_res = compile_overleaf_docx(
+                    source_path=staged_source,
+                    output_docx=os.path.join(_idx_tmp, "_index_probe.docx"),
+                    aux_path=aux_path,
+                    extra_bib=extra_bib,
+                    render_dpi=72,
+                )
+                if eff_full_toc is None:
+                    eff_full_toc = _idx_res.get("toc_entries") or []
+                if eff_full_lof is None:
+                    eff_full_lof = _idx_res.get("lof_entries") or []
+                if eff_full_lot is None:
+                    eff_full_lot = _idx_res.get("lot_entries") or []
 
         # Collect all cited keys across the full thesis for standalone Consolidated References
         # (including single-key \parencite/\textcite/\cite AND multi-key \parencites/\textcites/\cites)
@@ -4223,15 +4368,30 @@ def _split_latex_thesis_to_chapter_docxs(
                 or len(fm_plain.strip()) >= 80
             )
             if has_substantive_fm:
-                parts.append({
-                    "kind": "frontmatter",
-                    "index": 0,
-                    "slug": "front_matter",
-                    "title": proj.title or "Front Matter",
-                    "body": fm_body,
-                    "chapter_num": 0,
-                    "is_appendix": False,
-                })
+                if split_frontmatter:
+                    fm_subparts = _partition_frontmatter_subparts(fm_body, proj.title or "Front Matter")
+                    if fm_subparts:
+                        parts.extend(fm_subparts)
+                    else:
+                        parts.append({
+                            "kind": "frontmatter",
+                            "index": 0,
+                            "slug": "front_matter",
+                            "title": proj.title or "Front Matter",
+                            "body": fm_body,
+                            "chapter_num": 0,
+                            "is_appendix": False,
+                        })
+                else:
+                    parts.append({
+                        "kind": "frontmatter",
+                        "index": 0,
+                        "slug": "front_matter",
+                        "title": proj.title or "Front Matter",
+                        "body": fm_body,
+                        "chapter_num": 0,
+                        "is_appendix": False,
+                    })
 
             main_ch_num = 0
             app_ch_num = 0
@@ -4365,12 +4525,20 @@ def _split_latex_thesis_to_chapter_docxs(
                 p_slug = str(part["slug"])
                 p_body = str(part["body"])
 
+                file_prefix = str(part.get("file_prefix") or f"{p_idx:02d}")
+                use_full_index = False
                 if p_kind == "frontmatter":
                     # Preserve Overleaf titlepage, Roman numbering, declaration, abstract, TOC/LOF/LOT, nomenclature
                     fm_clean = re.sub(r"\\pagenumbering\{arabic\}", "", p_body)
                     if "\\tableofcontents" not in fm_clean:
                         fm_clean = f"{fm_clean}\n\\tableofcontents\n\\listoffigures\n\\listoftables\n"
                     ch_tex = f"{preamble}\n{fm_clean}\n\\end{{document}}\n"
+                    use_full_index = True
+                elif p_kind == "frontmatter_subpart":
+                    fm_clean = re.sub(r"\\pagenumbering\{arabic\}", "", p_body)
+                    fm_prefix = "" if part.get("is_titlepage") else "\\pagenumbering{roman}\n"
+                    ch_tex = f"{preamble}\n{fm_prefix}{fm_clean}\n\\end{{document}}\n"
+                    use_full_index = bool(part.get("is_index"))
                 elif p_kind == "consolidated_references":
                     nocite_line = (
                         "\\nocite{" + ",".join(all_thesis_cite_keys) + "}\n"
@@ -4406,10 +4574,10 @@ def _split_latex_thesis_to_chapter_docxs(
                         "\\end{document}\n"
                     )
 
-                ch_tex_path = os.path.join(work_root, f"_mw_split_{p_idx:02d}_{p_slug[:40]}.tex")
+                ch_tex_path = os.path.join(work_root, f"_mw_split_{file_prefix}_{p_slug[:40]}.tex")
                 _write_text_file(ch_tex_path, ch_tex)
                 try:
-                    out_docx = os.path.join(chapters_out_dir, f"{p_idx:02d}_{p_slug[:55]}.docx")
+                    out_docx = os.path.join(chapters_out_dir, f"{file_prefix}_{p_slug[:55]}.docx")
                     res = compile_overleaf_docx(
                         source_path=ch_tex_path,
                         output_docx=out_docx,
@@ -4417,6 +4585,15 @@ def _split_latex_thesis_to_chapter_docxs(
                         extra_bib=extra_bib,
                         title_override=p_title,
                         render_dpi=render_dpi,
+                        toc_entries_override=(eff_full_toc if use_full_index else None),
+                        lof_entries_override=(eff_full_lof if use_full_index else None),
+                        lot_entries_override=(eff_full_lot if use_full_index else None),
+                        nomenclature_entries_override=(
+                            proj.nomenclature_entries
+                            if p_kind in ("frontmatter", "frontmatter_subpart")
+                            else None
+                        ),
+                        static_toc_entries=use_full_index,
                     )
                 finally:
                     try:
@@ -4871,7 +5048,8 @@ def thesis_command(args: argparse.Namespace) -> int:
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_stem).strip("._") or "thesis"
 
     do_docx = bool(getattr(args, "docx", False))
-    do_split = bool(getattr(args, "split", False))
+    do_split_frontmatter = bool(getattr(args, "split_frontmatter", False))
+    do_split = bool(getattr(args, "split", False)) or do_split_frontmatter
     do_pdf = bool(getattr(args, "pdf", False))
     if not (do_docx or do_split or do_pdf):
         if getattr(args, "command", "") == "split-chapters" or input_format == "docx":
@@ -4928,9 +5106,10 @@ def thesis_command(args: argparse.Namespace) -> int:
                 tables_dir=tab_dir,
                 texmf_dir=getattr(args, "texmf_dir", None),
             )
+            full_docx_res: Optional[Dict[str, Any]] = None
             if do_docx or (do_pdf and (args.pdf_engine in ("docx-exact", "builtin"))):
                 target_docx = os.path.join(out_dir, f"{stem}.docx")
-                compile_overleaf_docx(
+                full_docx_res = compile_overleaf_docx(
                     source_path=staged_source,
                     output_docx=target_docx,
                     aux_path=getattr(args, "aux", None),
@@ -4962,6 +5141,10 @@ def thesis_command(args: argparse.Namespace) -> int:
                     extra_bib=getattr(args, "bib", None),
                     aux_path=getattr(args, "aux", None),
                     render_dpi=int(args.dpi),
+                    split_frontmatter=do_split_frontmatter,
+                    full_toc_entries=(full_docx_res.get("toc_entries") if full_docx_res else None),
+                    full_lof_entries=(full_docx_res.get("lof_entries") if full_docx_res else None),
+                    full_lot_entries=(full_docx_res.get("lot_entries") if full_docx_res else None),
                 )
 
     if getattr(args, "audit", False):
@@ -5841,6 +6024,13 @@ def build_parser() -> argparse.ArgumentParser:
     th_p.add_argument("--texmf-dir", dest="texmf_dir", help="Optional local .texmf style/package tree to stage inside project_root/.texmf")
     th_p.add_argument("--docx", action="store_true", help="Emit full native ISO/IEC 29500 Word (.docx)")
     th_p.add_argument("--split", action="store_true", help="Emit per-chapter .docx files each with scoped TOC, LOF, and LOT")
+    th_p.add_argument(
+        "--split-frontmatter",
+        "--split-front-matter",
+        dest="split_frontmatter",
+        action="store_true",
+        help="Additionally split Front Matter into individual replicated .docx files (Title Page, Declaration, Abstract, TOC, LOF, LOT, Nomenclature)",
+    )
     th_p.add_argument("--pdf", action="store_true", help="Emit compiled PDF output")
     th_p.add_argument(
         "--pdf-engine",

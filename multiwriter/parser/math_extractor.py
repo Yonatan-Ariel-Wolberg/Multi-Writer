@@ -663,7 +663,12 @@ def parse_math_to_runs(m_str: str) -> List[Dict[str, Any]]:
         ("mathfrak",),
         lambda _cmd, inner: "".join(_FRAKTUR_MAP.get(ch, ch) for ch in inner),
     )
-    m_str = _unwrap_balanced_cmd(m_str, _FONT_WRAPPER_CMDS, lambda _cmd, inner: inner)
+    m_str = _unwrap_balanced_cmd(
+        m_str,
+        _FONT_WRAPPER_CMDS,
+        lambda _cmd, inner: inner.replace("---", "—").replace("--", "–"),
+    )
+    m_str = m_str.replace("---", "—").replace("--", "–")
 
     # 6. Special compound shorthand tokens before single-pass macro substitution
     m_str = re.sub(r"\\chi\^2(?![0-9])", "χ²", m_str)
