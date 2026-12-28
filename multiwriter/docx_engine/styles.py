@@ -566,6 +566,14 @@ def append_styled_run_or_hyperlink(
         paragraph._p.append(hl)
         return
 
+    if cr.get("omml_latex") and not anchor and not safe_url and not inherit_heading:
+        from multiwriter.docx_engine.omml_converter import latex_inline_to_omml
+
+        om_el = latex_inline_to_omml(str(cr["omml_latex"]), size_pt=safe_font_pt)
+        if om_el is not None:
+            paragraph._p.append(om_el)
+            return
+
     r = paragraph.add_run(t)
     if force_bold or cr.get("bold"):
         r.bold = True

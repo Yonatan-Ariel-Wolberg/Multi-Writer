@@ -66,12 +66,47 @@ ADVANCED_CHART_KINDS: Tuple[str, ...] = (
     "circos",
     "ternary",
     "broken_axis",
+    "range_bar",
+    "kpi_cards",
+    "schematic",
 )
 
 _OKABE_ITO = [
     "#0072B2", "#E69F00", "#009E73", "#D55E00",
     "#56B4E9", "#CC79A7", "#F0E442", "#000000",
 ]
+
+_PALETTES: Dict[str, List[str]] = {
+    "okabe_ito": _OKABE_ITO,
+    "thesis": [
+        "#0B3C5D", "#157A75", "#B82925", "#C99018",
+        "#8B9EB3", "#7B32B3", "#3B7EA1", "#475569",
+    ],
+    "nature": [
+        "#E64B35", "#4DBBD5", "#00A087", "#3C5488",
+        "#F39B7F", "#8491B4", "#91D1C2", "#DC0000",
+    ],
+    "science": [
+        "#3B4992", "#EE0000", "#008B45", "#631879",
+        "#008280", "#BB0021", "#5F559B", "#A20056",
+    ],
+    "academic_navy": [
+        "#1B365D", "#2B6CB0", "#0F766E", "#B45309",
+        "#5B21B6", "#2C5282", "#9B2C2C", "#475569",
+    ],
+    "viridis": [
+        "#440154", "#443983", "#31688E", "#21918C",
+        "#35B779", "#90D743", "#FDE725", "#2A788E",
+    ],
+}
+
+
+def _resolve_palette(spec: Dict[str, Any], parent_palette: Optional[str] = None) -> List[str]:
+    raw = spec.get("palette") or parent_palette or "okabe_ito"
+    if isinstance(raw, list) and raw:
+        return [str(c) for c in raw]
+    key = str(raw).strip().lower().replace("-", "_")
+    return list(_PALETTES.get(key, _OKABE_ITO))
 
 _BUILTIN_GEO_REGIONS: List[Tuple[str, str, List[Tuple[float, float]]]] = [
     ("NA", "North America", [(-165, 65), (-135, 70), (-95, 72), (-60, 52), (-75, 35), (-82, 24), (-97, 25), (-105, 19), (-84, 9), (-112, 28), (-125, 49), (-150, 60)]),
@@ -124,16 +159,46 @@ UNIVERSAL_PIPELINE_KEYS: Tuple[str, ...] = (
 )
 
 
+def _series_has_advanced_opts(spec: Dict[str, Any]) -> bool:
+    for s in list(spec.get("series") or []):
+        if isinstance(s, dict) and any(
+            s.get(k) is not None
+            for k in (
+                "color", "colors", "linestyle", "marker", "markersize", "linewidth",
+                "hatch", "hatches", "value_labels", "yerr", "y_err", "yerr_low",
+                "yerr_high", "xerr_low", "xerr_high", "y_axis", "point_labels",
+            )
+        ):
+            return True
+    return False
+
+
 def is_advanced_chart_spec(spec: Dict[str, Any]) -> bool:
-    """Return True if a declarative JSON chart spec targets an advanced engine, broken axis, or universal cross-chart layer."""
-    if spec.get("panels"):
-        return False
+    """Return True if a declarative JSON chart spec targets an advanced engine, broken axis, rich multipanel, or universal cross-chart layer."""
     kind = str(spec.get("kind") or spec.get("chart_type") or "").strip().lower().replace("-", "_")
     if kind in ADVANCED_CHART_KINDS:
         return True
-    if spec.get("broken_y") is not None:
+    if spec.get("panels"):
+        if any(
+            spec.get(k) is not None
+            for k in (
+                "width_ratios", "height_ratios", "shared_legend", "hspace", "wspace",
+                "subtitle", "footnote", "transparent", "palette",
+            )
+        ):
+            return True
+        for p in list(spec.get("panels") or []):
+            if isinstance(p, dict) and (
+                is_advanced_chart_spec(p)
+                or any(p.get(k) is not None for k in ("row", "col", "rowspan", "colspan", "panel_label", "colors", "value_labels", "right_y_label", "xlim", "ylim", "x_ticks", "y_ticks", "x_tick_rotation", "invert_y", "colormap"))
+            ):
+                return True
+        return False
+    if any(spec.get(k) is not None for k in ("broken_y", "right_y_label", "colors", "value_labels", "xlim", "ylim", "x_ticks", "y_ticks", "x_tick_rotation", "invert_y", "colormap", "shared_legend")):
         return True
     if any(spec.get(k) is not None for k in UNIVERSAL_PIPELINE_KEYS):
+        return True
+    if _series_has_advanced_opts(spec):
         return True
     return False
 
@@ -393,11 +458,25 @@ def _normalize_linestyle(ls: str) -> str:
 
 
 def _normalize_marker(mk: str) -> str:
-    m = {"circle": "o", "o": "o", "square": "s", "s": "s", "triangle": "^", "^": "^", "diamond": "D", "d": "D", "cross": "x", "x": "x", "none": ""}
+    m = {
+        "circle": "o", "o": "o", "square": "s", "s": "s",
+        "triangle": "^", "^": "^", "v": "v", "diamond": "D", "d": "D",
+        "star": "*", "*": "*", "plus": "P", "+": "+", "p": "P",
+        "cross": "x", "x": "x", "none": "", "": "",
+    }
     return m.get(str(mk or "").strip().lower(), "o")
 
 
-def apply_universal_plot_layers(fig: Any, ax: Any, spec: Dict[str, Any], *, is_cartesian: bool = True, is_datetime_x: bool = False) -> None:
+def apply_universal_plot_layers(
+    fig: Any,
+    ax: Any,
+    spec: Dict[str, Any],
+    *,
+    is_cartesian: bool = True,
+    is_datetime_x: bool = False,
+    is_multipanel: bool = False,
+    extra_legend_ax: Optional[Any] = None,
+) -> None:
     """Apply all 4 universal cross-chart pipeline layers to any Matplotlib figure/axes:
     1) symlog/logit/log2/datetime scales & SI/sci/percent/fixed/date tick formatters
     2) shaded_regions, confidence_bands, error_bars, OLS trendlines (+ R^2), reference_lines (x/y/diag),
@@ -441,6 +520,24 @@ def apply_universal_plot_layers(fig: Any, ax: Any, spec: Dict[str, Any], *, is_c
         ylim = spec.get("ylim")
         if isinstance(ylim, (list, tuple)) and len(ylim) == 2:
             ax.set_ylim(float(ylim[0]), float(ylim[1]))
+
+        if isinstance(spec.get("x_ticks"), list):
+            ax.set_xticks([float(v) for v in spec["x_ticks"]])
+        if isinstance(spec.get("x_ticklabels"), list):
+            rot = float(spec.get("x_tick_rotation", 0.0))
+            ha_t = "right" if rot >= 20.0 else "center"
+            ax.set_xticklabels([str(v) for v in spec["x_ticklabels"]], rotation=rot, ha=ha_t, fontsize=float(spec.get("x_tick_fontsize", 8.5)))
+        elif spec.get("x_tick_rotation"):
+            rot = float(spec.get("x_tick_rotation", 0.0))
+            for lbl_t in ax.get_xticklabels():
+                lbl_t.set_rotation(rot)
+                lbl_t.set_ha("right" if rot >= 20.0 else "center")
+        if isinstance(spec.get("y_ticks"), list):
+            ax.set_yticks([float(v) for v in spec["y_ticks"]])
+        if isinstance(spec.get("y_ticklabels"), list):
+            ax.set_yticklabels([str(v) for v in spec["y_ticklabels"]], fontsize=float(spec.get("y_tick_fontsize", 8.5)))
+        if bool(spec.get("invert_y", False)) and not ax.yaxis_inverted():
+            ax.invert_yaxis()
 
         # Shaded regions
         for reg in list(spec.get("shaded_regions") or []):
@@ -536,24 +633,28 @@ def apply_universal_plot_layers(fig: Any, ax: Any, spec: Dict[str, Any], *, is_c
             ax_r = str(ref.get("axis") or "y").strip().lower()
             col = str(ref.get("color") or "#DC2626")
             ls = _normalize_linestyle(str(ref.get("linestyle") or "dashed"))
+            lw = float(ref.get("linewidth", 1.35))
             lbl = str(ref.get("label") or "").strip()
+            in_leg = bool(ref.get("in_legend", False))
+            leg_lbl = lbl if in_leg else None
             if ax_r in ("diag", "diagonal", "identity"):
                 sl = float(ref.get("slope", 1.0))
                 ic = float(ref.get("intercept", 0.0))
                 xd = np.linspace(xlo_ax, xhi_ax, 20)
-                ax.plot(xd, sl * xd + ic, color=col, linestyle=ls, linewidth=1.3, zorder=3)
-                if lbl:
-                    ax.text(xhi_ax, sl * xhi_ax + ic, f" {lbl}", ha="right", va="bottom", fontsize=8.5, fontweight="bold", color=col)
+                ax.plot(xd, sl * xd + ic, color=col, linestyle=ls, linewidth=lw, label=leg_lbl, zorder=3)
+                if lbl and not in_leg:
+                    ax.text(xhi_ax, sl * xhi_ax + ic, f" {lbl}", ha="right", va="bottom", fontsize=8.0, fontweight="bold", color=col)
             elif ax_r == "x":
                 xv = float(ref.get("value", 0.0))
-                ax.axvline(xv, color=col, linestyle=ls, linewidth=1.3, zorder=3)
-                if lbl:
-                    ax.text(xv, yhi_ax, f" {lbl}", ha="left", va="top", fontsize=8.5, fontweight="bold", color=col)
+                ax.axvline(xv, color=col, linestyle=ls, linewidth=lw, label=leg_lbl, zorder=3)
+                if lbl and not in_leg:
+                    va_r = "top" if not ax.yaxis_inverted() else "bottom"
+                    ax.text(xv, yhi_ax, f" {lbl}", ha="left", va=va_r, fontsize=8.0, fontweight="bold", color=col)
             else:
                 yv = float(ref.get("value", 0.0))
-                ax.axhline(yv, color=col, linestyle=ls, linewidth=1.3, zorder=3)
-                if lbl:
-                    ax.text(xhi_ax, yv, f"{lbl} ", ha="right", va="bottom", fontsize=8.5, fontweight="bold", color=col)
+                ax.axhline(yv, color=col, linestyle=ls, linewidth=lw, label=leg_lbl, zorder=3)
+                if lbl and not in_leg:
+                    ax.text(xhi_ax, yv, f"{lbl} ", ha="right", va="bottom", fontsize=8.0, fontweight="bold", color=col)
 
         # Significance brackets
         for bi, br in enumerate(list(spec.get("significance_brackets") or [])):
@@ -585,13 +686,71 @@ def apply_universal_plot_layers(fig: Any, ax: Any, spec: Dict[str, Any], *, is_c
                     zorder=6,
                 )
 
-        # Auto-repelled annotations (25 deterministic pairwise bounding-box repulsion passes)
+        # Annotations: explicit positioned/boxed callouts + auto-repelled leader annotations
         anns = [a for a in list(spec.get("annotations") or []) if isinstance(a, dict) and str(a.get("text") or "").strip()]
-        if anns:
-            xspan = max(1e-9, xhi_ax - xlo_ax)
-            yspan = max(1e-9, yhi_ax - ylo_ax)
+        auto_anns: List[Dict[str, Any]] = []
+        for a in anns:
+            txt = str(a["text"]).strip()
+            is_explicit = (a.get("xytext") is not None) or (a.get("box") is not None) or (a.get("arrow") is False) or (str(a.get("xycoords") or "") == "axes")
+            if not is_explicit:
+                auto_anns.append(a)
+                continue
+            fs = float(a.get("fontsize", 8.0))
+            tcol = str(a.get("text_color") or a.get("color") or "#0F172A")
+            ha_a = str(a.get("ha") or "left")
+            va_a = str(a.get("va") or "center")
+            fw_a = "bold" if a.get("bold", True) else "normal"
+            fst_a = "italic" if a.get("italic", False) else "normal"
+            bbox_d = None
+            if a.get("box", False):
+                bbox_d = {
+                    "boxstyle": "round,pad=0.32",
+                    "facecolor": str(a.get("bg_color") or "#F8FAFC"),
+                    "edgecolor": str(a.get("border_color") or tcol),
+                    "linewidth": float(a.get("border_width", 1.1)),
+                    "alpha": float(a.get("alpha", 0.94)),
+                }
+            has_target = a.get("x") is not None and a.get("y") is not None
+            want_arrow = bool(a.get("arrow", has_target and a.get("xytext") is not None))
+            xycoords = str(a.get("xycoords") or ("axes fraction" if (not has_target and a.get("xytext") is not None) else "data"))
+            if xycoords == "axes":
+                xycoords = "axes fraction"
+            textcoords = str(a.get("textcoords") or ("axes fraction" if a.get("xytext") is not None and not a.get("xytext_data", False) else "data"))
+            if textcoords == "axes":
+                textcoords = "axes fraction"
+            if want_arrow and has_target and isinstance(a.get("xytext"), (list, tuple)) and len(a["xytext"]) == 2:
+                acol = str(a.get("arrow_color") or a.get("border_color") or tcol)
+                ax.annotate(
+                    txt,
+                    xy=(float(a["x"]), float(a["y"])),
+                    xycoords="data",
+                    xytext=(float(a["xytext"][0]), float(a["xytext"][1])),
+                    textcoords=textcoords,
+                    fontsize=fs, fontweight=fw_a, fontstyle=fst_a, color=tcol,
+                    ha=ha_a, va=va_a, bbox=bbox_d,
+                    arrowprops={"arrowstyle": "->", "color": acol, "lw": 1.25, "connectionstyle": str(a.get("connectionstyle") or "arc3,rad=0.0")},
+                    zorder=8,
+                )
+            elif isinstance(a.get("xytext"), (list, tuple)) and len(a["xytext"]) == 2:
+                tr = ax.transAxes if textcoords == "axes fraction" else ax.transData
+                ax.text(
+                    float(a["xytext"][0]), float(a["xytext"][1]), txt,
+                    transform=tr, fontsize=fs, fontweight=fw_a, fontstyle=fst_a,
+                    color=tcol, ha=ha_a, va=va_a, bbox=bbox_d, zorder=8,
+                )
+            elif has_target:
+                tr = ax.transAxes if xycoords == "axes fraction" else ax.transData
+                ax.text(
+                    float(a["x"]), float(a["y"]), txt,
+                    transform=tr, fontsize=fs, fontweight=fw_a, fontstyle=fst_a,
+                    color=tcol, ha=ha_a, va=va_a, bbox=bbox_d, zorder=8,
+                )
+
+        if auto_anns:
+            xspan = max(1e-9, abs(xhi_ax - xlo_ax))
+            yspan = max(1e-9, abs(yhi_ax - ylo_ax))
             nodes: List[List[Any]] = []
-            for a in anns:
+            for a in auto_anns:
                 axv = float(a.get("x", 0.5 * (xlo_ax + xhi_ax)))
                 ayv = float(a.get("y", 0.5 * (ylo_ax + yhi_ax)))
                 txt = str(a["text"]).strip()
@@ -618,7 +777,7 @@ def apply_universal_plot_layers(fig: Any, ax: Any, spec: Dict[str, Any], *, is_c
             for axv, ayv, lx, ly, _bw, txt in nodes:
                 ax.annotate(
                     txt, xy=(axv, ayv), xytext=(lx, ly), textcoords="axes fraction",
-                    fontsize=8.8, fontweight="bold", color="#0F172A",
+                    fontsize=8.5, fontweight="bold", color="#0F172A",
                     arrowprops={"arrowstyle": "->", "color": "#475569", "lw": 0.9},
                     zorder=7,
                 )
@@ -667,81 +826,590 @@ def apply_universal_plot_layers(fig: Any, ax: Any, spec: Dict[str, Any], *, is_c
         # Legend position
         lpos = str(spec.get("legend_position") or "auto").strip().lower()
         handles, labels_leg = ax.get_legend_handles_labels()
+        if extra_legend_ax is not None:
+            h2, l2 = extra_legend_ax.get_legend_handles_labels()
+            handles = list(handles) + list(h2)
+            labels_leg = list(labels_leg) + list(l2)
         if handles and lpos != "none":
+            lframe = bool(spec.get("legend_frame", True))
+            lfs = float(spec.get("legend_fontsize", 8.0))
+            lncol = int(spec.get("legend_ncol", 0) or 0)
+            kw_leg: Dict[str, Any] = {"frameon": lframe, "fontsize": lfs}
+            if lframe:
+                kw_leg["facecolor"] = "#FFFFFF"
+                kw_leg["edgecolor"] = "#CBD5E1"
+                kw_leg["framealpha"] = 0.92
             if lpos == "top":
-                ax.legend(frameon=False, loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=min(4, len(handles)), fontsize=8.5)
+                ax.legend(handles, labels_leg, loc="lower center", bbox_to_anchor=(0.5, 1.015), ncol=lncol or min(4, len(handles)), **kw_leg)
             elif lpos == "bottom":
-                ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=min(4, len(handles)), fontsize=8.5)
+                ax.legend(handles, labels_leg, loc="upper center", bbox_to_anchor=(0.5, -0.18), ncol=lncol or min(4, len(handles)), **kw_leg)
             elif lpos == "right":
-                ax.legend(frameon=False, loc="center left", bbox_to_anchor=(1.02, 0.5), fontsize=8.5)
-            elif lpos == "left":
-                ax.legend(frameon=False, loc="upper left", fontsize=8.5)
+                ax.legend(handles, labels_leg, loc="center left", bbox_to_anchor=(1.02, 0.5), ncol=lncol or 1, **kw_leg)
+            elif lpos in ("left", "upper_left"):
+                ax.legend(handles, labels_leg, loc="upper left", ncol=lncol or 1, **kw_leg)
+            elif lpos == "upper_right":
+                ax.legend(handles, labels_leg, loc="upper right", ncol=lncol or 1, **kw_leg)
+            elif lpos == "lower_left":
+                ax.legend(handles, labels_leg, loc="lower left", ncol=lncol or 1, **kw_leg)
+            elif lpos == "lower_right":
+                ax.legend(handles, labels_leg, loc="lower right", ncol=lncol or 1, **kw_leg)
             else:
-                ax.legend(frameon=False, loc="best", fontsize=8.5)
+                ax.legend(handles, labels_leg, loc="best", ncol=lncol or 1, **kw_leg)
 
     # Subtitle & Footnote / Caption across ALL chart kinds
-    subtitle = str(spec.get("subtitle") or "").strip()
-    if subtitle:
-        is_top_leg = str(spec.get("legend_position") or "").strip().lower() == "top"
-        fig.suptitle(str(spec.get("title") or ""), fontsize=12.5, fontweight="bold", y=0.995 if is_top_leg else 0.99)
-        ax.set_title(subtitle, fontsize=9.2, color="#475569", fontweight="normal", pad=20 if is_top_leg else 8)
-    footnote = str(spec.get("footnote") or spec.get("caption") or "").strip()
-    if footnote:
-        fig.text(0.02, 0.005, footnote, fontsize=8.2, style="italic", color="#475569", ha="left", va="bottom")
+    if not is_multipanel:
+        subtitle = str(spec.get("subtitle") or "").strip()
+        if subtitle:
+            is_top_leg = str(spec.get("legend_position") or "").strip().lower() == "top"
+            fig.suptitle(str(spec.get("title") or ""), fontsize=12.5, fontweight="bold", y=0.995 if is_top_leg else 0.99)
+            ax.set_title(subtitle, fontsize=9.2, color="#475569", fontweight="normal", pad=20 if is_top_leg else 8)
+        footnote = str(spec.get("footnote") or spec.get("caption") or "").strip()
+        if footnote:
+            fig.text(0.02, 0.005, footnote, fontsize=8.2, style="italic", color="#475569", ha="left", va="bottom")
 
 
-def _render_universal_cartesian(fig: Any, spec: Dict[str, Any], kind: str) -> None:
-    """Render any 2D Cartesian chart (bar, grouped_bar, line, scatter, area, histogram, violin, box, lollipop)
-    through the unified cross-chart pipeline (scales, formatters, redundant encodings, overlays, inset_zoom)."""
-    ax = fig.add_subplot(111)
+def _render_schematic(ax: Any, spec: Dict[str, Any]) -> None:
+    """Render a declarative publication architecture / workflow / genomic-track schematic onto `ax`."""
+    vw = float(spec.get("view_width") or spec.get("width") or 900.0)
+    vh = float(spec.get("view_height") or spec.get("height") or 620.0)
+    ax.set_xlim(0.0, vw)
+    ax.set_ylim(vh, 0.0)
+    ax.axis("off")
+    bg = str(spec.get("bg") or "#FFFFFF")
+    ax.set_facecolor(bg)
+
+    # 1. Background zones / containers
+    for z in list(spec.get("zones") or []):
+        zx, zy, zw, zh = float(z["x"]), float(z["y"]), float(z["w"]), float(z["h"])
+        rx = float(z.get("rx", 6.0))
+        ls = "--" if z.get("dashed", False) else "-"
+        rect = mpatches.FancyBboxPatch(
+            (zx, zy), zw, zh,
+            boxstyle=f"round,pad=0,rounding_size={rx}",
+            facecolor=str(z.get("fill") or "#F4F8FB"),
+            edgecolor=str(z.get("border") or "#94A3B8"),
+            linewidth=float(z.get("border_width", 1.1)),
+            linestyle=ls,
+            zorder=1,
+        )
+        ax.add_patch(rect)
+        ztitle = str(z.get("title") or "").strip()
+        if ztitle:
+            if z.get("header_bar", False):
+                hb_h = float(z.get("header_h", 24.0))
+                hb = mpatches.FancyBboxPatch(
+                    (zx, zy), zw, hb_h,
+                    boxstyle=f"round,pad=0,rounding_size={min(rx, 4.0)}",
+                    facecolor=str(z.get("header_fill") or "#0B3C5D"),
+                    edgecolor="none",
+                    zorder=2,
+                )
+                ax.add_patch(hb)
+                ax.text(
+                    zx + 10.0, zy + hb_h * 0.5, ztitle,
+                    fontsize=float(z.get("title_size", 9.0)) * 0.80, fontweight="bold",
+                    color=str(z.get("title_color") or "#FFFFFF"),
+                    ha="left", va="center", zorder=3,
+                )
+            else:
+                ax.text(
+                    zx + 10.0, zy + 14.0, ztitle,
+                    fontsize=float(z.get("title_size", 9.0)) * 0.78, fontweight="bold",
+                    color=str(z.get("title_color") or "#0B3C5D"),
+                    ha="left", va="center", zorder=3,
+                )
+
+    # 2. Dividers (horizontal or vertical dashed rules with optional centered label pill)
+    for d in list(spec.get("dividers") or []):
+        x1, y1, x2, y2 = float(d["x1"]), float(d["y1"]), float(d["x2"]), float(d["y2"])
+        col = str(d.get("color") or "#94A3B8")
+        ls = "--" if d.get("dashed", True) else "-"
+        ax.plot([x1, x2], [y1, y2], color=col, linestyle=ls, linewidth=float(d.get("width", 1.4)), zorder=3)
+        dlbl = str(d.get("label") or "").strip()
+        if dlbl:
+            mx = float(d.get("label_x", 0.5 * (x1 + x2)))
+            my = float(d.get("label_y", 0.5 * (y1 + y2)))
+            ax.text(
+                mx, my, dlbl,
+                fontsize=float(d.get("fontsize", 8.0)) * 0.76, fontweight="bold",
+                color=str(d.get("label_color") or col), ha="center", va="center",
+                bbox={"boxstyle": "round,pad=0.22", "facecolor": str(d.get("label_bg") or "#FFFFFF"), "edgecolor": "none"},
+                zorder=5,
+            )
+
+    # 3. Genomic / reference tracks
+    for tr in list(spec.get("tracks") or []):
+        x1, y1, x2, y2 = float(tr["x1"]), float(tr["y1"]), float(tr["x2"]), float(tr["y2"])
+        col = str(tr.get("color") or "#475569")
+        ls = "--" if tr.get("dashed", False) else "-"
+        ax.plot([x1, x2], [y1, y2], color=col, linestyle=ls, linewidth=float(tr.get("width", 2.4)), zorder=3)
+        if tr.get("ticks"):
+            for tx in tr["ticks"]:
+                ax.plot([float(tx), float(tx)], [y1 - 5.0, y1 + 5.0], color=col, linewidth=1.3, zorder=4)
+
+    # 4. Simple bars / genomic intervals
+    for b in list(spec.get("bars") or []):
+        bx, by, bw, bh = float(b["x"]), float(b["y"]), float(b["w"]), float(b["h"])
+        rx = float(b.get("rx", 2.5))
+        ls = "--" if b.get("dashed", False) else "-"
+        rect = mpatches.FancyBboxPatch(
+            (bx, by), bw, bh,
+            boxstyle=f"round,pad=0,rounding_size={rx}",
+            facecolor=str(b.get("fill") or "#EBF3FA"),
+            edgecolor=str(b.get("border") or "#0B3C5D"),
+            linewidth=float(b.get("border_width", 1.3)),
+            linestyle=ls,
+            zorder=4,
+        )
+        ax.add_patch(rect)
+        blbl = str(b.get("label") or "").strip()
+        if blbl:
+            ax.text(
+                bx + bw * 0.5, by + bh * 0.5, blbl,
+                fontsize=float(b.get("fontsize", 8.0)) * 0.80,
+                fontweight="bold" if b.get("bold", False) else "normal",
+                color=str(b.get("text_color") or "#0F172A"),
+                ha="center", va="center", zorder=5,
+            )
+
+    # 5. Structured node boxes (optional top accent strip or full header banner + multiline body + badge)
+    for box in list(spec.get("boxes") or []):
+        bx, by, bw, bh = float(box["x"]), float(box["y"]), float(box["w"]), float(box["h"])
+        rx = float(box.get("rx", 4.5))
+        ls = "--" if box.get("dashed", False) else "-"
+        bcol = str(box.get("border") or "#0B3C5D")
+        fcol = str(box.get("fill") or "#FFFFFF")
+        rect = mpatches.FancyBboxPatch(
+            (bx, by), bw, bh,
+            boxstyle=f"round,pad=0,rounding_size={rx}",
+            facecolor=fcol, edgecolor=bcol,
+            linewidth=float(box.get("border_width", 1.3)), linestyle=ls, zorder=4,
+        )
+        ax.add_patch(rect)
+        # Optional colored top accent bar
+        top_bar = box.get("top_bar")
+        content_top = by
+        if top_bar:
+            tb_h = float(box.get("top_bar_h", 4.5))
+            ax.add_patch(mpatches.Rectangle((bx + 0.6, by + 0.6), bw - 1.2, tb_h, facecolor=str(top_bar), edgecolor="none", zorder=5))
+            content_top = by + tb_h
+        header = str(box.get("header") or "").strip()
+        if header:
+            hh = float(box.get("header_h", 22.0))
+            ax.add_patch(mpatches.Rectangle((bx + 0.5, by + 0.5), bw - 1.0, hh, facecolor=str(box.get("header_fill") or "#0B3C5D"), edgecolor="none", zorder=5))
+            ax.text(
+                bx + bw * 0.5, by + hh * 0.5 + 0.5, header,
+                fontsize=float(box.get("title_size", 8.5)) * 0.78, fontweight="bold",
+                color=str(box.get("header_color") or "#FFFFFF"),
+                ha="center", va="center", zorder=6,
+            )
+            content_top = by + hh
+        # Optional pill badge in top-right
+        badge = str(box.get("badge") or "").strip()
+        if badge:
+            bg_w = max(48.0, len(badge) * 5.2 + 10.0)
+            ax.add_patch(mpatches.FancyBboxPatch(
+                (bx + bw - bg_w - 8.0, by + 7.0), bg_w, 16.0,
+                boxstyle="round,pad=0,rounding_size=3",
+                facecolor=str(box.get("badge_fill") or "#0B3C5D"), edgecolor="none", zorder=6,
+            ))
+            ax.text(
+                bx + bw - bg_w * 0.5 - 8.0, by + 15.0, badge,
+                fontsize=6.4, fontweight="bold", color="#FFFFFF", ha="center", va="center", zorder=7,
+            )
+        title_b = str(box.get("title") or "").strip()
+        lines_b = [str(ln) for ln in (box.get("lines") or [])]
+        align_b = str(box.get("align") or "center")
+        tx = bx + (bw * 0.5 if align_b == "center" else (10.0 if align_b == "left" else bw - 10.0))
+        tcol_b = str(box.get("title_color") or box.get("text_color") or "#0B3C5D")
+        bcol_t = str(box.get("body_color") or box.get("text_color") or "#1E293B")
+        tsize = float(box.get("title_size", 8.6)) * 0.74
+        bsize = float(box.get("body_size", 7.4)) * 0.72
+        avail_h = (by + bh) - content_top
+        if title_b and lines_b:
+            body_txt = "\n".join(lines_b)
+            ax.text(tx, content_top + avail_h * 0.28, title_b, fontsize=tsize, fontweight="bold", color=tcol_b, ha=align_b, va="center", zorder=6)
+            ax.text(tx, content_top + avail_h * 0.68, body_txt, fontsize=bsize, color=bcol_t, ha=align_b, va="center", linespacing=1.28, zorder=6)
+        elif title_b:
+            ax.text(tx, content_top + avail_h * 0.5, title_b, fontsize=tsize, fontweight="bold", color=tcol_b, ha=align_b, va="center", linespacing=1.25, zorder=6)
+        elif lines_b:
+            ax.text(tx, content_top + avail_h * 0.5, "\n".join(lines_b), fontsize=bsize, color=bcol_t, ha=align_b, va="center", linespacing=1.28, zorder=6)
+
+    # 6. Orthogonal / polyline arrows
+    for ar in list(spec.get("arrows") or []):
+        pts = list(ar.get("points") or [])
+        if len(pts) < 2:
+            continue
+        col = str(ar.get("color") or "#0B3C5D")
+        lw = float(ar.get("width", 1.6))
+        ls = "--" if ar.get("dashed", False) else "-"
+        if len(pts) > 2:
+            xs = [float(p[0]) for p in pts[:-1]]
+            ys = [float(p[1]) for p in pts[:-1]]
+            ax.plot(xs, ys, color=col, linewidth=lw, linestyle=ls, solid_joinstyle="miter", zorder=6)
+        p_prev, p_end = pts[-2], pts[-1]
+        if ar.get("head", True):
+            ax.annotate(
+                "",
+                xy=(float(p_end[0]), float(p_end[1])),
+                xytext=(float(p_prev[0]), float(p_prev[1])),
+                arrowprops={"arrowstyle": "-|>", "color": col, "lw": lw, "linestyle": ls, "mutation_scale": 11},
+                zorder=7,
+            )
+        else:
+            ax.plot([float(p_prev[0]), float(p_end[0])], [float(p_prev[1]), float(p_end[1])], color=col, linewidth=lw, linestyle=ls, zorder=6)
+        albl = str(ar.get("label") or "").strip()
+        if albl:
+            lx = float(ar.get("label_x", 0.5 * (float(pts[0][0]) + float(pts[-1][0]))))
+            ly = float(ar.get("label_y", 0.5 * (float(pts[0][1]) + float(pts[-1][1]))))
+            ax.text(
+                lx, ly, albl,
+                fontsize=float(ar.get("fontsize", 7.6)) * 0.78, fontweight="bold",
+                color=str(ar.get("label_color") or col), ha="center", va="center",
+                bbox={"boxstyle": "round,pad=0.22", "facecolor": str(ar.get("label_bg") or "#FFFFFF"), "edgecolor": str(ar.get("label_border") or col), "linewidth": 0.9},
+                zorder=8,
+            )
+
+    # 7. Mini embedded comparison table
+    mt = spec.get("mini_table")
+    if isinstance(mt, dict):
+        tx, ty, tw, th = float(mt["x"]), float(mt["y"]), float(mt["w"]), float(mt["h"])
+        ax.add_patch(mpatches.FancyBboxPatch((tx, ty), tw, th, boxstyle="round,pad=0,rounding_size=3", facecolor="#FFFFFF", edgecolor=str(mt.get("border") or "#94A3B8"), linewidth=0.9, zorder=5))
+        headers = list(mt.get("headers") or [])
+        rows = list(mt.get("rows") or [])
+        n_cols = max(1, len(headers))
+        cw_fracs = list(mt.get("col_widths") or [1.0 / n_cols] * n_cols)
+        cw_sum = sum(cw_fracs) or 1.0
+        col_xs = [tx]
+        for f in cw_fracs:
+            col_xs.append(col_xs[-1] + tw * (f / cw_sum))
+        top_y = ty
+        if mt.get("title"):
+            ax.text(tx + tw * 0.5, ty + 11.0, str(mt["title"]), fontsize=8.0, fontweight="bold", color="#0B3C5D", ha="center", va="center", zorder=6)
+            top_y += 20.0
+        n_rows_tot = len(rows) + (1 if headers else 0)
+        rh = ((ty + th) - top_y) / max(1, n_rows_tot)
+        if headers:
+            ax.add_patch(mpatches.Rectangle((tx + 0.5, top_y), tw - 1.0, rh, facecolor=str(mt.get("header_fill") or "#EBF3FA"), edgecolor="none", zorder=5))
+            for ci, htxt in enumerate(headers):
+                ax.text(col_xs[ci] + 4.0, top_y + rh * 0.5, str(htxt), fontsize=7.0, fontweight="bold", color="#0B3C5D", ha="left", va="center", zorder=6)
+            top_y += rh
+        for ri, row in enumerate(rows):
+            ry = top_y + ri * rh
+            if ri > 0:
+                ax.plot([tx + 2.0, tx + tw - 2.0], [ry, ry], color="#E2E8F0", linewidth=0.6, zorder=5)
+            for ci, cell in enumerate(row[:n_cols]):
+                is_last = ri == len(rows) - 1
+                ax.text(
+                    col_xs[ci] + 4.0, ry + rh * 0.5, str(cell),
+                    fontsize=6.8, fontweight="bold" if (ci == 0 or is_last) else "normal",
+                    color="#157A75" if is_last else "#1E293B", ha="left", va="center", zorder=6,
+                )
+
+    # 8. Standalone text labels
+    for tx_item in list(spec.get("texts") or []):
+        ax.text(
+            float(tx_item["x"]), float(tx_item["y"]), str(tx_item.get("text") or ""),
+            fontsize=float(tx_item.get("size", 8.5)),
+            fontweight="bold" if tx_item.get("bold", False) else "normal",
+            fontstyle="italic" if tx_item.get("italic", False) else "normal",
+            color=str(tx_item.get("color") or "#0F172A"),
+            ha=str(tx_item.get("align") or "center"),
+            va=str(tx_item.get("va") or "center"),
+            zorder=7,
+        )
+
+
+def _render_panel_into_ax(
+    fig: Any,
+    ax: Any,
+    spec: Dict[str, Any],
+    kind: str,
+    *,
+    is_multipanel: bool = False,
+    parent_palette: Optional[str] = None,
+) -> None:
+    """Render any publication 2D chart, forest, heatmap, range_bar, kpi_cards, or schematic into `ax`."""
+    if kind == "schematic":
+        _render_schematic(ax, spec)
+        return
+
+    pal = _resolve_palette(spec, parent_palette)
+
+    if kind == "kpi_cards":
+        ax.axis("off")
+        ax.set_xlim(0.0, 1.0)
+        ax.set_ylim(0.0, 1.0)
+        hdr = str(spec.get("header_text") or spec.get("title") or "").strip()
+        hbg = str(spec.get("header_bg") or "#0B3C5D")
+        top_y = 0.98
+        cards = list(spec.get("cards") or [])
+        n_c = max(1, len(cards))
+        if hdr:
+            ax.add_patch(mpatches.FancyBboxPatch((0.0, 0.78), 1.0, 0.20, boxstyle="round,pad=0,rounding_size=0.02", facecolor=hbg, edgecolor="none"))
+            hdr_fs = 6.3 if (len(hdr) > 48 and n_c >= 5) else (7.4 if len(hdr) > 48 else 8.2)
+            ax.text(0.015, 0.88, hdr, fontsize=hdr_fs, fontweight="bold", color="#FFFFFF", ha="left", va="center", clip_on=True)
+            top_y = 0.72
+        gap = 0.018
+        cw = (1.0 - gap * (n_c - 1)) / n_c
+        card_y = 0.18 if spec.get("footer_text") else 0.06
+        card_h = top_y - card_y
+        val_fs = 9.4 if n_c >= 5 else 10.4
+        lbl_fs = 6.7 if n_c >= 5 else 7.4
+        sub_fs = 5.8 if n_c >= 5 else 6.4
+        for ci, card in enumerate(cards):
+            cx = ci * (cw + gap)
+            acc = str(card.get("accent") or pal[ci % len(pal)])
+            ax.add_patch(mpatches.FancyBboxPatch((cx, card_y), cw, card_h, boxstyle="round,pad=0,rounding_size=0.02", facecolor="#F8FAFC", edgecolor=acc, linewidth=1.2))
+            ax.text(cx + cw * 0.5, card_y + card_h * 0.67, str(card.get("value") or ""), fontsize=val_fs, fontweight="bold", color=str(card.get("value_color") or acc), ha="center", va="center")
+            ax.text(cx + cw * 0.5, card_y + card_h * 0.37, str(card.get("label") or ""), fontsize=lbl_fs, fontweight="bold", color="#1E293B", ha="center", va="center")
+            if card.get("sublabel"):
+                ax.text(cx + cw * 0.5, card_y + card_h * 0.15, str(card["sublabel"]), fontsize=sub_fs, color="#64748B", ha="center", va="center")
+        if spec.get("footer_text"):
+            ax.text(0.5, 0.05, str(spec["footer_text"]), fontsize=6.7, color="#475569", ha="center", va="center")
+        return
+
+    if kind in ("heatmap", "annotated_heatmap"):
+        mat = np.asarray(spec.get("matrix") or spec.get("values") or [[0.0]], dtype=float)
+        cmap_name = str(spec.get("colormap") or "viridis")
+        vmin = float(spec["vmin"]) if spec.get("vmin") is not None else float(np.nanmin(mat))
+        vmax = float(spec["vmax"]) if spec.get("vmax") is not None else float(np.nanmax(mat))
+        im = ax.imshow(mat, cmap=cmap_name, vmin=vmin, vmax=vmax, aspect=str(spec.get("aspect") or "auto"), interpolation="nearest")
+        title = str(spec.get("title") or "").strip()
+        if title:
+            ax.set_title(title, fontsize=10.5 if is_multipanel else 11.5, fontweight="bold", pad=8)
+        if spec.get("x_label"):
+            ax.set_xlabel(str(spec["x_label"]), fontsize=9.2)
+        if spec.get("y_label"):
+            ax.set_ylabel(str(spec["y_label"]), fontsize=9.2)
+        row_labels = list(spec.get("row_labels") or [])
+        col_labels = list(spec.get("col_labels") or [])
+        if row_labels and len(row_labels) == mat.shape[0]:
+            ax.set_yticks(np.arange(mat.shape[0]))
+            ax.set_yticklabels(row_labels, fontsize=float(spec.get("y_tick_fontsize", 8.0)))
+        if col_labels and len(col_labels) == mat.shape[1]:
+            ax.set_xticks(np.arange(mat.shape[1]))
+            ax.set_xticklabels(col_labels, fontsize=float(spec.get("x_tick_fontsize", 8.0)))
+        if bool(spec.get("annotate", mat.size <= 120)):
+            fmt = str(spec.get("fmt") or ".3f")
+            mid = 0.5 * (vmin + vmax)
+            for ri in range(mat.shape[0]):
+                for ci in range(mat.shape[1]):
+                    v = float(mat[ri, ci])
+                    if math.isfinite(v):
+                        txt_c = "#FFFFFF" if v >= mid else "#0F172A"
+                        ax.text(ci, ri, format(v, fmt), ha="center", va="center", fontsize=7.5, fontweight="bold", color=txt_c)
+        if bool(spec.get("colorbar", True)):
+            cb = fig.colorbar(im, ax=ax, shrink=0.86, pad=0.03)
+            if spec.get("colorbar_label"):
+                cb.set_label(str(spec["colorbar_label"]), fontsize=8.5)
+            cb.ax.tick_params(labelsize=7.5)
+        apply_universal_plot_layers(fig, ax, spec, is_cartesian=True, is_multipanel=is_multipanel)
+        return
+
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.grid(True, axis="y", linestyle="--", alpha=0.35, color="#CBD5E1")
+    is_horiz = kind in ("horizontal_bar", "hbar", "range_bar", "forest")
+    if spec.get("show_grid", True):
+        ax.grid(True, axis="x" if is_horiz else "y", linestyle="--", alpha=0.35, color="#CBD5E1")
     title = str(spec.get("title") or "").strip()
-    if title and not spec.get("subtitle"):
-        ax.set_title(title, fontsize=12, fontweight="bold", pad=10)
+    if title and (is_multipanel or not spec.get("subtitle")):
+        is_top_leg = str(spec.get("legend_position") or "").strip().lower() == "top"
+        ax.set_title(title, fontsize=10.2 if is_multipanel else 11.5, fontweight="bold", pad=28 if is_top_leg else 8, loc=str(spec.get("title_loc") or "center"))
     if spec.get("x_label"):
-        ax.set_xlabel(str(spec["x_label"]), fontsize=10)
+        ax.set_xlabel(str(spec["x_label"]), fontsize=9.2, fontweight="bold")
     if spec.get("y_label"):
-        ax.set_ylabel(str(spec["y_label"]), fontsize=10)
+        ax.set_ylabel(str(spec["y_label"]), fontsize=9.2, fontweight="bold")
+    ax.tick_params(labelsize=8.2)
 
     is_dt_x = False
+    extra_leg_ax: Optional[Any] = None
     top_hatches = [str(h) for h in (spec.get("hatches") or [])]
     top_hatch = str(spec.get("hatch") or "")
     top_ls = str(spec.get("linestyle") or "solid")
-    top_mk = str(spec.get("marker") or "circle")
+    top_mk = str(spec.get("marker") or "")
 
-    if kind in ("bar", "grouped_bar", "horizontal_bar", "hbar"):
+    if kind in ("horizontal_bar", "hbar"):
         cats = [str(c) for c in (spec.get("categories") or [])]
         series_raw = list(spec.get("series") or [])
         if not series_raw and spec.get("values") is not None:
-            series_raw = [{"name": "Value", "values": spec["values"], "yerr_low": spec.get("yerr_low"), "yerr_high": spec.get("yerr_high"), "y_err": spec.get("error_bars")}]
+            series_raw = [{
+                "name": "Value",
+                "values": spec["values"],
+                "colors": spec.get("colors"),
+                "color": spec.get("color"),
+                "value_labels": spec.get("value_labels"),
+                "value_label_color": spec.get("value_label_color"),
+            }]
+        n_s = max(1, len(series_raw))
+        n_c = max(len(cats), max((len(s.get("values") or s.get("y") or []) for s in series_raw), default=1))
+        if not cats:
+            cats = [f"Item {i + 1}" for i in range(n_c)]
+        y_idx = np.arange(n_c, dtype=float)
+        bar_h = float(spec.get("bar_width", 0.74)) / n_s
+        is_log_x = str(spec.get("x_scale") or "").lower() in ("log", "log10")
+        for si, s in enumerate(series_raw):
+            vals = _validate_finite_array(s.get("values") if s.get("values") is not None else (s.get("y") or []), "values")
+            per_bar_cols = s.get("colors") if isinstance(s.get("colors"), list) else None
+            base_col = str(s.get("color") or pal[si % len(pal)])
+            cols = [str(per_bar_cols[bi]) if (per_bar_cols and bi < len(per_bar_cols)) else base_col for bi in range(len(vals))]
+            offs = y_idx + (si - (n_s - 1) * 0.5) * bar_h
+            lbl = str(s.get("name") or f"Series {si + 1}") if (n_s > 1 or s.get("name") not in (None, "", "Value")) else None
+            ax.barh(offs, vals, height=bar_h * 0.90, color=cols, edgecolor=str(s.get("edge_color") or "#1E293B"), linewidth=0.5, label=lbl, zorder=3)
+            vlbls = s.get("value_labels")
+            if isinstance(vlbls, list):
+                xspan_est = max(1e-6, float(np.max(np.abs(vals))))
+                for bi, (yv_b, xv_b) in enumerate(zip(offs, vals)):
+                    if bi >= len(vlbls) or not str(vlbls[bi]):
+                        continue
+                    vtxt = str(vlbls[bi])
+                    tcol_v = str(s.get("value_label_color") or cols[bi])
+                    if is_log_x:
+                        tx_pos = max(xv_b, 1e-6) * 1.15
+                        ha_v = "left"
+                    elif xv_b >= 0:
+                        tx_pos = xv_b + 0.015 * xspan_est
+                        ha_v = "left"
+                    else:
+                        tx_pos = xv_b - 0.015 * xspan_est
+                        ha_v = "right"
+                    ax.text(tx_pos, yv_b, vtxt, ha=ha_v, va="center", fontsize=7.6, fontweight="bold", color=tcol_v, zorder=6)
+        ax.set_yticks(y_idx)
+        ax.set_yticklabels(cats, fontsize=float(spec.get("y_tick_fontsize", 8.2)))
+        if spec.get("invert_y", True):
+            ax.invert_yaxis()
+    elif kind == "range_bar":
+        rows = list(spec.get("rows") or [])
+        cats = [str(r.get("label") or f"Row {i + 1}") for i, r in enumerate(rows)]
+        y_idx = np.arange(len(rows), dtype=float)
+        for ri, r in enumerate(rows):
+            lo, hi = float(r.get("low", 0.0)), float(r.get("high", 1.0))
+            col = str(r.get("color") or pal[ri % len(pal)])
+            ax.barh([ri], [max(0.01, hi - lo)], left=[lo], height=0.54, color=col, edgecolor="#1E293B", linewidth=0.8, zorder=3)
+            if r.get("mid") is not None:
+                mv = float(r["mid"])
+                ax.plot([mv, mv], [ri - 0.24, ri + 0.24], color="#FFFFFF", linewidth=2.2, zorder=4)
+            txt = str(r.get("text") or "").strip()
+            if txt:
+                ax.text(hi + 0.22, ri, txt, ha="left", va="center", fontsize=7.8, fontweight="bold", color=str(r.get("text_color") or col), zorder=5)
+        ax.set_yticks(y_idx)
+        ax.set_yticklabels(cats, fontsize=float(spec.get("y_tick_fontsize", 8.2)))
+        if spec.get("invert_y", True):
+            ax.invert_yaxis()
+    elif kind == "forest":
+        series_f = list(spec.get("series") or [])
+        rows_f = list(spec.get("rows") or spec.get("forest_rows") or [])
+        if series_f:
+            cats = [str(c) for c in (spec.get("categories") or [])]
+            n_r = len(cats)
+            y_idx = np.arange(n_r, dtype=float)
+            n_s = len(series_f)
+            step = 0.56 / max(1, n_s)
+            default_mks = ["o", "s", "D", "^"]
+            for si, s in enumerate(series_f):
+                ests = _validate_finite_array(s.get("estimates") or s.get("values") or [], "estimates")
+                clos = _validate_finite_array(s.get("ci_low") or ests, "ci_low")
+                chis = _validate_finite_array(s.get("ci_high") or ests, "ci_high")
+                col = str(s.get("color") or pal[si % len(pal)])
+                mk = _normalize_marker(str(s.get("marker") or default_mks[si % len(default_mks)]))
+                offs = y_idx + (si - (n_s - 1) * 0.5) * step
+                ax.errorbar(
+                    ests, offs,
+                    xerr=[np.maximum(0.0, ests - clos), np.maximum(0.0, chis - ests)],
+                    fmt=mk or "o", color=col, ecolor=col, elinewidth=1.7, capsize=3.5, markersize=5.2,
+                    label=str(s.get("name") or f"Series {si + 1}"), zorder=4,
+                )
+            ax.set_yticks(y_idx)
+            ax.set_yticklabels([] if spec.get("hide_y_labels") else cats, fontsize=8.2)
+        else:
+            cats = [str(r.get("label") or f"Row {i + 1}") for i, r in enumerate(rows_f)]
+            y_idx = np.arange(len(rows_f), dtype=float)
+            for ri, r in enumerate(rows_f):
+                est = float(r.get("estimate", 0.0))
+                lo = float(r.get("ci_low", est))
+                hi = float(r.get("ci_high", est))
+                col = str(r.get("color") or pal[0])
+                mk = _normalize_marker(str(r.get("marker") or "o"))
+                ax.errorbar(
+                    [est], [ri], xerr=[[max(0.0, est - lo)], [max(0.0, hi - est)]],
+                    fmt=mk or "o", color=col, ecolor=col, elinewidth=1.8, capsize=3.8, markersize=5.6, zorder=4,
+                )
+                tlbl = str(r.get("text_label") or "").strip()
+                if tlbl:
+                    ax.text(est, ri - 0.32, tlbl, ha="center", va="bottom", fontsize=7.6, fontweight="bold", color=str(r.get("text_color") or col), zorder=6)
+            ax.set_yticks(y_idx)
+            ax.set_yticklabels([] if spec.get("hide_y_labels") else cats, fontsize=8.2)
+        if spec.get("null_value") is not None:
+            ax.axvline(float(spec["null_value"]), color="#64748B", linestyle="--", linewidth=1.0, zorder=2)
+        if spec.get("invert_y", True):
+            ax.invert_yaxis()
+    elif kind in ("bar", "grouped_bar", "stacked_bar"):
+        cats = [str(c) for c in (spec.get("categories") or [])]
+        series_raw = list(spec.get("series") or [])
+        if not series_raw and spec.get("values") is not None:
+            series_raw = [{
+                "name": "Value",
+                "values": spec["values"],
+                "colors": spec.get("colors"),
+                "color": spec.get("color"),
+                "value_labels": spec.get("value_labels"),
+                "yerr_low": spec.get("yerr_low"),
+                "yerr_high": spec.get("yerr_high"),
+                "y_err": spec.get("error_bars"),
+            }]
         n_s = max(1, len(series_raw))
         n_c = max(len(cats), max((len(s.get("values") or s.get("y") or []) for s in series_raw), default=1))
         if not cats:
             cats = [f"Item {i + 1}" for i in range(n_c)]
         x_idx = np.arange(n_c, dtype=float)
-        width = 0.78 / n_s
+        width = float(spec.get("bar_width", 0.78)) / (1 if kind == "stacked_bar" else n_s)
+        bottoms = np.zeros(n_c, dtype=float)
+        is_log_y = str(spec.get("y_scale") or "").lower() in ("log", "log10")
         for si, s in enumerate(series_raw):
             vals = _validate_finite_array(s.get("values") if s.get("values") is not None else (s.get("y") or []), "values")
-            col = _OKABE_ITO[si % len(_OKABE_ITO)]
-            offs = x_idx + (si - (n_s - 1) * 0.5) * width
-            lbl = str(s.get("name") or f"Series {si + 1}") if n_s > 1 else None
+            per_bar_cols = s.get("colors") if isinstance(s.get("colors"), list) else None
+            base_col = str(s.get("color") or pal[si % len(pal)])
+            cols = [str(per_bar_cols[bi]) if (per_bar_cols and bi < len(per_bar_cols)) else base_col for bi in range(len(vals))]
+            offs = x_idx if kind == "stacked_bar" else (x_idx + (si - (n_s - 1) * 0.5) * width)
+            lbl = str(s.get("name") or f"Series {si + 1}") if (n_s > 1 or s.get("name") not in (None, "", "Value")) else None
             ht = str(s.get("hatch") or top_hatch)
-            bars = ax.bar(offs, vals, width=width * 0.92, color=col, edgecolor="#FFFFFF", linewidth=0.8, label=lbl, zorder=3)
+            s_hatches = s.get("hatches") if isinstance(s.get("hatches"), list) else top_hatches
+            def_ew = 0.0 if n_c > 30 else 0.55
+            bars = ax.bar(
+                offs, vals, width=width * (0.98 if n_c > 30 else 0.92),
+                bottom=bottoms if kind == "stacked_bar" else None,
+                color=cols, edgecolor="none" if (n_c > 30 and not s.get("edge_color")) else str(s.get("edge_color") or "#1E293B"), linewidth=float(s.get("edge_width", def_ew)),
+                label=lbl, zorder=3,
+            )
             for bi, bar in enumerate(bars):
-                bh = top_hatches[bi] if (n_s == 1 and bi < len(top_hatches)) else ht
+                bh = str(s_hatches[bi]) if (n_s == 1 and bi < len(s_hatches) and s_hatches[bi]) else ht
                 if bh:
                     bar.set_hatch(bh)
             ylo = s.get("yerr_low")
             yhi = s.get("yerr_high")
             ysym = s.get("y_err") if isinstance(s.get("y_err"), list) else (s.get("yerr") if isinstance(s.get("yerr"), list) else None)
+            err_top = np.zeros(len(vals), dtype=float)
             if ylo is not None and yhi is not None:
-                ax.errorbar(offs, vals, yerr=[ylo, yhi], fmt="none", ecolor="#1E293B", elinewidth=1.2, capsize=3.5, zorder=5)
+                ax.errorbar(offs, vals, yerr=[ylo, yhi], fmt="none", ecolor="#0F172A", elinewidth=1.4, capsize=3.8, zorder=5)
+                err_top = np.asarray(yhi, dtype=float)
             elif ysym is not None and len(ysym) == len(vals):
-                ax.errorbar(offs, vals, yerr=ysym, fmt="none", ecolor="#1E293B", elinewidth=1.2, capsize=3.5, zorder=5)
-        ax.set_xticks(x_idx)
-        ax.set_xticklabels(cats)
+                ax.errorbar(offs, vals, yerr=ysym, fmt="none", ecolor="#0F172A", elinewidth=1.4, capsize=3.8, zorder=5)
+                err_top = np.asarray(ysym, dtype=float)
+            vlbls = s.get("value_labels")
+            if isinstance(vlbls, list):
+                ymax_est = max(1e-6, float(np.max(vals + err_top)))
+                for bi, (xv_b, yv_b) in enumerate(zip(offs, vals)):
+                    if bi >= len(vlbls) or not str(vlbls[bi]):
+                        continue
+                    tcol_v = str(s.get("value_label_color") or cols[bi])
+                    ty_pos = (max(yv_b, 1e-6) * 1.15) if is_log_y else (yv_b + err_top[bi] + 0.025 * ymax_est)
+                    ax.text(xv_b, ty_pos, str(vlbls[bi]), ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=tcol_v, zorder=6)
+            if kind == "stacked_bar":
+                bottoms = bottoms + vals
+        if not spec.get("x_ticks") and len(cats) <= 30:
+            ax.set_xticks(x_idx)
+            rot = float(spec.get("x_tick_rotation", 0.0))
+            ax.set_xticklabels(cats, rotation=rot, ha="right" if rot >= 20.0 else "center", fontsize=float(spec.get("x_tick_fontsize", 8.0)))
     elif kind in ("violin", "box", "box_jitter", "raincloud"):
         groups = list(spec.get("groups") or [])
         data = [_validate_finite_array(g.get("values") or [], "group_values") for g in groups]
@@ -750,7 +1418,7 @@ def _render_universal_cartesian(fig: Any, spec: Dict[str, Any], kind: str) -> No
         if kind in ("violin", "raincloud"):
             parts = ax.violinplot(data, positions=pos, showmeans=False, showmedians=True)
             for bi, body in enumerate(parts["bodies"]):
-                body.set_facecolor(_OKABE_ITO[bi % len(_OKABE_ITO)])
+                body.set_facecolor(pal[bi % len(pal)])
                 body.set_alpha(0.55)
         if kind in ("box", "box_jitter", "raincloud"):
             ax.boxplot(data, positions=pos, widths=0.22, patch_artist=True)
@@ -759,11 +1427,28 @@ def _render_universal_cartesian(fig: Any, spec: Dict[str, Any], kind: str) -> No
     elif kind in ("histogram", "hist"):
         vals = _validate_finite_array(spec.get("values") or spec.get("x") or [], "values")
         bins = max(3, min(100, int(spec.get("bins", 15))))
-        ax.hist(vals, bins=bins, color=_OKABE_ITO[0], alpha=0.82, edgecolor="#FFFFFF", hatch=top_hatch or None)
+        ax.hist(vals, bins=bins, color=pal[0], alpha=0.82, edgecolor="#FFFFFF", hatch=top_hatch or None)
     else:
         series_raw = list(spec.get("series") or [])
         if not series_raw and spec.get("y") is not None:
             series_raw = [{"name": "Series 1", "x": spec.get("x"), "y": spec["y"]}]
+        has_right = any(str(s.get("y_axis") or "left").lower() == "right" for s in series_raw)
+        ax_r = ax.twinx() if has_right else None
+        if ax_r is not None:
+            ax_r.spines["top"].set_visible(False)
+            extra_leg_ax = ax_r
+            if spec.get("right_y_label"):
+                ax_r.set_ylabel(str(spec["right_y_label"]), fontsize=9.2, fontweight="bold", color=str(spec.get("right_y_color") or "#B82925"))
+            if str(spec.get("right_y_scale") or "").lower() in ("log", "log10"):
+                ax_r.set_yscale("log", base=10)
+            rylim = spec.get("right_ylim")
+            if isinstance(rylim, (list, tuple)) and len(rylim) == 2:
+                ax_r.set_ylim(float(rylim[0]), float(rylim[1]))
+            if spec.get("right_y_color"):
+                ax_r.tick_params(axis="y", colors=str(spec["right_y_color"]), labelsize=8.0)
+            else:
+                ax_r.tick_params(axis="y", labelsize=8.0)
+
         default_mks = ["o", "s", "^", "D", "x"]
         for si, s in enumerate(series_raw):
             ys = _validate_finite_array(s.get("y") if s.get("y") is not None else (s.get("values") or []), "y")
@@ -772,26 +1457,159 @@ def _render_universal_cartesian(fig: Any, spec: Dict[str, Any], kind: str) -> No
                 is_dt_x = is_dt_x or dt_flag
             else:
                 xs = np.arange(len(ys), dtype=float)
-            col = _OKABE_ITO[si % len(_OKABE_ITO)]
+            target_ax = ax_r if (ax_r is not None and str(s.get("y_axis") or "left").lower() == "right") else ax
+            col = str(s.get("color") or pal[si % len(pal)])
             ls = _normalize_linestyle(str(s.get("linestyle") or top_ls))
-            mk = _normalize_marker(str(s.get("marker") or (top_mk if spec.get("marker") else default_mks[si % len(default_mks)])))
-            lbl = str(s.get("name") or f"Series {si + 1}")
-            if kind == "scatter":
-                ax.scatter(xs, ys, color=col, marker=mk or "o", s=44, alpha=0.88, edgecolors="#FFFFFF", linewidths=0.5, label=lbl, zorder=3)
-            elif kind in ("area", "stacked_area"):
-                ax.fill_between(xs, 0.0, ys, color=col, alpha=0.32, zorder=2)
-                ax.plot(xs, ys, color=col, linestyle=ls, linewidth=2.0, label=lbl, zorder=3)
+            mk_raw = s.get("marker") if "marker" in s else (top_mk if top_mk else default_mks[si % len(default_mks)])
+            mk = _normalize_marker(str(mk_raw))
+            ms = float(s.get("markersize", 5.2))
+            lw = float(s.get("linewidth", 2.0))
+            alpha_s = float(s.get("alpha", 0.92))
+            ec_s = str(s.get("edge_color") or "#FFFFFF")
+            lbl = str(s.get("name")) if s.get("name") not in (None, "") else None
+            s_kind = str(s.get("kind") or kind).strip().lower()
+            if s_kind == "scatter":
+                pcols = s.get("colors") if isinstance(s.get("colors"), list) else col
+                mk_eff = mk or "o"
+                scat_kw: Dict[str, Any] = {
+                    "color": pcols,
+                    "marker": mk_eff,
+                    "s": ms * ms * 1.6,
+                    "alpha": alpha_s,
+                    "linewidths": 1.2 if mk_eff in ("+", "x", "1", "2", "3", "4", "|", "_") else 0.7,
+                    "label": lbl,
+                    "zorder": int(s.get("zorder", 4)),
+                }
+                if mk_eff not in ("+", "x", "1", "2", "3", "4", "|", "_"):
+                    scat_kw["edgecolors"] = ec_s
+                target_ax.scatter(xs, ys, **scat_kw)
+            elif s_kind in ("area", "stacked_area"):
+                target_ax.fill_between(xs, 0.0, ys, color=col, alpha=0.30, zorder=2)
+                target_ax.plot(xs, ys, color=col, linestyle=ls, linewidth=lw, label=lbl, zorder=3)
             else:
-                ax.plot(xs, ys, color=col, linestyle=ls, marker=mk or None, markersize=5.0, linewidth=2.0, label=lbl, zorder=3)
+                mfc = "none" if s.get("hollow", False) else col
+                target_ax.plot(xs, ys, color=col, linestyle=ls, marker=mk or None, markersize=ms, markerfacecolor=mfc, markeredgecolor=ec_s if not s.get("hollow", False) else col, markeredgewidth=0.9, linewidth=lw, alpha=alpha_s, label=lbl, zorder=int(s.get("zorder", 3)))
             ylo = s.get("yerr_low")
             yhi = s.get("yerr_high")
-            ysym = s.get("y_err")
+            ysym = s.get("y_err") if isinstance(s.get("y_err"), list) else (s.get("yerr") if isinstance(s.get("yerr"), list) else None)
             if ylo is not None and yhi is not None:
-                ax.errorbar(xs, ys, yerr=[ylo, yhi], fmt="none", ecolor=col, elinewidth=1.2, capsize=3.0, zorder=4)
-            elif isinstance(ysym, list) and len(ysym) == len(ys):
-                ax.errorbar(xs, ys, yerr=ysym, fmt="none", ecolor=col, elinewidth=1.2, capsize=3.0, zorder=4)
+                target_ax.errorbar(xs, ys, yerr=[ylo, yhi], fmt="none", ecolor=col, elinewidth=1.2, capsize=3.2, alpha=0.85, zorder=4)
+            elif ysym is not None and len(ysym) == len(ys):
+                target_ax.errorbar(xs, ys, yerr=ysym, fmt="none", ecolor=col, elinewidth=1.2, capsize=3.2, alpha=0.85, zorder=4)
+            plbls = s.get("point_labels")
+            if isinstance(plbls, list):
+                for xi_p, yi_p, pt_txt in zip(xs, ys, plbls):
+                    if str(pt_txt):
+                        target_ax.annotate(str(pt_txt), (xi_p, yi_p), xytext=(0, 6), textcoords="offset points", ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=col, zorder=6)
 
-    apply_universal_plot_layers(fig, ax, spec, is_cartesian=True, is_datetime_x=is_dt_x)
+    apply_universal_plot_layers(fig, ax, spec, is_cartesian=True, is_datetime_x=is_dt_x, is_multipanel=is_multipanel, extra_legend_ax=extra_leg_ax)
+
+
+def _render_universal_cartesian(fig: Any, spec: Dict[str, Any], kind: str) -> None:
+    """Render any single-panel 2D Cartesian chart through the unified cross-chart pipeline."""
+    ax = fig.add_subplot(111)
+    _render_panel_into_ax(fig, ax, spec, kind, is_multipanel=False)
+
+
+def _render_multipanel(fig: Any, spec: Dict[str, Any]) -> None:
+    """Render asymmetric or uniform multi-panel publication figures via Matplotlib GridSpec."""
+    from matplotlib.lines import Line2D
+
+    panels_raw = list(spec.get("panels") or [])
+    if not panels_raw:
+        raise ValueError("multipanel requires a non-empty 'panels' array.")
+    cols = max(1, int(spec.get("cols") or spec.get("columns") or (1 if len(panels_raw) == 1 else 2)))
+
+    # Place panels (honoring explicit row/col/rowspan/colspan or auto-packing)
+    occupied: List[List[bool]] = []
+    placements: List[Tuple[int, int, int, int]] = []
+    for p in panels_raw:
+        rs = max(1, int(p.get("rowspan", 1)))
+        cs = max(1, min(cols, int(p.get("colspan", 1))))
+        if p.get("row") is not None and p.get("col") is not None:
+            r0 = int(p["row"])
+            c0 = min(int(p["col"]), max(0, cols - cs))
+        else:
+            r0, c0 = 0, 0
+            found = False
+            for r in range(128):
+                while len(occupied) < r + rs:
+                    occupied.append([False] * cols)
+                for c in range(cols - cs + 1):
+                    if all(not occupied[rr][cc] for rr in range(r, r + rs) for cc in range(c, c + cs)):
+                        r0, c0 = r, c
+                        found = True
+                        break
+                if found:
+                    break
+        while len(occupied) < r0 + rs:
+            occupied.append([False] * cols)
+        for rr in range(r0, r0 + rs):
+            for cc in range(c0, c0 + cs):
+                occupied[rr][cc] = True
+        placements.append((r0, c0, rs, cs))
+
+    nrows = max(r + rs for r, _, rs, _ in placements)
+    w_rats = list(spec.get("width_ratios") or [1.0] * cols)
+    h_rats = list(spec.get("height_ratios") or [1.0] * nrows)
+    if len(w_rats) < cols:
+        w_rats += [1.0] * (cols - len(w_rats))
+    if len(h_rats) < nrows:
+        h_rats += [1.0] * (nrows - len(h_rats))
+
+    has_title = bool(str(spec.get("title") or "").strip())
+    shared_leg = list(spec.get("shared_legend") or [])
+    sleg_pos = str(spec.get("shared_legend_pos") or "top").strip().lower()
+    has_foot = bool(str(spec.get("footnote") or spec.get("caption") or "").strip())
+    top_m = 0.94 - (0.055 if has_title else 0.0) - (0.085 if (shared_leg and sleg_pos == "top") else 0.0)
+    bot_m = 0.06 + (0.075 if (shared_leg and sleg_pos == "bottom") else 0.0) + (0.04 if has_foot else 0.0)
+
+    gs = fig.add_gridspec(
+        nrows, cols,
+        width_ratios=w_rats[:cols],
+        height_ratios=h_rats[:nrows],
+        hspace=float(spec.get("hspace", 0.42)),
+        wspace=float(spec.get("wspace", 0.30)),
+        top=top_m,
+        bottom=bot_m,
+        left=float(spec.get("left", 0.08)),
+        right=float(spec.get("right", 0.96)),
+    )
+
+    parent_pal = spec.get("palette")
+    letter_idx = 0
+    for p, (r0, c0, rs, cs) in zip(panels_raw, placements):
+        ax = fig.add_subplot(gs[r0 : r0 + rs, c0 : c0 + cs])
+        p_kind = str(p.get("kind") or p.get("chart_type") or "bar").strip().lower().replace("-", "_")
+        _render_panel_into_ax(fig, ax, p, p_kind, is_multipanel=True, parent_palette=parent_pal if isinstance(parent_pal, str) else None)
+        if "panel_label" in p:
+            plbl = str(p["panel_label"]).strip()
+        else:
+            p_title = str(p.get("title") or "").strip()
+            auto_l = chr(ord("A") + (letter_idx % 26))
+            letter_idx += 1
+            plbl = "" if (p_title.startswith(f"{auto_l} ") or p_title.startswith(f"{auto_l}.") or p_title.startswith(f"{auto_l}:")) else auto_l
+        if plbl:
+            ax.text(-0.08, 1.07, plbl, transform=ax.transAxes, fontsize=11.5, fontweight="bold", color="#0F172A", ha="left", va="bottom")
+
+    if has_title:
+        fig.suptitle(str(spec["title"]).strip(), fontsize=12.0, fontweight="bold", y=0.985)
+    if shared_leg:
+        leg_handles = []
+        for item in shared_leg:
+            col = str(item.get("color") or "#0B3C5D")
+            lbl = str(item.get("name") or "")
+            if item.get("linestyle") or item.get("marker"):
+                ls = _normalize_linestyle(str(item.get("linestyle") or "solid"))
+                mk = _normalize_marker(str(item.get("marker") or ""))
+                leg_handles.append(Line2D([0], [0], color=col, linestyle=ls, marker=mk or None, linewidth=2.2, markersize=5.5, label=lbl))
+            else:
+                leg_handles.append(mpatches.Patch(facecolor=col, edgecolor="#1E293B", linewidth=0.5, label=lbl))
+        y_leg = (0.985 if not has_title else 0.945) if sleg_pos == "top" else (0.045 if has_foot else 0.015)
+        loc_leg = "upper center" if sleg_pos == "top" else "lower center"
+        fig.legend(handles=leg_handles, loc=loc_leg, bbox_to_anchor=(0.5, y_leg), ncol=min(4, len(leg_handles)), frameon=True, facecolor="#FFFFFF", edgecolor="#CBD5E1", fontsize=8.5)
+    if has_foot:
+        fig.text(0.02, 0.008, str(spec.get("footnote") or spec.get("caption")).strip(), fontsize=7.8, style="italic", color="#475569", ha="left", va="bottom")
 
 
 def inject_svg_accessibility(svg_text: str, spec: Dict[str, Any]) -> str:
@@ -1098,11 +1916,15 @@ def render_advanced_chart(
     if not _MPL_OK:
         raise RuntimeError("Matplotlib + NumPy are required for advanced_visuals rendering.")
     kind = str(spec.get("kind") or spec.get("chart_type") or "broken_axis").strip().lower().replace("-", "_")
-    if kind not in ADVANCED_CHART_KINDS and spec.get("broken_y") is not None:
+    if kind not in ADVANCED_CHART_KINDS and not spec.get("panels") and spec.get("broken_y") is not None:
         kind = "broken_axis"
 
-    w_in = max(4.5, min(14.0, float(spec.get("width_mm", 180.0)) / 25.4))
-    h_in = max(3.6, min(12.0, float(spec.get("height_mm", 125.0)) / 25.4))
+    if spec.get("width") is not None and spec.get("height") is not None:
+        w_in = max(4.5, min(16.0, float(spec["width"]) / 96.0))
+        h_in = max(3.4, min(16.0, float(spec["height"]) / 96.0))
+    else:
+        w_in = max(4.5, min(14.0, float(spec.get("width_mm", 180.0)) / 25.4))
+        h_in = max(3.6, min(12.0, float(spec.get("height_mm", 125.0)) / 25.4))
     transparent = bool(spec.get("transparent", False))
     bg_face = "none" if transparent else "#FFFFFF"
     rc = {
@@ -1115,7 +1937,9 @@ def render_advanced_chart(
     with matplotlib.rc_context(rc):
         fig = plt.figure(figsize=(w_in, h_in), dpi=100, facecolor=bg_face)
         try:
-            if kind in ("scatter3d", "surface3d", "wireframe3d", "mesh3d"):
+            if kind in ("multipanel", "multi_panel") or spec.get("panels"):
+                _render_multipanel(fig, spec)
+            elif kind in ("scatter3d", "surface3d", "wireframe3d", "mesh3d"):
                 _render_3d(fig, spec, kind)
             elif kind in ("choropleth", "geo_scatter", "geo_map"):
                 _render_geo(fig, spec)

@@ -576,6 +576,37 @@ class TestCrossExporterProRoutingAndHygiene(unittest.TestCase):
         self.assertEqual(len(fl_paras[0].findall(f".//{{{OMML_NS}}}aln")), 1)
         self.assertEqual(omml_to_latex(fl_paras[0]), r"\begin{aligned} x &= y + 1 \end{aligned}")
 
+        # Split multiline display mode prevents nested <m:eqArr> when \begin{cases} sits inside gathered/aligned
+        nested_cases_tex = (
+            r"\begin{equation}\begin{gathered}"
+            r"\Phi_{\text{raw}} = \begin{cases} a & x = 1 \\ b & x \ge 2 \end{cases} \\"
+            r"\text{guard } N \ge 1"
+            r"\end{gathered}\end{equation}"
+        )
+        split_paras = latex_equation_to_omml_paras(nested_cases_tex, split_multiline_paras=True)
+        self.assertEqual(len(split_paras), 2)
+        for p in split_paras:
+            for ea in p.findall(f".//{{{OMML_NS}}}eqArr"):
+                self.assertEqual(len(ea.findall(f".//{{{OMML_NS}}}eqArr")), 0, "Nested <m:eqArr> must never occur")
+
+        # Subequations emit zero stray <m:aln/> outside <m:eqArr>
+        from multiwriter.docx_engine.omml_converter import latex_subequations_to_omml_rows
+        sub_rows = latex_subequations_to_omml_rows(
+            r"\begin{subequations}\begin{align} a &= 1 \\ b &= 2 \end{align}\end{subequations}",
+            base_num="3.5",
+        )
+        self.assertEqual(len(sub_rows), 2)
+        for omp, snum, _ in sub_rows:
+            self.assertIn(snum, ("3.5a", "3.5b"))
+            self.assertEqual(len(omp.findall(f".//{{{OMML_NS}}}aln")), 0)
+
+        # Structural inline math (\sum + \frac) promotes to native <m:oMath>; simple sub/sup stays plain text
+        from multiwriter.parser.latex_ast import parse_latex_to_runs
+        runs = parse_latex_to_runs(r"Metric $F_2$ and gap $\sum_{b=1}^{10} \frac{n_b}{N}$ with $\overline{\text{LR}}$.")
+        omml_runs = [r for r in runs if r.get("omml_latex")]
+        self.assertEqual(len(omml_runs), 1)
+        self.assertIn(r"\sum", omml_runs[0]["omml_latex"])
+
     def test_owned_files_ast_license_and_popia_hygiene(self):
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         owned = (

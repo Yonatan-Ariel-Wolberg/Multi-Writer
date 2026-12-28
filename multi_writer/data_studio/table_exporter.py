@@ -151,7 +151,10 @@ class TableFormatSpec:
     panels: List[Dict[str, Any]] = field(default_factory=list)
     bold_best_cols: Dict[str, str] = field(default_factory=dict)
     bold_cells: Set[Tuple[int, int]] = field(default_factory=set)
+    italic_cells: Set[Tuple[int, int]] = field(default_factory=set)
     highlight_rows: List[int] = field(default_factory=list)
+    highlight_color: str = "rowhl"
+    midrules_after: List[int] = field(default_factory=list)
     table_notes: List[str] = field(default_factory=list)
     short_caption: str = ""
     caption: str = ""
@@ -1012,6 +1015,9 @@ class TableExporter:
         # Data & panel banner rows (with \multirow support & leading '[' guard)
         body_rows: List[str] = []
         rule_sep = r"  \midrule" if use_booktabs else r"  \hline"
+        italic_coords = set(spec.italic_cells) if (spec and spec.italic_cells) else set()
+        midrule_after_set = set(spec.midrules_after) if (spec and spec.midrules_after) else set()
+        hl_col_safe = re.sub(r"[^A-Za-z0-9_-]", "", str(spec.highlight_color if spec else "rowhl") or "rowhl") or "rowhl"
         for r_idx, r in enumerate(rows):
             if r_idx in panel_map:
                 for p_i, p_title in enumerate(panel_map[r_idx]):
@@ -1028,6 +1034,8 @@ class TableExporter:
                     row_cells.append("")
                     continue
                 escaped = _esc(cls._cell_str(r, ds_idx))
+                if (r_idx, c_pos) in italic_coords and escaped:
+                    escaped = f"\\textit{{{escaped}}}"
                 if (r_idx, c_pos) in bold_coords and escaped:
                     escaped = f"\\textbf{{{escaped}}}"
                 if (r_idx, c_pos) in row_span_starts:
@@ -1037,8 +1045,10 @@ class TableExporter:
                     escaped = cls._guard_leading_bracket(escaped)
                 row_cells.append(escaped)
 
-            row_prefix = r"  \rowcolor{rowhl} " if r_idx in hl_rows else "  "
+            row_prefix = f"  \\rowcolor{{{hl_col_safe}}} " if r_idx in hl_rows else "  "
             body_rows.append(row_prefix + " & ".join(row_cells) + r" \\")
+            if r_idx in midrule_after_set and r_idx + 1 < len(rows):
+                body_rows.append(rule_sep)
 
         if len(rows) in panel_map:
             for p_title in panel_map[len(rows)]:
@@ -1555,21 +1565,58 @@ class TableExporter:
 
             raw_rows = _split_unnested_rows(lt_body)
             parsed_rows: List[List[str]] = []
+            parsed_bold: List[Set[int]] = []
+            parsed_italic: List[Set[int]] = []
+            parsed_hl_rows: List[int] = []
+            parsed_hl_color: str = "rowhl"
+            parsed_panels: List[Dict[str, Any]] = []
+            parsed_midrules: List[int] = []
             for rr in raw_rows:
-                # Strip leading/trailing rules, caption, label, continued markers
-                rt = rr.strip()
-                rt = re.sub(r"\\(?:toprule|midrule|bottomrule|hline|addlinespace(?:\[[^\]]*\])?|cmidrule(?:\([^)]*\))?\{[^}]*\}|cline\{[^}]*\}|caption\*?(?:\[[^\]]*\])?\{.*?\}|label\{[^}]*\})", "", rt, flags=re.DOTALL).strip()
+                raw_s = rr.strip()
+                has_leading_mid = bool(re.match(r"^(?:\s*\\(?:addlinespace(?:\[[^\]]*\])?|cmidrule(?:\([^)]*\))?\{[^}]*\}))*\s*\\midrule\b", raw_s))
+                rc_m = re.search(r"\\rowcolor(?:\[[^\]]*\])?\{([^}]+)\}", raw_s)
+                is_row_hl = rc_m is not None
+                if rc_m:
+                    safe_c = re.sub(r"[^A-Za-z0-9_-]", "", rc_m.group(1).strip())
+                    if safe_c:
+                        parsed_hl_color = safe_c
+                # Strip leading/trailing rules, rowcolor, caption, label, continued markers
+                rt = re.sub(
+                    r"\\(?:rowcolor(?:\[[^\]]*\])?\{[^}]*\}|toprule|midrule|bottomrule|hline|addlinespace(?:\[[^\]]*\])?|cmidrule(?:\([^)]*\))?\{[^}]*\}|cline\{[^}]*\}|caption\*?(?:\[[^\]]*\])?\{.*?\}|label\{[^}]*\})",
+                    "",
+                    raw_s,
+                    flags=re.DOTALL,
+                ).strip()
                 if not rt or rt.startswith(r"\end") or "continued on next" in rt.lower() or "continued from previous" in rt.lower():
                     continue
                 if "&" not in rt:
-                    # Capture single-cell note lines starting with Note:
                     nc = _clean_cell_tex(rt)
                     if nc and nc.lower().startswith("note"):
                         notes.append(nc)
+                    elif nc and rt.lstrip().startswith(r"\multicolumn") and len(parsed_rows) >= 1:
+                        parsed_panels.append({"before_row": len(parsed_rows) - 1, "title": nc})
                     continue
-                cells = [_clean_cell_tex(c) for c in _split_row_cells(rt)]
+                if has_leading_mid and len(parsed_rows) >= 2:
+                    # Record midrule before this body row (i.e. after previous body row)
+                    prev_body = len(parsed_rows) - 2
+                    if prev_body >= 0 and prev_body not in parsed_midrules:
+                        parsed_midrules.append(prev_body)
+                raw_cells = _split_row_cells(rt)
+                b_cols: Set[int] = set()
+                i_cols: Set[int] = set()
+                cells: List[str] = []
+                for ci, rc_txt in enumerate(raw_cells):
+                    if r"\textbf{" in rc_txt or r"\bfseries" in rc_txt:
+                        b_cols.add(ci)
+                    if r"\textit{" in rc_txt or r"\emph{" in rc_txt or r"\itshape" in rc_txt:
+                        i_cols.add(ci)
+                    cells.append(_clean_cell_tex(rc_txt))
                 if any(cells):
+                    if is_row_hl and len(parsed_rows) >= 1:
+                        parsed_hl_rows.append(len(parsed_rows) - 1)
                     parsed_rows.append(cells)
+                    parsed_bold.append(b_cols)
+                    parsed_italic.append(i_cols)
 
             if not parsed_rows:
                 continue
@@ -1590,6 +1637,15 @@ class TableExporter:
                 (r + [""] * (max_cols - len(r)))[:max_cols]
                 for r in parsed_rows[1:]
             ]
+            body_bold_cells: Set[Tuple[int, int]] = set()
+            body_italic_cells: Set[Tuple[int, int]] = set()
+            for r_i in range(len(data_rows)):
+                for bc in parsed_bold[r_i + 1]:
+                    if bc < max_cols:
+                        body_bold_cells.add((r_i, bc))
+                for ic in parsed_italic[r_i + 1]:
+                    if ic < max_cols:
+                        body_italic_cells.add((r_i, ic))
             ds = TabularDataset(columns=norm_headers, rows=data_rows, name=lbl_val or "table")
             use_lt = inner_env in ("longtable", "xltabular") or len(data_rows) > 32
             use_tx = inner_env in ("tabularx", "xltabular")
@@ -1606,6 +1662,12 @@ class TableExporter:
                 fit_to_width=(not use_lt and max_cols >= 6),
                 font_size="scriptsize" if max_cols >= 9 else ("footnotesize" if max_cols >= 6 else ""),
                 tabcolsep_pt=3.0 if max_cols >= 9 else (4.0 if max_cols >= 6 else None),
+                bold_cells=body_bold_cells,
+                italic_cells=body_italic_cells,
+                highlight_rows=parsed_hl_rows,
+                highlight_color=parsed_hl_color,
+                panels=parsed_panels,
+                midrules_after=parsed_midrules,
             )
             results.append((ds, spec))
 

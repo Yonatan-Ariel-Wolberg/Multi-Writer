@@ -1381,7 +1381,8 @@ def parse_latex_to_runs(
         if runs:
             prev = runs[-1]
             if (
-                prev.get("bold") == bold
+                not prev.get("omml_latex")
+                and prev.get("bold") == bold
                 and prev.get("italic") == italic
                 and prev.get("mono") == mono
                 and prev.get("sub") == sub
@@ -1560,7 +1561,36 @@ def parse_latex_to_runs(
                         break
                     j += 1
                 if j < n:
-                    m_runs = parse_math_to_runs(s[i + 1 : j])
+                    math_body = s[i + 1 : j]
+                    m_runs = parse_math_to_runs(math_body)
+                    # Promote ONLY structural inline math (\frac, \sum, \prod, \int, \sqrt, \binom,
+                    # \overset, \underset, \overline, \begin{...}) to native Cambria Math <m:oMath>,
+                    # keeping simple subscripts/superscripts (e.g. $F_2$, $10^{-4}$) as native Word runs!
+                    if (
+                        not anchor
+                        and not url
+                        and not sub
+                        and not sup
+                        and re.search(
+                            r"\\(?:(?:d|t)?frac|(?:d|t)?binom|choose|sqrt|sum|prod|i{1,3}nt|oint|"
+                            r"bigcup|bigcap|overset|underset|stackrel|begin)(?![a-zA-Z])",
+                            math_body,
+                        )
+                    ):
+                        fallback_txt = _strip_xml_illegal_chars("".join(mr.get("text", "") for mr in m_runs))
+                        if fallback_txt:
+                            runs.append({
+                                "text": fallback_txt,
+                                "omml_latex": math_body,
+                                "bold": bold,
+                                "italic": italic,
+                                "mono": False,
+                                "sub": False,
+                                "sup": False,
+                                "underline": underline,
+                            })
+                            i = j + 1
+                            continue
                     for mr in m_runs:
                         _emit(
                             mr.get("text", ""),

@@ -668,44 +668,44 @@ class DocxBuilder:
 
         self._set_table_explicit_dxa_widths(tbl, col_dxas)
 
-        # 3. Booktabs rules (1.5pt top/bottom #003366, 0.75pt midrule after header, zero vertical lines)
+        # 3. Authentic LaTeX Booktabs rules (1.5pt top/bottom #000000, 0.75pt midrule after header, zero vertical/body lines)
         tblPr = tbl_el.tblPr
         _insert_tblpr_child(
             tblPr,
             parse_xml(
                 f'<w:tblBorders {nsdecls("w")}>'
-                f'<w:top w:val="single" w:sz="12" w:space="0" w:color="003366"/>'
+                f'<w:top w:val="single" w:sz="12" w:space="0" w:color="000000"/>'
                 f'<w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
-                f'<w:bottom w:val="single" w:sz="12" w:space="0" w:color="003366"/>'
+                f'<w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/>'
                 f'<w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
-                f'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>'
+                f'<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
                 f'<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
                 f"</w:tblBorders>"
             ),
         )
-        pad_lr = "75" if ncols >= 8 else "110"
+        pad_lr = "65" if ncols >= 8 else "90"
         _insert_tblpr_child(
             tblPr,
             parse_xml(
                 f'<w:tblCellMar {nsdecls("w")}>'
-                f'<w:top w:w="70" w:type="dxa"/>'
-                f'<w:bottom w:w="70" w:type="dxa"/>'
+                f'<w:top w:w="40" w:type="dxa"/>'
+                f'<w:bottom w:w="40" w:type="dxa"/>'
                 f'<w:left w:w="{pad_lr}" w:type="dxa"/>'
                 f'<w:right w:w="{pad_lr}" w:type="dxa"/>'
                 f"</w:tblCellMar>"
             ),
         )
 
-        # 4. Adaptive clean font sizing inside wide tables (9.5pt for <=6 cols, 8.5pt for 7-9, 7.5pt for 10+)
+        # 4. Adaptive Booktabs font sizing matching Overleaf LaTeX / Gold DOCX (8.5pt <=6, 8.0pt 7-9, 7.5pt 10+)
         if ncols >= 10:
             body_sz_half = "15"   # 7.5 pt
             mono_sz_half = "14"   # 7.0 pt
         elif ncols >= 7:
-            body_sz_half = "17"   # 8.5 pt
+            body_sz_half = "16"   # 8.0 pt
             mono_sz_half = "15"   # 7.5 pt
         else:
-            body_sz_half = "19"   # 9.5 pt
-            mono_sz_half = "17"   # 8.5 pt
+            body_sz_half = "17"   # 8.5 pt
+            mono_sz_half = "16"   # 8.0 pt
 
         # Collect diagonal header cell coordinates from both explicit diag_cells and 4-tuple row entries
         eff_diag_cells: Dict[Tuple[int, int], Dict[str, str]] = dict(diag_cells or {})
@@ -749,6 +749,7 @@ class DocxBuilder:
 
             row_meta = rows[r_idx] if r_idx < len(rows) else None
             is_panel_row = isinstance(row_meta, dict) and bool(row_meta.get("is_panel"))
+            is_highlighted_row = isinstance(row_meta, dict) and bool(row_meta.get("is_highlighted"))
             is_header_row = (r_idx < eff_hdr_rows) and not is_panel_row
             if r_idx < eff_hdr_rows and trPr.find(qn("w:tblHeader")) is None:
                 trPr.append(OxmlElement("w:tblHeader"))
@@ -771,17 +772,16 @@ class DocxBuilder:
                 is_diag_cell = (r_idx, c_col_cursor) in eff_diag_cells
 
                 if is_panel_row:
-                    # Subtle #EDF2F7 panel banner fill with crisp #003366 bold text
+                    # Pure Booktabs panel row: crisp black 0.75pt top/bottom \midrule borders, white bg, bold black text
                     for old_shd in list(tcPr.findall(qn("w:shd"))):
                         tcPr.remove(old_shd)
-                    tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="EDF2F7"/>'))
                     for old_tb in list(tcPr.findall(qn("w:tcBorders"))):
                         tcPr.remove(old_tb)
                     tcPr.append(
                         parse_xml(
                             f'<w:tcBorders {nsdecls("w")}>'
-                            f'<w:top w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>'
-                            f'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="CBD5E1"/>'
+                            f'<w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
+                            f'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
                             f"</w:tcBorders>"
                         )
                     )
@@ -796,19 +796,22 @@ class DocxBuilder:
                         jc.set(qn("w:val"), "left")
                         pPr.append(jc)
                 elif is_header_row:
+                    # Pure Booktabs header row: white background, bold black text, 0.75pt black \midrule below final header row
                     for old_shd in list(tcPr.findall(qn("w:shd"))):
                         tcPr.remove(old_shd)
-                    tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:val="clear" w:fill="003366"/>'))
                     if r_idx == eff_hdr_rows - 1:
                         for old_tb in list(tcPr.findall(qn("w:tcBorders"))):
                             tcPr.remove(old_tb)
                         tcPr.append(
                             parse_xml(
                                 f'<w:tcBorders {nsdecls("w")}>'
-                                f'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="003366"/>'
+                                f'<w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/>'
                                 f"</w:tcBorders>"
                             )
                         )
+                elif not is_highlighted_row:
+                    for old_shd in list(tcPr.findall(qn("w:shd"))):
+                        tcPr.remove(old_shd)
 
                 if is_diag_cell:
                     tc_borders = tcPr.find(qn("w:tcBorders"))
@@ -819,7 +822,7 @@ class DocxBuilder:
                         tc_borders.remove(old_diag)
                     tc_borders.append(
                         parse_xml(
-                            f'<w:tl2br {nsdecls("w")} w:val="single" w:sz="4" w:space="0" w:color="64748B"/>'
+                            f'<w:tl2br {nsdecls("w")} w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
                         )
                     )
 
@@ -837,22 +840,14 @@ class DocxBuilder:
                             el_sz = OxmlElement(tag_sz)
                             rPr.append(el_sz)
                         el_sz.set(qn("w:val"), sz_val)
-                    if is_panel_row:
+                    if is_panel_row or is_header_row:
                         if rPr.find(qn("w:b")) is None:
                             rPr.append(OxmlElement("w:b"))
                         col_el = rPr.find(qn("w:color"))
                         if col_el is None:
                             col_el = OxmlElement("w:color")
                             rPr.append(col_el)
-                        col_el.set(qn("w:val"), "003366")
-                    elif is_header_row:
-                        if rPr.find(qn("w:b")) is None:
-                            rPr.append(OxmlElement("w:b"))
-                        col_el = rPr.find(qn("w:color"))
-                        if col_el is None:
-                            col_el = OxmlElement("w:color")
-                            rPr.append(col_el)
-                        col_el.set(qn("w:val"), "FFFFFF")
+                        col_el.set(qn("w:val"), "000000")
 
                 c_col_cursor += tc_span
 
@@ -1913,7 +1908,7 @@ class DocxBuilder:
         explicit_tag, is_tag_starred = extract_equation_tag(eq_latex)
         eff_eq_num = explicit_tag if explicit_tag is not None else eq_num
 
-        omml_paras = latex_equation_to_omml_paras(eq_latex)
+        omml_paras = latex_equation_to_omml_paras(eq_latex, split_multiline_paras=True)
         if omml_paras:
             self.omml_equations_rendered += 1
         self._render_single_equation_row(
@@ -2408,7 +2403,7 @@ class DocxBuilder:
                 eff_seq_num,
                 font_name="Calibri",
                 font_size_pt=9.5,
-                color_rgb=(30, 58, 138),
+                color_rgb=(0, 0, 0),
                 suffix=": ",
             )
         elif prefix_label:

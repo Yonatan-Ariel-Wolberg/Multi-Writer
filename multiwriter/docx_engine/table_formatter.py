@@ -241,7 +241,7 @@ def format_docx_table(
                 tab_num,
                 font_name="Calibri",
                 font_size_pt=9.5,
-                color_rgb=(30, 58, 138),
+                color_rgb=(0, 0, 0),
                 suffix=": ",
             )
 
@@ -259,7 +259,7 @@ def format_docx_table(
                 font_name="Calibri",
                 font_size_pt=9.5,
                 mono_size_pt=9.0,
-                color_rgb=(71, 85, 105),
+                color_rgb=(0, 0, 0),
             )
         if labels:
             add_bookmarks_to_paragraph(p_cap, labels, bookmark_state)
@@ -408,15 +408,15 @@ def format_docx_table(
     tbl = doc.add_table(rows=num_rows, cols=target_cols)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
 
-    # Booktabs executive border schema (zero vertical borders) in canonical CT_TblPr order
+    # Authentic LaTeX Booktabs border schema (1.5pt #000000 top/bottom, zero vertical or body insideH lines)
     borders = parse_xml(
         r"""
         <w:tblBorders %s>
-            <w:top w:val="single" w:sz="12" w:space="0" w:color="1E3A8A"/>
+            <w:top w:val="single" w:sz="12" w:space="0" w:color="000000"/>
             <w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>
-            <w:bottom w:val="single" w:sz="12" w:space="0" w:color="1E3A8A"/>
+            <w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/>
             <w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>
-            <w:insideH w:val="single" w:sz="4" w:space="0" w:color="E2E8F0"/>
+            <w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>
             <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>
         </w:tblBorders>
     """
@@ -424,13 +424,13 @@ def format_docx_table(
     )
     _insert_tblpr_child(tbl._tbl.tblPr, borders)
 
-    # Cell padding in canonical CT_TblPr order (before tblLook)
-    pad_lr = "90" if target_cols >= 8 else "130"
+    # Compact academic Booktabs cell padding in canonical CT_TblPr order (before tblLook)
+    pad_lr = "65" if target_cols >= 8 else "90"
     tbl_mar = parse_xml(
         r"""
         <w:tblCellMar %s>
-            <w:top w:w="80" w:type="dxa"/>
-            <w:bottom w:w="80" w:type="dxa"/>
+            <w:top w:w="40" w:type="dxa"/>
+            <w:bottom w:w="40" w:type="dxa"/>
             <w:left w:w="%s" w:type="dxa"/>
             <w:right w:w="%s" w:type="dxa"/>
         </w:tblCellMar>
@@ -497,12 +497,12 @@ def format_docx_table(
     if target_cols >= 10:
         body_pt = 7.5
         mono_pt = 7.0
-    elif target_cols >= 7 or is_landscape:
+    elif target_cols >= 7:
         body_pt = 8.0
         mono_pt = 7.5
     else:
-        body_pt = 9.0
-        mono_pt = 8.5
+        body_pt = 8.5
+        mono_pt = 8.0
 
     # Populate & merge cells
     for r_idx in range(num_rows):
@@ -515,14 +515,11 @@ def format_docx_table(
         if is_header:
             trPr.append(parse_xml(r'<w:tblHeader %s/>' % nsdecls("w")))
 
-        if is_header:
-            shd_col = "1E3A8A"
-        elif row_kind == "panel":
-            shd_col = "E2E8F0"
-        elif row_kind == "highlighted":
+        # Authentic LaTeX Booktabs: white headers & data rows, highlight ONLY \rowcolor{processfill} (#E8F5E9)
+        if row_kind == "highlighted":
             shd_col = "E8F5E9"
         else:
-            shd_col = "F8FAFC" if (r_idx - header_row_count) % 2 == 0 else "FFFFFF"
+            shd_col = "FFFFFF"
 
         for c_idx in range(target_cols):
             info = grid[r_idx][c_idx]
@@ -547,12 +544,26 @@ def format_docx_table(
             tcPr = cell._tc.get_or_add_tcPr()
             if shd_col != "FFFFFF":
                 tcPr.append(parse_xml(r'<w:shd %s w:val="clear" w:fill="%s"/>' % (nsdecls("w"), shd_col)))
+            if is_header and r_idx == header_row_count - 1:
+                tcPr.append(
+                    parse_xml(
+                        r'<w:tcBorders %s><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>'
+                        % nsdecls("w")
+                    )
+                )
+            elif row_kind == "panel":
+                tcPr.append(
+                    parse_xml(
+                        r'<w:tcBorders %s><w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tcBorders>'
+                        % nsdecls("w")
+                    )
+                )
             tcPr.append(parse_xml(r'<w:vAlign %s w:val="center"/>' % nsdecls("w")))
 
             cell_p = cell.paragraphs[0]
-            cell_p.paragraph_format.space_before = Pt(1)
-            cell_p.paragraph_format.space_after = Pt(1)
-            cell_p.paragraph_format.line_spacing = 1.1
+            cell_p.paragraph_format.space_before = Pt(1.5)
+            cell_p.paragraph_format.space_after = Pt(1.5)
+            cell_p.paragraph_format.line_spacing = 1.05
 
             if row_kind == "panel":
                 cell_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
@@ -569,12 +580,7 @@ def format_docx_table(
             else:
                 cell_p.alignment = WD_ALIGN_PARAGRAPH.LEFT
 
-            if is_header:
-                rgb_tuple = (255, 255, 255)
-            elif row_kind == "panel":
-                rgb_tuple = (15, 23, 42)
-            else:
-                rgb_tuple = (31, 41, 55)
+            rgb_tuple = (0, 0, 0)
 
             runs = parse_latex_to_runs(
                 info.get("text", ""),

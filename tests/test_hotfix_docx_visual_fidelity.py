@@ -381,13 +381,18 @@ Final body paragraph back in portrait orientation.
                     self.assertEqual(tcw.get(f"{W}type"), "dxa")
                     self.assertGreater(int(tcw.get(f"{W}w", "0")), 0)
 
-            # Verify 10-column table specifically: 10 gridCols, 7.5pt (sz=15) adaptive font, #EDF2F7 panel shading
+            # Verify 10-column table specifically: 10 gridCols, 7.5pt (sz=15) adaptive font, authentic Booktabs rules
             t10 = tbls[0]
             self.assertEqual(len(t10.findall(f"./{W}tblGrid/{W}gridCol")), 10)
             tr0 = t10.findall(f"./{W}tr")[0]
-            shd0 = tr0.find(f".//{W}tcPr/{W}shd")
-            self.assertIsNotNone(shd0)
-            self.assertEqual(shd0.get(f"{W}fill"), "EDF2F7")
+            bdr0 = tr0.find(f".//{W}tcPr/{W}tcBorders")
+            self.assertIsNotNone(bdr0)
+            self.assertEqual(bdr0.find(f"{W}bottom").get(f"{W}color"), "000000")
+            # Pure Booktabs: no dark-navy banner override or alternating zebra fills
+            fills10 = {el.get(f"{W}fill") for el in t10.findall(f".//{W}shd")}
+            self.assertNotIn("003366", fills10)
+            self.assertNotIn("1E3A8A", fills10)
+            self.assertNotIn("F8FAFC", fills10)
             sz_vals = {el.get(f"{W}val") for el in t10.findall(f".//{W}rPr/{W}sz")}
             self.assertIn("15", sz_vals)
 

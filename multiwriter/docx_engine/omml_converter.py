@@ -2295,7 +2295,7 @@ def latex_subequations_to_omml_rows(
         if not clean_line:
             continue
 
-        nodes = _parse_aligned_line(clean_line, use_align=("&" in clean_line))
+        nodes = _parse_aligned_line(clean_line, use_align=False)
         if not nodes:
             continue
 
@@ -2323,11 +2323,14 @@ def latex_subequations_to_omml_rows(
 def latex_equation_to_omml_paras(
     eq_content: str,
     operators: Optional[Dict[str, Tuple[str, bool]]] = None,
+    split_multiline_paras: bool = False,
 ):
     """Convert any LaTeX display equation block into native Word `<m:oMathPara>` elements.
 
     Multi-line `align`/`aligned`/`gather`/`gathered`/`split`/`multline` blocks emit a single unified
-    `<m:oMathPara>` containing `<m:eqArr>` (with `<m:aln/>` alignment points for `align`/`split`).
+    `<m:oMathPara>` containing `<m:eqArr>` (with `<m:aln/>` alignment points for `align`/`split`),
+    or when `split_multiline_paras=True`, emit one centered `<m:oMathPara>` per top-level row so
+    Word renders multi-line equations cleanly without ever nesting `<m:eqArr>` inside `<m:eqArr>`.
     """
     eq_str = _strip_xml_illegal_chars(eq_content or "").strip()
     if not eq_str:
@@ -2409,8 +2412,10 @@ def latex_equation_to_omml_paras(
                 # Multiple consecutive display environments in one string -> convert each independently
                 first_block = eq_str[: end_pos + len(end_tag)]
                 rest_blocks = eq_str[end_pos + len(end_tag) :].strip()
-                return latex_equation_to_omml_paras(first_block, operators=operators) + latex_equation_to_omml_paras(
-                    rest_blocks, operators=operators
+                return latex_equation_to_omml_paras(
+                    first_block, operators=operators, split_multiline_paras=split_multiline_paras
+                ) + latex_equation_to_omml_paras(
+                    rest_blocks, operators=operators, split_multiline_paras=split_multiline_paras
                 )
         break
 
@@ -2427,8 +2432,19 @@ def latex_equation_to_omml_paras(
     has_top_amp = any(len(_split_top_level(ln, "&")) > 1 for ln in raw_lines)
     use_align = is_align_env or has_top_amp
 
-    # Multi-line align/aligned/gather/gathered/split/multline/flalign -> single unified <m:eqArr> inside <m:oMathPara>
+    # Multi-line align/aligned/gather/gathered/split/multline/flalign:
+    # When `split_multiline_paras=True` (used by OverleafDocxBuilder), emit one centered `<m:oMathPara>`
+    # per top-level row inside the equation cell — eliminating Word's broken nested `<m:eqArr>` (e.g.
+    # `\begin{cases}` inside `gathered`/`aligned`) and matching native multi-paragraph thesis layout.
     if len(raw_lines) > 1:
+        if split_multiline_paras:
+            paras_out = []
+            for line in raw_lines:
+                rnodes = _parse_aligned_line(line, use_align=False, is_eqnarray=is_eqnarray)
+                if rnodes:
+                    om = _om("oMath", *rnodes)
+                    paras_out.append(_om("oMathPara", _om("oMathParaPr", _omval("jc", "center")), om))
+            return paras_out
         row_node_lists = []
         for line in raw_lines:
             rnodes = _parse_aligned_line(line, use_align=use_align, is_eqnarray=is_eqnarray)
@@ -2441,7 +2457,7 @@ def latex_equation_to_omml_paras(
         return [omp]
 
     # Single-line aligned block with top-level `&` (e.g. single-row align/flalign/eqnarray) -> <m:eqArr> + <m:aln/>
-    if use_align and len(_split_top_level(raw_lines[0], "&")) > 1:
+    if use_align and not split_multiline_paras and len(_split_top_level(raw_lines[0], "&")) > 1:
         rnodes = _parse_aligned_line(raw_lines[0], use_align=True, is_eqnarray=is_eqnarray)
         if not rnodes:
             return []
@@ -2714,6 +2730,7 @@ def is_complex_inline_math(expr: str) -> bool:
 def latex_inline_to_omml(
     expr: str,
     operators: Optional[Dict[str, Tuple[str, bool]]] = None,
+    size_pt: Optional[float] = None,
 ) -> Optional[etree._Element]:
     """Convert inline LaTeX math into a native `<m:oMath>` XML element (not wrapped in `<m:oMathPara>`)."""
     s = (expr or "").strip()
@@ -2737,7 +2754,12 @@ def latex_inline_to_omml(
     nodes = parse_latex_omml_nodes(s)
     if not nodes:
         return None
-    return _om("oMath", *nodes)
+    om = _om("oMath", *nodes)
+    if size_pt is not None and size_pt > 0:
+        sz_v = str(int(round(float(size_pt) * 2)))
+        for sz_el in om.iter(f"{{{W_NS}}}sz", f"{{{W_NS}}}szCs"):
+            sz_el.set(f"{{{W_NS}}}val", sz_v)
+    return om
 
 
 def latex_to_omml_xml(
