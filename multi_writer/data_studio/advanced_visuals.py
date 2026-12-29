@@ -1216,6 +1216,20 @@ def _render_panel_into_ax(
                     if math.isfinite(v):
                         txt_c = "#FFFFFF" if v >= mid else "#0F172A"
                         ax.text(ci, ri, format(v, fmt), ha="center", va="center", fontsize=7.5, fontweight="bold", color=txt_c)
+        # Optional horizontal block separator bands across heatmap
+        for sep_y in list(spec.get("row_separators") or []):
+            ax.axhline(float(sep_y), color="#FFFFFF", linewidth=2.6, zorder=4)
+        # Optional coloured left-edge row-group accent strips outside the heatmap frame
+        row_groups = list(spec.get("row_groups") or [])
+        if row_groups:
+            from matplotlib.transforms import blended_transform_factory
+            g_trans = blended_transform_factory(ax.transAxes, ax.transData)
+            for rg in row_groups:
+                g_start = float(rg.get("start", 0)) - 0.45
+                g_end = float(rg.get("end", g_start)) + 0.45
+                g_col = str(rg.get("color") or "#0B3C5D")
+                ax.plot([-0.024, -0.024], [g_start, g_end], color=g_col, linewidth=4.2, solid_capstyle="butt", transform=g_trans, clip_on=False, zorder=6)
+            ax.tick_params(axis="y", pad=9)
         if bool(spec.get("colorbar", True)):
             cb = fig.colorbar(im, ax=ax, shrink=0.86, pad=0.03)
             if spec.get("colorbar_label"):
@@ -1265,6 +1279,14 @@ def _render_panel_into_ax(
         y_idx = np.arange(n_c, dtype=float)
         bar_h = float(spec.get("bar_width", 0.74)) / n_s
         is_log_x = str(spec.get("x_scale") or "").lower() in ("log", "log10")
+        # Parse optional overlay_markers (e.g. AU-ROC diamonds over PR-AUC horizontal bars)
+        om_raw = spec.get("overlay_markers")
+        overlay_marker_sets: List[Dict[str, Any]] = []
+        if isinstance(om_raw, dict):
+            overlay_marker_sets = [om_raw]
+        elif isinstance(om_raw, list):
+            overlay_marker_sets = [m for m in om_raw if isinstance(m, dict)]
+
         for si, s in enumerate(series_raw):
             vals = _validate_finite_array(s.get("values") if s.get("values") is not None else (s.get("y") or []), "values")
             per_bar_cols = s.get("colors") if isinstance(s.get("colors"), list) else None
@@ -1275,7 +1297,8 @@ def _render_panel_into_ax(
             ax.barh(offs, vals, height=bar_h * 0.90, color=cols, edgecolor=str(s.get("edge_color") or "#1E293B"), linewidth=0.5, label=lbl, zorder=3)
             vlbls = s.get("value_labels")
             if isinstance(vlbls, list):
-                xspan_est = max(1e-6, float(np.max(np.abs(vals))))
+                xlim_s = spec.get("xlim")
+                xspan_est = abs(float(xlim_s[1]) - float(xlim_s[0])) if (isinstance(xlim_s, list) and len(xlim_s) == 2) else max(1e-6, float(np.max(np.abs(vals))))
                 has_refs = bool(spec.get("reference_lines"))
                 v_bbox = {"boxstyle": "round,pad=0.14", "facecolor": "#FFFFFF", "edgecolor": "none", "alpha": 0.86} if has_refs else None
                 for bi, (yv_b, xv_b) in enumerate(zip(offs, vals)):
@@ -1283,16 +1306,32 @@ def _render_panel_into_ax(
                         continue
                     vtxt = str(vlbls[bi])
                     tcol_v = str(s.get("value_label_color") or cols[bi])
+                    eff_x = float(xv_b)
+                    extra_pad = 0.015 * xspan_est
+                    if si == 0 and overlay_marker_sets:
+                        for om in overlay_marker_sets:
+                            mvals = om.get("values") or []
+                            if bi < len(mvals) and mvals[bi] is not None and math.isfinite(float(mvals[bi])):
+                                if float(mvals[bi]) > eff_x:
+                                    eff_x = float(mvals[bi])
+                                    extra_pad = 0.032 * xspan_est
                     if is_log_x:
-                        tx_pos = max(xv_b, 1e-6) * 1.15
+                        tx_pos = max(eff_x, 1e-6) * 1.15
                         ha_v = "left"
                     elif xv_b >= 0:
-                        tx_pos = xv_b + 0.015 * xspan_est
+                        tx_pos = eff_x + extra_pad
                         ha_v = "left"
                     else:
                         tx_pos = xv_b - 0.015 * xspan_est
                         ha_v = "right"
                     ax.text(tx_pos, yv_b, vtxt, ha=ha_v, va="center", fontsize=7.6, fontweight="bold", color=tcol_v, bbox=v_bbox, zorder=6)
+        for om in overlay_marker_sets:
+            mvals = _validate_finite_array(om.get("values") or [], "overlay_markers.values")
+            mcol = str(om.get("color") or "#0F172A")
+            mk = _normalize_marker(str(om.get("marker") or "D")) or "D"
+            msz = float(om.get("size", 5.5)) ** 2
+            mlbl = str(om.get("name") or "").strip() or None
+            ax.scatter(mvals[: len(y_idx)], y_idx[: len(mvals)], marker=mk, s=msz, color=mcol, edgecolors="#FFFFFF", linewidths=0.7, label=mlbl, zorder=5)
         ax.set_yticks(y_idx)
         ax.set_yticklabels(cats, fontsize=float(spec.get("y_tick_fontsize", 8.2)))
         if spec.get("invert_y", True):

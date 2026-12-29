@@ -203,6 +203,42 @@ class TestAdvancedPlottingGaps(unittest.TestCase):
         self.assertIn("Clinical Target", svg_v)
         self.assertIn("n=59", svg_v)
 
+        spec_scorecard = {
+            "kind": "multipanel",
+            "cols": 2,
+            "panels": [
+                {
+                    "kind": "heatmap",
+                    "title": "Scorecard Blocks",
+                    "row_labels": ["R1", "R2", "R3", "R4"],
+                    "col_labels": ["Rec", "Prec"],
+                    "row_separators": [1.5],
+                    "row_groups": [
+                        {"start": 0, "end": 1, "color": "#0B3C5D"},
+                        {"start": 2, "end": 3, "color": "#0F766E"},
+                    ],
+                    "matrix": [[0.9, 0.8], [0.85, 0.78], [0.95, 0.91], [0.92, 0.89]],
+                },
+                {
+                    "kind": "horizontal_bar",
+                    "title": "PR-AUC + AU-ROC Diamonds",
+                    "xlim": [0.0, 1.5],
+                    "categories": ["E8a", "E8c", "E8g", "E8i"],
+                    "values": [0.78, 0.86, 0.81, 0.90],
+                    "overlay_markers": {
+                        "values": [0.92, 0.96, 0.94, 0.985],
+                        "color": "#0F172A",
+                        "marker": "D",
+                        "size": 5.5,
+                    },
+                    "value_labels": ["PR 0.78 / ROC 0.92", "PR 0.86 / ROC 0.96", "PR 0.81 / ROC 0.94", "PR 0.90 / ROC 0.985"],
+                },
+            ],
+        }
+        svg_sc = render_advanced_chart(spec_scorecard)
+        self.assertIn("Scorecard Blocks", svg_sc)
+        self.assertIn("PR 0.90 / ROC 0.985", svg_sc)
+
 
 if __name__ == "__main__":
     unittest.main()
