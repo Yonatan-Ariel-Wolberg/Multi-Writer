@@ -1390,6 +1390,60 @@ class TestWaveUBootstrapperTypstAndVaultV2Cli(unittest.TestCase):
             self.assertEqual(rc_conf, 1)
             self.assertFalse(err_conf["ok"])
 
+    def test_scriv_and_direct_scrivx_cli_and_universal_import_roundtrip(self):
+        from multi_writer.core.universal_import import UniversalImportError, detect_input_format, import_any_input
+
+        with tempfile.TemporaryDirectory(prefix="mw_cli_scriv_") as tmp:
+            src_md = os.path.join(tmp, "thesis_draft.md")
+            with open(src_md, "w", encoding="utf-8") as fh:
+                fh.write("# Chapter One\n\nOpening with **bold** evidence.\n\n## Methods\n\nCohort N = 505.\n")
+
+            scriv_out = os.path.join(tmp, "manuscript.scriv")
+            rc, exp, _ = _run_cli_json(["scriv", "export", src_md, "-o", scriv_out, "--title", "Thesis Draft"])
+            self.assertEqual(rc, 0, exp)
+            self.assertTrue(os.path.isdir(scriv_out))
+            scrivx_files = [fn for fn in os.listdir(scriv_out) if fn.lower().endswith(".scrivx")]
+            self.assertEqual(len(scrivx_files), 1)
+            scrivx_path = os.path.join(scriv_out, scrivx_files[0])
+
+            # Universal importer detects and reads BOTH `.scriv` dir and direct `.scrivx` file
+            self.assertEqual(detect_input_format(scriv_out), "scrivener")
+            self.assertEqual(detect_input_format(scrivx_path), "scrivener")
+            u_dir = import_any_input(scriv_out)
+            u_file = import_any_input(scrivx_path)
+            self.assertEqual(u_dir.detected_format, "scrivener")
+            self.assertEqual(u_file.detected_format, "scrivener")
+            self.assertIn("Cohort N = 505", u_file.markdown)
+
+            # CLI `scriv import` accepts direct `.scrivx` and emits Markdown, DOCX, and full project dir
+            out_md = os.path.join(tmp, "reimported.md")
+            out_docx = os.path.join(tmp, "reimported.docx")
+            out_proj = os.path.join(tmp, "reimported_project")
+            rc, imp, _ = _run_cli_json([
+                "scriv", "import", scrivx_path, "-o", out_md, "--docx", out_docx, "--project-dir", out_proj,
+            ])
+            self.assertEqual(rc, 0, imp)
+            self.assertTrue(os.path.isfile(out_md))
+            self.assertTrue(os.path.isfile(out_docx))
+            self.assertTrue(os.path.isfile(os.path.join(out_proj, "project.json")))
+            with open(out_md, "r", encoding="utf-8") as fh:
+                self.assertIn("Cohort N = 505", fh.read())
+
+            # Export directly from an existing Multi-Writer project directory
+            scriv_from_proj = os.path.join(tmp, "from_proj.scriv")
+            rc, exp2, _ = _run_cli_json(["scriv", "export", out_proj, "-o", scriv_from_proj])
+            self.assertEqual(rc, 0, exp2)
+            self.assertTrue(os.path.isdir(scriv_from_proj))
+
+            # Direct `.scrivx` XXE payload MUST fail closed
+            evil_dir = os.path.join(tmp, "evil.scriv")
+            os.makedirs(evil_dir, exist_ok=True)
+            evil_scrivx = os.path.join(evil_dir, "evil.scrivx")
+            with open(evil_scrivx, "w", encoding="utf-8") as fh:
+                fh.write('<?xml version="1.0"?><!DOCTYPE ScrivenerProject [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><ScrivenerProject/>')
+            with self.assertRaises((UniversalImportError, ValueError)):
+                import_any_input(evil_scrivx)
+
 
 if __name__ == "__main__":
     unittest.main()

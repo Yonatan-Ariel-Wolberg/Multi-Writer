@@ -3724,6 +3724,157 @@ def typst_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def scriv_command(args: argparse.Namespace) -> int:
+    """BookSpine: import or export Scrivener 2/3 `.scriv` bundles and direct `.scrivx` manifests."""
+    import tempfile
+
+    from multi_writer.core.project import MultiWriterProject
+    from multi_writer.core.scrivener_io import ScrivenerExporter, ScrivenerImporter
+    from multi_writer.core.universal_import import import_any_input
+
+    as_json = _as_json(args)
+    action = getattr(args, "scriv_action", None)
+    if action == "import":
+        abs_in = os.path.abspath(args.input)
+        doc = import_any_input(abs_in)
+        if doc.detected_format != "scrivener":
+            raise ValueError(
+                f"Expected a Scrivener .scriv bundle or .scrivx manifest, got format {doc.detected_format!r}: {abs_in}"
+            )
+        out_md: Optional[str] = None
+        if getattr(args, "output", None):
+            out_md = _write_text_file(args.output, doc.markdown)
+
+        out_docx: Optional[str] = None
+        if getattr(args, "docx", None):
+            from multiwriter.docx_engine.builder import DocxBuilder
+
+            abs_docx = os.path.abspath(args.docx)
+            parent = os.path.dirname(abs_docx)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            builder = DocxBuilder(title=doc.title or "Imported Scrivener Project")
+            try:
+                if doc.sections:
+                    for sec in doc.sections:
+                        stitle = str(sec.get("title") or "").strip()
+                        scontent = str(sec.get("content") or "").strip()
+                        if stitle:
+                            builder.add_heading(stitle, level=1)
+                        for para in re.split(r"\n\s*\n", scontent):
+                            cleaned = para.strip()
+                            if cleaned:
+                                builder.add_paragraph(cleaned)
+                else:
+                    for para in re.split(r"\n\s*\n", doc.markdown):
+                        cleaned = para.strip()
+                        if cleaned:
+                            builder.add_paragraph(cleaned)
+                builder.save(abs_docx)
+            finally:
+                builder.cleanup()
+            out_docx = abs_docx
+
+        project_summary: Optional[Dict[str, Any]] = None
+        out_proj: Optional[str] = None
+        if getattr(args, "project_dir", None):
+            abs_proj = os.path.abspath(args.project_dir)
+            os.makedirs(abs_proj, exist_ok=True)
+            proj = MultiWriterProject(abs_proj)
+            proj.initialize_new(title=doc.title or "Imported Scrivener Project", template="empty")
+            try:
+                project_summary = ScrivenerImporter.import_scriv(abs_in, proj)
+            finally:
+                proj.release_lock()
+            out_proj = abs_proj
+
+        payload: Dict[str, Any] = {
+            "ok": True,
+            "action": "import",
+            "source": abs_in,
+            "detected_format": doc.detected_format,
+            "title": doc.title,
+            "sections": len(doc.sections),
+            "markdown_output": out_md,
+            "docx_output": out_docx,
+            "project_dir": out_proj,
+            "project_summary": project_summary,
+            "markdown": doc.markdown if (not out_md and not out_docx and not out_proj) else None,
+        }
+        if as_json:
+            _emit_json(payload)
+        elif not out_md and not out_docx and not out_proj:
+            print(doc.markdown)
+        else:
+            targets = [p for p in (out_md, out_docx, out_proj) if p]
+            print(f"[SUCCESS] BookSpine imported Scrivener ({len(doc.sections)} sections) -> {', '.join(targets)}")
+        return 0
+
+    if action == "export":
+        abs_in = os.path.abspath(args.input)
+        out_raw = os.path.abspath(args.output)
+        out_scriv = out_raw if out_raw.lower().endswith(".scriv") else f"{out_raw}.scriv"
+        parent = os.path.dirname(out_scriv)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+
+        if os.path.isdir(abs_in) and os.path.isfile(os.path.join(abs_in, "project.json")):
+            proj = MultiWriterProject(abs_in)
+            proj.load()
+            try:
+                summary = ScrivenerExporter.export_scriv(proj, out_scriv)
+            finally:
+                proj.release_lock()
+        else:
+            doc = import_any_input(abs_in)
+            title = (getattr(args, "title", None) or doc.title or "Exported Manuscript").strip()
+            with tempfile.TemporaryDirectory(prefix="mw_scriv_exp_") as tmp_proj:
+                proj = MultiWriterProject(tmp_proj)
+                proj.initialize_new(title=title, template="empty")
+                try:
+                    # Split Markdown headings (`#` / `##`) into distinct binder scenes for authentic Scrivener export
+                    manuscript = proj.add_item("Manuscript", item_type="folder")
+                    raw_md = doc.markdown.strip()
+                    chunks = re.split(r"(?m)(?=^#{1,2}\s+)", raw_md)
+                    added = 0
+                    for idx, chunk in enumerate(chunks):
+                        part = chunk.strip()
+                        if not part:
+                            continue
+                        lines = part.splitlines()
+                        m_hdr = re.match(r"^#{1,2}\s+(.+)$", lines[0])
+                        if m_hdr:
+                            stitle = m_hdr.group(1).strip()
+                            sbody = "\n".join(lines[1:]).strip()
+                        else:
+                            stitle = title if idx == 0 else f"Section {idx + 1}"
+                            sbody = part
+                        item = proj.add_item(stitle, item_type="text", parent_id=manuscript.id)
+                        proj.save_text(item.id, sbody)
+                        added += 1
+                    if added == 0:
+                        item = proj.add_item(title, item_type="text", parent_id=manuscript.id)
+                        proj.save_text(item.id, raw_md)
+                    summary = ScrivenerExporter.export_scriv(proj, out_scriv)
+                finally:
+                    proj.release_lock()
+
+        payload = {
+            "ok": True,
+            "action": "export",
+            "source": abs_in,
+            "output": out_scriv,
+            "summary": summary,
+        }
+        if as_json:
+            _emit_json(payload)
+        else:
+            print(f"[SUCCESS] BookSpine exported Scrivener 3 bundle -> {out_scriv}")
+        return 0
+
+    return _emit_error("Missing scriv subcommand (use `import` or `export`).", as_json=as_json, code="USAGE", exit_code=2)
+
+
 def doctor_command(args: argparse.Namespace) -> int:
     """HealthBeacon Doctor: rootless & environment diagnostics, project repair, runtime guide, and Wave U bootstrapper."""
     as_json = _as_json(args)
@@ -5967,6 +6118,23 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(typ_p)
     typ_p.set_defaults(func=typst_command)
 
+    scriv_p = subparsers.add_parser("scriv", help="BookSpine: import/export Scrivener 2/3 .scriv bundles and .scrivx manifests")
+    scriv_sub = scriv_p.add_subparsers(dest="scriv_action", required=True)
+    scriv_imp = scriv_sub.add_parser("import", help="Import a .scriv bundle or direct .scrivx file to Markdown, DOCX, or Multi-Writer project")
+    scriv_imp.add_argument("input", help="Path to .scriv bundle directory, .scrivx manifest file, or zipped .scriv")
+    scriv_imp.add_argument("-o", "--out", "--output", dest="output", default=None, help="Optional output Markdown (.md) file path")
+    scriv_imp.add_argument("--docx", default=None, help="Optional output native Word (.docx) file path")
+    scriv_imp.add_argument("--project-dir", dest="project_dir", default=None, help="Optional Multi-Writer project output directory (full binder import)")
+    _add_json_flag(scriv_imp)
+    scriv_imp.set_defaults(func=scriv_command)
+
+    scriv_exp = scriv_sub.add_parser("export", help="Export a Multi-Writer project or Markdown/document file to a Scrivener 3 .scriv bundle")
+    scriv_exp.add_argument("input", help="Path to Multi-Writer project directory or supported document (.md, .docx, .tex, .rtf, etc.)")
+    scriv_exp.add_argument("-o", "--out", "--output", dest="output", required=True, help="Output .scriv bundle directory path")
+    scriv_exp.add_argument("--title", default=None, help="Optional Scrivener project title override")
+    _add_json_flag(scriv_exp)
+    scriv_exp.set_defaults(func=scriv_command)
+
     doc_p = subparsers.add_parser("doctor", help="HealthBeacon: rootless & environment diagnostics, project repair, and optional TeX/AI bootstrapper")
     doc_p.add_argument("--project-dir", help="Optional project directory to inspect read-only")
     doc_p.add_argument("--repair", action="store_true", help="Safely repair stale locks, orphaned temps, and WAL journals")
@@ -6137,6 +6305,7 @@ __all__ = [
     "screenplay_command",
     "epub_command",
     "typst_command",
+    "scriv_command",
     "doctor_command",
     "thesis_command",
     "main",

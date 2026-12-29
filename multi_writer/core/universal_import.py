@@ -77,7 +77,7 @@ SUPPORTED_INPUT_EXTENSIONS: Tuple[str, ...] = (
     ".zip",
     ".docx", ".dotx", ".dot", ".doc",
     ".odt", ".ott",
-    ".scriv",
+    ".scriv", ".scrivx",
     ".pptx", ".potx",
     ".xlsx", ".csv", ".tsv",
     ".epub",
@@ -1586,22 +1586,36 @@ def _import_odf_text(abs_path: str, fmt_name: str) -> ImportedDocument:
 
 
 def _import_scrivener(abs_path: str) -> ImportedDocument:
-    """Import a Scrivener 2/3 `.scriv` bundle directory (or zipped `.scriv`) cleanly."""
+    """Import a Scrivener 2/3 `.scriv` bundle directory, direct `.scrivx` manifest file, or zipped `.scriv` cleanly."""
     from .scrivener_io import rtf_to_markdown
 
     sections: List[Dict[str, Any]] = []
     md_parts: List[str] = []
+    is_direct_scrivx = os.path.isfile(abs_path) and abs_path.lower().endswith(".scrivx")
+    scriv_root = os.path.dirname(abs_path) if is_direct_scrivx else abs_path
     title = os.path.splitext(os.path.basename(abs_path.rstrip("/\\")))[0]
 
-    if os.path.isdir(abs_path):
-        scrivx_files = sorted(
-            fn for fn in os.listdir(abs_path) if fn.lower().endswith(".scrivx")
-        )
+    if is_direct_scrivx or os.path.isdir(abs_path):
         binder_order: List[Tuple[str, str]] = []
-        if scrivx_files:
-            sx_path = PathSecurity.safe_join(abs_path, scrivx_files[0])
+        sx_rel: Optional[str] = None
+        if is_direct_scrivx:
+            sx_rel = os.path.basename(abs_path)
+        else:
+            scrivx_files = sorted(
+                fn for fn in os.listdir(scriv_root) if fn.lower().endswith(".scrivx") and not fn.startswith(".")
+            )
+            if scrivx_files:
+                folder_stem = os.path.basename(scriv_root.rstrip("/\\"))
+                if folder_stem.lower().endswith(".scriv"):
+                    folder_stem = folder_stem[:-6]
+                sx_rel = next(
+                    (cand for cand in scrivx_files if cand[:-7].lower() == folder_stem.lower()),
+                    scrivx_files[0],
+                )
+        if sx_rel:
+            sx_path = PathSecurity.safe_join(scriv_root, sx_rel)
             with open(sx_path, "rb") as fh:
-                sx_root = _parse_xml_bytes_safe(fh.read(), scrivx_files[0])
+                sx_root = _parse_xml_bytes_safe(fh.read(), sx_rel)
             for bi in sx_root.iter("BinderItem"):
                 b_uuid = str(bi.attrib.get("UUID") or bi.attrib.get("ID") or "").strip()
                 t_el = bi.find("Title")
@@ -1609,8 +1623,8 @@ def _import_scrivener(abs_path: str) -> ImportedDocument:
                 if b_uuid:
                     binder_order.append((b_uuid, b_title))
 
-        files_data = os.path.join(abs_path, "Files", "Data")
-        files_docs = os.path.join(abs_path, "Files", "Docs")
+        files_data = os.path.join(scriv_root, "Files", "Data")
+        files_docs = os.path.join(scriv_root, "Files", "Docs")
         if binder_order:
             for b_uuid, b_title in binder_order:
                 content_md = ""
@@ -1619,7 +1633,7 @@ def _import_scrivener(abs_path: str) -> ImportedDocument:
                     os.path.join("Files", "Docs", f"{b_uuid}.rtf"),
                 ):
                     try:
-                        cand_abs = PathSecurity.safe_join(abs_path, cand_rel)
+                        cand_abs = PathSecurity.safe_join(scriv_root, cand_rel)
                     except SecurityError:
                         continue
                     if os.path.isfile(cand_abs):
@@ -2312,6 +2326,7 @@ def detect_input_format(path: Union[str, os.PathLike]) -> str:
         ".odt": "odt",
         ".ott": "ott",
         ".scriv": "scrivener",
+        ".scrivx": "scrivener",
         ".pptx": "pptx",
         ".potx": "potx",
         ".xlsx": "xlsx",

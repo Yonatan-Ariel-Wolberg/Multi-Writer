@@ -4276,7 +4276,7 @@ class SuiteTabsMixin:
                 "Open / Import Any Document (15 Formats)",
                 "",
                 "All Supported (*.md *.markdown *.txt *.tex *.ltx *.zip *.docx *.dotx *.dot "
-                "*.odt *.ott *.pptx *.potx *.xlsx *.csv *.tsv *.epub *.html *.htm *.rtf *.ipynb *.bib *.ris);;"
+                "*.odt *.ott *.scrivx *.pptx *.potx *.xlsx *.csv *.tsv *.epub *.html *.htm *.rtf *.ipynb *.bib *.ris);;"
                 "All Files (*)",
             )
         if not chosen:
