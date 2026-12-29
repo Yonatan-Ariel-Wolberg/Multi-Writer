@@ -696,6 +696,162 @@
             }
         }
 
+        /* =====================================================================
+           Microsoft Office-Style Single Top Dashboard + Showable/Hidable Taskbar
+           ===================================================================== */
+        .studio-titlebar.mw-office-dashboard {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 5px 12px;
+            flex-wrap: wrap;
+            position: relative;
+            z-index: 60;
+            min-height: 40px;
+        }
+        .mw-office-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            min-width: 0;
+        }
+        .mw-office-right {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin-inline-start: auto;
+        }
+        .mw-office-menubar {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            flex-wrap: wrap;
+            padding-inline-start: 8px;
+            border-inline-start: 1px solid var(--wi-bar-border);
+        }
+        .mw-om-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+        }
+        button.mw-om-trigger {
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-strong, inherit);
+            padding: 4px 8px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            white-space: nowrap;
+        }
+        button.mw-om-trigger:hover,
+        .mw-om-wrap.open > button.mw-om-trigger {
+            background: var(--wi-pill-hover-bg);
+            border-color: var(--wi-bar-border);
+            color: var(--wi-focus-ring);
+        }
+        .mw-om-menu {
+            display: none;
+            position: absolute;
+            top: calc(100% + 5px);
+            inset-inline-start: 0;
+            z-index: 1200;
+            min-width: 256px;
+            max-width: 92vw;
+            max-height: 76vh;
+            overflow-y: auto;
+            padding: 6px;
+            background: var(--wi-card-bg);
+            border: 1px solid var(--wi-bar-border);
+            border-radius: 10px;
+            box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+            flex-direction: column;
+            gap: 2px;
+        }
+        .mw-om-menu.align-end {
+            inset-inline-start: auto;
+            inset-inline-end: 0;
+        }
+        .mw-om-wrap.open > .mw-om-menu {
+            display: flex;
+        }
+        .mw-om-sec {
+            font-size: 0.66rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted, #64748b);
+            padding: 6px 8px 3px;
+        }
+        .mw-om-sep {
+            height: 1px;
+            background: var(--wi-bar-border);
+            margin: 4px 2px;
+        }
+        .mw-om-menu button.mw-om-item,
+        .mw-om-menu button.wi-focus-pill,
+        .mw-om-menu button.preview-pill-btn,
+        .mw-om-menu button.wi-tpl-chip {
+            width: 100%;
+            text-align: start;
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-strong, inherit);
+            padding: 6px 8px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 500;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .mw-om-menu button.mw-om-item:hover,
+        .mw-om-menu button.wi-focus-pill:hover,
+        .mw-om-menu button.preview-pill-btn:hover,
+        .mw-om-menu button.wi-tpl-chip:hover {
+            background: var(--wi-pill-hover-bg);
+            border-color: var(--wi-focus-ring);
+            color: var(--wi-focus-ring);
+        }
+        .mw-om-menu button.wi-focus-pill.active,
+        .mw-om-menu button.preview-pill-btn.active {
+            background: var(--wi-pill-active-bg);
+            color: var(--wi-pill-active-fg);
+            border-color: var(--wi-pill-active-border);
+            font-weight: 600;
+        }
+        .mw-taskbar-toggle-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 0.76rem;
+            font-weight: 600;
+            padding: 4px 9px;
+            border-radius: 6px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-pill-bg);
+            color: var(--text-strong, inherit);
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .mw-taskbar-toggle-btn:hover,
+        .mw-taskbar-toggle-btn[aria-expanded="false"] {
+            border-color: var(--wi-focus-ring);
+            color: var(--wi-focus-ring);
+        }
+        .mw-module-taskbar.mw-taskbar-hidden {
+            display: none !important;
+        }
+
         @media (max-width: 768px) {
             .wi-focus-presets-group {
                 overflow-x: auto;

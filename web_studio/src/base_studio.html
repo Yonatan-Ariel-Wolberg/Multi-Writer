@@ -4231,59 +4231,6 @@
             <p style="color: var(--text-muted); font-size: 0.98rem; max-width: 720px; margin: 0 auto;">Opens cleanly into <strong>Academic Focus Mode</strong> (4 core tabs). Reveal any specialist module in 1 click via <strong>+ Tools ▾</strong> or <code>Ctrl+K</code>.</p>
         </div>
 
-        <!-- Wave I: Workspace Focus Presets Pill Bar & Distraction-Free Focus Controls -->
-        <div class="wi-focus-presets-bar" id="web-focus-presets-bar" role="toolbar" aria-label="Workspace Focus Presets">
-            <div class="wi-focus-presets-group" role="group" aria-label="Workspace Focus Modes">
-                <span class="wi-focus-label" data-i18n="wi_focus_label">Workspace:</span>
-                <button type="button" id="focus-preset-academic_focus" class="wi-focus-pill active" data-focus-preset="academic_focus" aria-pressed="true" onclick="applyWebFocusPreset('academic_focus')" title="Calm 4-tab academic workspace (Write, LaTeX, Data &amp; Figures, References)" data-i18n="wi_preset_academic_focus">Academic Focus</button>
-                <button type="button" id="focus-preset-zen_writer" class="wi-focus-pill" data-focus-preset="zen_writer" aria-pressed="false" onclick="applyWebFocusPreset('zen_writer')" title="Distraction-free single-tab editor" data-i18n="wi_preset_zen_writer">Zen Writer</button>
-                <button type="button" id="focus-preset-academic_latex" class="wi-focus-pill" data-focus-preset="academic_latex" aria-pressed="false" onclick="applyWebFocusPreset('academic_latex')" data-i18n="wi_preset_academic_latex">Academic+</button>
-                <button type="button" id="focus-preset-novel_scrivener" class="wi-focus-pill" data-focus-preset="novel_scrivener" aria-pressed="false" onclick="applyWebFocusPreset('novel_scrivener')" data-i18n="wi_preset_novel_scrivener">Fiction &amp; BookSpine</button>
-                <button type="button" id="focus-preset-data_sql_notebooks" class="wi-focus-pill" data-focus-preset="data_sql_notebooks" aria-pressed="false" onclick="applyWebFocusPreset('data_sql_notebooks')" data-i18n="wi_preset_data_sql_notebooks">Data &amp; KernelPad</button>
-                <button type="button" id="focus-preset-office_suite" class="wi-focus-pill" data-focus-preset="office_suite" aria-pressed="false" onclick="applyWebFocusPreset('office_suite')" data-i18n="wi_preset_office_suite">CodexPage &amp; Decks</button>
-                <button type="button" id="focus-preset-full_studio" class="wi-focus-pill" data-focus-preset="full_studio" aria-pressed="false" onclick="applyWebFocusPreset('full_studio')" data-i18n="wi_preset_full_studio">Full Suite</button>
-            </div>
-            <div class="wi-focus-utilities">
-                <span class="wi-focus-count-badge" id="web-focus-preset-count" title="Visible Studio Modules">4/14</span>
-                <button type="button" id="btn-web-fullscreen-focus" class="wi-action-pill" aria-pressed="false" onclick="toggleWebFullScreenFocus()" title="Collapse Hero banner &amp; expand Studio into distraction-free focus mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
-                <button type="button" id="btn-web-welcome-hub" class="wi-action-pill" onclick="openWebWelcomeHub()" title="Open Quick-Start Focus Launcher &amp; Starter Templates" data-i18n="wi_quick_start_btn">Quick-Start</button>
-                <button type="button" id="btn-web-shortcuts-help" class="wi-action-pill" onclick="openWebShortcutCheatSheet()" title="Ask ScribeMind AI Help, 36-Prompt Cookbook &amp; Keyboard Shortcuts (Press ? outside text inputs)" data-i18n="wi_shortcuts_btn">? Help</button>
-            </div>
-        </div>
-
-        <!-- Secondary Display Options & Starter Templates (Collapsed by Default for Calm Chrome) -->
-        <details class="mw-studio-extra-bar">
-            <summary>Quick-start templates, chrome density &amp; theme controls</summary>
-            <!-- Instant Showcase Presets Bar -->
-            <div class="preview-controls-bar" role="group" aria-label="Desktop UI Preview Presets" style="margin-bottom:8px;">
-                <button type="button" id="preset-minimalist-btn" class="preview-pill-btn active" onclick="setPreviewMinimalist(true)">◌ Minimalist Chrome</button>
-                <button type="button" id="preset-fullchrome-btn" class="preview-pill-btn" onclick="setPreviewMinimalist(false)">⊞ Full Studio Chrome</button>
-                <button type="button" class="preview-pill-btn" onclick="applyWebTheme('light', true)">☀ Warm Paper</button>
-                <button type="button" class="preview-pill-btn" onclick="applyWebTheme('dark', true)">☾ Midnight Slate</button>
-                <button type="button" class="preview-pill-btn" onclick="applyWebTheme('sepia', true)">▤ Book Sepia</button>
-                <button type="button" class="preview-pill-btn" onclick="togglePreviewInspector()">◨ Offline AI &amp; Inspector</button>
-                <button type="button" class="preview-pill-btn" onclick="openWebCommandPalette()">⌘K Command Palette</button>
-            </div>
-
-            <!-- Wave I: Calm Quick-Start Welcome Strip -->
-            <div class="wi-quickstart-strip" id="web-quickstart-strip" role="region" aria-label="Quick-Start Templates and Offline Readiness">
-                <div class="wi-quickstart-strip-left">
-                    <span class="wi-offline-pill"><span class="wi-offline-dot" aria-hidden="true"></span><span data-i18n="wi_welcome_offline_ready">100% Offline Ready · Zero CDN · Local Auto-Save</span></span>
-                    <div class="wi-strip-quick-links">
-                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('phd_thesis')" data-i18n="wi_tpl_phd_thesis">PhD Thesis</button>
-                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('journal_manuscript')" data-i18n="wi_tpl_journal_ms">Journal Manuscript</button>
-                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('novel_chapter')" data-i18n="wi_tpl_novel_ch">Novel Chapter</button>
-                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('data_sql_analysis')" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</button>
-                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('slide_deck')" data-i18n="wi_tpl_slide_deck">Slide Deck</button>
-                    </div>
-                </div>
-                <div style="display:inline-flex; align-items:center; gap:6px;">
-                    <button type="button" class="wi-tpl-chip" onclick="openWebWelcomeHub()" data-i18n="wi_quick_start_btn">Quick-Start</button>
-                    <button type="button" class="wi-tpl-chip" onclick="dismissWebQuickStartStrip(true)" data-i18n="wi_welcome_dismiss">Dismiss</button>
-                </div>
-            </div>
-        </details>
-
         <div class="studio-preview is-minimalist" id="desktop-studio-preview">
             <!-- Wave N KeystoneLock Client-Side Lock Overlay -->
             <div class="wn-studio-lock-overlay" id="wn-studio-lock-overlay" role="dialog" aria-modal="true" aria-label="KeystoneLock Workspace Lock">
@@ -4296,36 +4243,155 @@
                     <button type="button" class="copy-btn" style="background:var(--primary); color:#fff; border-color:var(--primary);" onclick="wnUnlockFromOverlay()">🔓 Unlock Workspace</button>
                 </div>
             </div>
-            <!-- Window Titlebar -->
-            <div class="studio-titlebar">
-                <div class="window-dots">
-                    <div class="dot dot-red"></div>
-                    <div class="dot dot-yellow"></div>
-                    <div class="dot dot-green"></div>
-                </div>
-                <div class="window-title">
-                    <span>Multi-Writer</span> — <span id="studio-window-doc-title">The Quantum Horizon</span>
-                </div>
-                <div class="studio-titlebar-actions">
-                    <span id="autosave-status" role="status" aria-live="polite" style="font-size: 0.75rem; color: var(--emerald); font-weight: 600;">● Local Auto-Save Active</span>
-                    <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json" style="display:none" onchange="handleLocalFileInputChange(event)">
+
+            <!-- Single Microsoft Office-Style Top Dashboard with Dropdown Menus + Show/Hide Taskbar -->
+            <div class="studio-titlebar mw-office-dashboard" id="mw-office-dashboard" role="banner" aria-label="Multi-Writer Office Top Dashboard">
+                <div class="mw-office-left">
+                    <div class="window-dots">
+                        <div class="dot dot-red"></div>
+                        <div class="dot dot-yellow"></div>
+                        <div class="dot dot-green"></div>
+                    </div>
+                    <div class="window-title" style="white-space:nowrap;">
+                        <span>Multi-Writer</span> — <span id="studio-window-doc-title">The Quantum Horizon</span>
+                    </div>
+
+                    <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json,.scrivx,.zip" style="display:none" onchange="handleLocalFileInputChange(event)">
                     <input type="file" id="wn-image-file-input" accept="image/*" style="display:none" onchange="handleWebInsertImageFileChange(event)">
+
+                    <nav class="mw-office-menubar" id="mw-office-menubar" role="menubar" aria-label="Multi-Writer Menus">
+                        <!-- FILE -->
+                        <div class="mw-om-wrap" data-mw-menu="file">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">File ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="File Menu">
+                                <div class="mw-om-sec">Open &amp; Save</div>
+                                <button type="button" class="mw-om-item" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, .scrivx, .zip, or .mwproj.json file" data-i18n="open_file"><span>📂 Open / Import File</span></button>
+                                <button type="button" class="mw-om-item" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="FileCompass — Open Project Files &amp; Nested Directory Tree (Ctrl+Alt+E)" data-i18n="m2_topbar_files"><span>🗂 Project Files Explorer</span></button>
+                                <button type="button" class="mw-om-item" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S)" data-i18n="save_file"><span>💾 Save Active File</span><span class="wi-kbd">Ctrl+S</span></button>
+                                <button type="button" class="mw-om-item" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save offline project snapshot to browser IndexedDB"><span>🗄️ IndexedDB Snapshot</span></button>
+                                <button type="button" class="mw-om-item" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json)" data-i18n="save_project"><span>📦 Save Full Project (.json)</span></button>
+                                <div class="mw-om-sep"></div>
+                                <div class="mw-om-sec">Quick-Start Starter Templates</div>
+                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('phd_thesis')" data-i18n="wi_tpl_phd_thesis">PhD Thesis</button>
+                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('journal_manuscript')" data-i18n="wi_tpl_journal_ms">Journal Manuscript</button>
+                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('novel_chapter')" data-i18n="wi_tpl_novel_ch">Novel Chapter</button>
+                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('data_sql_analysis')" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</button>
+                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('slide_deck')" data-i18n="wi_tpl_slide_deck">Slide Deck</button>
+                                <button type="button" class="mw-om-item" id="btn-web-welcome-hub" onclick="openWebWelcomeHub()" data-i18n="wi_quick_start_btn"><span>✨ Open Quick-Start Hub…</span></button>
+                                <div class="mw-om-sep"></div>
+                                <button type="button" class="mw-om-item" onclick="resetPlaygroundState()" data-i18n="reset_demo"><span>↺ Reset Demo Workspace</span></button>
+                            </div>
+                        </div>
+
+                        <!-- EDIT -->
+                        <div class="mw-om-wrap" data-mw-menu="edit">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Edit ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="Edit Menu">
+                                <button type="button" class="mw-om-item" data-mw-om="undo"><span>↩ Undo</span><span class="wi-kbd">Ctrl+Z</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="redo"><span>↪ Redo</span><span class="wi-kbd">Ctrl+Y</span></button>
+                                <button type="button" class="mw-om-item" id="studio-cmd-trigger" onclick="openWebCommandPalette()" title="Open Universal Command Palette (Ctrl+K)" data-i18n="cmd_palette"><span>⌘K Command Palette</span><span class="wi-kbd">Ctrl+K</span></button>
+                                <div class="mw-om-sep"></div>
+                                <button type="button" class="mw-om-item" onclick="syncPreviewEditorsFromActive()"><span>⇄ Sync All 5 Editor Views</span></button>
+                                <button type="button" class="mw-om-item" onclick="showStudioTab('diff')"><span>⇄ Snapshots &amp; Visual Diff</span></button>
+                            </div>
+                        </div>
+
+                        <!-- INSERT -->
+                        <div class="mw-om-wrap" data-mw-menu="insert">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Insert ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="Insert Menu">
+                                <button type="button" class="mw-om-item" id="btn-flowsketch-smartart" onclick="openFlowSketchSmartArtModal()" title="Schematica — SmartArt Visual Gallery (9 Geometric Vector Layouts)"><span>✦ Schematica SmartArt (9)</span></button>
+                                <button type="button" class="mw-om-item" onclick="showStudioTab('zotero')"><span>❝ BiblioDesk Citation (.bib / .ris)</span></button>
+                                <button type="button" class="mw-om-item" onclick="showStudioTab('datastudio')"><span>▤ Spreadsheet, SQL &amp; ChromaPlot Chart</span></button>
+                                <button type="button" class="mw-om-item" onclick="showStudioTab('assetshelf')"><span>◫ Tabularium Booktabs Table / Figure</span></button>
+                                <button type="button" class="mw-om-item" onclick="showStudioTab('chapters')"><span>＋ New Chapter / Scene Section</span></button>
+                            </div>
+                        </div>
+
+                        <!-- FORMAT -->
+                        <div class="mw-om-wrap" data-mw-menu="format">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Format ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="Format and Appearance Menu">
+                                <div class="mw-om-sec">Theme</div>
+                                <button type="button" class="mw-om-item" onclick="applyWebTheme('light', true)"><span>☀ Warm Paper (Light)</span></button>
+                                <button type="button" class="mw-om-item" onclick="applyWebTheme('dark', true)"><span>☾ Midnight Slate (Dark)</span></button>
+                                <button type="button" class="mw-om-item" onclick="applyWebTheme('sepia', true)"><span>▤ Book Sepia</span></button>
+                                <div class="mw-om-sep"></div>
+                                <div class="mw-om-sec">Chrome Density &amp; Reading</div>
+                                <button type="button" id="preset-minimalist-btn" class="preview-pill-btn active" onclick="setPreviewMinimalist(true)"><span>◌ Minimalist Chrome</span></button>
+                                <button type="button" id="preset-fullchrome-btn" class="preview-pill-btn" onclick="setPreviewMinimalist(false)"><span>⊞ Full Studio Chrome</span></button>
+                                <button type="button" class="mw-om-item" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS"><span>🔊 Read Active Document Aloud</span></button>
+                            </div>
+                        </div>
+
+                        <!-- VIEW / WORKSPACE -->
+                        <div class="mw-om-wrap" data-mw-menu="view">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">View ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="View and Workspace Presets Menu">
+                                <div class="mw-om-sec">Taskbar &amp; Panes</div>
+                                <button type="button" class="mw-om-item" data-mw-om="toggle-taskbar"><span>Show / Hide Ribbon Taskbar</span><span class="wi-kbd">Ctrl+F1</span></button>
+                                <button type="button" class="mw-om-item" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" data-i18n="wi_focus_mode_enter"><span>Full-Screen Focus Mode</span><span class="wi-kbd">Ctrl+Shift+F</span></button>
+                                <button type="button" class="mw-om-item" id="btn-web-fullscreen-focus" onclick="toggleWebFullScreenFocus()" aria-pressed="false" style="display:none;">Full-Screen Focus</button>
+                                <button type="button" class="mw-om-item" onclick="togglePreviewBinder()"><span>◧ Toggle Project Binder</span><span class="wi-kbd">Ctrl+B</span></button>
+                                <button type="button" class="mw-om-item" onclick="togglePreviewInspector()"><span>◨ Toggle AI &amp; Inspector Dock</span><span class="wi-kbd">Ctrl+Shift+I</span></button>
+                                <div class="mw-om-sep"></div>
+                                <div class="mw-om-sec">Workspace Focus Presets (<span id="web-focus-preset-count">4/14</span>)</div>
+                                <button type="button" id="focus-preset-academic_focus" class="wi-focus-pill active" data-focus-preset="academic_focus" aria-pressed="true" onclick="applyWebFocusPreset('academic_focus')" data-i18n="wi_preset_academic_focus">Academic Focus (4 Core Tabs)</button>
+                                <button type="button" id="focus-preset-zen_writer" class="wi-focus-pill" data-focus-preset="zen_writer" aria-pressed="false" onclick="applyWebFocusPreset('zen_writer')" data-i18n="wi_preset_zen_writer">Zen Writer (Single Tab)</button>
+                                <button type="button" id="focus-preset-academic_latex" class="wi-focus-pill" data-focus-preset="academic_latex" aria-pressed="false" onclick="applyWebFocusPreset('academic_latex')" data-i18n="wi_preset_academic_latex">Academic+</button>
+                                <button type="button" id="focus-preset-novel_scrivener" class="wi-focus-pill" data-focus-preset="novel_scrivener" aria-pressed="false" onclick="applyWebFocusPreset('novel_scrivener')" data-i18n="wi_preset_novel_scrivener">Fiction &amp; BookSpine</button>
+                                <button type="button" id="focus-preset-data_sql_notebooks" class="wi-focus-pill" data-focus-preset="data_sql_notebooks" aria-pressed="false" onclick="applyWebFocusPreset('data_sql_notebooks')" data-i18n="wi_preset_data_sql_notebooks">Data &amp; KernelPad</button>
+                                <button type="button" id="focus-preset-office_suite" class="wi-focus-pill" data-focus-preset="office_suite" aria-pressed="false" onclick="applyWebFocusPreset('office_suite')" data-i18n="wi_preset_office_suite">CodexPage &amp; Decks</button>
+                                <button type="button" id="focus-preset-full_studio" class="wi-focus-pill" data-focus-preset="full_studio" aria-pressed="false" onclick="applyWebFocusPreset('full_studio')" data-i18n="wi_preset_full_studio">Full Suite (All 14)</button>
+                            </div>
+                        </div>
+
+                        <!-- TOOLS -->
+                        <div class="mw-om-wrap" data-mw-menu="tools">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Tools ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="Security and Diagnostic Tools Menu">
+                                <div class="mw-om-sec">Privacy, Security &amp; Diagnostics</div>
+                                <button type="button" class="mw-om-item" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()"><span>🛡️ SentinelScan Privacy &amp; POPIA Gate</span></button>
+                                <button type="button" class="mw-om-item" id="btn-phishing-scan" onclick="openPhishingScannerModal()" data-i18n="wn_shieldscan_btn"><span>🎣 SentinelScan Phishing Scanner</span></button>
+                                <button type="button" class="mw-om-item" id="btn-project-password-gate" onclick="openProjectPasswordGateModal()" data-i18n="wn_ciphergate_btn"><span>🔒 KeystoneLock Password Gate</span></button>
+                                <button type="button" class="mw-om-item" id="btn-web-doctor" onclick="openOfflineDoctorModal()" data-i18n="wn_doctor_btn"><span>🩺 HealthBeacon Offline Doctor</span></button>
+                            </div>
+                        </div>
+
+                        <!-- SCRIBEMIND AI -->
+                        <div class="mw-om-wrap" data-mw-menu="ai">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">ScribeMind AI ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="ScribeMind LocalMuse AI Menu">
+                                <div class="mw-om-sec">Instant Offline Manuscript Assistant</div>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-open"><span>✦ Open ScribeMind AI Dock</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-summarize"><span>Summarise &amp; Outline Draft</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-critique"><span>Critique &amp; Rewrite Weak Sentences</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-audit"><span>Audit Citations, Numbers &amp; Stats</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-reviewer2"><span>Hostile Reviewer #2 Stress-Test</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-watermarks"><span>AI Watermarks &amp; UK Humaniser</span></button>
+                                <div class="mw-om-sep"></div>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-setup"><span>How to Connect Ollama / mistral.rs</span></button>
+                            </div>
+                        </div>
+
+                        <!-- HELP -->
+                        <div class="mw-om-wrap" data-mw-menu="help">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Help ▾</button>
+                            <div class="mw-om-menu align-end" role="menu" aria-label="Help Menu">
+                                <button type="button" class="mw-om-item" id="studio-shortcuts-btn" onclick="openWebShortcutCheatSheet()"><span>? Ask ScribeMind Help &amp; Shortcuts</span><span class="wi-kbd">?</span></button>
+                                <button type="button" class="mw-om-item" id="btn-web-shortcuts-help" onclick="openWebShortcutCheatSheet()" style="display:none;">? Help</button>
+                                <button type="button" class="mw-om-item" data-mw-om="help-cookbook"><span>36-Prompt Cookbook &amp; Builder</span></button>
+                                <button type="button" class="mw-om-item" onclick="openWebWelcomeHub()"><span>Quick-Start Welcome Hub</span></button>
+                            </div>
+                        </div>
+                    </nav>
+                </div>
+
+                <div class="mw-office-right">
+                    <span id="autosave-status" role="status" aria-live="polite" style="font-size: 0.72rem; color: var(--emerald); font-weight: 600;">● Auto-Save</span>
                     <button type="button" class="studio-io-btn mobile-drawer-btn" id="btn-mobile-drawer-toggle" onclick="toggleMobileBinderDrawer()" aria-label="Toggle mobile binder drawer">☰ Binder</button>
-                    <button type="button" class="studio-io-btn" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="FileCompass — Open Project Files &amp; Nested Directory Tree (Ctrl+Alt+E)" aria-label="Project Files" data-i18n="m2_topbar_files">🗂 Project Files</button>
-                    <button type="button" class="studio-io-btn" id="studio-cmd-trigger" onclick="openWebCommandPalette()" title="Open Universal Command Palette (Ctrl+K)" data-i18n="cmd_palette">⌘K Commands</button>
-                    <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk" data-i18n="open_file">📂 Open File</button>
-                    <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk" data-i18n="save_file">💾 Save File</button>
-                    <button type="button" class="studio-io-btn" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save large offline project snapshot to browser IndexedDB (with localStorage fallback)" aria-label="Save snapshot to IndexedDB">🗄️ IndexedDB Save</button>
-                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="SentinelScan — Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, PAT/SUBJ/MRN/SAMPLE/CASE IDs, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
-                    <button type="button" class="studio-io-btn" id="btn-phishing-scan" onclick="openPhishingScannerModal()" title="SentinelScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner" aria-label="Scan for phishing links" data-i18n="wn_shieldscan_btn">🎣 SentinelScan</button>
-                    <button type="button" class="studio-io-btn" id="btn-project-password-gate" onclick="openProjectPasswordGateModal()" title="KeystoneLock — PBKDF2-SHA256 Project Password Gate" aria-label="Project Password Gate" data-i18n="wn_ciphergate_btn">🔒 KeystoneLock</button>
-                    <button type="button" class="studio-io-btn" id="btn-web-doctor" onclick="openOfflineDoctorModal()" title="HealthBeacon — Offline System Doctor &amp; Troubleshooter" aria-label="HealthBeacon Offline Doctor" data-i18n="wn_doctor_btn">🩺 HealthBeacon Doctor</button>
-                    <button type="button" class="studio-io-btn" id="btn-flowsketch-smartart" onclick="openFlowSketchSmartArtModal()" title="Schematica — SmartArt Visual Gallery (9 Geometric Vector Layouts)" aria-label="Schematica SmartArt Gallery">✦ Schematica SmartArt</button>
-                    <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
-                    <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
-                    <button type="button" class="studio-io-btn" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" title="Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
-                    <button type="button" class="studio-io-btn" id="studio-shortcuts-btn" onclick="openWebShortcutCheatSheet()" title="Ask ScribeMind AI Help, 36-Prompt Cookbook &amp; Keyboard Shortcuts (?)" aria-label="Open ScribeMind AI Help and Keyboard Shortcuts">? Help</button>
-                    <button type="button" class="studio-io-btn" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts &amp; demo content to defaults" aria-label="Reset demo content to defaults" data-i18n="reset_demo">↺ Reset Demo</button>
+                    <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S)">💾 Save</button>
+                    <button type="button" class="mw-taskbar-toggle-btn" id="btn-mw-toggle-taskbar" aria-expanded="true" aria-controls="web-module-taskbar" title="Show or hide the Ribbon Taskbar (Ctrl+F1)">⌃ Hide Taskbar</button>
                 </div>
             </div>
 
@@ -5709,24 +5775,24 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                             <!-- Clean Conversational Canvas (Empty-State Starter Cards + Thread) -->
                             <div id="mw-lm-chat-canvas" class="mw-lm-chat-canvas" aria-live="polite">
                                 <div id="mw-lm-empty-state" class="mw-lm-empty-state">
-                                    <div class="mw-lm-empty-greeting">What are we writing or auditing today?</div>
-                                    <div class="mw-lm-empty-sub">100% Offline · Auto-routes 67 Skills (Suites A–K) · Type <code>/</code> for 36 prompts</div>
+                                    <div class="mw-lm-empty-greeting">Ask about your manuscript or how to use Multi-Writer</div>
+                                    <div class="mw-lm-empty-sub">100% Offline · Reads your active draft · Ask a question, summarise, critique &amp; rewrite, or type <code>/</code></div>
                                     <div class="mw-lm-starter-grid">
-                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Audit passive voice, p-value rigour, confidence intervals, and academic prose clarity">
-                                            <span class="mw-lm-starter-title">🎓 Academic &amp; Stats</span>
-                                            <span class="mw-lm-starter-desc">p-value rigour, 95% CIs &amp; clarity</span>
+                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Summarise my active draft into key takeaways, section outline, and main numbers.">
+                                            <span class="mw-lm-starter-title">📋 Summarise &amp; Outline</span>
+                                            <span class="mw-lm-starter-desc">Key takeaways, word counts &amp; numbers</span>
                                         </button>
-                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Check for invisible AI watermarks, homoglyphs, and apply UK-English humaniser pass">
-                                            <span class="mw-lm-starter-title">✍ Humanise &amp; Watermarks</span>
-                                            <span class="mw-lm-starter-desc">Strip watermarks, clichés &amp; tells</span>
+                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Critique my active draft and rewrite the hardest, wordiest sentences in clear plain English.">
+                                            <span class="mw-lm-starter-title">✍ Critique &amp; Rewrite</span>
+                                            <span class="mw-lm-starter-desc">Weak sentences + Before → After fix</span>
                                         </button>
-                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Check show dont tell, sensory immersion, dialogue tags, POV head-hopping and Fountain screenplay sluglines">
-                                            <span class="mw-lm-starter-title">🎬 Fiction &amp; Script</span>
-                                            <span class="mw-lm-starter-desc">POV, sensory craft &amp; sluglines</span>
+                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Audit citations, numbers, p-value rigour, confidence intervals, and Reviewer #2 blind spots.">
+                                            <span class="mw-lm-starter-title">🎓 Audit &amp; Reviewer #2</span>
+                                            <span class="mw-lm-starter-desc">Citations, stats &amp; examiner questions</span>
                                         </button>
-                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Scan draft for POPIA privacy IDs, personal paths, and leaked secrets">
-                                            <span class="mw-lm-starter-title">🛡 POPIA &amp; Privacy</span>
-                                            <span class="mw-lm-starter-desc">Zero-leak pre-export SentinelScan</span>
+                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="How do I connect a local LLM (Ollama or mistral.rs) or import a .scriv file?">
+                                            <span class="mw-lm-starter-title">⚡ Local LLM &amp; How-To</span>
+                                            <span class="mw-lm-starter-desc">Ollama setup, .scriv, Ctrl+F1 taskbar</span>
                                         </button>
                                     </div>
                                 </div>

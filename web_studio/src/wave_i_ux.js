@@ -873,6 +873,17 @@
                 return true;
             }
 
+            if (event.key === "Escape") {
+                closeAllMwOfficeMenus();
+            }
+
+            // Ctrl+F1 / Cmd+F1 -> Show / Hide Ribbon Taskbar (Microsoft Office convention)
+            if ((event.ctrlKey || event.metaKey) && event.key === "F1") {
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                toggleWebModuleTaskbar();
+                return true;
+            }
+
             // Alt+1..5 quick-switch Focus Presets
             if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
                 const presetByDigit = {
@@ -927,7 +938,138 @@
             if (typeof showStudioTab === "function") showStudioTab(tabId);
         }
 
+        const MW_TASKBAR_STORAGE_KEY = "mw.web.taskbarHidden";
+
+        function closeAllMwOfficeMenus() {
+            if (typeof document === "undefined" || !document.querySelectorAll) return;
+            document.querySelectorAll(".mw-om-wrap.open").forEach((wrap) => {
+                wrap.classList.remove("open");
+                const trig = wrap.querySelector(".mw-om-trigger");
+                if (trig && trig.setAttribute) trig.setAttribute("aria-expanded", "false");
+            });
+        }
+
+        function setWebModuleTaskbarVisible(visible, persist = true) {
+            const bar = typeof document !== "undefined" ? document.getElementById("web-module-taskbar") : null;
+            const btn = typeof document !== "undefined" ? document.getElementById("btn-mw-toggle-taskbar") : null;
+            if (!bar) return false;
+            const show = Boolean(visible);
+            if (bar.classList) bar.classList.toggle("mw-taskbar-hidden", !show);
+            if (btn) {
+                if (btn.setAttribute) btn.setAttribute("aria-expanded", show ? "true" : "false");
+                btn.textContent = show ? "⌃ Hide Taskbar" : "⌄ Show Taskbar";
+                btn.title = (show ? "Hide" : "Show") + " the Ribbon Taskbar (Ctrl+F1)";
+            }
+            if (persist) {
+                try {
+                    if (typeof safeStorageSet === "function") safeStorageSet(MW_TASKBAR_STORAGE_KEY, show ? "0" : "1");
+                    else if (typeof localStorage !== "undefined") localStorage.setItem(MW_TASKBAR_STORAGE_KEY, show ? "0" : "1");
+                } catch (_) {}
+            }
+            return show;
+        }
+
+        function toggleWebModuleTaskbar() {
+            const bar = typeof document !== "undefined" ? document.getElementById("web-module-taskbar") : null;
+            if (!bar) return false;
+            const currentlyVisible = !(bar.classList && bar.classList.contains("mw-taskbar-hidden"));
+            const next = setWebModuleTaskbarVisible(!currentlyVisible, true);
+            if (typeof showStudioToast === "function") {
+                showStudioToast("Ribbon Taskbar", next ? "Taskbar shown." : "Taskbar hidden (press Ctrl+F1 or click Show Taskbar to restore).");
+            }
+            return next;
+        }
+
+        function wireMwOfficeDashboard() {
+            if (typeof document === "undefined") return;
+            const toggleBtn = document.getElementById("btn-mw-toggle-taskbar");
+            if (toggleBtn && !toggleBtn.dataset.mwWired) {
+                toggleBtn.dataset.mwWired = "1";
+                toggleBtn.addEventListener("click", () => toggleWebModuleTaskbar());
+            }
+            const menubar = document.getElementById("mw-office-menubar");
+            if (menubar && !menubar.dataset.mwWired) {
+                menubar.dataset.mwWired = "1";
+                menubar.addEventListener("click", (e) => {
+                    const trig = e.target && e.target.closest ? e.target.closest(".mw-om-trigger") : null;
+                    if (trig) {
+                        e.stopPropagation();
+                        const wrap = trig.closest(".mw-om-wrap");
+                        const wasOpen = wrap && wrap.classList.contains("open");
+                        closeAllMwOfficeMenus();
+                        if (wrap && !wasOpen) {
+                            wrap.classList.add("open");
+                            trig.setAttribute("aria-expanded", "true");
+                        }
+                        return;
+                    }
+                    const omBtn = e.target && e.target.closest ? e.target.closest("[data-mw-om]") : null;
+                    if (omBtn) {
+                        const act = omBtn.getAttribute("data-mw-om");
+                        closeAllMwOfficeMenus();
+                        switch (act) {
+                            case "toggle-taskbar": toggleWebModuleTaskbar(); break;
+                            case "undo": if (typeof executeWebTaskbarAction === "function") executeWebTaskbarAction("undo"); break;
+                            case "redo": if (typeof executeWebTaskbarAction === "function") executeWebTaskbarAction("redo"); break;
+                            case "ai-open": if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace(); break;
+                            case "ai-summarize":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("Summarise my active draft into key takeaways, section outline, and main numbers.", "");
+                                break;
+                            case "ai-critique":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("Critique my active draft and rewrite the hardest, wordiest sentences in clear plain English.", "");
+                                break;
+                            case "ai-audit":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("Audit citations, numbers, equations, and statistical claims in my active draft.", "");
+                                break;
+                            case "ai-reviewer2":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("Act as Reviewer #2 and give me the hardest methodological and statistical critique questions for my draft.", "");
+                                break;
+                            case "ai-watermarks":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("Check for invisible AI watermarks, homoglyphs, and apply UK-English humaniser pass.", "");
+                                break;
+                            case "ai-setup":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("How do I connect a local LLM (Ollama or mistral.rs) to ScribeMind?", "");
+                                break;
+                            case "help-cookbook":
+                                if (typeof openWebShortcutCheatSheet === "function") openWebShortcutCheatSheet();
+                                if (typeof switchWebHelpModalTab === "function") switchWebHelpModalTab("cookbook");
+                                break;
+                        }
+                        return;
+                    }
+                    if (e.target && e.target.closest && e.target.closest(".mw-om-menu button")) {
+                        closeAllMwOfficeMenus();
+                    }
+                });
+                menubar.addEventListener("mouseover", (e) => {
+                    const trig = e.target && e.target.closest ? e.target.closest(".mw-om-trigger") : null;
+                    if (!trig || !document.querySelector(".mw-om-wrap.open")) return;
+                    const wrap = trig.closest(".mw-om-wrap");
+                    if (wrap && !wrap.classList.contains("open")) {
+                        closeAllMwOfficeMenus();
+                        wrap.classList.add("open");
+                        trig.setAttribute("aria-expanded", "true");
+                    }
+                });
+            }
+            let savedHidden = false;
+            try {
+                const raw = typeof safeStorageGet === "function"
+                    ? safeStorageGet(MW_TASKBAR_STORAGE_KEY)
+                    : (typeof localStorage !== "undefined" ? localStorage.getItem(MW_TASKBAR_STORAGE_KEY) : null);
+                savedHidden = raw === "1";
+            } catch (_) {}
+            setWebModuleTaskbarVisible(!savedHidden, false);
+        }
+
         function initWaveIUx() {
+            wireMwOfficeDashboard();
             let savedPreset = "academic_focus";
             try {
                 const stored = typeof safeStorageGet === "function"
@@ -941,6 +1083,9 @@
 
             if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
                 document.addEventListener("click", (e) => {
+                    if (!e.target || !e.target.closest || !e.target.closest("#mw-office-menubar")) {
+                        closeAllMwOfficeMenus();
+                    }
                     const pop = document.getElementById("mw-tools-drawer-popover");
                     const btn = document.getElementById("btn-mw-tools-drawer");
                     if (pop && pop.classList && pop.classList.contains("open")) {

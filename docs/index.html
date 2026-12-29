@@ -5222,6 +5222,162 @@
             }
         }
 
+        /* =====================================================================
+           Microsoft Office-Style Single Top Dashboard + Showable/Hidable Taskbar
+           ===================================================================== */
+        .studio-titlebar.mw-office-dashboard {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 5px 12px;
+            flex-wrap: wrap;
+            position: relative;
+            z-index: 60;
+            min-height: 40px;
+        }
+        .mw-office-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            min-width: 0;
+        }
+        .mw-office-right {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin-inline-start: auto;
+        }
+        .mw-office-menubar {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            flex-wrap: wrap;
+            padding-inline-start: 8px;
+            border-inline-start: 1px solid var(--wi-bar-border);
+        }
+        .mw-om-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+        }
+        button.mw-om-trigger {
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-strong, inherit);
+            padding: 4px 8px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            white-space: nowrap;
+        }
+        button.mw-om-trigger:hover,
+        .mw-om-wrap.open > button.mw-om-trigger {
+            background: var(--wi-pill-hover-bg);
+            border-color: var(--wi-bar-border);
+            color: var(--wi-focus-ring);
+        }
+        .mw-om-menu {
+            display: none;
+            position: absolute;
+            top: calc(100% + 5px);
+            inset-inline-start: 0;
+            z-index: 1200;
+            min-width: 256px;
+            max-width: 92vw;
+            max-height: 76vh;
+            overflow-y: auto;
+            padding: 6px;
+            background: var(--wi-card-bg);
+            border: 1px solid var(--wi-bar-border);
+            border-radius: 10px;
+            box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+            flex-direction: column;
+            gap: 2px;
+        }
+        .mw-om-menu.align-end {
+            inset-inline-start: auto;
+            inset-inline-end: 0;
+        }
+        .mw-om-wrap.open > .mw-om-menu {
+            display: flex;
+        }
+        .mw-om-sec {
+            font-size: 0.66rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted, #64748b);
+            padding: 6px 8px 3px;
+        }
+        .mw-om-sep {
+            height: 1px;
+            background: var(--wi-bar-border);
+            margin: 4px 2px;
+        }
+        .mw-om-menu button.mw-om-item,
+        .mw-om-menu button.wi-focus-pill,
+        .mw-om-menu button.preview-pill-btn,
+        .mw-om-menu button.wi-tpl-chip {
+            width: 100%;
+            text-align: start;
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-strong, inherit);
+            padding: 6px 8px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 500;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .mw-om-menu button.mw-om-item:hover,
+        .mw-om-menu button.wi-focus-pill:hover,
+        .mw-om-menu button.preview-pill-btn:hover,
+        .mw-om-menu button.wi-tpl-chip:hover {
+            background: var(--wi-pill-hover-bg);
+            border-color: var(--wi-focus-ring);
+            color: var(--wi-focus-ring);
+        }
+        .mw-om-menu button.wi-focus-pill.active,
+        .mw-om-menu button.preview-pill-btn.active {
+            background: var(--wi-pill-active-bg);
+            color: var(--wi-pill-active-fg);
+            border-color: var(--wi-pill-active-border);
+            font-weight: 600;
+        }
+        .mw-taskbar-toggle-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 0.76rem;
+            font-weight: 600;
+            padding: 4px 9px;
+            border-radius: 6px;
+            border: 1px solid var(--wi-bar-border);
+            background: var(--wi-pill-bg);
+            color: var(--text-strong, inherit);
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .mw-taskbar-toggle-btn:hover,
+        .mw-taskbar-toggle-btn[aria-expanded="false"] {
+            border-color: var(--wi-focus-ring);
+            color: var(--wi-focus-ring);
+        }
+        .mw-module-taskbar.mw-taskbar-hidden {
+            display: none !important;
+        }
+
         @media (max-width: 768px) {
             .wi-focus-presets-group {
                 overflow-x: auto;
@@ -6320,59 +6476,6 @@
             <p style="color: var(--text-muted); font-size: 0.98rem; max-width: 720px; margin: 0 auto;">Opens cleanly into <strong>Academic Focus Mode</strong> (4 core tabs). Reveal any specialist module in 1 click via <strong>+ Tools ▾</strong> or <code>Ctrl+K</code>.</p>
         </div>
 
-        <!-- Wave I: Workspace Focus Presets Pill Bar & Distraction-Free Focus Controls -->
-        <div class="wi-focus-presets-bar" id="web-focus-presets-bar" role="toolbar" aria-label="Workspace Focus Presets">
-            <div class="wi-focus-presets-group" role="group" aria-label="Workspace Focus Modes">
-                <span class="wi-focus-label" data-i18n="wi_focus_label">Workspace:</span>
-                <button type="button" id="focus-preset-academic_focus" class="wi-focus-pill active" data-focus-preset="academic_focus" aria-pressed="true" onclick="applyWebFocusPreset('academic_focus')" title="Calm 4-tab academic workspace (Write, LaTeX, Data &amp; Figures, References)" data-i18n="wi_preset_academic_focus">Academic Focus</button>
-                <button type="button" id="focus-preset-zen_writer" class="wi-focus-pill" data-focus-preset="zen_writer" aria-pressed="false" onclick="applyWebFocusPreset('zen_writer')" title="Distraction-free single-tab editor" data-i18n="wi_preset_zen_writer">Zen Writer</button>
-                <button type="button" id="focus-preset-academic_latex" class="wi-focus-pill" data-focus-preset="academic_latex" aria-pressed="false" onclick="applyWebFocusPreset('academic_latex')" data-i18n="wi_preset_academic_latex">Academic+</button>
-                <button type="button" id="focus-preset-novel_scrivener" class="wi-focus-pill" data-focus-preset="novel_scrivener" aria-pressed="false" onclick="applyWebFocusPreset('novel_scrivener')" data-i18n="wi_preset_novel_scrivener">Fiction &amp; BookSpine</button>
-                <button type="button" id="focus-preset-data_sql_notebooks" class="wi-focus-pill" data-focus-preset="data_sql_notebooks" aria-pressed="false" onclick="applyWebFocusPreset('data_sql_notebooks')" data-i18n="wi_preset_data_sql_notebooks">Data &amp; KernelPad</button>
-                <button type="button" id="focus-preset-office_suite" class="wi-focus-pill" data-focus-preset="office_suite" aria-pressed="false" onclick="applyWebFocusPreset('office_suite')" data-i18n="wi_preset_office_suite">CodexPage &amp; Decks</button>
-                <button type="button" id="focus-preset-full_studio" class="wi-focus-pill" data-focus-preset="full_studio" aria-pressed="false" onclick="applyWebFocusPreset('full_studio')" data-i18n="wi_preset_full_studio">Full Suite</button>
-            </div>
-            <div class="wi-focus-utilities">
-                <span class="wi-focus-count-badge" id="web-focus-preset-count" title="Visible Studio Modules">4/14</span>
-                <button type="button" id="btn-web-fullscreen-focus" class="wi-action-pill" aria-pressed="false" onclick="toggleWebFullScreenFocus()" title="Collapse Hero banner &amp; expand Studio into distraction-free focus mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
-                <button type="button" id="btn-web-welcome-hub" class="wi-action-pill" onclick="openWebWelcomeHub()" title="Open Quick-Start Focus Launcher &amp; Starter Templates" data-i18n="wi_quick_start_btn">Quick-Start</button>
-                <button type="button" id="btn-web-shortcuts-help" class="wi-action-pill" onclick="openWebShortcutCheatSheet()" title="Ask ScribeMind AI Help, 36-Prompt Cookbook &amp; Keyboard Shortcuts (Press ? outside text inputs)" data-i18n="wi_shortcuts_btn">? Help</button>
-            </div>
-        </div>
-
-        <!-- Secondary Display Options & Starter Templates (Collapsed by Default for Calm Chrome) -->
-        <details class="mw-studio-extra-bar">
-            <summary>Quick-start templates, chrome density &amp; theme controls</summary>
-            <!-- Instant Showcase Presets Bar -->
-            <div class="preview-controls-bar" role="group" aria-label="Desktop UI Preview Presets" style="margin-bottom:8px;">
-                <button type="button" id="preset-minimalist-btn" class="preview-pill-btn active" onclick="setPreviewMinimalist(true)">◌ Minimalist Chrome</button>
-                <button type="button" id="preset-fullchrome-btn" class="preview-pill-btn" onclick="setPreviewMinimalist(false)">⊞ Full Studio Chrome</button>
-                <button type="button" class="preview-pill-btn" onclick="applyWebTheme('light', true)">☀ Warm Paper</button>
-                <button type="button" class="preview-pill-btn" onclick="applyWebTheme('dark', true)">☾ Midnight Slate</button>
-                <button type="button" class="preview-pill-btn" onclick="applyWebTheme('sepia', true)">▤ Book Sepia</button>
-                <button type="button" class="preview-pill-btn" onclick="togglePreviewInspector()">◨ Offline AI &amp; Inspector</button>
-                <button type="button" class="preview-pill-btn" onclick="openWebCommandPalette()">⌘K Command Palette</button>
-            </div>
-
-            <!-- Wave I: Calm Quick-Start Welcome Strip -->
-            <div class="wi-quickstart-strip" id="web-quickstart-strip" role="region" aria-label="Quick-Start Templates and Offline Readiness">
-                <div class="wi-quickstart-strip-left">
-                    <span class="wi-offline-pill"><span class="wi-offline-dot" aria-hidden="true"></span><span data-i18n="wi_welcome_offline_ready">100% Offline Ready · Zero CDN · Local Auto-Save</span></span>
-                    <div class="wi-strip-quick-links">
-                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('phd_thesis')" data-i18n="wi_tpl_phd_thesis">PhD Thesis</button>
-                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('journal_manuscript')" data-i18n="wi_tpl_journal_ms">Journal Manuscript</button>
-                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('novel_chapter')" data-i18n="wi_tpl_novel_ch">Novel Chapter</button>
-                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('data_sql_analysis')" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</button>
-                        <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('slide_deck')" data-i18n="wi_tpl_slide_deck">Slide Deck</button>
-                    </div>
-                </div>
-                <div style="display:inline-flex; align-items:center; gap:6px;">
-                    <button type="button" class="wi-tpl-chip" onclick="openWebWelcomeHub()" data-i18n="wi_quick_start_btn">Quick-Start</button>
-                    <button type="button" class="wi-tpl-chip" onclick="dismissWebQuickStartStrip(true)" data-i18n="wi_welcome_dismiss">Dismiss</button>
-                </div>
-            </div>
-        </details>
-
         <div class="studio-preview is-minimalist" id="desktop-studio-preview">
             <!-- Wave N KeystoneLock Client-Side Lock Overlay -->
             <div class="wn-studio-lock-overlay" id="wn-studio-lock-overlay" role="dialog" aria-modal="true" aria-label="KeystoneLock Workspace Lock">
@@ -6385,36 +6488,155 @@
                     <button type="button" class="copy-btn" style="background:var(--primary); color:#fff; border-color:var(--primary);" onclick="wnUnlockFromOverlay()">🔓 Unlock Workspace</button>
                 </div>
             </div>
-            <!-- Window Titlebar -->
-            <div class="studio-titlebar">
-                <div class="window-dots">
-                    <div class="dot dot-red"></div>
-                    <div class="dot dot-yellow"></div>
-                    <div class="dot dot-green"></div>
-                </div>
-                <div class="window-title">
-                    <span>Multi-Writer</span> — <span id="studio-window-doc-title">The Quantum Horizon</span>
-                </div>
-                <div class="studio-titlebar-actions">
-                    <span id="autosave-status" role="status" aria-live="polite" style="font-size: 0.75rem; color: var(--emerald); font-weight: 600;">● Local Auto-Save Active</span>
-                    <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json" style="display:none" onchange="handleLocalFileInputChange(event)">
+
+            <!-- Single Microsoft Office-Style Top Dashboard with Dropdown Menus + Show/Hide Taskbar -->
+            <div class="studio-titlebar mw-office-dashboard" id="mw-office-dashboard" role="banner" aria-label="Multi-Writer Office Top Dashboard">
+                <div class="mw-office-left">
+                    <div class="window-dots">
+                        <div class="dot dot-red"></div>
+                        <div class="dot dot-yellow"></div>
+                        <div class="dot dot-green"></div>
+                    </div>
+                    <div class="window-title" style="white-space:nowrap;">
+                        <span>Multi-Writer</span> — <span id="studio-window-doc-title">The Quantum Horizon</span>
+                    </div>
+
+                    <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json,.scrivx,.zip" style="display:none" onchange="handleLocalFileInputChange(event)">
                     <input type="file" id="wn-image-file-input" accept="image/*" style="display:none" onchange="handleWebInsertImageFileChange(event)">
+
+                    <nav class="mw-office-menubar" id="mw-office-menubar" role="menubar" aria-label="Multi-Writer Menus">
+                        <!-- FILE -->
+                        <div class="mw-om-wrap" data-mw-menu="file">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">File ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="File Menu">
+                                <div class="mw-om-sec">Open &amp; Save</div>
+                                <button type="button" class="mw-om-item" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, .scrivx, .zip, or .mwproj.json file" data-i18n="open_file"><span>📂 Open / Import File</span></button>
+                                <button type="button" class="mw-om-item" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="FileCompass — Open Project Files &amp; Nested Directory Tree (Ctrl+Alt+E)" data-i18n="m2_topbar_files"><span>🗂 Project Files Explorer</span></button>
+                                <button type="button" class="mw-om-item" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S)" data-i18n="save_file"><span>💾 Save Active File</span><span class="wi-kbd">Ctrl+S</span></button>
+                                <button type="button" class="mw-om-item" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save offline project snapshot to browser IndexedDB"><span>🗄️ IndexedDB Snapshot</span></button>
+                                <button type="button" class="mw-om-item" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json)" data-i18n="save_project"><span>📦 Save Full Project (.json)</span></button>
+                                <div class="mw-om-sep"></div>
+                                <div class="mw-om-sec">Quick-Start Starter Templates</div>
+                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('phd_thesis')" data-i18n="wi_tpl_phd_thesis">PhD Thesis</button>
+                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('journal_manuscript')" data-i18n="wi_tpl_journal_ms">Journal Manuscript</button>
+                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('novel_chapter')" data-i18n="wi_tpl_novel_ch">Novel Chapter</button>
+                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('data_sql_analysis')" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</button>
+                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('slide_deck')" data-i18n="wi_tpl_slide_deck">Slide Deck</button>
+                                <button type="button" class="mw-om-item" id="btn-web-welcome-hub" onclick="openWebWelcomeHub()" data-i18n="wi_quick_start_btn"><span>✨ Open Quick-Start Hub…</span></button>
+                                <div class="mw-om-sep"></div>
+                                <button type="button" class="mw-om-item" onclick="resetPlaygroundState()" data-i18n="reset_demo"><span>↺ Reset Demo Workspace</span></button>
+                            </div>
+                        </div>
+
+                        <!-- EDIT -->
+                        <div class="mw-om-wrap" data-mw-menu="edit">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Edit ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="Edit Menu">
+                                <button type="button" class="mw-om-item" data-mw-om="undo"><span>↩ Undo</span><span class="wi-kbd">Ctrl+Z</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="redo"><span>↪ Redo</span><span class="wi-kbd">Ctrl+Y</span></button>
+                                <button type="button" class="mw-om-item" id="studio-cmd-trigger" onclick="openWebCommandPalette()" title="Open Universal Command Palette (Ctrl+K)" data-i18n="cmd_palette"><span>⌘K Command Palette</span><span class="wi-kbd">Ctrl+K</span></button>
+                                <div class="mw-om-sep"></div>
+                                <button type="button" class="mw-om-item" onclick="syncPreviewEditorsFromActive()"><span>⇄ Sync All 5 Editor Views</span></button>
+                                <button type="button" class="mw-om-item" onclick="showStudioTab('diff')"><span>⇄ Snapshots &amp; Visual Diff</span></button>
+                            </div>
+                        </div>
+
+                        <!-- INSERT -->
+                        <div class="mw-om-wrap" data-mw-menu="insert">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Insert ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="Insert Menu">
+                                <button type="button" class="mw-om-item" id="btn-flowsketch-smartart" onclick="openFlowSketchSmartArtModal()" title="Schematica — SmartArt Visual Gallery (9 Geometric Vector Layouts)"><span>✦ Schematica SmartArt (9)</span></button>
+                                <button type="button" class="mw-om-item" onclick="showStudioTab('zotero')"><span>❝ BiblioDesk Citation (.bib / .ris)</span></button>
+                                <button type="button" class="mw-om-item" onclick="showStudioTab('datastudio')"><span>▤ Spreadsheet, SQL &amp; ChromaPlot Chart</span></button>
+                                <button type="button" class="mw-om-item" onclick="showStudioTab('assetshelf')"><span>◫ Tabularium Booktabs Table / Figure</span></button>
+                                <button type="button" class="mw-om-item" onclick="showStudioTab('chapters')"><span>＋ New Chapter / Scene Section</span></button>
+                            </div>
+                        </div>
+
+                        <!-- FORMAT -->
+                        <div class="mw-om-wrap" data-mw-menu="format">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Format ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="Format and Appearance Menu">
+                                <div class="mw-om-sec">Theme</div>
+                                <button type="button" class="mw-om-item" onclick="applyWebTheme('light', true)"><span>☀ Warm Paper (Light)</span></button>
+                                <button type="button" class="mw-om-item" onclick="applyWebTheme('dark', true)"><span>☾ Midnight Slate (Dark)</span></button>
+                                <button type="button" class="mw-om-item" onclick="applyWebTheme('sepia', true)"><span>▤ Book Sepia</span></button>
+                                <div class="mw-om-sep"></div>
+                                <div class="mw-om-sec">Chrome Density &amp; Reading</div>
+                                <button type="button" id="preset-minimalist-btn" class="preview-pill-btn active" onclick="setPreviewMinimalist(true)"><span>◌ Minimalist Chrome</span></button>
+                                <button type="button" id="preset-fullchrome-btn" class="preview-pill-btn" onclick="setPreviewMinimalist(false)"><span>⊞ Full Studio Chrome</span></button>
+                                <button type="button" class="mw-om-item" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS"><span>🔊 Read Active Document Aloud</span></button>
+                            </div>
+                        </div>
+
+                        <!-- VIEW / WORKSPACE -->
+                        <div class="mw-om-wrap" data-mw-menu="view">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">View ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="View and Workspace Presets Menu">
+                                <div class="mw-om-sec">Taskbar &amp; Panes</div>
+                                <button type="button" class="mw-om-item" data-mw-om="toggle-taskbar"><span>Show / Hide Ribbon Taskbar</span><span class="wi-kbd">Ctrl+F1</span></button>
+                                <button type="button" class="mw-om-item" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" data-i18n="wi_focus_mode_enter"><span>Full-Screen Focus Mode</span><span class="wi-kbd">Ctrl+Shift+F</span></button>
+                                <button type="button" class="mw-om-item" id="btn-web-fullscreen-focus" onclick="toggleWebFullScreenFocus()" aria-pressed="false" style="display:none;">Full-Screen Focus</button>
+                                <button type="button" class="mw-om-item" onclick="togglePreviewBinder()"><span>◧ Toggle Project Binder</span><span class="wi-kbd">Ctrl+B</span></button>
+                                <button type="button" class="mw-om-item" onclick="togglePreviewInspector()"><span>◨ Toggle AI &amp; Inspector Dock</span><span class="wi-kbd">Ctrl+Shift+I</span></button>
+                                <div class="mw-om-sep"></div>
+                                <div class="mw-om-sec">Workspace Focus Presets (<span id="web-focus-preset-count">4/14</span>)</div>
+                                <button type="button" id="focus-preset-academic_focus" class="wi-focus-pill active" data-focus-preset="academic_focus" aria-pressed="true" onclick="applyWebFocusPreset('academic_focus')" data-i18n="wi_preset_academic_focus">Academic Focus (4 Core Tabs)</button>
+                                <button type="button" id="focus-preset-zen_writer" class="wi-focus-pill" data-focus-preset="zen_writer" aria-pressed="false" onclick="applyWebFocusPreset('zen_writer')" data-i18n="wi_preset_zen_writer">Zen Writer (Single Tab)</button>
+                                <button type="button" id="focus-preset-academic_latex" class="wi-focus-pill" data-focus-preset="academic_latex" aria-pressed="false" onclick="applyWebFocusPreset('academic_latex')" data-i18n="wi_preset_academic_latex">Academic+</button>
+                                <button type="button" id="focus-preset-novel_scrivener" class="wi-focus-pill" data-focus-preset="novel_scrivener" aria-pressed="false" onclick="applyWebFocusPreset('novel_scrivener')" data-i18n="wi_preset_novel_scrivener">Fiction &amp; BookSpine</button>
+                                <button type="button" id="focus-preset-data_sql_notebooks" class="wi-focus-pill" data-focus-preset="data_sql_notebooks" aria-pressed="false" onclick="applyWebFocusPreset('data_sql_notebooks')" data-i18n="wi_preset_data_sql_notebooks">Data &amp; KernelPad</button>
+                                <button type="button" id="focus-preset-office_suite" class="wi-focus-pill" data-focus-preset="office_suite" aria-pressed="false" onclick="applyWebFocusPreset('office_suite')" data-i18n="wi_preset_office_suite">CodexPage &amp; Decks</button>
+                                <button type="button" id="focus-preset-full_studio" class="wi-focus-pill" data-focus-preset="full_studio" aria-pressed="false" onclick="applyWebFocusPreset('full_studio')" data-i18n="wi_preset_full_studio">Full Suite (All 14)</button>
+                            </div>
+                        </div>
+
+                        <!-- TOOLS -->
+                        <div class="mw-om-wrap" data-mw-menu="tools">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Tools ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="Security and Diagnostic Tools Menu">
+                                <div class="mw-om-sec">Privacy, Security &amp; Diagnostics</div>
+                                <button type="button" class="mw-om-item" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()"><span>🛡️ SentinelScan Privacy &amp; POPIA Gate</span></button>
+                                <button type="button" class="mw-om-item" id="btn-phishing-scan" onclick="openPhishingScannerModal()" data-i18n="wn_shieldscan_btn"><span>🎣 SentinelScan Phishing Scanner</span></button>
+                                <button type="button" class="mw-om-item" id="btn-project-password-gate" onclick="openProjectPasswordGateModal()" data-i18n="wn_ciphergate_btn"><span>🔒 KeystoneLock Password Gate</span></button>
+                                <button type="button" class="mw-om-item" id="btn-web-doctor" onclick="openOfflineDoctorModal()" data-i18n="wn_doctor_btn"><span>🩺 HealthBeacon Offline Doctor</span></button>
+                            </div>
+                        </div>
+
+                        <!-- SCRIBEMIND AI -->
+                        <div class="mw-om-wrap" data-mw-menu="ai">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">ScribeMind AI ▾</button>
+                            <div class="mw-om-menu" role="menu" aria-label="ScribeMind LocalMuse AI Menu">
+                                <div class="mw-om-sec">Instant Offline Manuscript Assistant</div>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-open"><span>✦ Open ScribeMind AI Dock</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-summarize"><span>Summarise &amp; Outline Draft</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-critique"><span>Critique &amp; Rewrite Weak Sentences</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-audit"><span>Audit Citations, Numbers &amp; Stats</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-reviewer2"><span>Hostile Reviewer #2 Stress-Test</span></button>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-watermarks"><span>AI Watermarks &amp; UK Humaniser</span></button>
+                                <div class="mw-om-sep"></div>
+                                <button type="button" class="mw-om-item" data-mw-om="ai-setup"><span>How to Connect Ollama / mistral.rs</span></button>
+                            </div>
+                        </div>
+
+                        <!-- HELP -->
+                        <div class="mw-om-wrap" data-mw-menu="help">
+                            <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Help ▾</button>
+                            <div class="mw-om-menu align-end" role="menu" aria-label="Help Menu">
+                                <button type="button" class="mw-om-item" id="studio-shortcuts-btn" onclick="openWebShortcutCheatSheet()"><span>? Ask ScribeMind Help &amp; Shortcuts</span><span class="wi-kbd">?</span></button>
+                                <button type="button" class="mw-om-item" id="btn-web-shortcuts-help" onclick="openWebShortcutCheatSheet()" style="display:none;">? Help</button>
+                                <button type="button" class="mw-om-item" data-mw-om="help-cookbook"><span>36-Prompt Cookbook &amp; Builder</span></button>
+                                <button type="button" class="mw-om-item" onclick="openWebWelcomeHub()"><span>Quick-Start Welcome Hub</span></button>
+                            </div>
+                        </div>
+                    </nav>
+                </div>
+
+                <div class="mw-office-right">
+                    <span id="autosave-status" role="status" aria-live="polite" style="font-size: 0.72rem; color: var(--emerald); font-weight: 600;">● Auto-Save</span>
                     <button type="button" class="studio-io-btn mobile-drawer-btn" id="btn-mobile-drawer-toggle" onclick="toggleMobileBinderDrawer()" aria-label="Toggle mobile binder drawer">☰ Binder</button>
-                    <button type="button" class="studio-io-btn" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="FileCompass — Open Project Files &amp; Nested Directory Tree (Ctrl+Alt+E)" aria-label="Project Files" data-i18n="m2_topbar_files">🗂 Project Files</button>
-                    <button type="button" class="studio-io-btn" id="studio-cmd-trigger" onclick="openWebCommandPalette()" title="Open Universal Command Palette (Ctrl+K)" data-i18n="cmd_palette">⌘K Commands</button>
-                    <button type="button" class="studio-io-btn" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file from disk" aria-label="Open local file from disk" data-i18n="open_file">📂 Open File</button>
-                    <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S / Cmd+S)" aria-label="Save active tab to local disk" data-i18n="save_file">💾 Save File</button>
-                    <button type="button" class="studio-io-btn" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save large offline project snapshot to browser IndexedDB (with localStorage fallback)" aria-label="Save snapshot to IndexedDB">🗄️ IndexedDB Save</button>
-                    <button type="button" class="studio-io-btn" id="btn-privacy-preflight" onclick="openPrivacyScannerModal()" title="SentinelScan — Offline Pre-Export Privacy &amp; Secret Pre-Flight Scanner (SA ID Luhn, PAT/SUBJ/MRN/SAMPLE/CASE IDs, /home/ paths, API keys)" aria-label="Open offline privacy and secret pre-flight scanner">🛡️ Privacy Scan</button>
-                    <button type="button" class="studio-io-btn" id="btn-phishing-scan" onclick="openPhishingScannerModal()" title="SentinelScan — Anti-Scammer Phishing &amp; Deceptive Link Scanner" aria-label="Scan for phishing links" data-i18n="wn_shieldscan_btn">🎣 SentinelScan</button>
-                    <button type="button" class="studio-io-btn" id="btn-project-password-gate" onclick="openProjectPasswordGateModal()" title="KeystoneLock — PBKDF2-SHA256 Project Password Gate" aria-label="Project Password Gate" data-i18n="wn_ciphergate_btn">🔒 KeystoneLock</button>
-                    <button type="button" class="studio-io-btn" id="btn-web-doctor" onclick="openOfflineDoctorModal()" title="HealthBeacon — Offline System Doctor &amp; Troubleshooter" aria-label="HealthBeacon Offline Doctor" data-i18n="wn_doctor_btn">🩺 HealthBeacon Doctor</button>
-                    <button type="button" class="studio-io-btn" id="btn-flowsketch-smartart" onclick="openFlowSketchSmartArtModal()" title="Schematica — SmartArt Visual Gallery (9 Geometric Vector Layouts)" aria-label="Schematica SmartArt Gallery">✦ Schematica SmartArt</button>
-                    <button type="button" class="studio-io-btn" id="btn-web-read-aloud" onclick="toggleWebReadAloud()" title="Local offline Read-Aloud TTS using browser speechSynthesis" aria-label="Read active document aloud offline">🔊 Read Aloud</button>
-                    <button type="button" class="studio-io-btn" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json) to disk" aria-label="Save full workspace project as JSON" data-i18n="save_project">📦 Save Project (.json)</button>
-                    <button type="button" class="studio-io-btn" id="studio-fullscreen-focus-btn" onclick="toggleWebFullScreenFocus()" aria-pressed="false" title="Toggle Collapsible Hero / Full-Screen Focus Mode (Ctrl+Shift+F)" data-i18n="wi_focus_mode_enter">Full-Screen Focus</button>
-                    <button type="button" class="studio-io-btn" id="studio-shortcuts-btn" onclick="openWebShortcutCheatSheet()" title="Ask ScribeMind AI Help, 36-Prompt Cookbook &amp; Keyboard Shortcuts (?)" aria-label="Open ScribeMind AI Help and Keyboard Shortcuts">? Help</button>
-                    <button type="button" class="studio-io-btn" onclick="resetPlaygroundState()" title="Reset saved localStorage drafts &amp; demo content to defaults" aria-label="Reset demo content to defaults" data-i18n="reset_demo">↺ Reset Demo</button>
+                    <button type="button" class="studio-io-btn studio-io-btn-primary" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S)">💾 Save</button>
+                    <button type="button" class="mw-taskbar-toggle-btn" id="btn-mw-toggle-taskbar" aria-expanded="true" aria-controls="web-module-taskbar" title="Show or hide the Ribbon Taskbar (Ctrl+F1)">⌃ Hide Taskbar</button>
                 </div>
             </div>
 
@@ -7856,24 +8078,24 @@ Across the terminal bank, Evelyn's fingers froze over her keyboard. "Primary tel
                             <!-- Clean Conversational Canvas (Empty-State Starter Cards + Thread) -->
                             <div id="mw-lm-chat-canvas" class="mw-lm-chat-canvas" aria-live="polite">
                                 <div id="mw-lm-empty-state" class="mw-lm-empty-state">
-                                    <div class="mw-lm-empty-greeting">What are we writing or auditing today?</div>
-                                    <div class="mw-lm-empty-sub">100% Offline · Auto-routes 67 Skills (Suites A–K) · Type <code>/</code> for 36 prompts</div>
+                                    <div class="mw-lm-empty-greeting">Ask about your manuscript or how to use Multi-Writer</div>
+                                    <div class="mw-lm-empty-sub">100% Offline · Reads your active draft · Ask a question, summarise, critique &amp; rewrite, or type <code>/</code></div>
                                     <div class="mw-lm-starter-grid">
-                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Audit passive voice, p-value rigour, confidence intervals, and academic prose clarity">
-                                            <span class="mw-lm-starter-title">🎓 Academic &amp; Stats</span>
-                                            <span class="mw-lm-starter-desc">p-value rigour, 95% CIs &amp; clarity</span>
+                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Summarise my active draft into key takeaways, section outline, and main numbers.">
+                                            <span class="mw-lm-starter-title">📋 Summarise &amp; Outline</span>
+                                            <span class="mw-lm-starter-desc">Key takeaways, word counts &amp; numbers</span>
                                         </button>
-                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Check for invisible AI watermarks, homoglyphs, and apply UK-English humaniser pass">
-                                            <span class="mw-lm-starter-title">✍ Humanise &amp; Watermarks</span>
-                                            <span class="mw-lm-starter-desc">Strip watermarks, clichés &amp; tells</span>
+                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Critique my active draft and rewrite the hardest, wordiest sentences in clear plain English.">
+                                            <span class="mw-lm-starter-title">✍ Critique &amp; Rewrite</span>
+                                            <span class="mw-lm-starter-desc">Weak sentences + Before → After fix</span>
                                         </button>
-                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Check show dont tell, sensory immersion, dialogue tags, POV head-hopping and Fountain screenplay sluglines">
-                                            <span class="mw-lm-starter-title">🎬 Fiction &amp; Script</span>
-                                            <span class="mw-lm-starter-desc">POV, sensory craft &amp; sluglines</span>
+                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Audit citations, numbers, p-value rigour, confidence intervals, and Reviewer #2 blind spots.">
+                                            <span class="mw-lm-starter-title">🎓 Audit &amp; Reviewer #2</span>
+                                            <span class="mw-lm-starter-desc">Citations, stats &amp; examiner questions</span>
                                         </button>
-                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="Scan draft for POPIA privacy IDs, personal paths, and leaked secrets">
-                                            <span class="mw-lm-starter-title">🛡 POPIA &amp; Privacy</span>
-                                            <span class="mw-lm-starter-desc">Zero-leak pre-export SentinelScan</span>
+                                        <button type="button" class="mw-lm-starter-card" data-lm-starter="How do I connect a local LLM (Ollama or mistral.rs) or import a .scriv file?">
+                                            <span class="mw-lm-starter-title">⚡ Local LLM &amp; How-To</span>
+                                            <span class="mw-lm-starter-desc">Ollama setup, .scriv, Ctrl+F1 taskbar</span>
                                         </button>
                                     </div>
                                 </div>
@@ -32113,6 +32335,17 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 return true;
             }
 
+            if (event.key === "Escape") {
+                closeAllMwOfficeMenus();
+            }
+
+            // Ctrl+F1 / Cmd+F1 -> Show / Hide Ribbon Taskbar (Microsoft Office convention)
+            if ((event.ctrlKey || event.metaKey) && event.key === "F1") {
+                if (typeof event.preventDefault === "function") event.preventDefault();
+                toggleWebModuleTaskbar();
+                return true;
+            }
+
             // Alt+1..5 quick-switch Focus Presets
             if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
                 const presetByDigit = {
@@ -32167,7 +32400,138 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (typeof showStudioTab === "function") showStudioTab(tabId);
         }
 
+        const MW_TASKBAR_STORAGE_KEY = "mw.web.taskbarHidden";
+
+        function closeAllMwOfficeMenus() {
+            if (typeof document === "undefined" || !document.querySelectorAll) return;
+            document.querySelectorAll(".mw-om-wrap.open").forEach((wrap) => {
+                wrap.classList.remove("open");
+                const trig = wrap.querySelector(".mw-om-trigger");
+                if (trig && trig.setAttribute) trig.setAttribute("aria-expanded", "false");
+            });
+        }
+
+        function setWebModuleTaskbarVisible(visible, persist = true) {
+            const bar = typeof document !== "undefined" ? document.getElementById("web-module-taskbar") : null;
+            const btn = typeof document !== "undefined" ? document.getElementById("btn-mw-toggle-taskbar") : null;
+            if (!bar) return false;
+            const show = Boolean(visible);
+            if (bar.classList) bar.classList.toggle("mw-taskbar-hidden", !show);
+            if (btn) {
+                if (btn.setAttribute) btn.setAttribute("aria-expanded", show ? "true" : "false");
+                btn.textContent = show ? "⌃ Hide Taskbar" : "⌄ Show Taskbar";
+                btn.title = (show ? "Hide" : "Show") + " the Ribbon Taskbar (Ctrl+F1)";
+            }
+            if (persist) {
+                try {
+                    if (typeof safeStorageSet === "function") safeStorageSet(MW_TASKBAR_STORAGE_KEY, show ? "0" : "1");
+                    else if (typeof localStorage !== "undefined") localStorage.setItem(MW_TASKBAR_STORAGE_KEY, show ? "0" : "1");
+                } catch (_) {}
+            }
+            return show;
+        }
+
+        function toggleWebModuleTaskbar() {
+            const bar = typeof document !== "undefined" ? document.getElementById("web-module-taskbar") : null;
+            if (!bar) return false;
+            const currentlyVisible = !(bar.classList && bar.classList.contains("mw-taskbar-hidden"));
+            const next = setWebModuleTaskbarVisible(!currentlyVisible, true);
+            if (typeof showStudioToast === "function") {
+                showStudioToast("Ribbon Taskbar", next ? "Taskbar shown." : "Taskbar hidden (press Ctrl+F1 or click Show Taskbar to restore).");
+            }
+            return next;
+        }
+
+        function wireMwOfficeDashboard() {
+            if (typeof document === "undefined") return;
+            const toggleBtn = document.getElementById("btn-mw-toggle-taskbar");
+            if (toggleBtn && !toggleBtn.dataset.mwWired) {
+                toggleBtn.dataset.mwWired = "1";
+                toggleBtn.addEventListener("click", () => toggleWebModuleTaskbar());
+            }
+            const menubar = document.getElementById("mw-office-menubar");
+            if (menubar && !menubar.dataset.mwWired) {
+                menubar.dataset.mwWired = "1";
+                menubar.addEventListener("click", (e) => {
+                    const trig = e.target && e.target.closest ? e.target.closest(".mw-om-trigger") : null;
+                    if (trig) {
+                        e.stopPropagation();
+                        const wrap = trig.closest(".mw-om-wrap");
+                        const wasOpen = wrap && wrap.classList.contains("open");
+                        closeAllMwOfficeMenus();
+                        if (wrap && !wasOpen) {
+                            wrap.classList.add("open");
+                            trig.setAttribute("aria-expanded", "true");
+                        }
+                        return;
+                    }
+                    const omBtn = e.target && e.target.closest ? e.target.closest("[data-mw-om]") : null;
+                    if (omBtn) {
+                        const act = omBtn.getAttribute("data-mw-om");
+                        closeAllMwOfficeMenus();
+                        switch (act) {
+                            case "toggle-taskbar": toggleWebModuleTaskbar(); break;
+                            case "undo": if (typeof executeWebTaskbarAction === "function") executeWebTaskbarAction("undo"); break;
+                            case "redo": if (typeof executeWebTaskbarAction === "function") executeWebTaskbarAction("redo"); break;
+                            case "ai-open": if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace(); break;
+                            case "ai-summarize":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("Summarise my active draft into key takeaways, section outline, and main numbers.", "");
+                                break;
+                            case "ai-critique":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("Critique my active draft and rewrite the hardest, wordiest sentences in clear plain English.", "");
+                                break;
+                            case "ai-audit":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("Audit citations, numbers, equations, and statistical claims in my active draft.", "");
+                                break;
+                            case "ai-reviewer2":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("Act as Reviewer #2 and give me the hardest methodological and statistical critique questions for my draft.", "");
+                                break;
+                            case "ai-watermarks":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("Check for invisible AI watermarks, homoglyphs, and apply UK-English humaniser pass.", "");
+                                break;
+                            case "ai-setup":
+                                if (typeof openWebLocalMuseWorkspace === "function") openWebLocalMuseWorkspace();
+                                if (typeof runLocalMuseWebAuto === "function") runLocalMuseWebAuto("How do I connect a local LLM (Ollama or mistral.rs) to ScribeMind?", "");
+                                break;
+                            case "help-cookbook":
+                                if (typeof openWebShortcutCheatSheet === "function") openWebShortcutCheatSheet();
+                                if (typeof switchWebHelpModalTab === "function") switchWebHelpModalTab("cookbook");
+                                break;
+                        }
+                        return;
+                    }
+                    if (e.target && e.target.closest && e.target.closest(".mw-om-menu button")) {
+                        closeAllMwOfficeMenus();
+                    }
+                });
+                menubar.addEventListener("mouseover", (e) => {
+                    const trig = e.target && e.target.closest ? e.target.closest(".mw-om-trigger") : null;
+                    if (!trig || !document.querySelector(".mw-om-wrap.open")) return;
+                    const wrap = trig.closest(".mw-om-wrap");
+                    if (wrap && !wrap.classList.contains("open")) {
+                        closeAllMwOfficeMenus();
+                        wrap.classList.add("open");
+                        trig.setAttribute("aria-expanded", "true");
+                    }
+                });
+            }
+            let savedHidden = false;
+            try {
+                const raw = typeof safeStorageGet === "function"
+                    ? safeStorageGet(MW_TASKBAR_STORAGE_KEY)
+                    : (typeof localStorage !== "undefined" ? localStorage.getItem(MW_TASKBAR_STORAGE_KEY) : null);
+                savedHidden = raw === "1";
+            } catch (_) {}
+            setWebModuleTaskbarVisible(!savedHidden, false);
+        }
+
         function initWaveIUx() {
+            wireMwOfficeDashboard();
             let savedPreset = "academic_focus";
             try {
                 const stored = typeof safeStorageGet === "function"
@@ -32181,6 +32545,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
 
             if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
                 document.addEventListener("click", (e) => {
+                    if (!e.target || !e.target.closest || !e.target.closest("#mw-office-menubar")) {
+                        closeAllMwOfficeMenus();
+                    }
                     const pop = document.getElementById("mw-tools-drawer-popover");
                     const btn = document.getElementById("btn-mw-tools-drawer");
                     if (pop && pop.classList && pop.classList.contains("open")) {
@@ -40411,6 +40778,315 @@ Leadership approved the cross-editor template library and multi-panel figure com
             return { findings, targetSpan, replacement, comment, criticMarkup };
         }
 
+        function _lmFormatSafeMarkdownHtml(mdText) {
+            const parts = String(mdText || "").split("```");
+            const out = [];
+            const fmtInline = (s) => escapeHtml(s)
+                .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+                .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+                .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+            for (let i = 0; i < parts.length; i++) {
+                if (i % 2 === 1 && i < parts.length - 1) {
+                    const nl = parts[i].indexOf("\n");
+                    const first = nl >= 0 ? parts[i].slice(0, nl).trim() : "";
+                    const body = (nl >= 0 && /^[a-zA-Z0-9_+-]{1,20}$/.test(first)) ? parts[i].slice(nl + 1) : parts[i];
+                    out.push(`<pre style="margin:6px 0;padding:6px 8px;border-radius:6px;background:var(--bg-muted,#f1f5f9);overflow:auto;font-size:0.72rem;">${escapeHtml(body)}</pre>`);
+                } else {
+                    const lines = parts[i].split(/\r?\n/);
+                    let inUl = false;
+                    let inOl = false;
+                    const closeLists = () => {
+                        if (inUl) { out.push("</ul>"); inUl = false; }
+                        if (inOl) { out.push("</ol>"); inOl = false; }
+                    };
+                    for (let j = 0; j < lines.length; j++) {
+                        const ln = lines[j].trim();
+                        if (!ln) { closeLists(); continue; }
+                        if (ln.startsWith("#### ")) { closeLists(); out.push(`<div style="font-size:0.75rem;font-weight:700;color:var(--primary);margin:6px 0 3px;">${fmtInline(ln.slice(5))}</div>`); continue; }
+                        if (ln.startsWith("### ") || ln.startsWith("## ")) {
+                            closeLists();
+                            const htxt = ln.startsWith("### ") ? ln.slice(4) : ln.slice(3);
+                            out.push(`<div style="font-size:0.82rem;font-weight:800;color:var(--text-strong);margin:4px 0 4px;">${fmtInline(htxt)}</div>`);
+                            continue;
+                        }
+                        if (ln.startsWith("> ")) {
+                            closeLists();
+                            out.push(`<blockquote style="margin:4px 0;padding:4px 8px;border-inline-start:3px solid var(--primary);background:var(--bg-muted,rgba(37,99,235,0.06));border-radius:0 6px 6px 0;font-size:0.74rem;">${fmtInline(ln.slice(2))}</blockquote>`);
+                            continue;
+                        }
+                        const ulM = ln.match(/^[-*]\s+(.+)$/);
+                        if (ulM) {
+                            if (inOl) { out.push("</ol>"); inOl = false; }
+                            if (!inUl) { out.push('<ul style="margin:3px 0 6px 16px;padding:0;font-size:0.75rem;line-height:1.45;">'); inUl = true; }
+                            out.push(`<li>${fmtInline(ulM[1])}</li>`);
+                            continue;
+                        }
+                        const olM = ln.match(/^\d+\.\s+(.+)$/);
+                        if (olM) {
+                            if (inUl) { out.push("</ul>"); inUl = false; }
+                            if (!inOl) { out.push('<ol style="margin:3px 0 6px 16px;padding:0;font-size:0.75rem;line-height:1.45;">'); inOl = true; }
+                            out.push(`<li>${fmtInline(olM[1])}</li>`);
+                            continue;
+                        }
+                        closeLists();
+                        out.push(`<p style="margin:0 0 5px;font-size:0.75rem;line-height:1.5;">${fmtInline(ln)}</p>`);
+                    }
+                    closeLists();
+                }
+            }
+            return out.join("");
+        }
+
+        function _lmTightenSentenceJs(sentence) {
+            let out = String(sentence || "").trim();
+            const edits = [];
+            const swaps = [
+                [/\bin order to\b/gi, "to", "in order to -> to"],
+                [/\bdue to the fact that\b/gi, "because", "due to the fact that -> because"],
+                [/\bit is important to note that\s+/gi, "", "removed throat-clearing"],
+                [/\bit should be noted that\s+/gi, "", "removed throat-clearing"],
+                [/\bdelv(?:e|ing) into\b/gi, "examine", "delve into -> examine"],
+                [/\butiliz(e|ing)\b/gi, (_, suf) => (suf === "ing" ? "using" : "use"), "utilize -> use"],
+                [/\butilis(e|ing)\b/gi, (_, suf) => (suf === "ing" ? "using" : "use"), "utilise -> use"],
+                [/\bleverag(e|ing)\b/gi, (_, suf) => (suf === "ing" ? "using" : "use"), "leverage -> use"],
+                [/\bat this point in time\b/gi, "now", "at this point in time -> now"],
+                [/\bhas the ability to\b/gi, "can", "has the ability to -> can"],
+                [/\bprior to\b/gi, "before", "prior to -> before"],
+                [/\bsubsequent to\b/gi, "after", "subsequent to -> after"]
+            ];
+            for (let i = 0; i < swaps.length; i++) {
+                const [rx, repl, label] = swaps[i];
+                if (rx.test(out)) {
+                    out = out.replace(rx, repl);
+                    edits.push(label);
+                }
+            }
+            out = out.replace(/\s{2,}/g, " ").trim();
+            if (!edits.length && out.split(/\s+/).length > 26) {
+                const m = out.match(/^(.+?)(?:,\s*which\s+|;\s+)(.+)$/);
+                if (m && m[1] && m[2]) {
+                    const right = m[2].charAt(0).toUpperCase() + m[2].slice(1);
+                    out = `${m[1].replace(/[,;]\s*$/, "")}. ${right}`;
+                    edits.push("split long clause (>26 words)");
+                }
+            }
+            return { rewritten: out, edits };
+        }
+
+        function _lmSynthesizePromptAwareAnswer(prompt, docText, primary, precheck) {
+            const pTrim = String(prompt || "").trim();
+            const pLow = pTrim.toLowerCase();
+            const text = String(docText || "");
+
+            // 1. App How-To & Local LLM Setup
+            if (/\b(ollama|mistral\.rs|mistralrs|local llm|connect ai|connect a local)\b/.test(pLow)) {
+                return {
+                    answerMarkdown: [
+                        "### How to Connect a Local LLM (Ollama or mistral.rs) to ScribeMind",
+                        "ScribeMind already answers questions over your draft, summarises, critiques sentences, and audits citations **100% offline with zero setup**. To also enable free-form generative drafting locally on your computer:",
+                        "1. **Install & start Ollama** (free, runs strictly on `127.0.0.1:11434`):",
+                        "```bash\nollama pull smollm2:1.7b\nollama serve\n```",
+                        "*(On 16 GB RAM, `ollama pull phi4-mini` gives even stronger academic prose editing.)*",
+                        "2. **Install the Multi-Writer Desktop App** (or run `mistralrs-server --port 1234`) — it automatically detects local Ollama / mistral.rs over loopback with zero cloud telemetry."
+                    ].join("\n"),
+                    suggestedTarget: "",
+                    suggestedReplacement: ""
+                };
+            }
+            if (/\b(scriv|scrivener)\b/.test(pLow) && /\b(how|import|export|open|load|use)\b/.test(pLow)) {
+                return {
+                    answerMarkdown: [
+                        "### How to Import & Export Scrivener (`.scriv` / `.scrivx` / `.scriv.zip`)",
+                        "- **Web Studio**: Open **File ▾ → Open / Import File** to load `.scrivx` or zipped `.scriv.zip` projects.",
+                        "- **Desktop App & CLI**: Multi-Writer supports full Scrivener 2 & 3 `.scriv` bundles, `.scriv.zip` archives, and direct `.scrivx` paths natively:",
+                        "```bash\nmultiwriter scriv import MyBook.scriv -o MyBook.md\nmultiwriter scriv export draft.md -o MyBook.scriv\n```"
+                    ].join("\n"),
+                    suggestedTarget: "",
+                    suggestedReplacement: ""
+                };
+            }
+            if (/\b(taskbar|ribbon|hide bar|show bar|shortcut)\b/.test(pLow) && /\b(how|hide|show|toggle|where|what)\b/.test(pLow)) {
+                return {
+                    answerMarkdown: [
+                        "### Office Top Dashboard, Show/Hide Taskbar & Shortcuts",
+                        "- **Show / Hide Taskbar**: Click **⌃ Hide Taskbar / ⌄ Show Taskbar** at the top-right of the dashboard, open **View ▾ → Show / Hide Ribbon Taskbar**, or press **`Ctrl+F1`** (saved automatically).",
+                        "- **Office Menus**: Every action is cleanly grouped under **File ▾**, **Edit ▾**, **Insert ▾**, **Format ▾**, **View ▾**, **Tools ▾**, **ScribeMind AI ▾**, and **Help ▾**.",
+                        "- **Shortcuts**: `Ctrl+S` Save · `Ctrl+K` Command Palette · `Ctrl+F1` Show/Hide Taskbar · `Ctrl+Shift+F` Full-Screen Focus · `?` Help."
+                    ].join("\n"),
+                    suggestedTarget: "",
+                    suggestedReplacement: ""
+                };
+            }
+            if (/\b(what can you do|what do you do|how do i use)\b/.test(pLow) || pLow === "help") {
+                return {
+                    answerMarkdown: [
+                        "### What ScribeMind Can Do for You (100% Offline)",
+                        "Just ask a plain-English question — no special commands needed:",
+                        "1. **Answer questions about your draft** — e.g. *\"What does my draft say about resonance?\"* (returns exact matching passages & section headings).",
+                        "2. **Summarise & outline** — e.g. *\"Summarise my draft in key takeaways\"* (gives word counts, section outline, top sentences & numbers).",
+                        "3. **Critique & rewrite weak sentences** — spots long/passive/wordy sentences and offers **Before → After** rewrites you can apply in 1 click.",
+                        "4. **Audit citations, numbers, watermarks & Reviewer #2** — checks BibTeX keys, `p`-values, 95% CIs, POPIA privacy, and tough examiner questions.",
+                        "5. **App how-to help** — ask about Scrivener `.scriv` import, Word/Overleaf export, hiding the taskbar (`Ctrl+F1`), or connecting Ollama."
+                    ].join("\n"),
+                    suggestedTarget: "",
+                    suggestedReplacement: ""
+                };
+            }
+
+            // Parse active manuscript structure, sentences, numbers, citations
+            const lines = text.split(/\r?\n/);
+            const outline = [];
+            const sentences = [];
+            let curSec = "Opening";
+            let buf = [];
+            let inCode = false;
+            const flushBuf = () => {
+                const joined = buf.join(" ").trim();
+                buf = [];
+                if (!joined) return;
+                const parts = joined.split(/(?<=[.!?])(?:\s+|$)/);
+                for (let i = 0; i < parts.length; i++) {
+                    const s = parts[i].trim();
+                    const wc = s ? s.split(/\s+/).length : 0;
+                    if (wc >= 4) sentences.push({ sec: curSec, text: s, words: wc });
+                }
+            };
+            for (let i = 0; i < lines.length; i++) {
+                const ln = lines[i].trim();
+                if (ln.startsWith("```")) { flushBuf(); inCode = !inCode; continue; }
+                if (inCode) continue;
+                if (!ln) { flushBuf(); continue; }
+                const hm = ln.match(/^#{1,4}\s+(.+)$/);
+                if (hm) {
+                    flushBuf();
+                    curSec = hm[1].trim();
+                    outline.push({ title: curSec, words: 0 });
+                    continue;
+                }
+                const texH = ln.match(/\\(?:chapter|section|subsection)\{([^}]+)\}/);
+                if (texH) {
+                    flushBuf();
+                    curSec = texH[1].trim();
+                    outline.push({ title: curSec, words: 0 });
+                    continue;
+                }
+                if (outline.length) outline[outline.length - 1].words += ln.split(/\s+/).length;
+                if (ln.startsWith("|") || ln.startsWith("<!--") || ln.startsWith("$$")) { flushBuf(); continue; }
+                buf.push(ln);
+            }
+            flushBuf();
+
+            const words = text.trim() ? text.trim().split(/\s+/) : [];
+            const wordCount = words.length;
+            const readMin = Math.max(1, Math.ceil(wordCount / 220));
+            const readM = typeof computeLiveReadability === "function" ? computeLiveReadability(text) : null;
+            const fkStr = readM ? readM.fkGrade.toFixed(1) : "n/a";
+            const nums = Array.from(new Set((text.match(/[+-]?\d+(?:,\d{3})*(?:\.\d+)?%?/g) || []).filter((n) => n.length >= 2 || n.includes(".") || n.includes("%")))).slice(0, 12);
+            const cites = Array.from(new Set((text.match(/\[@[A-Za-z0-9_:-]+\]|\\(?:paren|text)?cite\{[^}]+\}/g) || [])));
+
+            if (wordCount === 0) {
+                return {
+                    answerMarkdown: `### Your Active Editor Is Empty\nI received your prompt (**"${pTrim || "Analyse draft"}"**), but there is no text in the active tab yet. Paste or open a file via **File ▾ → Open / Import File**, then ask again!`,
+                    suggestedTarget: "",
+                    suggestedReplacement: ""
+                };
+            }
+
+            const isSummarize = /\b(summar|outline|takeaway|key point|overview|abstract|tldr)\b/.test(pLow);
+            const isCritique = /\b(critique|rewrite|tighten|plain[- ]english|improve|clarity|readab|humanis|humaniz|polish|passive|simplify|concise|wordy)\b/.test(pLow);
+            const isAuditRev = /\b(reviewer|viva|examiner|citation|number|numeric|statist|p-value|equation|audit|popia|privacy|watermark|c2pa)\b/.test(pLow);
+
+            const md = [];
+            let suggestedTarget = "";
+            let suggestedReplacement = "";
+
+            if (isSummarize) {
+                md.push("### Executive Summary & Section Outline");
+                md.push(`**Snapshot:** ${wordCount} words · ${sentences.length} sentence(s) · ~${readMin} min read · FK Grade **${fkStr}** · ${cites.length} citation(s) · ${nums.length} numeric value(s).`);
+                if (outline.length) {
+                    md.push("#### Section Structure");
+                    outline.slice(0, 10).forEach((s) => md.push(`- **${s.title}** (${s.words} words)`));
+                }
+                if (sentences.length) {
+                    md.push("#### Key Takeaways From Your Draft");
+                    const picks = [sentences[0]];
+                    if (sentences.length > 2) picks.push(sentences[Math.floor(sentences.length / 2)]);
+                    if (sentences.length > 1) picks.push(sentences[sentences.length - 1]);
+                    picks.slice(0, 4).forEach((s) => md.push(`- **[${s.sec}]** ${s.text.slice(0, 220)}${s.text.length > 220 ? "…" : ""}`));
+                }
+                if (nums.length) md.push(`**Key Numbers Detected:** ${nums.join(", ")}`);
+            } else if (isCritique) {
+                const sorted = sentences.slice().sort((a, b) => b.words - a.words);
+                md.push("### Prose Critique & Concrete Rewrite Suggestions");
+                md.push(`**Verdict:** ${wordCount} words across ${sentences.length} sentence(s) · **FK Grade ${fkStr}** · ${(precheck.findings || []).length} targeted finding(s).`);
+                if (sorted.length) {
+                    md.push("#### Hardest Sentences to Tighten First");
+                    sorted.slice(0, 3).forEach((s) => {
+                        md.push(`- **[${s.sec} · ${s.words}w]** "${s.text.slice(0, 200)}${s.text.length > 200 ? "…" : ""}"`);
+                    });
+                    const topSent = sorted[0];
+                    const tightened = _lmTightenSentenceJs(topSent.text);
+                    md.push(`#### Concrete Before → After Rewrite (from *${topSent.sec}*)`);
+                    md.push(`> **Before (${topSent.words}w):** ${topSent.text.slice(0, 240)}`);
+                    md.push(`> **After (${tightened.rewritten.split(/\s+/).length}w):** ${tightened.rewritten.slice(0, 240)}`);
+                    if (tightened.edits.length) md.push(`- **Changes:** ${tightened.edits.join("; ")}`);
+                    if (tightened.rewritten && tightened.rewritten !== topSent.text) {
+                        suggestedTarget = topSent.text;
+                        suggestedReplacement = tightened.rewritten;
+                    }
+                }
+                if (precheck.findings && precheck.findings.length) {
+                    md.push("#### Specific Diagnostics");
+                    precheck.findings.slice(0, 5).forEach((f) => md.push(`- ${f}`));
+                }
+            } else if (isAuditRev) {
+                md.push("### Manuscript Rigour, Citations & Reviewer #2 Audit");
+                md.push(`**Audited:** ${wordCount} words · ${outline.length || 1} section(s) · ${cites.length} citation(s) · ${nums.length} numeric token(s).`);
+                if (precheck.findings && precheck.findings.length) {
+                    md.push("#### Key Findings");
+                    precheck.findings.slice(0, 5).forEach((f) => md.push(`- ${f}`));
+                }
+                const focusSec = (outline[0] && outline[0].title) || "your opening section";
+                const topNum = nums[0] || "your main metric";
+                md.push("#### Targeted Reviewer #2 Questions");
+                md.push(`1. **Generalisability (*${focusSec}*):** Under what cohort, edge-case, or boundary regime could this main claim fail to replicate?`);
+                md.push(`2. **Uncertainty & Controls (\`${topNum}\`):** What 95% confidence interval, sensitivity check, or negative control validates \`${topNum}\`?`);
+                md.push("3. **Citation & Transparency Check:** Are all competing baselines cited and limitations stated explicitly?");
+            } else {
+                // Direct Question / Passage Retrieval over the active draft
+                const stop = new Set(["what", "does", "this", "that", "with", "from", "into", "your", "have", "about", "where", "when", "which", "would", "could", "should", "there", "their", "these", "those", "please", "explain", "tell", "show", "find", "give", "make", "draft", "manuscript", "document", "text", "paper", "chapter", "thesis", "section", "help", "using", "used", "more", "most", "some", "many", "very", "just", "also"]);
+                const qKws = Array.from(new Set((pLow.match(/[a-z0-9_-]{3,}/g) || []).filter((w) => !stop.has(w))));
+                const scored = sentences.map((s) => {
+                    const sLow = s.text.toLowerCase();
+                    const secLow = s.sec.toLowerCase();
+                    let sc = 0;
+                    for (let i = 0; i < qKws.length; i++) {
+                        if (sLow.includes(qKws[i])) sc += 3;
+                        else if (secLow.includes(qKws[i])) sc += 1;
+                    }
+                    return { sc, sec: s.sec, text: s.text, words: s.words };
+                }).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc);
+
+                md.push("### Direct Answer From Your Manuscript");
+                if (pTrim) md.push(`**Question:** ${pTrim}`);
+                if (scored.length > 0) {
+                    md.push(`Found **${scored.length} relevant passage(s)** matching \`${qKws.slice(0, 6).join("`, `")}\`:`);
+                    scored.slice(0, 4).forEach((hit) => {
+                        md.push(`> **[${hit.sec}]** ${hit.text.slice(0, 240)}${hit.text.length > 240 ? "…" : ""}`);
+                    });
+                } else {
+                    md.push(`Searched your active draft (${wordCount} words, ${outline.length || 1} section(s)) and found **no exact mention** of \`${qKws.join(", ") || pTrim || "your query"}\`.`);
+                    if (outline.length) {
+                        md.push(`- **Sections in your draft:** ${outline.slice(0, 6).map((s) => `*${s.title}*`).join(", ")}`);
+                    }
+                    if (nums.length) md.push(`- **Numbers present:** ${nums.slice(0, 8).join(", ")}`);
+                    md.push("- **Tip:** Click **＋ Context** to attach other tabs, or ask me to **summarise**, **critique & rewrite**, or **audit citations & numbers**.");
+                }
+            }
+
+            return { answerMarkdown: md.join("\n"), suggestedTarget, suggestedReplacement };
+        }
+
         function _lmRenderRoutedChips(routed, pinnedId = "", targetElId = "lm-routed-chips") {
             const container = document.getElementById(targetElId);
             if (!container) return;
@@ -40602,16 +41278,19 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 const userBubble = turn.prompt
                     ? `<div class="mw-lm-msg-user">${escapeHtml(turn.prompt)}</div>`
                     : "";
+                const mainAnswerHtml = res.answerMarkdown
+                    ? `<div class="mw-lm-answer-md">${_lmFormatSafeMarkdownHtml(res.answerMarkdown)}</div>`
+                    : `<div style="font-size:0.69rem; color:var(--text-muted); margin-bottom:5px;">${escapeHtml(primary.description)}</div><ul style="margin:0 0 6px 16px; padding:0;">${findingsHtml}</ul>`;
                 return userBubble +
                     `<div class="mw-lm-msg-assistant" data-lm-msg-id="${escapeHtml(turn.id)}">` +
-                    `<details class="mw-lm-skills-collapse">` +
-                    `<summary>✦ Top-${routed.length} Routed Skills · Suite ${escapeHtml(primary.suite)}: ${escapeHtml(primary.name)} ▾</summary>` +
-                    `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;">${skillPillsHtml}</div>` +
-                    `</details>` +
                     ctxBadge +
-                    `<div style="font-size:0.69rem; color:var(--text-muted); margin-bottom:5px;">${escapeHtml(primary.description)}</div>` +
-                    `<ul style="margin:0 0 6px 16px; padding:0;">${findingsHtml}</ul>` +
+                    mainAnswerHtml +
+                    `<details class="mw-lm-skills-collapse" style="margin-top:6px;">` +
+                    `<summary>▸ Skill Diagnostics &amp; CriticMarkup Preview (${escapeHtml(primary.name)})</summary>` +
+                    `<div style="display:flex; flex-wrap:wrap; gap:4px; margin:5px 0;">${skillPillsHtml}</div>` +
+                    `<ul style="margin:0 0 6px 16px; padding:0; font-size:0.71rem;">${findingsHtml}</ul>` +
                     `<div class="lm-critic-preview" data-critic-preview="1">${escapeHtml(res.criticMarkup)}</div>` +
+                    `</details>` +
                     `<div class="mw-lm-msg-footer">` +
                     `<button type="button" class="mw-lm-msg-action" data-lm-msg-action="apply_critic" data-lm-msg-id="${escapeHtml(turn.id)}">✨ Apply CriticMarkup</button>` +
                     `<button type="button" class="mw-lm-msg-action" data-lm-msg-action="undo_critic" data-lm-msg-id="${escapeHtml(turn.id)}">↩ Undo</button>` +
@@ -40773,6 +41452,12 @@ Leadership approved the cross-editor template library and multi-panel figure com
             }
             const primary = routed[0].skill;
             const precheck = _lmRunDeterministicPrecheck(primary, docText);
+            const synth = _lmSynthesizePromptAwareAnswer(effPrompt, routingDoc, primary, precheck);
+            const effTargetSpan = precheck.targetSpan || synth.suggestedTarget || "";
+            const effReplacement = precheck.replacement || synth.suggestedReplacement || "";
+            const effCriticMarkup = (effTargetSpan && effReplacement && effTargetSpan !== effReplacement)
+                ? `{--${effTargetSpan}--}{++${effReplacement}++}`
+                : precheck.criticMarkup;
             const runtimeStatus = getLocalMuseWebRuntimeStatus();
             const msgId = `lm_msg_${Date.now()}_${lmWebState.chatHistory.length + 1}`;
             const attachedLabels = (lmWebState.attachedContexts || [])
@@ -40789,11 +41474,12 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 attachedContexts: attachedLabels,
                 primarySkill: primary,
                 routedSkills: routed,
+                answerMarkdown: synth.answerMarkdown,
                 findings: precheck.findings,
-                targetSpan: precheck.targetSpan,
-                replacement: precheck.replacement,
+                targetSpan: effTargetSpan,
+                replacement: effReplacement,
                 comment: precheck.comment,
-                criticMarkup: precheck.criticMarkup,
+                criticMarkup: effCriticMarkup,
                 runtimeStatus,
                 summaryText: `[ScribeMind · Suite ${primary.suite} · ${primary.name}] ${precheck.findings[0] || precheck.comment}`,
                 timestamp: new Date().toISOString()

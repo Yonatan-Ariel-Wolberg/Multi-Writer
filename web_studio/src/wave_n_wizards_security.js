@@ -4875,6 +4875,315 @@
             return { findings, targetSpan, replacement, comment, criticMarkup };
         }
 
+        function _lmFormatSafeMarkdownHtml(mdText) {
+            const parts = String(mdText || "").split("```");
+            const out = [];
+            const fmtInline = (s) => escapeHtml(s)
+                .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+                .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+                .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+            for (let i = 0; i < parts.length; i++) {
+                if (i % 2 === 1 && i < parts.length - 1) {
+                    const nl = parts[i].indexOf("\n");
+                    const first = nl >= 0 ? parts[i].slice(0, nl).trim() : "";
+                    const body = (nl >= 0 && /^[a-zA-Z0-9_+-]{1,20}$/.test(first)) ? parts[i].slice(nl + 1) : parts[i];
+                    out.push(`<pre style="margin:6px 0;padding:6px 8px;border-radius:6px;background:var(--bg-muted,#f1f5f9);overflow:auto;font-size:0.72rem;">${escapeHtml(body)}</pre>`);
+                } else {
+                    const lines = parts[i].split(/\r?\n/);
+                    let inUl = false;
+                    let inOl = false;
+                    const closeLists = () => {
+                        if (inUl) { out.push("</ul>"); inUl = false; }
+                        if (inOl) { out.push("</ol>"); inOl = false; }
+                    };
+                    for (let j = 0; j < lines.length; j++) {
+                        const ln = lines[j].trim();
+                        if (!ln) { closeLists(); continue; }
+                        if (ln.startsWith("#### ")) { closeLists(); out.push(`<div style="font-size:0.75rem;font-weight:700;color:var(--primary);margin:6px 0 3px;">${fmtInline(ln.slice(5))}</div>`); continue; }
+                        if (ln.startsWith("### ") || ln.startsWith("## ")) {
+                            closeLists();
+                            const htxt = ln.startsWith("### ") ? ln.slice(4) : ln.slice(3);
+                            out.push(`<div style="font-size:0.82rem;font-weight:800;color:var(--text-strong);margin:4px 0 4px;">${fmtInline(htxt)}</div>`);
+                            continue;
+                        }
+                        if (ln.startsWith("> ")) {
+                            closeLists();
+                            out.push(`<blockquote style="margin:4px 0;padding:4px 8px;border-inline-start:3px solid var(--primary);background:var(--bg-muted,rgba(37,99,235,0.06));border-radius:0 6px 6px 0;font-size:0.74rem;">${fmtInline(ln.slice(2))}</blockquote>`);
+                            continue;
+                        }
+                        const ulM = ln.match(/^[-*]\s+(.+)$/);
+                        if (ulM) {
+                            if (inOl) { out.push("</ol>"); inOl = false; }
+                            if (!inUl) { out.push('<ul style="margin:3px 0 6px 16px;padding:0;font-size:0.75rem;line-height:1.45;">'); inUl = true; }
+                            out.push(`<li>${fmtInline(ulM[1])}</li>`);
+                            continue;
+                        }
+                        const olM = ln.match(/^\d+\.\s+(.+)$/);
+                        if (olM) {
+                            if (inUl) { out.push("</ul>"); inUl = false; }
+                            if (!inOl) { out.push('<ol style="margin:3px 0 6px 16px;padding:0;font-size:0.75rem;line-height:1.45;">'); inOl = true; }
+                            out.push(`<li>${fmtInline(olM[1])}</li>`);
+                            continue;
+                        }
+                        closeLists();
+                        out.push(`<p style="margin:0 0 5px;font-size:0.75rem;line-height:1.5;">${fmtInline(ln)}</p>`);
+                    }
+                    closeLists();
+                }
+            }
+            return out.join("");
+        }
+
+        function _lmTightenSentenceJs(sentence) {
+            let out = String(sentence || "").trim();
+            const edits = [];
+            const swaps = [
+                [/\bin order to\b/gi, "to", "in order to -> to"],
+                [/\bdue to the fact that\b/gi, "because", "due to the fact that -> because"],
+                [/\bit is important to note that\s+/gi, "", "removed throat-clearing"],
+                [/\bit should be noted that\s+/gi, "", "removed throat-clearing"],
+                [/\bdelv(?:e|ing) into\b/gi, "examine", "delve into -> examine"],
+                [/\butiliz(e|ing)\b/gi, (_, suf) => (suf === "ing" ? "using" : "use"), "utilize -> use"],
+                [/\butilis(e|ing)\b/gi, (_, suf) => (suf === "ing" ? "using" : "use"), "utilise -> use"],
+                [/\bleverag(e|ing)\b/gi, (_, suf) => (suf === "ing" ? "using" : "use"), "leverage -> use"],
+                [/\bat this point in time\b/gi, "now", "at this point in time -> now"],
+                [/\bhas the ability to\b/gi, "can", "has the ability to -> can"],
+                [/\bprior to\b/gi, "before", "prior to -> before"],
+                [/\bsubsequent to\b/gi, "after", "subsequent to -> after"]
+            ];
+            for (let i = 0; i < swaps.length; i++) {
+                const [rx, repl, label] = swaps[i];
+                if (rx.test(out)) {
+                    out = out.replace(rx, repl);
+                    edits.push(label);
+                }
+            }
+            out = out.replace(/\s{2,}/g, " ").trim();
+            if (!edits.length && out.split(/\s+/).length > 26) {
+                const m = out.match(/^(.+?)(?:,\s*which\s+|;\s+)(.+)$/);
+                if (m && m[1] && m[2]) {
+                    const right = m[2].charAt(0).toUpperCase() + m[2].slice(1);
+                    out = `${m[1].replace(/[,;]\s*$/, "")}. ${right}`;
+                    edits.push("split long clause (>26 words)");
+                }
+            }
+            return { rewritten: out, edits };
+        }
+
+        function _lmSynthesizePromptAwareAnswer(prompt, docText, primary, precheck) {
+            const pTrim = String(prompt || "").trim();
+            const pLow = pTrim.toLowerCase();
+            const text = String(docText || "");
+
+            // 1. App How-To & Local LLM Setup
+            if (/\b(ollama|mistral\.rs|mistralrs|local llm|connect ai|connect a local)\b/.test(pLow)) {
+                return {
+                    answerMarkdown: [
+                        "### How to Connect a Local LLM (Ollama or mistral.rs) to ScribeMind",
+                        "ScribeMind already answers questions over your draft, summarises, critiques sentences, and audits citations **100% offline with zero setup**. To also enable free-form generative drafting locally on your computer:",
+                        "1. **Install & start Ollama** (free, runs strictly on `127.0.0.1:11434`):",
+                        "```bash\nollama pull smollm2:1.7b\nollama serve\n```",
+                        "*(On 16 GB RAM, `ollama pull phi4-mini` gives even stronger academic prose editing.)*",
+                        "2. **Install the Multi-Writer Desktop App** (or run `mistralrs-server --port 1234`) — it automatically detects local Ollama / mistral.rs over loopback with zero cloud telemetry."
+                    ].join("\n"),
+                    suggestedTarget: "",
+                    suggestedReplacement: ""
+                };
+            }
+            if (/\b(scriv|scrivener)\b/.test(pLow) && /\b(how|import|export|open|load|use)\b/.test(pLow)) {
+                return {
+                    answerMarkdown: [
+                        "### How to Import & Export Scrivener (`.scriv` / `.scrivx` / `.scriv.zip`)",
+                        "- **Web Studio**: Open **File ▾ → Open / Import File** to load `.scrivx` or zipped `.scriv.zip` projects.",
+                        "- **Desktop App & CLI**: Multi-Writer supports full Scrivener 2 & 3 `.scriv` bundles, `.scriv.zip` archives, and direct `.scrivx` paths natively:",
+                        "```bash\nmultiwriter scriv import MyBook.scriv -o MyBook.md\nmultiwriter scriv export draft.md -o MyBook.scriv\n```"
+                    ].join("\n"),
+                    suggestedTarget: "",
+                    suggestedReplacement: ""
+                };
+            }
+            if (/\b(taskbar|ribbon|hide bar|show bar|shortcut)\b/.test(pLow) && /\b(how|hide|show|toggle|where|what)\b/.test(pLow)) {
+                return {
+                    answerMarkdown: [
+                        "### Office Top Dashboard, Show/Hide Taskbar & Shortcuts",
+                        "- **Show / Hide Taskbar**: Click **⌃ Hide Taskbar / ⌄ Show Taskbar** at the top-right of the dashboard, open **View ▾ → Show / Hide Ribbon Taskbar**, or press **`Ctrl+F1`** (saved automatically).",
+                        "- **Office Menus**: Every action is cleanly grouped under **File ▾**, **Edit ▾**, **Insert ▾**, **Format ▾**, **View ▾**, **Tools ▾**, **ScribeMind AI ▾**, and **Help ▾**.",
+                        "- **Shortcuts**: `Ctrl+S` Save · `Ctrl+K` Command Palette · `Ctrl+F1` Show/Hide Taskbar · `Ctrl+Shift+F` Full-Screen Focus · `?` Help."
+                    ].join("\n"),
+                    suggestedTarget: "",
+                    suggestedReplacement: ""
+                };
+            }
+            if (/\b(what can you do|what do you do|how do i use)\b/.test(pLow) || pLow === "help") {
+                return {
+                    answerMarkdown: [
+                        "### What ScribeMind Can Do for You (100% Offline)",
+                        "Just ask a plain-English question — no special commands needed:",
+                        "1. **Answer questions about your draft** — e.g. *\"What does my draft say about resonance?\"* (returns exact matching passages & section headings).",
+                        "2. **Summarise & outline** — e.g. *\"Summarise my draft in key takeaways\"* (gives word counts, section outline, top sentences & numbers).",
+                        "3. **Critique & rewrite weak sentences** — spots long/passive/wordy sentences and offers **Before → After** rewrites you can apply in 1 click.",
+                        "4. **Audit citations, numbers, watermarks & Reviewer #2** — checks BibTeX keys, `p`-values, 95% CIs, POPIA privacy, and tough examiner questions.",
+                        "5. **App how-to help** — ask about Scrivener `.scriv` import, Word/Overleaf export, hiding the taskbar (`Ctrl+F1`), or connecting Ollama."
+                    ].join("\n"),
+                    suggestedTarget: "",
+                    suggestedReplacement: ""
+                };
+            }
+
+            // Parse active manuscript structure, sentences, numbers, citations
+            const lines = text.split(/\r?\n/);
+            const outline = [];
+            const sentences = [];
+            let curSec = "Opening";
+            let buf = [];
+            let inCode = false;
+            const flushBuf = () => {
+                const joined = buf.join(" ").trim();
+                buf = [];
+                if (!joined) return;
+                const parts = joined.split(/(?<=[.!?])(?:\s+|$)/);
+                for (let i = 0; i < parts.length; i++) {
+                    const s = parts[i].trim();
+                    const wc = s ? s.split(/\s+/).length : 0;
+                    if (wc >= 4) sentences.push({ sec: curSec, text: s, words: wc });
+                }
+            };
+            for (let i = 0; i < lines.length; i++) {
+                const ln = lines[i].trim();
+                if (ln.startsWith("```")) { flushBuf(); inCode = !inCode; continue; }
+                if (inCode) continue;
+                if (!ln) { flushBuf(); continue; }
+                const hm = ln.match(/^#{1,4}\s+(.+)$/);
+                if (hm) {
+                    flushBuf();
+                    curSec = hm[1].trim();
+                    outline.push({ title: curSec, words: 0 });
+                    continue;
+                }
+                const texH = ln.match(/\\(?:chapter|section|subsection)\{([^}]+)\}/);
+                if (texH) {
+                    flushBuf();
+                    curSec = texH[1].trim();
+                    outline.push({ title: curSec, words: 0 });
+                    continue;
+                }
+                if (outline.length) outline[outline.length - 1].words += ln.split(/\s+/).length;
+                if (ln.startsWith("|") || ln.startsWith("<!--") || ln.startsWith("$$")) { flushBuf(); continue; }
+                buf.push(ln);
+            }
+            flushBuf();
+
+            const words = text.trim() ? text.trim().split(/\s+/) : [];
+            const wordCount = words.length;
+            const readMin = Math.max(1, Math.ceil(wordCount / 220));
+            const readM = typeof computeLiveReadability === "function" ? computeLiveReadability(text) : null;
+            const fkStr = readM ? readM.fkGrade.toFixed(1) : "n/a";
+            const nums = Array.from(new Set((text.match(/[+-]?\d+(?:,\d{3})*(?:\.\d+)?%?/g) || []).filter((n) => n.length >= 2 || n.includes(".") || n.includes("%")))).slice(0, 12);
+            const cites = Array.from(new Set((text.match(/\[@[A-Za-z0-9_:-]+\]|\\(?:paren|text)?cite\{[^}]+\}/g) || [])));
+
+            if (wordCount === 0) {
+                return {
+                    answerMarkdown: `### Your Active Editor Is Empty\nI received your prompt (**"${pTrim || "Analyse draft"}"**), but there is no text in the active tab yet. Paste or open a file via **File ▾ → Open / Import File**, then ask again!`,
+                    suggestedTarget: "",
+                    suggestedReplacement: ""
+                };
+            }
+
+            const isSummarize = /\b(summar|outline|takeaway|key point|overview|abstract|tldr)\b/.test(pLow);
+            const isCritique = /\b(critique|rewrite|tighten|plain[- ]english|improve|clarity|readab|humanis|humaniz|polish|passive|simplify|concise|wordy)\b/.test(pLow);
+            const isAuditRev = /\b(reviewer|viva|examiner|citation|number|numeric|statist|p-value|equation|audit|popia|privacy|watermark|c2pa)\b/.test(pLow);
+
+            const md = [];
+            let suggestedTarget = "";
+            let suggestedReplacement = "";
+
+            if (isSummarize) {
+                md.push("### Executive Summary & Section Outline");
+                md.push(`**Snapshot:** ${wordCount} words · ${sentences.length} sentence(s) · ~${readMin} min read · FK Grade **${fkStr}** · ${cites.length} citation(s) · ${nums.length} numeric value(s).`);
+                if (outline.length) {
+                    md.push("#### Section Structure");
+                    outline.slice(0, 10).forEach((s) => md.push(`- **${s.title}** (${s.words} words)`));
+                }
+                if (sentences.length) {
+                    md.push("#### Key Takeaways From Your Draft");
+                    const picks = [sentences[0]];
+                    if (sentences.length > 2) picks.push(sentences[Math.floor(sentences.length / 2)]);
+                    if (sentences.length > 1) picks.push(sentences[sentences.length - 1]);
+                    picks.slice(0, 4).forEach((s) => md.push(`- **[${s.sec}]** ${s.text.slice(0, 220)}${s.text.length > 220 ? "…" : ""}`));
+                }
+                if (nums.length) md.push(`**Key Numbers Detected:** ${nums.join(", ")}`);
+            } else if (isCritique) {
+                const sorted = sentences.slice().sort((a, b) => b.words - a.words);
+                md.push("### Prose Critique & Concrete Rewrite Suggestions");
+                md.push(`**Verdict:** ${wordCount} words across ${sentences.length} sentence(s) · **FK Grade ${fkStr}** · ${(precheck.findings || []).length} targeted finding(s).`);
+                if (sorted.length) {
+                    md.push("#### Hardest Sentences to Tighten First");
+                    sorted.slice(0, 3).forEach((s) => {
+                        md.push(`- **[${s.sec} · ${s.words}w]** "${s.text.slice(0, 200)}${s.text.length > 200 ? "…" : ""}"`);
+                    });
+                    const topSent = sorted[0];
+                    const tightened = _lmTightenSentenceJs(topSent.text);
+                    md.push(`#### Concrete Before → After Rewrite (from *${topSent.sec}*)`);
+                    md.push(`> **Before (${topSent.words}w):** ${topSent.text.slice(0, 240)}`);
+                    md.push(`> **After (${tightened.rewritten.split(/\s+/).length}w):** ${tightened.rewritten.slice(0, 240)}`);
+                    if (tightened.edits.length) md.push(`- **Changes:** ${tightened.edits.join("; ")}`);
+                    if (tightened.rewritten && tightened.rewritten !== topSent.text) {
+                        suggestedTarget = topSent.text;
+                        suggestedReplacement = tightened.rewritten;
+                    }
+                }
+                if (precheck.findings && precheck.findings.length) {
+                    md.push("#### Specific Diagnostics");
+                    precheck.findings.slice(0, 5).forEach((f) => md.push(`- ${f}`));
+                }
+            } else if (isAuditRev) {
+                md.push("### Manuscript Rigour, Citations & Reviewer #2 Audit");
+                md.push(`**Audited:** ${wordCount} words · ${outline.length || 1} section(s) · ${cites.length} citation(s) · ${nums.length} numeric token(s).`);
+                if (precheck.findings && precheck.findings.length) {
+                    md.push("#### Key Findings");
+                    precheck.findings.slice(0, 5).forEach((f) => md.push(`- ${f}`));
+                }
+                const focusSec = (outline[0] && outline[0].title) || "your opening section";
+                const topNum = nums[0] || "your main metric";
+                md.push("#### Targeted Reviewer #2 Questions");
+                md.push(`1. **Generalisability (*${focusSec}*):** Under what cohort, edge-case, or boundary regime could this main claim fail to replicate?`);
+                md.push(`2. **Uncertainty & Controls (\`${topNum}\`):** What 95% confidence interval, sensitivity check, or negative control validates \`${topNum}\`?`);
+                md.push("3. **Citation & Transparency Check:** Are all competing baselines cited and limitations stated explicitly?");
+            } else {
+                // Direct Question / Passage Retrieval over the active draft
+                const stop = new Set(["what", "does", "this", "that", "with", "from", "into", "your", "have", "about", "where", "when", "which", "would", "could", "should", "there", "their", "these", "those", "please", "explain", "tell", "show", "find", "give", "make", "draft", "manuscript", "document", "text", "paper", "chapter", "thesis", "section", "help", "using", "used", "more", "most", "some", "many", "very", "just", "also"]);
+                const qKws = Array.from(new Set((pLow.match(/[a-z0-9_-]{3,}/g) || []).filter((w) => !stop.has(w))));
+                const scored = sentences.map((s) => {
+                    const sLow = s.text.toLowerCase();
+                    const secLow = s.sec.toLowerCase();
+                    let sc = 0;
+                    for (let i = 0; i < qKws.length; i++) {
+                        if (sLow.includes(qKws[i])) sc += 3;
+                        else if (secLow.includes(qKws[i])) sc += 1;
+                    }
+                    return { sc, sec: s.sec, text: s.text, words: s.words };
+                }).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc);
+
+                md.push("### Direct Answer From Your Manuscript");
+                if (pTrim) md.push(`**Question:** ${pTrim}`);
+                if (scored.length > 0) {
+                    md.push(`Found **${scored.length} relevant passage(s)** matching \`${qKws.slice(0, 6).join("`, `")}\`:`);
+                    scored.slice(0, 4).forEach((hit) => {
+                        md.push(`> **[${hit.sec}]** ${hit.text.slice(0, 240)}${hit.text.length > 240 ? "…" : ""}`);
+                    });
+                } else {
+                    md.push(`Searched your active draft (${wordCount} words, ${outline.length || 1} section(s)) and found **no exact mention** of \`${qKws.join(", ") || pTrim || "your query"}\`.`);
+                    if (outline.length) {
+                        md.push(`- **Sections in your draft:** ${outline.slice(0, 6).map((s) => `*${s.title}*`).join(", ")}`);
+                    }
+                    if (nums.length) md.push(`- **Numbers present:** ${nums.slice(0, 8).join(", ")}`);
+                    md.push("- **Tip:** Click **＋ Context** to attach other tabs, or ask me to **summarise**, **critique & rewrite**, or **audit citations & numbers**.");
+                }
+            }
+
+            return { answerMarkdown: md.join("\n"), suggestedTarget, suggestedReplacement };
+        }
+
         function _lmRenderRoutedChips(routed, pinnedId = "", targetElId = "lm-routed-chips") {
             const container = document.getElementById(targetElId);
             if (!container) return;
@@ -5066,16 +5375,19 @@
                 const userBubble = turn.prompt
                     ? `<div class="mw-lm-msg-user">${escapeHtml(turn.prompt)}</div>`
                     : "";
+                const mainAnswerHtml = res.answerMarkdown
+                    ? `<div class="mw-lm-answer-md">${_lmFormatSafeMarkdownHtml(res.answerMarkdown)}</div>`
+                    : `<div style="font-size:0.69rem; color:var(--text-muted); margin-bottom:5px;">${escapeHtml(primary.description)}</div><ul style="margin:0 0 6px 16px; padding:0;">${findingsHtml}</ul>`;
                 return userBubble +
                     `<div class="mw-lm-msg-assistant" data-lm-msg-id="${escapeHtml(turn.id)}">` +
-                    `<details class="mw-lm-skills-collapse">` +
-                    `<summary>✦ Top-${routed.length} Routed Skills · Suite ${escapeHtml(primary.suite)}: ${escapeHtml(primary.name)} ▾</summary>` +
-                    `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;">${skillPillsHtml}</div>` +
-                    `</details>` +
                     ctxBadge +
-                    `<div style="font-size:0.69rem; color:var(--text-muted); margin-bottom:5px;">${escapeHtml(primary.description)}</div>` +
-                    `<ul style="margin:0 0 6px 16px; padding:0;">${findingsHtml}</ul>` +
+                    mainAnswerHtml +
+                    `<details class="mw-lm-skills-collapse" style="margin-top:6px;">` +
+                    `<summary>▸ Skill Diagnostics &amp; CriticMarkup Preview (${escapeHtml(primary.name)})</summary>` +
+                    `<div style="display:flex; flex-wrap:wrap; gap:4px; margin:5px 0;">${skillPillsHtml}</div>` +
+                    `<ul style="margin:0 0 6px 16px; padding:0; font-size:0.71rem;">${findingsHtml}</ul>` +
                     `<div class="lm-critic-preview" data-critic-preview="1">${escapeHtml(res.criticMarkup)}</div>` +
+                    `</details>` +
                     `<div class="mw-lm-msg-footer">` +
                     `<button type="button" class="mw-lm-msg-action" data-lm-msg-action="apply_critic" data-lm-msg-id="${escapeHtml(turn.id)}">✨ Apply CriticMarkup</button>` +
                     `<button type="button" class="mw-lm-msg-action" data-lm-msg-action="undo_critic" data-lm-msg-id="${escapeHtml(turn.id)}">↩ Undo</button>` +
@@ -5237,6 +5549,12 @@
             }
             const primary = routed[0].skill;
             const precheck = _lmRunDeterministicPrecheck(primary, docText);
+            const synth = _lmSynthesizePromptAwareAnswer(effPrompt, routingDoc, primary, precheck);
+            const effTargetSpan = precheck.targetSpan || synth.suggestedTarget || "";
+            const effReplacement = precheck.replacement || synth.suggestedReplacement || "";
+            const effCriticMarkup = (effTargetSpan && effReplacement && effTargetSpan !== effReplacement)
+                ? `{--${effTargetSpan}--}{++${effReplacement}++}`
+                : precheck.criticMarkup;
             const runtimeStatus = getLocalMuseWebRuntimeStatus();
             const msgId = `lm_msg_${Date.now()}_${lmWebState.chatHistory.length + 1}`;
             const attachedLabels = (lmWebState.attachedContexts || [])
@@ -5253,11 +5571,12 @@
                 attachedContexts: attachedLabels,
                 primarySkill: primary,
                 routedSkills: routed,
+                answerMarkdown: synth.answerMarkdown,
                 findings: precheck.findings,
-                targetSpan: precheck.targetSpan,
-                replacement: precheck.replacement,
+                targetSpan: effTargetSpan,
+                replacement: effReplacement,
                 comment: precheck.comment,
-                criticMarkup: precheck.criticMarkup,
+                criticMarkup: effCriticMarkup,
                 runtimeStatus,
                 summaryText: `[ScribeMind · Suite ${primary.suite} · ${primary.name}] ${precheck.findings[0] || precheck.comment}`,
                 timestamp: new Date().toISOString()

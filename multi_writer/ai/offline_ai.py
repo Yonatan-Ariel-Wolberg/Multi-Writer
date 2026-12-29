@@ -4237,20 +4237,25 @@ class OfflineAIEngine:
                     },
                 )
 
-        # 4. Structured pure-Python offline fallback (zero RAM / zero internet)
-        fallback_lines = [
-            f"## Skill: {skill.name} *(Offline Pre-Check Mode)*",
-            f"*{skill.description}*",
-        ]
-        if (user_question or "").strip():
-            fallback_lines.append(f"*Focus:* {user_question.strip()}")
-        fallback_lines.append("")
-        fallback_lines.append(precheck_res["summary_markdown"] or "No issues flagged.")
-        fallback_lines.append("")
-        fallback_lines.append(
-            f"> *Ran 100% offline via Deterministic Python Skill Pre-Check (0% extra RAM, zero internet). "
-            f"Start local Ollama (`{DEFAULT_OFFLINE_MODEL}`, Apache-2.0) for narrative rewrites and synthesis.*"
+        # 4. Prompt-aware pure-Python offline answer + deterministic skill pre-check (zero RAM / zero internet)
+        direct_offline_md = self._build_prompt_aware_offline_answer(
+            user_question=user_question,
+            context_text=context_text,
+            skill_name=skill.name,
+            precheck_md=precheck_res["summary_markdown"] or "",
         )
+        fallback_lines = [
+            direct_offline_md,
+            "",
+            "---",
+            f"### Skill Pre-Check: {skill.name}",
+            precheck_res["summary_markdown"] or "No issues flagged.",
+            "",
+            (
+                f"> *Ran 100% offline via Prompt-Aware Manuscript Analyst (0% extra RAM, zero internet). "
+                f"Start local Ollama (`ollama pull {DEFAULT_OFFLINE_MODEL} && ollama serve`) for free-form generative drafting.*"
+            ),
+        ]
         return AIAnalysisResult(
             success=True,
             source="heuristic_engine",
@@ -4268,6 +4273,118 @@ class OfflineAIEngine:
                 "context_chars": len(context_text),
             },
         )
+
+    @staticmethod
+    def _build_prompt_aware_offline_answer(
+        *,
+        user_question: str,
+        context_text: str,
+        skill_name: str,
+        precheck_md: str,
+    ) -> str:
+        """Produce a genuinely informative, direct Markdown answer offline when no LLM is running."""
+        q_trim = (user_question or "").strip()
+        q_low = q_trim.lower()
+        text = str(context_text or "")
+
+        if any(k in q_low for k in ("ollama", "mistral.rs", "mistralrs", "local llm", "connect ai")):
+            return (
+                "## How to Connect a Local LLM (Ollama or mistral.rs)\n\n"
+                "1. Install Ollama and run:\n"
+                "```bash\n"
+                f"ollama pull {DEFAULT_OFFLINE_MODEL}\n"
+                "ollama serve\n"
+                "```\n"
+                "2. Multi-Writer automatically detects `http://127.0.0.1:11434` with zero cloud calls."
+            )
+        if any(k in q_low for k in ("scriv", "scrivener")) and any(
+            k in q_low for k in ("how", "import", "export", "open")
+        ):
+            return (
+                "## Importing & Exporting Scrivener (`.scriv` / `.scrivx` / `.scriv.zip`)\n\n"
+                "- Use **File → Import** or the CLI:\n"
+                "```bash\n"
+                "multiwriter scriv import MyBook.scriv -o MyBook.md\n"
+                "multiwriter scriv export draft.md -o MyBook.scriv\n"
+                "```"
+            )
+
+        words = text.split()
+        wc = len(words)
+        sents = [
+            s.strip()
+            for s in re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", text))
+            if len(s.strip().split()) >= 5
+        ]
+        headings = re.findall(r"^(?:#{1,4}\s+(.+)|\\(?:chapter|section|subsection)\{([^}]+)\})", text, flags=re.M)
+        outline = [(a or b).strip() for a, b in headings if (a or b).strip()]
+        nums = list(dict.fromkeys(re.findall(r"[+-]?\d+(?:,\d{3})*(?:\.\d+)?%?", text)))[:10]
+
+        if any(k in q_low for k in ("summar", "outline", "takeaway", "overview", "abstract")):
+            out = [
+                "## Executive Summary & Outline",
+                f"**Snapshot:** {wc} words · {len(sents)} sentences · {len(outline)} heading(s) · {len(nums)} numeric token(s).",
+            ]
+            if outline:
+                out.append("\n### Section Structure")
+                out.extend(f"- **{h}**" for h in outline[:10])
+            if sents:
+                out.append("\n### Key Takeaways")
+                picks = [sents[0]]
+                if len(sents) > 2:
+                    picks.append(sents[len(sents) // 2])
+                if len(sents) > 1:
+                    picks.append(sents[-1])
+                out.extend(f"- {p[:240]}" for p in picks)
+            if nums:
+                out.append(f"\n**Key Numbers:** {', '.join(nums)}")
+            return "\n".join(out)
+
+        if any(k in q_low for k in ("critique", "rewrite", "tighten", "clarity", "readab", "polish", "humanis")):
+            longest = sorted(sents, key=lambda s: len(s.split()), reverse=True)[:3]
+            out = [
+                "## Prose Critique & Concrete Rewrite Targets",
+                f"**Scope:** {wc} words across {len(sents)} sentences.",
+            ]
+            if longest:
+                out.append("\n### Longest Sentences to Tighten")
+                for s in longest:
+                    out.append(f"- **({len(s.split())} words):** \"{s[:220]}\"")
+                top = longest[0]
+                tight = re.sub(r"\bin order to\b", "to", top, flags=re.I)
+                tight = re.sub(r"\bdue to the fact that\b", "because", tight, flags=re.I)
+                tight = re.sub(r"\butili[sz]e\b", "use", tight, flags=re.I)
+                out.append("\n### Suggested Before → After")
+                out.append(f"> **Before:** {top[:240]}")
+                out.append(f"> **After:** {tight[:240]}")
+            return "\n".join(out)
+
+        if q_trim:
+            stop = {
+                "what", "does", "this", "that", "with", "from", "into", "your", "have",
+                "about", "where", "when", "which", "would", "could", "should", "draft",
+                "manuscript", "document", "please", "explain", "tell", "show", "find",
+            }
+            kws = [w for w in re.findall(r"[a-z0-9_-]{3,}", q_low) if w not in stop]
+            scored = []
+            for s in sents:
+                sl = s.lower()
+                sc = sum(3 for kw in kws if kw in sl)
+                if sc > 0:
+                    scored.append((sc, s))
+            scored.sort(key=lambda pair: pair[0], reverse=True)
+            out = ["## Direct Answer From Your Manuscript", f"**Question:** {q_trim}"]
+            if scored:
+                out.append(f"\nFound **{len(scored)} matching passage(s)**:")
+                for _, hit in scored[:4]:
+                    out.append(f"> {hit[:260]}")
+            else:
+                out.append(f"\nNo exact match found for `{', '.join(kws) or q_trim}` across {wc} words.")
+                if outline:
+                    out.append(f"- **Sections available:** {', '.join(outline[:8])}")
+            return "\n".join(out)
+
+        return f"## {skill_name} — Offline Analysis\nAnalysed **{wc} words** across **{len(sents)} sentence(s)**."
 
     # ==========================================================================
     # Task 1: Auto-Extract Entities and Populate Entity Bible
