@@ -6501,7 +6501,7 @@
                         <span>Multi-Writer</span> — <span id="studio-window-doc-title">The Quantum Horizon</span>
                     </div>
 
-                    <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json,.scrivx,.zip" style="display:none" onchange="handleLocalFileInputChange(event)">
+                    <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json" style="display:none" onchange="handleLocalFileInputChange(event)">
                     <input type="file" id="wn-image-file-input" accept="image/*" style="display:none" onchange="handleWebInsertImageFileChange(event)">
 
                     <nav class="mw-office-menubar" id="mw-office-menubar" role="menubar" aria-label="Multi-Writer Menus">
@@ -6517,12 +6517,14 @@
                                 <button type="button" class="mw-om-item" onclick="saveFullWorkspaceJson()" title="Export complete Web Studio workspace (.mwproj.json)" data-i18n="save_project"><span>📦 Save Full Project (.json)</span></button>
                                 <div class="mw-om-sep"></div>
                                 <div class="mw-om-sec">Quick-Start Starter Templates</div>
-                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('phd_thesis')" data-i18n="wi_tpl_phd_thesis">PhD Thesis</button>
-                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('journal_manuscript')" data-i18n="wi_tpl_journal_ms">Journal Manuscript</button>
-                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('novel_chapter')" data-i18n="wi_tpl_novel_ch">Novel Chapter</button>
-                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('data_sql_analysis')" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</button>
-                                <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('slide_deck')" data-i18n="wi_tpl_slide_deck">Slide Deck</button>
-                                <button type="button" class="mw-om-item" id="btn-web-welcome-hub" onclick="openWebWelcomeHub()" data-i18n="wi_quick_start_btn"><span>✨ Open Quick-Start Hub…</span></button>
+                                <div id="web-quickstart-strip" role="region" aria-label="Quick-Start Templates and Offline Readiness">
+                                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('phd_thesis')" data-i18n="wi_tpl_phd_thesis">PhD Thesis</button>
+                                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('journal_manuscript')" data-i18n="wi_tpl_journal_ms">Journal Manuscript</button>
+                                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('novel_chapter')" data-i18n="wi_tpl_novel_ch">Novel Chapter</button>
+                                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('data_sql_analysis')" data-i18n="wi_tpl_data_sql">Data &amp; SQL Analysis</button>
+                                    <button type="button" class="wi-tpl-chip" onclick="launchWebQuickStartTemplate('slide_deck')" data-i18n="wi_tpl_slide_deck">Slide Deck</button>
+                                    <button type="button" class="mw-om-item" id="btn-web-welcome-hub" onclick="openWebWelcomeHub()" data-i18n="wi_quick_start_btn">Quick-Start</button>
+                                </div>
                                 <div class="mw-om-sep"></div>
                                 <button type="button" class="mw-om-item" onclick="resetPlaygroundState()" data-i18n="reset_demo"><span>↺ Reset Demo Workspace</span></button>
                             </div>
@@ -6581,13 +6583,15 @@
                                 <button type="button" class="mw-om-item" onclick="togglePreviewInspector()"><span>◨ Toggle AI &amp; Inspector Dock</span><span class="wi-kbd">Ctrl+Shift+I</span></button>
                                 <div class="mw-om-sep"></div>
                                 <div class="mw-om-sec">Workspace Focus Presets (<span id="web-focus-preset-count">4/14</span>)</div>
-                                <button type="button" id="focus-preset-academic_focus" class="wi-focus-pill active" data-focus-preset="academic_focus" aria-pressed="true" onclick="applyWebFocusPreset('academic_focus')" data-i18n="wi_preset_academic_focus">Academic Focus (4 Core Tabs)</button>
-                                <button type="button" id="focus-preset-zen_writer" class="wi-focus-pill" data-focus-preset="zen_writer" aria-pressed="false" onclick="applyWebFocusPreset('zen_writer')" data-i18n="wi_preset_zen_writer">Zen Writer (Single Tab)</button>
-                                <button type="button" id="focus-preset-academic_latex" class="wi-focus-pill" data-focus-preset="academic_latex" aria-pressed="false" onclick="applyWebFocusPreset('academic_latex')" data-i18n="wi_preset_academic_latex">Academic+</button>
-                                <button type="button" id="focus-preset-novel_scrivener" class="wi-focus-pill" data-focus-preset="novel_scrivener" aria-pressed="false" onclick="applyWebFocusPreset('novel_scrivener')" data-i18n="wi_preset_novel_scrivener">Fiction &amp; BookSpine</button>
-                                <button type="button" id="focus-preset-data_sql_notebooks" class="wi-focus-pill" data-focus-preset="data_sql_notebooks" aria-pressed="false" onclick="applyWebFocusPreset('data_sql_notebooks')" data-i18n="wi_preset_data_sql_notebooks">Data &amp; KernelPad</button>
-                                <button type="button" id="focus-preset-office_suite" class="wi-focus-pill" data-focus-preset="office_suite" aria-pressed="false" onclick="applyWebFocusPreset('office_suite')" data-i18n="wi_preset_office_suite">CodexPage &amp; Decks</button>
-                                <button type="button" id="focus-preset-full_studio" class="wi-focus-pill" data-focus-preset="full_studio" aria-pressed="false" onclick="applyWebFocusPreset('full_studio')" data-i18n="wi_preset_full_studio">Full Suite (All 14)</button>
+                                <div id="web-focus-presets-bar" role="group" aria-label="Workspace Focus Presets">
+                                    <button type="button" id="focus-preset-academic_focus" class="wi-focus-pill active" data-focus-preset="academic_focus" aria-pressed="true" onclick="applyWebFocusPreset('academic_focus')" data-i18n="wi_preset_academic_focus">Academic Focus</button>
+                                    <button type="button" id="focus-preset-zen_writer" class="wi-focus-pill" data-focus-preset="zen_writer" aria-pressed="false" onclick="applyWebFocusPreset('zen_writer')" data-i18n="wi_preset_zen_writer">Zen Writer</button>
+                                    <button type="button" id="focus-preset-academic_latex" class="wi-focus-pill" data-focus-preset="academic_latex" aria-pressed="false" onclick="applyWebFocusPreset('academic_latex')" data-i18n="wi_preset_academic_latex">Academic+</button>
+                                    <button type="button" id="focus-preset-novel_scrivener" class="wi-focus-pill" data-focus-preset="novel_scrivener" aria-pressed="false" onclick="applyWebFocusPreset('novel_scrivener')" data-i18n="wi_preset_novel_scrivener">Fiction &amp; BookSpine</button>
+                                    <button type="button" id="focus-preset-data_sql_notebooks" class="wi-focus-pill" data-focus-preset="data_sql_notebooks" aria-pressed="false" onclick="applyWebFocusPreset('data_sql_notebooks')" data-i18n="wi_preset_data_sql_notebooks">Data &amp; KernelPad</button>
+                                    <button type="button" id="focus-preset-office_suite" class="wi-focus-pill" data-focus-preset="office_suite" aria-pressed="false" onclick="applyWebFocusPreset('office_suite')" data-i18n="wi_preset_office_suite">CodexPage &amp; Decks</button>
+                                    <button type="button" id="focus-preset-full_studio" class="wi-focus-pill" data-focus-preset="full_studio" aria-pressed="false" onclick="applyWebFocusPreset('full_studio')" data-i18n="wi_preset_full_studio">Full Suite</button>
+                                </div>
                             </div>
                         </div>
 

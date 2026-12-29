@@ -2405,8 +2405,10 @@ def detect_input_format(path: Union[str, os.PathLike]) -> str:
                             and "/__macosx/" not in low_n
                         ):
                             return "scrivener"
-            except Exception:
-                pass
+            except (zipfile.BadZipFile, OSError) as exc:
+                import logging
+
+                logging.getLogger(__name__).debug("ZIP Scrivener sniff skipped: %s", exc)
         return ext_map[ext]
 
     raise UniversalImportError(
