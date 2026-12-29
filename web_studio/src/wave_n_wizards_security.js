@@ -4995,8 +4995,8 @@
                     answerMarkdown: [
                         "### How to Import & Export Scrivener (`.scriv` / `.scrivx` / `.scriv.zip`)",
                         "- **Web Studio**: Open **File ▾ → Open / Import File** to load `.scrivx` or zipped `.scriv.zip` projects.",
-                        "- **Desktop App & CLI**: Multi-Writer supports full Scrivener 2 & 3 `.scriv` bundles, `.scriv.zip` archives, and direct `.scrivx` paths natively:",
-                        "```bash\nmultiwriter scriv import MyBook.scriv -o MyBook.md\nmultiwriter scriv export draft.md -o MyBook.scriv\n```"
+                        "- **Desktop App & CLI (incl. lossless `.scriv` ↔ Overleaf `.zip` hierarchy mapping)**:",
+                        "```bash\nmultiwriter scriv to-overleaf MyBook.scriv -o MyBook_overleaf.zip --mode academic\nmultiwriter scriv from-overleaf Thesis.zip -o Thesis.scriv --mode academic\nmultiwriter scriv import MyBook.scriv -o MyBook.md\n```"
                     ].join("\n"),
                     suggestedTarget: "",
                     suggestedReplacement: ""

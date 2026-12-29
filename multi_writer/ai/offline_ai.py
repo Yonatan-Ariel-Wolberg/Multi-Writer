@@ -4304,8 +4304,9 @@ class OfflineAIEngine:
                 "## Importing & Exporting Scrivener (`.scriv` / `.scrivx` / `.scriv.zip`)\n\n"
                 "- Use **File → Import** or the CLI:\n"
                 "```bash\n"
+                "multiwriter scriv to-overleaf MyBook.scriv -o MyBook_overleaf.zip --mode academic\n"
+                "multiwriter scriv from-overleaf Thesis.zip -o Thesis.scriv --mode academic\n"
                 "multiwriter scriv import MyBook.scriv -o MyBook.md\n"
-                "multiwriter scriv export draft.md -o MyBook.scriv\n"
                 "```"
             )
 

@@ -3810,6 +3810,50 @@ def scriv_command(args: argparse.Namespace) -> int:
             print(f"[SUCCESS] BookSpine imported Scrivener ({len(doc.sections)} sections) -> {', '.join(targets)}")
         return 0
 
+    if action == "to-overleaf":
+        from multi_writer.core.scriv_overleaf import ScrivenerOverleafMapper
+
+        abs_in = os.path.abspath(args.input)
+        abs_out = os.path.abspath(args.output)
+        rep = ScrivenerOverleafMapper.scriv_to_overleaf_zip(
+            abs_in,
+            abs_out,
+            mode=getattr(args, "mode", "auto") or "auto",
+            title=getattr(args, "title", None),
+        )
+        payload = {"ok": True, "action": "to-overleaf", **rep}
+        if as_json:
+            _emit_json(payload)
+        else:
+            print(
+                f"[SUCCESS] BookSpine -> Overleaf ({rep['mode']}): {rep['chapters']} chapter(s), "
+                f"{rep['scenes']} scene(s), {rep['frontmatter_items']} frontmatter, "
+                f"{rep['appendix_items']} appendices -> {abs_out}"
+            )
+        return 0
+
+    if action == "from-overleaf":
+        from multi_writer.core.scriv_overleaf import ScrivenerOverleafMapper
+
+        abs_in = os.path.abspath(args.input)
+        out_raw = os.path.abspath(args.output)
+        out_scriv = out_raw if out_raw.lower().endswith(".scriv") else f"{out_raw}.scriv"
+        rep = ScrivenerOverleafMapper.overleaf_zip_to_scriv(
+            abs_in,
+            out_scriv,
+            mode=getattr(args, "mode", "auto") or "auto",
+            title=getattr(args, "title", None),
+        )
+        payload = {"ok": True, "action": "from-overleaf", **rep}
+        if as_json:
+            _emit_json(payload)
+        else:
+            print(
+                f"[SUCCESS] Overleaf -> BookSpine ({rep['mode']}): {rep['chapters']} chapter(s), "
+                f"{rep['scenes']} scene(s), {rep['latex_build_files']} LaTeX-Build files isolated -> {out_scriv}"
+            )
+        return 0
+
     if action == "export":
         abs_in = os.path.abspath(args.input)
         out_raw = os.path.abspath(args.output)
@@ -3817,6 +3861,42 @@ def scriv_command(args: argparse.Namespace) -> int:
         parent = os.path.dirname(out_scriv)
         if parent:
             os.makedirs(parent, exist_ok=True)
+
+        # Preserve full nested hierarchy when exporting directly from an Overleaf .zip or LaTeX folder
+        is_overleaf_dir = os.path.isdir(abs_in) and os.path.isfile(os.path.join(abs_in, "main.tex"))
+        is_overleaf_zip = False
+        if os.path.isfile(abs_in) and abs_in.lower().endswith(".zip"):
+            import zipfile as _zf
+
+            try:
+                with _zf.ZipFile(abs_in, "r") as zf_chk:
+                    names_low = [i.filename.lower() for i in zf_chk.infolist() if not i.is_dir()]
+                    is_overleaf_zip = any(n.endswith(".tex") for n in names_low) and not any(
+                        n.endswith(".scrivx") for n in names_low
+                    )
+            except (_zf.BadZipFile, OSError) as exc:
+                import logging as _log
+
+                _log.getLogger(__name__).debug("Overleaf ZIP sniff skipped: %s", exc)
+
+        if is_overleaf_dir or is_overleaf_zip:
+            from multi_writer.core.scriv_overleaf import ScrivenerOverleafMapper
+
+            rep = ScrivenerOverleafMapper.overleaf_zip_to_scriv(
+                abs_in,
+                out_scriv,
+                mode=getattr(args, "mode", "auto") or "auto",
+                title=getattr(args, "title", None),
+            )
+            payload = {"ok": True, "action": "export", **rep}
+            if as_json:
+                _emit_json(payload)
+            else:
+                print(
+                    f"[SUCCESS] BookSpine exported Overleaf hierarchy ({rep['mode']}) -> {out_scriv} "
+                    f"({rep['chapters']} chapters, {rep['scenes']} scenes)"
+                )
+            return 0
 
         if os.path.isdir(abs_in) and os.path.isfile(os.path.join(abs_in, "project.json")):
             proj = MultiWriterProject(abs_in)
@@ -6128,12 +6208,29 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(scriv_imp)
     scriv_imp.set_defaults(func=scriv_command)
 
-    scriv_exp = scriv_sub.add_parser("export", help="Export a Multi-Writer project or Markdown/document file to a Scrivener 3 .scriv bundle")
-    scriv_exp.add_argument("input", help="Path to Multi-Writer project directory or supported document (.md, .docx, .tex, .rtf, etc.)")
+    scriv_exp = scriv_sub.add_parser("export", help="Export a Multi-Writer project, Overleaf .zip, or Markdown/document file to a Scrivener 3 .scriv bundle")
+    scriv_exp.add_argument("input", help="Path to Multi-Writer project directory, Overleaf .zip, or supported document (.md, .docx, .tex, .rtf, etc.)")
     scriv_exp.add_argument("-o", "--out", "--output", dest="output", required=True, help="Output .scriv bundle directory path")
     scriv_exp.add_argument("--title", default=None, help="Optional Scrivener project title override")
+    scriv_exp.add_argument("--mode", default="auto", choices=["auto", "academic", "fiction"], help="Overleaf-to-Scrivener mapping mode (auto, academic, or fiction)")
     _add_json_flag(scriv_exp)
     scriv_exp.set_defaults(func=scriv_command)
+
+    scriv_to_ol = scriv_sub.add_parser("to-overleaf", help="Convert a .scriv/.scrivx/.scriv.zip binder hierarchy losslessly to a modular Overleaf .zip")
+    scriv_to_ol.add_argument("input", help="Path to .scriv directory, .scrivx manifest, or .scriv.zip archive")
+    scriv_to_ol.add_argument("-o", "--out", "--output", dest="output", required=True, help="Output Overleaf .zip path")
+    scriv_to_ol.add_argument("--mode", default="auto", choices=["auto", "academic", "fiction"], help="Academic (\\section) or Fiction (\\scenebreak) mapping profile")
+    scriv_to_ol.add_argument("--title", default=None, help="Optional project title override")
+    _add_json_flag(scriv_to_ol)
+    scriv_to_ol.set_defaults(func=scriv_command)
+
+    scriv_from_ol = scriv_sub.add_parser("from-overleaf", help="Convert an Overleaf .zip or LaTeX folder into a hierarchical Scrivener 3 .scriv bundle")
+    scriv_from_ol.add_argument("input", help="Path to Overleaf .zip archive or modular LaTeX directory")
+    scriv_from_ol.add_argument("-o", "--out", "--output", dest="output", required=True, help="Output .scriv bundle directory path")
+    scriv_from_ol.add_argument("--mode", default="auto", choices=["auto", "academic", "fiction"], help="Academic or Fiction mapping profile")
+    scriv_from_ol.add_argument("--title", default=None, help="Optional project title override")
+    _add_json_flag(scriv_from_ol)
+    scriv_from_ol.set_defaults(func=scriv_command)
 
     doc_p = subparsers.add_parser("doctor", help="HealthBeacon: rootless & environment diagnostics, project repair, and optional TeX/AI bootstrapper")
     doc_p.add_argument("--project-dir", help="Optional project directory to inspect read-only")
