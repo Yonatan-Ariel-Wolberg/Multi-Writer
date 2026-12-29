@@ -1435,6 +1435,32 @@ class TestWaveUBootstrapperTypstAndVaultV2Cli(unittest.TestCase):
             self.assertEqual(rc, 0, exp2)
             self.assertTrue(os.path.isdir(scriv_from_proj))
 
+            # Zipped `.scriv.zip` archive detection and full RTF body import
+            scriv_zip = os.path.join(tmp, "manuscript.scriv.zip")
+            with zipfile.ZipFile(scriv_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for root_d, _dirs, fns in os.walk(scriv_out):
+                    for fn in fns:
+                        fp = os.path.join(root_d, fn)
+                        rel = os.path.relpath(fp, tmp).replace("\\", "/")
+                        zf.write(fp, rel)
+            self.assertEqual(detect_input_format(scriv_zip), "scrivener")
+            u_zip = import_any_input(scriv_zip)
+            self.assertEqual(u_zip.detected_format, "scrivener")
+            self.assertIn("Cohort N = 505", u_zip.markdown)
+            rc, imp_zip, _ = _run_cli_json(["scriv", "import", scriv_zip])
+            self.assertEqual(rc, 0, imp_zip)
+            self.assertIn("Cohort N = 505", imp_zip["markdown"])
+
+            # Standalone `.scrivx` without sibling Files/ recovers binder outline cleanly
+            alone_dir = os.path.join(tmp, "alone")
+            os.makedirs(alone_dir, exist_ok=True)
+            alone_scrivx = os.path.join(alone_dir, "outline.scrivx")
+            with open(scrivx_path, "rb") as rf, open(alone_scrivx, "wb") as wf:
+                wf.write(rf.read())
+            u_alone = import_any_input(alone_scrivx)
+            self.assertEqual(u_alone.detected_format, "scrivener")
+            self.assertIn("Methods", u_alone.markdown)
+
             # Direct `.scrivx` XXE payload MUST fail closed
             evil_dir = os.path.join(tmp, "evil.scriv")
             os.makedirs(evil_dir, exist_ok=True)

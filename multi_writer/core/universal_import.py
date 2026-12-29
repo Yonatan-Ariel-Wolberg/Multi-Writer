@@ -1643,6 +1643,11 @@ def _import_scrivener(abs_path: str) -> ImportedDocument:
                 if content_md:
                     sections.append({"title": b_title, "kind": "scrivener_doc", "content": content_md})
                     md_parts.append(f"## {b_title}\n\n{content_md}")
+            if not sections and binder_order:
+                for _b_uuid, b_title in binder_order:
+                    if b_title:
+                        sections.append({"title": b_title, "kind": "scrivener_outline", "content": ""})
+                        md_parts.append(f"## {b_title}")
         else:
             for search_dir in (files_data, files_docs):
                 if not os.path.isdir(search_dir):
@@ -1661,13 +1666,51 @@ def _import_scrivener(abs_path: str) -> ImportedDocument:
                                 md_parts.append(f"## {sec_title}\n\n{content_md}")
     else:
         members = _read_hardened_zip(abs_path)
-        for mname in sorted(members):
-            if mname.lower().endswith(".rtf"):
-                content_md = _clean_text(rtf_to_markdown(members[mname])).strip()
-                if content_md:
-                    sec_title = os.path.splitext(os.path.basename(mname))[0]
-                    sections.append({"title": sec_title, "kind": "scrivener_doc", "content": content_md})
-                    md_parts.append(f"## {sec_title}\n\n{content_md}")
+        scrivx_members = sorted(
+            (m.count("/"), m)
+            for m in members
+            if m.lower().endswith(".scrivx")
+            and not m.lower().startswith("__macosx/")
+            and "/__macosx/" not in m.lower()
+            and not posixpath.basename(m).startswith("._")
+        )
+        member_lookup = {m.lower(): raw for m, raw in members.items()}
+        if scrivx_members:
+            sx_name = scrivx_members[0][1]
+            sx_prefix = (posixpath.dirname(sx_name) + "/") if "/" in sx_name else ""
+            sx_prefix_low = sx_prefix.lower()
+            sx_root = _parse_xml_bytes_safe(members[sx_name], posixpath.basename(sx_name))
+            binder_items: List[Tuple[str, str]] = []
+            for bi in sx_root.iter("BinderItem"):
+                b_uuid = str(bi.attrib.get("UUID") or bi.attrib.get("ID") or "").strip()
+                t_el = bi.find("Title")
+                b_title = _clean_text(t_el.text if t_el is not None and t_el.text else b_uuid).strip()
+                if b_uuid:
+                    binder_items.append((b_uuid, b_title))
+            for b_uuid, b_title in binder_items:
+                u_low = b_uuid.lower()
+                raw_rtf = member_lookup.get(f"{sx_prefix_low}files/data/{u_low}/content.rtf") or member_lookup.get(
+                    f"{sx_prefix_low}files/docs/{u_low}.rtf"
+                )
+                if raw_rtf:
+                    content_md = _clean_text(rtf_to_markdown(raw_rtf)).strip()
+                    if content_md:
+                        sections.append({"title": b_title, "kind": "scrivener_doc", "content": content_md})
+                        md_parts.append(f"## {b_title}\n\n{content_md}")
+            if not sections and binder_items:
+                for _b_uuid, b_title in binder_items:
+                    if b_title:
+                        sections.append({"title": b_title, "kind": "scrivener_outline", "content": ""})
+                        md_parts.append(f"## {b_title}")
+        else:
+            for mname in sorted(members):
+                low_m = mname.lower()
+                if low_m.endswith(".rtf") and "/snapshots/" not in low_m and "/quicklook/" not in low_m:
+                    content_md = _clean_text(rtf_to_markdown(members[mname])).strip()
+                    if content_md:
+                        sec_title = os.path.splitext(os.path.basename(mname))[0]
+                        sections.append({"title": sec_title, "kind": "scrivener_doc", "content": content_md})
+                        md_parts.append(f"## {sec_title}\n\n{content_md}")
 
     md = "\n\n".join(md_parts)
     return ImportedDocument(
@@ -2350,6 +2393,20 @@ def detect_input_format(path: Union[str, os.PathLike]) -> str:
                 return "dot_legacy" if ext in (".dot", ".dotx") else "doc_legacy"
             if ext in (".dot", ".doc") and head.startswith(b"PK\x03\x04"):
                 return "dotx" if ext == ".dot" else "docx"
+        if ext == ".zip":
+            try:
+                with zipfile.ZipFile(abs_path, "r") as zf:
+                    for info in zf.infolist():
+                        low_n = info.filename.lower()
+                        if (
+                            not info.is_dir()
+                            and low_n.endswith(".scrivx")
+                            and not low_n.startswith("__macosx/")
+                            and "/__macosx/" not in low_n
+                        ):
+                            return "scrivener"
+            except Exception:
+                pass
         return ext_map[ext]
 
     raise UniversalImportError(
