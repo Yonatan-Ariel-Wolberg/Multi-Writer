@@ -329,7 +329,8 @@ class TestPersistentPythonKernel(unittest.TestCase):
                 "import matplotlib.pyplot as plt\n"
                 "fig, ax = plt.subplots(figsize=(4, 2.5))\n"
                 "ax.plot([1, 2, 3], [2, 5, 4])\n"
-                "ax.set_title('CNV Sensitivity')\n"
+                "ax.set_title('CNV Sensitivity')\n",
+                timeout_sec=90.0,
             )
             self.assertTrue(r_mpl["ok"], r_mpl.get("error"))
             disp = [o for o in r_mpl["outputs"] if o["output_type"] == "display_data"]

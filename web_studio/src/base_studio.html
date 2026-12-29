@@ -4257,6 +4257,8 @@
                     </div>
 
                     <input type="file" id="local-file-open-input" accept=".md,.tex,.txt,.csv,.tsv,.json,.mwproj.json" style="display:none" onchange="handleLocalFileInputChange(event)">
+                    <input type="file" id="mw-scriv-folder-input" webkitdirectory directory multiple style="display:none" onchange="handleMwScrivFolderChange(event)">
+                    <input type="file" id="mw-scriv-file-input" accept=".scrivx,.zip,.rtf" style="display:none" onchange="handleMwScrivFileChange(event)">
                     <input type="file" id="wn-image-file-input" accept="image/*" style="display:none" onchange="handleWebInsertImageFileChange(event)">
 
                     <nav class="mw-office-menubar" id="mw-office-menubar" role="menubar" aria-label="Multi-Writer Menus">
@@ -4265,7 +4267,9 @@
                             <button type="button" class="mw-om-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">File ▾</button>
                             <div class="mw-om-menu" role="menu" aria-label="File Menu">
                                 <div class="mw-om-sec">Open &amp; Save</div>
-                                <button type="button" class="mw-om-item" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, .scrivx, .zip, or .mwproj.json file" data-i18n="open_file"><span>📂 Open / Import File</span></button>
+                                <button type="button" class="mw-om-item" onclick="openLocalDiskFile()" title="Open local .md, .tex, .txt, .csv, .tsv, or .mwproj.json file" data-i18n="open_file"><span>📂 Open / Import File</span></button>
+                                <button type="button" class="mw-om-item" id="btn-mw-import-scriv-folder" onclick="openMwScrivFolderPicker()" title="Import full Scrivener 2/3 .scriv project folder offline in browser"><span>📁 Import .scriv Folder</span></button>
+                                <button type="button" class="mw-om-item" id="btn-mw-import-scriv-file" onclick="openMwScrivFilePicker()" title="Import zipped .scriv.zip, Overleaf .zip, standalone .scrivx, or .rtf file offline"><span>🗜 Import .scriv.zip / .scrivx / .rtf</span></button>
                                 <button type="button" class="mw-om-item" id="btn-topbar-project-files" onclick="openProjectFilesSidebar()" title="FileCompass — Open Project Files &amp; Nested Directory Tree (Ctrl+Alt+E)" data-i18n="m2_topbar_files"><span>🗂 Project Files Explorer</span></button>
                                 <button type="button" class="mw-om-item" onclick="saveActiveTabToDisk()" title="Save active studio tab to local disk (Ctrl+S)" data-i18n="save_file"><span>💾 Save Active File</span><span class="wi-kbd">Ctrl+S</span></button>
                                 <button type="button" class="mw-om-item" id="btn-idb-save-snapshot" onclick="saveWorkspaceToIndexedDbUi()" title="Save offline project snapshot to browser IndexedDB"><span>🗄️ IndexedDB Snapshot</span></button>
@@ -4637,6 +4641,8 @@
             <div id="tab-editor" class="studio-tab-content active">
                 <div style="background:var(--bg-canvas); border:1px solid var(--border); border-radius:12px; overflow:hidden;">
                     <div class="md-editor-toolbar" id="md-editor-toolbar">
+                        <button type="button" id="btn-md-import-scriv" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openMwScrivFolderPicker()" title="Import Scrivener 2/3 .scriv project folder into Markdown editor">📁 Import .scriv</button>
+                        <button type="button" id="btn-md-import-scriv-zip" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="openMwScrivFilePicker()" title="Import .scriv.zip, .scrivx, Overleaf .zip, or .rtf into Markdown editor">🗜 Import .scriv.zip/.scrivx</button>
                         <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertMarkdownWrap('**', '**')"><b>B</b> Bold</button>
                         <button type="button" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertMarkdownWrap('*', '*')"><i>I</i> Italic</button>
                         <button type="button" id="btn-md-insert-mermaid" class="copy-btn" style="padding:4px 10px; font-size:0.8rem;" onclick="insertMarkdownSnippet(WEB_SLASH_COMMANDS['/mermaid'].markdown)">◇ Mermaid Diagram</button>
@@ -23073,6 +23079,318 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 inputEl.value = "";
             };
             reader.readAsText(file, "UTF-8");
+        }
+
+        // Pure-JS Offline Scrivener (.scriv folder / .scriv.zip / .scrivx / .rtf) Importer (0 external deps)
+        function mwCp1252Char(b) {
+            const m = {
+                0x80: 0x20AC, 0x82: 0x201A, 0x83: 0x0192, 0x84: 0x201E, 0x85: 0x2026,
+                0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02C6, 0x89: 0x2030, 0x8A: 0x0160,
+                0x8B: 0x2039, 0x8C: 0x0152, 0x8E: 0x017D, 0x91: 0x2018, 0x92: 0x2019,
+                0x93: 0x201C, 0x94: 0x201D, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014,
+                0x98: 0x02DC, 0x99: 0x2122, 0x9A: 0x0161, 0x9B: 0x203A, 0x9C: 0x0153,
+                0x9E: 0x017E, 0x9F: 0x0178
+            };
+            return String.fromCharCode(m[b] || b);
+        }
+
+        function mwDecodeUtf8OrCp1252(u8) {
+            let bytes = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8 || []);
+            if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) bytes = bytes.subarray(3);
+            try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch (_) {
+                let s = "";
+                for (let i = 0; i < bytes.length; i++) s += mwCp1252Char(bytes[i]);
+                return s;
+            }
+        }
+
+        function mwRtfBytesToMarkdown(u8) {
+            const bytes = u8 instanceof Uint8Array ? u8 : new TextEncoder().encode(String(u8 || ""));
+            let s = "";
+            for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+            const skipDests = new Set([
+                "fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "headerl", "headerr",
+                "headerf", "footer", "footerl", "footerr", "footerf", "listtable", "listoverridetable",
+                "generator", "expandedcolortbl", "themedata", "colorschememapping", "datastore",
+                "latentstyles", "mmathPr", "xmlnstbl", "rsidtbl", "revtbl", "object", "objdata", "fldinst"
+            ]);
+            const stack = [{ b: false, it: false, uc: 1, skip: false }];
+            let cb = false, ci = false, out = "";
+            function sync(b, it) {
+                if (ci && !it) { out += "*"; ci = false; }
+                if (cb && !b) { out += "**"; cb = false; }
+                if (!cb && b) { out += "**"; cb = true; }
+                if (!ci && it) { out += "*"; ci = true; }
+            }
+            let i = 0, n = s.length;
+            while (i < n) {
+                const ch = s[i], top = stack[stack.length - 1];
+                if (ch === "{") { stack.push({ b: top.b, it: top.it, uc: top.uc, skip: top.skip }); i++; }
+                else if (ch === "}") { if (stack.length > 1) stack.pop(); const nt = stack[stack.length - 1]; if (!nt.skip) sync(nt.b, nt.it); i++; }
+                else if (ch === "\\") {
+                    i++; if (i >= n) break;
+                    const c2 = s[i];
+                    if (c2 === "\\" || c2 === "{" || c2 === "}") { if (!top.skip) { sync(top.b, top.it); out += c2; } i++; }
+                    else if (c2 === "~") { if (!top.skip) { sync(top.b, top.it); out += " "; } i++; }
+                    else if (c2 === "*" ) { top.skip = true; i++; }
+                    else if (c2 === "\n" || c2 === "\r") { if (!top.skip) { sync(false, false); out += "\n"; } i++; }
+                    else if (c2 === "'") {
+                        const code = parseInt(s.slice(i + 1, i + 3), 16);
+                        if (!Number.isNaN(code)) { if (!top.skip) { sync(top.b, top.it); out += mwCp1252Char(code); } i += 3; }
+                        else i++;
+                    } else if (/[a-zA-Z]/.test(c2)) {
+                        let wEnd = i; while (wEnd < n && /[a-zA-Z]/.test(s[wEnd])) wEnd++;
+                        const word = s.slice(i, wEnd); i = wEnd;
+                        let neg = false; if (i < n && s[i] === "-") { neg = true; i++; }
+                        let pStart = i; while (i < n && /[0-9]/.test(s[i])) i++;
+                        const hasP = i > pStart;
+                        const pVal = hasP ? (neg ? -parseInt(s.slice(pStart, i), 10) : parseInt(s.slice(pStart, i), 10)) : null;
+                        if (i < n && s[i] === " ") i++;
+                        if (skipDests.has(word)) top.skip = true;
+                        else if (word === "uc" && hasP) top.uc = Math.max(0, pVal);
+                        else if (!top.skip) {
+                            if (word === "b") top.b = !hasP || pVal !== 0;
+                            else if (word === "i") top.it = !hasP || pVal !== 0;
+                            else if (word === "plain") { top.b = false; top.it = false; }
+                            else if (word === "par" || word === "line") { sync(false, false); out += "\n"; }
+                            else if (word === "tab") { sync(top.b, top.it); out += "\t"; }
+                            else if (word === "emdash") { sync(top.b, top.it); out += "\u2014"; }
+                            else if (word === "endash") { sync(top.b, top.it); out += "\u2013"; }
+                            else if (word === "u" && hasP) {
+                                const cu = pVal < 0 ? (pVal + 65536) : pVal;
+                                sync(top.b, top.it); out += String.fromCharCode(cu);
+                                let sk = top.uc;
+                                while (sk > 0 && i < n) {
+                                    if (s[i] === "\\" && s[i + 1] === "'") { i += 4; sk--; }
+                                    else if (s[i] !== "{" && s[i] !== "}") { i++; sk--; }
+                                    else break;
+                                }
+                            }
+                        }
+                    } else i++;
+                } else if (ch === "\r" || ch === "\n") { i++; }
+                else { if (!top.skip) { sync(top.b, top.it); out += ch; } i++; }
+            }
+            sync(false, false);
+            return out.replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+        }
+
+        async function mwParseZipBytes(u8) {
+            const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+            let eocd = -1;
+            const minP = Math.max(0, u8.length - 65557);
+            for (let p = u8.length - 22; p >= minP; p--) {
+                if (dv.getUint32(p, true) === 0x06054b50) { eocd = p; break; }
+            }
+            if (eocd < 0) throw new Error("Invalid ZIP archive.");
+            const cdCount = dv.getUint16(eocd + 10, true);
+            const cdOff = dv.getUint32(eocd + 16, true);
+            if (cdCount > 4000) throw new Error("ZIP exceeds 4,000-entry safety cap.");
+            const td = new TextDecoder("utf-8");
+            const entries = [];
+            let ptr = cdOff, total = 0;
+            for (let idx = 0; idx < cdCount; idx++) {
+                if (ptr + 46 > u8.length || dv.getUint32(ptr, true) !== 0x02014b50) break;
+                const method = dv.getUint16(ptr + 10, true);
+                const compSize = dv.getUint32(ptr + 20, true);
+                const nameLen = dv.getUint16(ptr + 28, true);
+                const extraLen = dv.getUint16(ptr + 30, true);
+                const cmtLen = dv.getUint16(ptr + 32, true);
+                const lhOff = dv.getUint32(ptr + 42, true);
+                const name = td.decode(u8.subarray(ptr + 46, ptr + 46 + nameLen)).replace(/\\/g, "/");
+                ptr += 46 + nameLen + extraLen + cmtLen;
+                if (!name || name.endsWith("/") || name.startsWith("/") || name.split("/").includes("..")) continue;
+                if (lhOff + 30 > u8.length || dv.getUint32(lhOff, true) !== 0x04034b50) continue;
+                const dataStart = lhOff + 30 + dv.getUint16(lhOff + 26, true) + dv.getUint16(lhOff + 28, true);
+                if (dataStart + compSize > u8.length) continue;
+                const comp = u8.subarray(dataStart, dataStart + compSize);
+                let data;
+                if (method === 0) {
+                    data = comp;
+                } else if (method === 8 && typeof DecompressionStream === "function") {
+                    const ds = new DecompressionStream("deflate-raw");
+                    const w = ds.writable.getWriter(); w.write(comp); w.close();
+                    const r = ds.readable.getReader();
+                    const chunks = []; let len = 0;
+                    while (true) {
+                        const step = await r.read();
+                        if (step.done) break;
+                        chunks.push(step.value); len += step.value.byteLength;
+                        if (len > 64 * 1024 * 1024) throw new Error("ZIP entry exceeds 64 MiB safety cap.");
+                    }
+                    data = new Uint8Array(len); let pos = 0;
+                    for (const c of chunks) { data.set(c, pos); pos += c.byteLength; }
+                } else continue;
+                total += data.byteLength;
+                if (total > 64 * 1024 * 1024) throw new Error("ZIP total size exceeds 64 MiB cap.");
+                entries.push({ name, bytes: data });
+            }
+            return entries;
+        }
+
+        function mwImportScrivEntries(entries, fallbackTitle) {
+            const clean = entries
+                .map(e => ({ path: String(e.name || "").replace(/\\/g, "/").replace(/^(\.\/)+/, ""), bytes: e.bytes }))
+                .filter(e => e.path && !e.path.endsWith("/") && !e.path.toLowerCase().includes("__macosx/") && !(e.path.split("/").pop() || "").startsWith("._"));
+            const lookup = Object.create(null);
+            clean.forEach(e => { lookup[e.path.toLowerCase()] = e.bytes; });
+            const scrivxList = clean.filter(e => e.path.toLowerCase().endsWith(".scrivx"))
+                .sort((a, b) => (a.path.split("/").length - b.path.split("/").length) || a.path.localeCompare(b.path));
+            const chunks = [];
+            let count = 0;
+            let title = String(fallbackTitle || "Imported Scrivener Project").replace(/\.scriv(\.zip)?$/i, "").replace(/\.scrivx$/i, "");
+            const decodeScene = (raw, prefRtf) => {
+                let f = 0; while (f < raw.length && raw[f] <= 32) f++;
+                const isRtf = prefRtf || (f + 5 <= raw.length && raw[f] === 0x7B && raw[f + 1] === 0x5C && raw[f + 2] === 0x72 && raw[f + 3] === 0x74 && raw[f + 4] === 0x66);
+                return isRtf ? mwRtfBytesToMarkdown(raw) : mwDecodeUtf8OrCp1252(raw).replace(/\r\n/g, "\n").trim();
+            };
+            if (scrivxList.length > 0) {
+                const sx = scrivxList[0];
+                const xml = mwDecodeUtf8OrCp1252(sx.bytes).replace(/^\uFEFF/, "");
+                if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(xml)) throw new Error("Blocked XML DOCTYPE/ENTITY in .scrivx.");
+                const pIdx = sx.path.lastIndexOf("/");
+                const prefixLow = pIdx >= 0 ? sx.path.slice(0, pIdx + 1).toLowerCase() : "";
+                let pos = 0, trashDepth = 0;
+                while (pos < xml.length) {
+                    const nOpen = xml.indexOf("<BinderItem", pos);
+                    const nClose = xml.indexOf("</BinderItem>", pos);
+                    if (nOpen < 0 && nClose < 0) break;
+                    if (nClose >= 0 && (nOpen < 0 || nClose < nOpen)) { if (trashDepth > 0) trashDepth--; pos = nClose + 13; continue; }
+                    const gt = xml.indexOf(">", nOpen);
+                    if (gt < 0) break;
+                    const tag = xml.slice(nOpen, gt + 1);
+                    const selfClose = /\/\s*>$/.test(tag);
+                    const tm = tag.match(/\bType\s*=\s*["']([^"']*)["']/i);
+                    const itType = tm ? tm[1].toLowerCase() : "";
+                    if (trashDepth > 0 || itType === "trashfolder") { if (!selfClose) trashDepth++; pos = gt + 1; continue; }
+                    const um = tag.match(/\bUUID\s*=\s*["']([^"']*)["']/i) || tag.match(/\bID\s*=\s*["']([^"']*)["']/i);
+                    const uuid = um ? um[1] : "";
+                    const bStart = gt + 1;
+                    const endPos = [xml.indexOf("</BinderItem>", bStart), xml.indexOf("<Children>", bStart), xml.indexOf("<Children ", bStart)].filter(x => x >= 0);
+                    const slice = xml.slice(bStart, endPos.length ? Math.min(...endPos) : xml.length);
+                    if (uuid && (itType === "text" || itType === "folder")) {
+                        const titleM = slice.match(/<Title>([\s\S]*?)<\/Title>/i);
+                        const itemTitle = titleM ? titleM[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim() : uuid;
+                        const uLow = uuid.toLowerCase();
+                        const cands = [
+                            [prefixLow + "files/data/" + uLow + "/content.rtf", true],
+                            [prefixLow + "files/data/" + uLow + "/content.txt", false],
+                            [prefixLow + "files/data/" + uLow + "/content.rtfd/txt.rtf", true],
+                            [prefixLow + "files/docs/" + uLow + ".rtf", true],
+                            [prefixLow + "files/docs/" + uLow + ".txt", false],
+                            [prefixLow + "files/docs/" + uLow + ".rtfd/txt.rtf", true]
+                        ];
+                        let body = "";
+                        for (const [k, isRtf] of cands) { if (lookup[k]) { body = decodeScene(lookup[k], isRtf); break; } }
+                        if (itType === "text" || body) {
+                            count++;
+                            chunks.push(body ? (/^#{1,6}\s+/.test(body) ? body : (`# ${itemTitle}\n\n${body}`)) : `# ${itemTitle}`);
+                        }
+                    }
+                    pos = bStart;
+                }
+            } else {
+                const scenes = clean.filter(e => {
+                    const l = e.path.toLowerCase();
+                    return !l.includes("/snapshots/") && !l.includes("/quicklook/") && (l.endsWith(".rtf") || (l.endsWith(".txt") && (l.includes("files/data/") || l.includes("files/docs/"))));
+                }).sort((a, b) => a.path.localeCompare(b.path));
+                for (const sc of scenes) {
+                    const stem = (sc.path.split("/").pop() || "Scene").replace(/\.(rtf|txt)$/i, "");
+                    const body = decodeScene(sc.bytes, sc.path.toLowerCase().endsWith(".rtf"));
+                    count++;
+                    chunks.push(body ? `# ${stem}\n\n${body}` : `# ${stem}`);
+                }
+            }
+            if (!chunks.length) throw new Error("No .scrivx manifest or scene files found in Scrivener bundle.");
+            return { title, count, markdown: chunks.join("\n\n") + "\n" };
+        }
+
+        function mwApplyImportedMarkdown(title, mdText, label) {
+            const mdEl = document.getElementById("live-markdown-input");
+            if (mdEl) mdEl.value = mdText;
+            const titleEl = document.getElementById("studio-window-doc-title");
+            if (titleEl && title) titleEl.textContent = title;
+            if (typeof updateLivePreview === "function") updateLivePreview();
+            if (typeof showStudioTab === "function") showStudioTab("editor");
+            if (typeof savePlaygroundState === "function") savePlaygroundState();
+            setAutosaveStatus(`● ${label}`);
+        }
+
+        function openMwScrivFolderPicker() {
+            const el = document.getElementById("mw-scriv-folder-input");
+            if (el) { el.value = ""; el.click(); }
+        }
+
+        function openMwScrivFilePicker() {
+            const el = document.getElementById("mw-scriv-file-input");
+            if (el) { el.value = ""; el.click(); }
+        }
+
+        async function handleMwScrivFolderChange(event) {
+            const inputEl = event && event.target ? event.target : document.getElementById("mw-scriv-folder-input");
+            if (!inputEl || !inputEl.files || !inputEl.files.length) return;
+            try {
+                const entries = [];
+                let folderName = "Scrivener Project";
+                for (let i = 0; i < inputEl.files.length; i++) {
+                    const f = inputEl.files[i];
+                    const rp = (f.webkitRelativePath || f.name || "").replace(/\\/g, "/");
+                    if (i === 0 && rp.includes("/")) folderName = rp.split("/")[0];
+                    const low = rp.toLowerCase();
+                    if (low.includes("/snapshots/") || low.includes("/quicklook/") || low.includes("/settings/") || low.startsWith("__macosx/")) continue;
+                    if (!(low.endsWith(".scrivx") || low.endsWith(".rtf") || low.endsWith(".txt"))) continue;
+                    entries.push({ name: rp, bytes: new Uint8Array(await f.arrayBuffer()) });
+                }
+                const res = mwImportScrivEntries(entries, folderName);
+                mwApplyImportedMarkdown(res.title, res.markdown, `Imported .scriv "${res.title}" (${res.count} scenes)`);
+            } catch (err) {
+                setAutosaveStatus(`● .scriv import failed: ${err && err.message ? err.message : err}`, true);
+            } finally {
+                inputEl.value = "";
+            }
+        }
+
+        async function handleMwScrivFileChange(event) {
+            const inputEl = event && event.target ? event.target : document.getElementById("mw-scriv-file-input");
+            if (!inputEl || !inputEl.files || !inputEl.files.length) return;
+            const file = inputEl.files[0];
+            try {
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                const low = (file.name || "").toLowerCase();
+                if (low.endsWith(".zip") || (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04)) {
+                    const entries = await mwParseZipBytes(bytes);
+                    const hasScrivx = entries.some(e => e.name.toLowerCase().endsWith(".scrivx") && !e.name.toLowerCase().includes("__macosx/"));
+                    if (hasScrivx) {
+                        const res = mwImportScrivEntries(entries, file.name);
+                        mwApplyImportedMarkdown(res.title, res.markdown, `Imported .scriv.zip "${res.title}" (${res.count} scenes)`);
+                    } else {
+                        const tex = entries.find(e => /(^|\/)main\.tex$/i.test(e.name)) || entries.find(e => e.name.toLowerCase().endsWith(".tex"));
+                        if (tex) {
+                            const texText = mwDecodeUtf8OrCp1252(tex.bytes);
+                            const lxEl = document.getElementById("live-latex-input");
+                            if (lxEl) lxEl.value = texText;
+                            if (typeof updateLiveLatexPreview === "function") updateLiveLatexPreview();
+                            if (typeof showStudioTab === "function") showStudioTab("latex");
+                            setAutosaveStatus(`● Opened Overleaf ZIP (${sanitizeDisplayFilename(file.name)})`);
+                        } else {
+                            const res = mwImportScrivEntries(entries, file.name);
+                            mwApplyImportedMarkdown(res.title, res.markdown, `Imported ZIP "${res.title}" (${res.count} files)`);
+                        }
+                    }
+                } else if (low.endsWith(".scrivx")) {
+                    const res = mwImportScrivEntries([{ name: file.name, bytes }], file.name);
+                    mwApplyImportedMarkdown(res.title, res.markdown, `Imported .scrivx outline "${res.title}" (pick .scriv folder for full prose)`);
+                } else if (low.endsWith(".rtf")) {
+                    const md = mwRtfBytesToMarkdown(bytes) + "\n";
+                    mwApplyImportedMarkdown(file.name.replace(/\.rtf$/i, ""), md, `Imported RTF "${sanitizeDisplayFilename(file.name)}"`);
+                } else {
+                    processOpenedLocalFile(file.name, mwDecodeUtf8OrCp1252(bytes), null);
+                }
+            } catch (err) {
+                setAutosaveStatus(`● Import failed: ${err && err.message ? err.message : err}`, true);
+            } finally {
+                inputEl.value = "";
+            }
         }
 
         // Ctrl+S / Cmd+S and Ctrl+K / Cmd+K keyboard shortcuts scoped strictly to .studio-preview

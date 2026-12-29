@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
@@ -15,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from multiwriter.cli import main as cli_main  # noqa: E402
 from multi_writer.core.scriv_overleaf import (  # noqa: E402
     META_SIDECAR_NAME,
     ScrivenerOverleafMapper,
@@ -24,6 +27,31 @@ from multi_writer.core.scriv_overleaf import (  # noqa: E402
     load_scriv_project_tree,
 )
 from multi_writer.core.security import SecurityError  # noqa: E402
+
+
+@contextlib.contextmanager
+def _unprivileged_cli_ctx():
+    """Simulate an unprivileged Windows user strictly for in-process CLI tests on
+    elevated Windows CI runners (runneradmin) without weakening production guards.
+    """
+    if os.name == "nt":
+        from multi_writer.core import doctor as _doctor_mod
+
+        if _doctor_mod._is_windows_admin_default():
+            with mock.patch.object(_doctor_mod, "_is_windows_admin_default", return_value=False):
+                yield
+            return
+    yield
+
+
+def _run_cli_json(argv):
+    out_buf = io.StringIO()
+    err_buf = io.StringIO()
+    with _unprivileged_cli_ctx(), contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+        rc = cli_main(argv)
+    if rc != 0:
+        raise AssertionError(f"CLI {argv} exited with {rc}: stdout={out_buf.getvalue()!r} stderr={err_buf.getvalue()!r}")
+    return json.loads(out_buf.getvalue())
 
 
 class TestScrivenerOverleafMapper(unittest.TestCase):
@@ -199,14 +227,9 @@ class TestScrivenerOverleafMapper(unittest.TestCase):
             )
             export_scriv_project_tree(tree, src_scriv)
 
-            p1 = subprocess.run(
-                [sys.executable, "-m", "multiwriter", "scriv", "to-overleaf", src_scriv, "-o", mid_zip, "--mode", "fiction", "--json"],
-                cwd=str(REPO_ROOT),
-                capture_output=True,
-                text=True,
-                check=True,
+            j1 = _run_cli_json(
+                ["scriv", "to-overleaf", src_scriv, "-o", mid_zip, "--mode", "fiction", "--json"]
             )
-            j1 = json.loads(p1.stdout)
             self.assertTrue(j1["ok"])
             self.assertEqual(j1["mode"], "fiction")
 
@@ -217,14 +240,9 @@ class TestScrivenerOverleafMapper(unittest.TestCase):
                 self.assertNotIn(r"\section{", sc1_tex)
                 self.assertIn("% @scriv-scene: Scene 1: Arrival", sc1_tex)
 
-            p2 = subprocess.run(
-                [sys.executable, "-m", "multiwriter", "scriv", "from-overleaf", mid_zip, "-o", dst_scriv, "--json"],
-                cwd=str(REPO_ROOT),
-                capture_output=True,
-                text=True,
-                check=True,
+            j2 = _run_cli_json(
+                ["scriv", "from-overleaf", mid_zip, "-o", dst_scriv, "--json"]
             )
-            j2 = json.loads(p2.stdout)
             self.assertTrue(j2["ok"])
             self.assertEqual(j2["mode"], "fiction")
 

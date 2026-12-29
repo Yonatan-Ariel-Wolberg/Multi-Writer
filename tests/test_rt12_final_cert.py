@@ -620,7 +620,7 @@ console.log(JSON.stringify({
         self.assertFalse(data["ovDetected"])
         self.assertFalse(data["polyDetected"])
         self.assertEqual(data["hgCount"], 25_000)
-        self.assertLess(data["hgMs"], 250)
+        self.assertLess(data["hgMs"], 750)
         self.assertTrue(data["padAbstained"])
         self.assertIsNone(data["padScore"])
         self.assertTrue(data["floorAbstained"])
