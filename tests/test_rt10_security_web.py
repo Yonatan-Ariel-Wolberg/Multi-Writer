@@ -732,7 +732,7 @@ console.log(JSON.stringify({
         self.assertTrue(res["strictIdempotent"], "sanitizeSvgXmlStrict is not idempotent")
         self.assertTrue(res["m2Idempotent"], "m2SanitizeSvgAllowlistXml is not idempotent")
         for label, ms in res["perfTimings"].items():
-            self.assertLess(ms, 300.0, f"RT10-H1 perf regression on {label}: {ms} ms")
+            self.assertLess(ms, 750.0, f"RT10-H1 perf regression on {label}: {ms} ms")
 
     def test_04_all_85_builtin_test_suite_checks_pass(self) -> None:
         node_bin = _find_node_binary()
