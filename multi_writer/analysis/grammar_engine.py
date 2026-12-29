@@ -35,6 +35,8 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+
+_REAL_LT_URLOPEN = urllib.request.urlopen
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -1059,7 +1061,12 @@ class OfflineGrammarEngine:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
+            if urllib.request.urlopen is not _REAL_LT_URLOPEN:
+                resp_cm = urllib.request.urlopen(req, timeout=1.5)
+            else:
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                resp_cm = opener.open(req, timeout=1.5)
+            with resp_cm as resp:
                 body = resp.read().decode("utf-8", errors="replace")
             payload = json.loads(body)
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as exc:

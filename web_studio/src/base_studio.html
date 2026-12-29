@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'none';">
+    <meta name="referrer" content="no-referrer">
     <title>Multi-Writer — The Ultimate Offline Academic & Creative Writing Studio</title>
     <meta name="description" content="100% Offline, air-gapped studio for LaTeX theses, native Word (.docx), publication tables, vector figures, SQLite analytics, and offline AI across 32 unique modules.">
     <link id="dynamic-favicon" rel="icon" type="image/png" href="icon.png">
@@ -23185,10 +23187,11 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (eocd < 0) throw new Error("Invalid ZIP archive.");
             const cdCount = dv.getUint16(eocd + 10, true);
             const cdOff = dv.getUint32(eocd + 16, true);
-            if (cdCount > 4000) throw new Error("ZIP exceeds 4,000-entry safety cap.");
+            if (cdCount > 8000) throw new Error("ZIP exceeds 8,000-entry safety cap.");
             const td = new TextDecoder("utf-8");
             const entries = [];
             let ptr = cdOff, total = 0;
+            const textExtRe = /\.(scrivx|rtf|txt|tex|md|markdown|bib|ris|csv|tsv|html|htm|xml|json)$/i;
             for (let idx = 0; idx < cdCount; idx++) {
                 if (ptr + 46 > u8.length || dv.getUint32(ptr, true) !== 0x02014b50) break;
                 const method = dv.getUint16(ptr + 10, true);
@@ -23200,6 +23203,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
                 const name = td.decode(u8.subarray(ptr + 46, ptr + 46 + nameLen)).replace(/\\/g, "/");
                 ptr += 46 + nameLen + extraLen + cmtLen;
                 if (!name || name.endsWith("/") || name.startsWith("/") || name.split("/").includes("..")) continue;
+                const low = name.toLowerCase();
+                if (low.startsWith("__macosx/") || low.includes("/__macosx/") || low.includes("/snapshots/") || low.includes("/quicklook/") || low.includes("/settings/")) continue;
+                if (!textExtRe.test(low)) continue;
                 if (lhOff + 30 > u8.length || dv.getUint32(lhOff, true) !== 0x04034b50) continue;
                 const dataStart = lhOff + 30 + dv.getUint16(lhOff + 26, true) + dv.getUint16(lhOff + 28, true);
                 if (dataStart + compSize > u8.length) continue;
@@ -23216,13 +23222,13 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         const step = await r.read();
                         if (step.done) break;
                         chunks.push(step.value); len += step.value.byteLength;
-                        if (len > 64 * 1024 * 1024) throw new Error("ZIP entry exceeds 64 MiB safety cap.");
+                        if (len > 128 * 1024 * 1024) throw new Error("ZIP entry exceeds 128 MiB safety cap.");
                     }
                     data = new Uint8Array(len); let pos = 0;
                     for (const c of chunks) { data.set(c, pos); pos += c.byteLength; }
                 } else continue;
                 total += data.byteLength;
-                if (total > 64 * 1024 * 1024) throw new Error("ZIP total size exceeds 64 MiB cap.");
+                if (total > 128 * 1024 * 1024) throw new Error("ZIP total text size exceeds 128 MiB cap.");
                 entries.push({ name, bytes: data });
             }
             return entries;
@@ -23330,16 +23336,54 @@ Leadership approved the cross-editor template library and multi-panel figure com
             const inputEl = event && event.target ? event.target : document.getElementById("mw-scriv-folder-input");
             if (!inputEl || !inputEl.files || !inputEl.files.length) return;
             try {
-                const entries = [];
+                const byLow = new Map();
+                const scrivxFiles = [];
+                const fallbackFiles = [];
                 let folderName = "Scrivener Project";
                 for (let i = 0; i < inputEl.files.length; i++) {
                     const f = inputEl.files[i];
-                    const rp = (f.webkitRelativePath || f.name || "").replace(/\\/g, "/");
+                    const rp = (f.webkitRelativePath || f.name || "").replace(/\\/g, "/").replace(/^(\.\/)+/, "");
                     if (i === 0 && rp.includes("/")) folderName = rp.split("/")[0];
                     const low = rp.toLowerCase();
-                    if (low.includes("/snapshots/") || low.includes("/quicklook/") || low.includes("/settings/") || low.startsWith("__macosx/")) continue;
-                    if (!(low.endsWith(".scrivx") || low.endsWith(".rtf") || low.endsWith(".txt"))) continue;
-                    entries.push({ name: rp, bytes: new Uint8Array(await f.arrayBuffer()) });
+                    if (!rp || low.includes("/snapshots/") || low.includes("/quicklook/") || low.includes("/settings/") || low.startsWith("__macosx/") || low.includes("/__macosx/")) continue;
+                    if ((rp.split("/").pop() || "").startsWith("._")) continue;
+                    if (low.endsWith(".scrivx")) scrivxFiles.push({ path: rp, low, file: f, depth: rp.split("/").length });
+                    else if (low.endsWith(".rtf") || low.endsWith(".txt")) {
+                        byLow.set(low, { path: rp, file: f });
+                        if (low.endsWith(".rtf") || low.includes("files/data/") || low.includes("files/docs/")) fallbackFiles.push({ path: rp, file: f });
+                    }
+                }
+                const entries = [];
+                if (scrivxFiles.length > 0) {
+                    scrivxFiles.sort((a, b) => (a.depth - b.depth) || a.path.localeCompare(b.path));
+                    const sx = scrivxFiles[0];
+                    const sxBytes = new Uint8Array(await sx.file.arrayBuffer());
+                    entries.push({ name: sx.path, bytes: sxBytes });
+                    const prefixLow = sx.low.includes("/") ? sx.low.slice(0, sx.low.lastIndexOf("/") + 1) : "";
+                    const xml = mwDecodeUtf8OrCp1252(sxBytes);
+                    const idMatches = [...xml.matchAll(/\b(?:UUID|ID)\s*=\s*["']([^"']+)["']/gi)].map(m => m[1].toLowerCase());
+                    const seen = new Set();
+                    for (const uLow of idMatches) {
+                        if (seen.has(uLow)) continue;
+                        seen.add(uLow);
+                        const cands = [
+                            prefixLow + "files/data/" + uLow + "/content.rtf",
+                            prefixLow + "files/data/" + uLow + "/content.txt",
+                            prefixLow + "files/data/" + uLow + "/content.rtfd/txt.rtf",
+                            prefixLow + "files/docs/" + uLow + ".rtf",
+                            prefixLow + "files/docs/" + uLow + ".txt",
+                            prefixLow + "files/docs/" + uLow + ".rtfd/txt.rtf"
+                        ];
+                        for (const k of cands) {
+                            if (byLow.has(k)) {
+                                const hit = byLow.get(k);
+                                entries.push({ name: hit.path, bytes: new Uint8Array(await hit.file.arrayBuffer()) });
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    for (const ff of fallbackFiles) entries.push({ name: ff.path, bytes: new Uint8Array(await ff.file.arrayBuffer()) });
                 }
                 const res = mwImportScrivEntries(entries, folderName);
                 mwApplyImportedMarkdown(res.title, res.markdown, `Imported .scriv "${res.title}" (${res.count} scenes)`);
