@@ -992,10 +992,16 @@ class TestRemainingCritHardening(unittest.TestCase):
                     hsock.settimeout(3.0)
                     hsock.connect((host, port))
                     held.append(hsock)
-                time.sleep(0.1)
+                # Deterministically wait for the accept loop to register both held sockets before connecting s3
+                deadline = time.monotonic() + 2.5
+                while time.monotonic() < deadline:
+                    with srv._lock:
+                        if len(srv._active_sockets) >= 2:
+                            break
+                    time.sleep(0.02)
                 s3 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 try:
-                    s3.settimeout(2.0)
+                    s3.settimeout(5.0)
                     s3.connect((host, port))
                     err_raw = recv_wire_frame(s3)
                     err_obj = json.loads(err_raw.decode("utf-8"))
