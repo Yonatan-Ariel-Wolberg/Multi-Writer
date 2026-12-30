@@ -985,6 +985,14 @@ class TestRemainingCritHardening(unittest.TestCase):
             self.assertGreaterEqual(srv.auth_failures, 1)
 
             # Pre-auth connection cap (max_connections=2): hold 2 silent sockets, 3rd rejected immediately!
+            # First wait for prior request worker threads to finish cleanup and release the semaphore.
+            drain_deadline = time.monotonic() + 2.5
+            while time.monotonic() < drain_deadline:
+                with srv._lock:
+                    if len(srv._active_sockets) == 0:
+                        break
+                time.sleep(0.01)
+
             held = []
             try:
                 for _ in range(2):
@@ -998,7 +1006,7 @@ class TestRemainingCritHardening(unittest.TestCase):
                     with srv._lock:
                         if len(srv._active_sockets) >= 2:
                             break
-                    time.sleep(0.02)
+                    time.sleep(0.01)
                 s3 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                 try:
                     s3.settimeout(5.0)
