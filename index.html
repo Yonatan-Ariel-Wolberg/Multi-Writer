@@ -26628,31 +26628,207 @@ Leadership approved the cross-editor template library and multi-panel figure com
             return dv.getUint32(off + 4, true) * 4294967296 + dv.getUint32(off, true);
         }
 
+        function mwDecodeXmlBytes(u8) {
+            const b = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8 || []);
+            if (b.length >= 2 && b[0] === 0xFF && b[1] === 0xFE) {
+                try { return new TextDecoder("utf-16le").decode(b.subarray(2)).replace(/^\uFEFF/, ""); } catch (_) {}
+            }
+            if (b.length >= 2 && b[0] === 0xFE && b[1] === 0xFF) {
+                try { return new TextDecoder("utf-16be").decode(b.subarray(2)).replace(/^\uFEFF/, ""); } catch (_) {}
+            }
+            return mwDecodeUtf8OrCp1252(b).replace(/^\uFEFF/, "");
+        }
+
+        function mwInflateRawPureJs(src, maxBytes) {
+            const bytes = src instanceof Uint8Array ? src : new Uint8Array(src || []);
+            let pos = 0, bitBuf = 0, bitCnt = 0;
+            function fill(n) {
+                while (bitCnt < n && pos < bytes.length) {
+                    bitBuf = (bitBuf | (bytes[pos++] << bitCnt)) >>> 0;
+                    bitCnt += 8;
+                }
+            }
+            function bits(n) {
+                if (n === 0) return 0;
+                fill(n);
+                if (bitCnt < n) throw new Error("Truncated DEFLATE stream");
+                const v = bitBuf & ((1 << n) - 1);
+                bitBuf >>>= n;
+                bitCnt -= n;
+                return v;
+            }
+            function buildHuff(lengths, count) {
+                let maxBits = 0;
+                const blCount = new Int32Array(16);
+                for (let i = 0; i < count; i++) {
+                    const l = lengths[i];
+                    if (l > 0) { blCount[l]++; if (l > maxBits) maxBits = l; }
+                }
+                if (maxBits === 0) return { table: new Int32Array(1), maxBits: 1, mask: 0 };
+                const nextCode = new Int32Array(16);
+                let code = 0;
+                for (let b = 1; b <= maxBits; b++) {
+                    code = (code + blCount[b - 1]) << 1;
+                    nextCode[b] = code;
+                }
+                const size = 1 << maxBits;
+                const table = new Int32Array(size);
+                for (let sym = 0; sym < count; sym++) {
+                    const len = lengths[sym];
+                    if (len === 0) continue;
+                    let c = nextCode[len]++;
+                    let rev = 0;
+                    for (let k = 0; k < len; k++) { rev = (rev << 1) | (c & 1); c >>>= 1; }
+                    const step = 1 << len;
+                    const entry = (sym << 5) | len;
+                    for (let idx = rev; idx < size; idx += step) table[idx] = entry;
+                }
+                return { table, maxBits, mask: size - 1 };
+            }
+            function decode(h) {
+                fill(h.maxBits);
+                const entry = h.table[bitBuf & h.mask];
+                const len = entry & 31;
+                if (!len || len > bitCnt) throw new Error("Invalid DEFLATE Huffman code");
+                bitBuf >>>= len;
+                bitCnt -= len;
+                return entry >>> 5;
+            }
+            const LEN_BASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+            const LEN_EXTRA = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+            const DIST_BASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+            const DIST_EXTRA = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+            const CL_ORDER = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+            const fixedLitLen = new Uint8Array(288);
+            for (let i = 0; i <= 143; i++) fixedLitLen[i] = 8;
+            for (let i = 144; i <= 255; i++) fixedLitLen[i] = 9;
+            for (let i = 256; i <= 279; i++) fixedLitLen[i] = 7;
+            for (let i = 280; i <= 287; i++) fixedLitLen[i] = 8;
+            const fixedDistLen = new Uint8Array(32).fill(5);
+            let fixedLitH = null, fixedDistH = null;
+
+            let out = new Uint8Array(Math.max(4096, Math.min(bytes.length * 4, 8 * 1024 * 1024)));
+            let oLen = 0;
+            function ensureOut(add) {
+                const need = oLen + add;
+                if (maxBytes && need > maxBytes) throw new Error("ZIP entry exceeds 128 MiB safety cap.");
+                if (need <= out.length) return;
+                let nextCap = out.length * 2;
+                while (nextCap < need) nextCap *= 2;
+                if (maxBytes && nextCap > maxBytes) nextCap = maxBytes;
+                const grown = new Uint8Array(nextCap);
+                grown.set(out.subarray(0, oLen), 0);
+                out = grown;
+            }
+
+            let bfinal = 0;
+            while (!bfinal) {
+                bfinal = bits(1);
+                const btype = bits(2);
+                if (btype === 0) {
+                    const skip = bitCnt & 7;
+                    if (skip) { bitBuf >>>= skip; bitCnt -= skip; }
+                    const len = bits(16);
+                    const nlen = bits(16);
+                    if ((len ^ 0xffff) !== nlen) throw new Error("Corrupt DEFLATE stored block length");
+                    ensureOut(len);
+                    let rem = len;
+                    while (rem > 0 && bitCnt >= 8) {
+                        out[oLen++] = bitBuf & 0xff;
+                        bitBuf >>>= 8;
+                        bitCnt -= 8;
+                        rem--;
+                    }
+                    if (pos + rem > bytes.length) throw new Error("Truncated DEFLATE stored block");
+                    out.set(bytes.subarray(pos, pos + rem), oLen);
+                    oLen += rem;
+                    pos += rem;
+                } else if (btype === 1 || btype === 2) {
+                    let litH, distH;
+                    if (btype === 1) {
+                        if (!fixedLitH) { fixedLitH = buildHuff(fixedLitLen, 288); fixedDistH = buildHuff(fixedDistLen, 32); }
+                        litH = fixedLitH; distH = fixedDistH;
+                    } else {
+                        const hlit = bits(5) + 257;
+                        const hdist = bits(5) + 1;
+                        const hclen = bits(4) + 4;
+                        const clLens = new Uint8Array(19);
+                        for (let i = 0; i < hclen; i++) clLens[CL_ORDER[i]] = bits(3);
+                        const clH = buildHuff(clLens, 19);
+                        const totalLens = hlit + hdist;
+                        const allLens = new Uint8Array(totalLens);
+                        let idx = 0;
+                        while (idx < totalLens) {
+                            const sym = decode(clH);
+                            if (sym < 16) allLens[idx++] = sym;
+                            else if (sym === 16) {
+                                if (idx === 0) throw new Error("Invalid DEFLATE repeat code");
+                                const rep = bits(2) + 3;
+                                const prev = allLens[idx - 1];
+                                for (let r = 0; r < rep && idx < totalLens; r++) allLens[idx++] = prev;
+                            } else if (sym === 17) idx += bits(3) + 3;
+                            else if (sym === 18) idx += bits(7) + 11;
+                            else throw new Error("Invalid DEFLATE code-length symbol");
+                        }
+                        litH = buildHuff(allLens, hlit);
+                        distH = buildHuff(allLens.subarray(hlit), hdist);
+                    }
+                    while (true) {
+                        const sym = decode(litH);
+                        if (sym < 256) { ensureOut(1); out[oLen++] = sym; }
+                        else if (sym === 256) break;
+                        else {
+                            const li = sym - 257;
+                            if (li < 0 || li >= 29) throw new Error("Invalid DEFLATE length symbol");
+                            const length = LEN_BASE[li] + bits(LEN_EXTRA[li]);
+                            const di = decode(distH);
+                            if (di < 0 || di >= 30) throw new Error("Invalid DEFLATE distance symbol");
+                            const dist = DIST_BASE[di] + bits(DIST_EXTRA[di]);
+                            if (dist > oLen) throw new Error("Invalid DEFLATE back-reference distance");
+                            ensureOut(length);
+                            for (let k = 0; k < length; k++) { out[oLen] = out[oLen - dist]; oLen++; }
+                        }
+                    }
+                } else {
+                    throw new Error("Invalid DEFLATE block type 3");
+                }
+            }
+            return out.subarray(0, oLen);
+        }
+
         async function mwExtractZipRecord(u8, dv, rec) {
             if (!rec || rec.lhOff < 0 || rec.lhOff + 30 > u8.length || dv.getUint32(rec.lhOff, true) !== 0x04034b50) return null;
             const dataStart = rec.lhOff + 30 + dv.getUint16(rec.lhOff + 26, true) + dv.getUint16(rec.lhOff + 28, true);
             if (dataStart + rec.compSize > u8.length) return null;
-            const comp = u8.subarray(dataStart, dataStart + rec.compSize);
+            if (rec.compSize === 0) return new Uint8Array(0);
+            const comp = u8.slice(dataStart, dataStart + rec.compSize);
             if (rec.method === 0) return comp;
-            if (rec.method === 8 && typeof DecompressionStream === "function") {
-                const ds = new DecompressionStream("deflate-raw");
-                const w = ds.writable.getWriter();
-                const writeDone = (async () => { await w.write(comp); await w.close(); })().catch(() => {});
-                const r = ds.readable.getReader();
-                const chunks = []; let len = 0;
-                while (true) {
-                    const step = await r.read();
-                    if (step.done) break;
-                    chunks.push(step.value); len += step.value.byteLength;
-                    if (len > 128 * 1024 * 1024) {
-                        try { await r.cancel(); } catch (_) {}
-                        throw new Error("ZIP entry exceeds 128 MiB safety cap.");
+            if (rec.method === 8) {
+                if (typeof DecompressionStream === "function") {
+                    try {
+                        const ds = new DecompressionStream("deflate-raw");
+                        const w = ds.writable.getWriter();
+                        const writeDone = (async () => { await w.write(comp); await w.close(); })().catch(() => {});
+                        const r = ds.readable.getReader();
+                        const chunks = []; let len = 0;
+                        while (true) {
+                            const step = await r.read();
+                            if (step.done) break;
+                            chunks.push(step.value); len += step.value.byteLength;
+                            if (len > 128 * 1024 * 1024) {
+                                try { await r.cancel(); } catch (_) {}
+                                throw new Error("ZIP entry exceeds 128 MiB safety cap.");
+                            }
+                        }
+                        await writeDone;
+                        const data = new Uint8Array(len); let pos = 0;
+                        for (const c of chunks) { data.set(c, pos); pos += c.byteLength; }
+                        return data;
+                    } catch (err) {
+                        if (String(err && err.message || "").includes("safety cap")) throw err;
                     }
                 }
-                await writeDone;
-                const data = new Uint8Array(len); let pos = 0;
-                for (const c of chunks) { data.set(c, pos); pos += c.byteLength; }
-                return data;
+                return mwInflateRawPureJs(comp, 128 * 1024 * 1024);
             }
             return null;
         }
@@ -26729,9 +26905,9 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     for (const r of records) recByLow[r.low] = r;
                     const pIdx = sxRec.low.lastIndexOf("/");
                     const prefixLow = pIdx >= 0 ? sxRec.low.slice(0, pIdx + 1) : "";
-                    const xml = mwDecodeUtf8OrCp1252(sxBytes).replace(/^\uFEFF/, "");
+                    const xml = mwDecodeXmlBytes(sxBytes);
                     if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(xml)) throw new Error("Blocked XML DOCTYPE/ENTITY in .scrivx.");
-                    let pos = 0, trashDepth = 0;
+                    let pos = 0, trashDepth = 0, matchedBodies = 0;
                     const extracted = new Set([sxRec.low]);
                     while (pos < xml.length) {
                         const nOpen = xml.indexOf("<BinderItem", pos);
@@ -26745,29 +26921,60 @@ Leadership approved the cross-editor template library and multi-panel figure com
                         const tm = tag.match(/\bType\s*=\s*["']([^"']*)["']/i);
                         const itType = tm ? tm[1].toLowerCase() : "";
                         if (trashDepth > 0 || itType === "trashfolder") { if (!selfClose) trashDepth++; pos = gt + 1; continue; }
-                        const um = tag.match(/\bUUID\s*=\s*["']([^"']*)["']/i) || tag.match(/\bID\s*=\s*["']([^"']*)["']/i);
-                        const uuid = um ? um[1] : "";
-                        if (uuid && (itType === "text" || itType === "folder")) {
-                            const uLow = uuid.toLowerCase();
-                            const cands = [
-                                prefixLow + "files/data/" + uLow + "/content.rtf",
-                                prefixLow + "files/data/" + uLow + "/content.txt",
-                                prefixLow + "files/data/" + uLow + "/content.rtfd/txt.rtf",
-                                prefixLow + "files/docs/" + uLow + ".rtf",
-                                prefixLow + "files/docs/" + uLow + ".txt",
-                                prefixLow + "files/docs/" + uLow + ".rtfd/txt.rtf"
-                            ];
-                            for (const k of cands) {
-                                const rec = recByLow[k];
-                                if (rec && !extracted.has(rec.low)) {
-                                    extracted.add(rec.low);
-                                    const data = await mwExtractZipRecord(u8, dv, rec);
-                                    if (data) entries.push({ name: rec.name, bytes: data });
-                                    break;
+                        const uuidM = tag.match(/\bUUID\s*=\s*["']([^"']*)["']/i);
+                        const idM = tag.match(/\bID\s*=\s*["']([^"']*)["']/i);
+                        const idList = [];
+                        if (uuidM && uuidM[1]) idList.push(uuidM[1].toLowerCase());
+                        if (idM && idM[1] && !idList.includes(idM[1].toLowerCase())) idList.push(idM[1].toLowerCase());
+                        if (idList.length && (itType === "text" || itType === "folder" || itType === "draftfolder")) {
+                            let hitRec = null;
+                            for (const uLow of idList) {
+                                const cands = [
+                                    prefixLow + "files/data/" + uLow + "/content.rtf",
+                                    prefixLow + "files/data/" + uLow + "/content.txt",
+                                    prefixLow + "files/data/" + uLow + "/content.rtfd/txt.rtf",
+                                    prefixLow + "files/docs/" + uLow + ".rtf",
+                                    prefixLow + "files/docs/" + uLow + ".txt",
+                                    prefixLow + "files/docs/" + uLow + ".rtfd/txt.rtf"
+                                ];
+                                for (const k of cands) { if (recByLow[k]) { hitRec = recByLow[k]; break; } }
+                                if (hitRec) break;
+                                const sfxs = [
+                                    "/files/data/" + uLow + "/content.rtf",
+                                    "/files/data/" + uLow + "/content.txt",
+                                    "/files/data/" + uLow + "/content.rtfd/txt.rtf",
+                                    "/files/docs/" + uLow + ".rtf",
+                                    "/files/docs/" + uLow + ".txt",
+                                    "/files/docs/" + uLow + ".rtfd/txt.rtf"
+                                ];
+                                for (const sfx of sfxs) {
+                                    hitRec = records.find(r => r.low.endsWith(sfx) || r.low === sfx.slice(1)) || null;
+                                    if (hitRec) break;
                                 }
+                                if (hitRec) break;
+                            }
+                            if (hitRec && !extracted.has(hitRec.low)) {
+                                extracted.add(hitRec.low);
+                                try {
+                                    const data = await mwExtractZipRecord(u8, dv, hitRec);
+                                    if (data && data.byteLength) { entries.push({ name: hitRec.name, bytes: data }); matchedBodies++; }
+                                } catch (_) {}
                             }
                         }
                         pos = gt + 1;
+                    }
+                    if (matchedBodies === 0) {
+                        for (const rec of records) {
+                            if (extracted.has(rec.low)) continue;
+                            if ((rec.low.endsWith(".rtf") && !rec.low.endsWith("/notes.rtf") && !rec.low.endsWith("_notes.rtf")) ||
+                                (rec.low.endsWith(".txt") && !rec.low.endsWith("/synopsis.txt") && (rec.low.includes("files/data/") || rec.low.includes("files/docs/")))) {
+                                extracted.add(rec.low);
+                                try {
+                                    const data = await mwExtractZipRecord(u8, dv, rec);
+                                    if (data && data.byteLength) entries.push({ name: rec.name, bytes: data });
+                                } catch (_) {}
+                            }
+                        }
                     }
                     return entries;
                 }
@@ -26788,13 +26995,14 @@ Leadership approved the cross-editor template library and multi-panel figure com
 
         function mwImportScrivEntries(entries, fallbackTitle) {
             const clean = entries
-                .map(e => ({ path: String(e.name || "").replace(/\\/g, "/").replace(/^(\.\/)+/, ""), bytes: e.bytes }))
-                .filter(e => e.path && !e.path.endsWith("/") && !e.path.toLowerCase().includes("__macosx/") && !(e.path.split("/").pop() || "").startsWith("._"));
+                .map(e => ({ path: String(e.name || "").replace(/\\/g, "/").replace(/^(\.\/)+/, ""), low: String(e.name || "").replace(/\\/g, "/").replace(/^(\.\/)+/, "").toLowerCase(), bytes: e.bytes }))
+                .filter(e => e.path && !e.path.endsWith("/") && !e.low.includes("__macosx/") && !(e.path.split("/").pop() || "").startsWith("._"));
             const lookup = Object.create(null);
-            clean.forEach(e => { lookup[e.path.toLowerCase()] = e.bytes; });
-            const scrivxList = clean.filter(e => e.path.toLowerCase().endsWith(".scrivx"))
+            clean.forEach(e => { lookup[e.low] = e.bytes; });
+            const scrivxList = clean.filter(e => e.low.endsWith(".scrivx"))
                 .sort((a, b) => (a.path.split("/").length - b.path.split("/").length) || a.path.localeCompare(b.path));
             const chunks = [];
+            const scenesOut = [];
             let count = 0;
             let title = String(fallbackTitle || "Imported Scrivener Project").replace(/\.scriv(\.zip)?$/i, "").replace(/\.scrivx$/i, "");
             const decodeScene = (raw, prefRtf) => {
@@ -26804,11 +27012,11 @@ Leadership approved the cross-editor template library and multi-panel figure com
             };
             if (scrivxList.length > 0) {
                 const sx = scrivxList[0];
-                const xml = mwDecodeUtf8OrCp1252(sx.bytes).replace(/^\uFEFF/, "");
+                const xml = mwDecodeXmlBytes(sx.bytes);
                 if (/<!\s*(DOCTYPE|ENTITY)\b/i.test(xml)) throw new Error("Blocked XML DOCTYPE/ENTITY in .scrivx.");
                 const pIdx = sx.path.lastIndexOf("/");
                 const prefixLow = pIdx >= 0 ? sx.path.slice(0, pIdx + 1).toLowerCase() : "";
-                let pos = 0, trashDepth = 0;
+                let pos = 0, trashDepth = 0, matchedBodies = 0;
                 while (pos < xml.length) {
                     const nOpen = xml.indexOf("<BinderItem", pos);
                     const nClose = xml.indexOf("</BinderItem>", pos);
@@ -26821,56 +27029,152 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     const tm = tag.match(/\bType\s*=\s*["']([^"']*)["']/i);
                     const itType = tm ? tm[1].toLowerCase() : "";
                     if (trashDepth > 0 || itType === "trashfolder") { if (!selfClose) trashDepth++; pos = gt + 1; continue; }
-                    const um = tag.match(/\bUUID\s*=\s*["']([^"']*)["']/i) || tag.match(/\bID\s*=\s*["']([^"']*)["']/i);
-                    const uuid = um ? um[1] : "";
+                    const uuidM = tag.match(/\bUUID\s*=\s*["']([^"']*)["']/i);
+                    const idM = tag.match(/\bID\s*=\s*["']([^"']*)["']/i);
+                    const idList = [];
+                    if (uuidM && uuidM[1]) idList.push(uuidM[1].toLowerCase());
+                    if (idM && idM[1] && !idList.includes(idM[1].toLowerCase())) idList.push(idM[1].toLowerCase());
                     const bStart = gt + 1;
                     const endPos = [xml.indexOf("</BinderItem>", bStart), xml.indexOf("<Children>", bStart), xml.indexOf("<Children ", bStart)].filter(x => x >= 0);
                     const slice = xml.slice(bStart, endPos.length ? Math.min(...endPos) : xml.length);
-                    if (uuid && (itType === "text" || itType === "folder")) {
+                    if (idList.length && (itType === "text" || itType === "folder" || itType === "draftfolder")) {
                         const titleM = slice.match(/<Title>([\s\S]*?)<\/Title>/i);
-                        const itemTitle = titleM ? titleM[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim() : uuid;
-                        const uLow = uuid.toLowerCase();
-                        const cands = [
-                            [prefixLow + "files/data/" + uLow + "/content.rtf", true],
-                            [prefixLow + "files/data/" + uLow + "/content.txt", false],
-                            [prefixLow + "files/data/" + uLow + "/content.rtfd/txt.rtf", true],
-                            [prefixLow + "files/docs/" + uLow + ".rtf", true],
-                            [prefixLow + "files/docs/" + uLow + ".txt", false],
-                            [prefixLow + "files/docs/" + uLow + ".rtfd/txt.rtf", true]
-                        ];
+                        const itemTitle = titleM ? titleM[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim() : idList[0];
                         let body = "";
-                        for (const [k, isRtf] of cands) { if (lookup[k]) { body = decodeScene(lookup[k], isRtf); break; } }
+                        for (const uLow of idList) {
+                            const cands = [
+                                [prefixLow + "files/data/" + uLow + "/content.rtf", true],
+                                [prefixLow + "files/data/" + uLow + "/content.txt", false],
+                                [prefixLow + "files/data/" + uLow + "/content.rtfd/txt.rtf", true],
+                                [prefixLow + "files/docs/" + uLow + ".rtf", true],
+                                [prefixLow + "files/docs/" + uLow + ".txt", false],
+                                [prefixLow + "files/docs/" + uLow + ".rtfd/txt.rtf", true]
+                            ];
+                            for (const [k, isRtf] of cands) { if (lookup[k]) { body = decodeScene(lookup[k], isRtf); break; } }
+                            if (body) break;
+                            const sfxs = [
+                                ["/files/data/" + uLow + "/content.rtf", true],
+                                ["/files/data/" + uLow + "/content.txt", false],
+                                ["/files/data/" + uLow + "/content.rtfd/txt.rtf", true],
+                                ["/files/docs/" + uLow + ".rtf", true],
+                                ["/files/docs/" + uLow + ".txt", false],
+                                ["/files/docs/" + uLow + ".rtfd/txt.rtf", true]
+                            ];
+                            for (const [sfx, isRtf] of sfxs) {
+                                const hit = clean.find(e => e.low.endsWith(sfx) || e.low === sfx.slice(1));
+                                if (hit) { body = decodeScene(hit.bytes, isRtf); break; }
+                            }
+                            if (body) break;
+                        }
+                        if (body) matchedBodies++;
                         if (itType === "text" || body) {
                             count++;
-                            chunks.push(body ? (/^#{1,6}\s+/.test(body) ? body : (`# ${itemTitle}\n\n${body}`)) : `# ${itemTitle}`);
+                            const fullScene = body ? (/^#{1,6}\s+/.test(body) ? body : (`# ${itemTitle}\n\n${body}`)) : `# ${itemTitle}`;
+                            chunks.push(fullScene);
+                            scenesOut.push({ title: itemTitle, markdown: fullScene + "\n" });
                         }
                     }
                     pos = bStart;
                 }
+                if (matchedBodies === 0) {
+                    const fbScenes = clean.filter(e =>
+                        !e.low.includes("/snapshots/") && !e.low.includes("/quicklook/") &&
+                        ((e.low.endsWith(".rtf") && !e.low.endsWith("/notes.rtf") && !e.low.endsWith("_notes.rtf")) ||
+                         (e.low.endsWith(".txt") && !e.low.endsWith("/synopsis.txt") && (e.low.includes("files/data/") || e.low.includes("files/docs/"))))
+                    ).sort((a, b) => a.path.localeCompare(b.path));
+                    if (fbScenes.length > 0) {
+                        chunks.length = 0; scenesOut.length = 0; count = 0;
+                        for (const sc of fbScenes) {
+                            const stem = (sc.path.split("/").pop() || "Scene").replace(/\.(rtf|txt)$/i, "");
+                            const body = decodeScene(sc.bytes, sc.low.endsWith(".rtf"));
+                            count++;
+                            const fullScene = body ? `# ${stem}\n\n${body}` : `# ${stem}`;
+                            chunks.push(fullScene);
+                            scenesOut.push({ title: stem, markdown: fullScene + "\n" });
+                        }
+                    }
+                }
             } else {
                 const scenes = clean.filter(e => {
-                    const l = e.path.toLowerCase();
+                    const l = e.low;
                     return !l.includes("/snapshots/") && !l.includes("/quicklook/") && (l.endsWith(".rtf") || (l.endsWith(".txt") && (l.includes("files/data/") || l.includes("files/docs/"))));
                 }).sort((a, b) => a.path.localeCompare(b.path));
                 for (const sc of scenes) {
                     const stem = (sc.path.split("/").pop() || "Scene").replace(/\.(rtf|txt)$/i, "");
-                    const body = decodeScene(sc.bytes, sc.path.toLowerCase().endsWith(".rtf"));
+                    const body = decodeScene(sc.bytes, sc.low.endsWith(".rtf"));
                     count++;
-                    chunks.push(body ? `# ${stem}\n\n${body}` : `# ${stem}`);
+                    const fullScene = body ? `# ${stem}\n\n${body}` : `# ${stem}`;
+                    chunks.push(fullScene);
+                    scenesOut.push({ title: stem, markdown: fullScene + "\n" });
                 }
             }
             if (!chunks.length) throw new Error("No .scrivx manifest or scene files found in Scrivener bundle.");
-            return { title, count, markdown: chunks.join("\n\n") + "\n" };
+            return { title, count, scenes: scenesOut, markdown: chunks.join("\n\n") + "\n" };
         }
 
-        function mwApplyImportedMarkdown(title, mdText, label) {
+        function mwSyncImportedBinderTree(projTitle, fullMd, scenes) {
+            const treeEl = document.getElementById("preview-binder-tree");
+            if (!treeEl || typeof PREVIEW_BINDER_DOCS !== "object") return;
+            const prevGrp = document.getElementById("mw-imported-scriv-binder-group");
+            if (prevGrp) prevGrp.remove();
+
+            const grp = document.createElement("div");
+            grp.id = "mw-imported-scriv-binder-group";
+            grp.style.cssText = "margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--border-color,rgba(148,163,184,0.25));";
+            const hdr = document.createElement("div");
+            hdr.className = "binder-folder-label";
+            hdr.textContent = "📥 " + String(projTitle || "Imported Project");
+            grp.appendChild(hdr);
+
+            const addNode = (key, label, mdBody) => {
+                PREVIEW_BINDER_DOCS[key] = {
+                    title: label,
+                    crumb: `${projTitle} / ${label}`,
+                    md: mdBody
+                };
+                if (typeof binderDocState === "object") {
+                    binderDocState[key] = {
+                        md: mdBody,
+                        docx: mdBody,
+                        latex: mdBody.length <= 300000 && typeof convertMarkdownToQuickLatex === "function"
+                            ? convertMarkdownToQuickLatex(mdBody, label)
+                            : ""
+                    };
+                }
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "binder-node-btn";
+                btn.setAttribute("data-doc", key);
+                btn.textContent = "📄 " + label;
+                btn.addEventListener("click", () => {
+                    if (typeof selectBinderPreviewDoc === "function") selectBinderPreviewDoc(key);
+                });
+                grp.appendChild(btn);
+            };
+
+            addNode("mw_imp_all", `${projTitle} (Full Manuscript)`, fullMd);
+            if (Array.isArray(scenes) && scenes.length > 1) {
+                const maxNodes = Math.min(scenes.length, 100);
+                for (let i = 0; i < maxNodes; i++) {
+                    addNode(`mw_imp_sc_${i + 1}`, scenes[i].title || `Scene ${i + 1}`, scenes[i].markdown || "");
+                }
+            }
+            treeEl.insertBefore(grp, treeEl.firstChild);
+            treeEl.querySelectorAll(".binder-node-btn").forEach((b) => {
+                b.classList.toggle("active", b.getAttribute("data-doc") === "mw_imp_all");
+            });
+            activeBinderDocKey = "mw_imp_all";
+        }
+
+        function mwApplyImportedMarkdown(title, mdText, label, scenes) {
             const mdEl = document.getElementById("live-markdown-input");
             if (mdEl) mdEl.value = mdText;
             const titleEl = document.getElementById("studio-window-doc-title");
             if (titleEl && title) titleEl.textContent = title;
+            mwSyncImportedBinderTree(title, mdText, scenes);
             if (typeof updateLivePreview === "function") updateLivePreview();
             if (typeof showStudioTab === "function") showStudioTab("editor");
-            if (typeof savePlaygroundState === "function") savePlaygroundState();
+            if (mdText.length <= 2 * 1024 * 1024 && typeof savePlaygroundState === "function") savePlaygroundState();
             setAutosaveStatus(`● ${label}`);
         }
 
@@ -26889,6 +27193,7 @@ Leadership approved the cross-editor template library and multi-panel figure com
             if (!inputEl || !inputEl.files || !inputEl.files.length) return;
             try {
                 const byLow = new Map();
+                const allFiles = [];
                 const scrivxFiles = [];
                 const fallbackFiles = [];
                 let folderName = "Scrivener Project";
@@ -26901,8 +27206,13 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     if ((rp.split("/").pop() || "").startsWith("._")) continue;
                     if (low.endsWith(".scrivx")) scrivxFiles.push({ path: rp, low, file: f, depth: rp.split("/").length });
                     else if (low.endsWith(".rtf") || low.endsWith(".txt")) {
-                        byLow.set(low, { path: rp, file: f });
-                        if (low.endsWith(".rtf") || low.includes("files/data/") || low.includes("files/docs/")) fallbackFiles.push({ path: rp, file: f });
+                        const ent = { path: rp, low, file: f };
+                        byLow.set(low, ent);
+                        allFiles.push(ent);
+                        if ((low.endsWith(".rtf") && !low.endsWith("/notes.rtf") && !low.endsWith("_notes.rtf")) ||
+                            (low.endsWith(".txt") && !low.endsWith("/synopsis.txt") && (low.includes("files/data/") || low.includes("files/docs/")))) {
+                            fallbackFiles.push(ent);
+                        }
                     }
                 }
                 const entries = [];
@@ -26912,9 +27222,10 @@ Leadership approved the cross-editor template library and multi-panel figure com
                     const sxBytes = new Uint8Array(await sx.file.arrayBuffer());
                     entries.push({ name: sx.path, bytes: sxBytes });
                     const prefixLow = sx.low.includes("/") ? sx.low.slice(0, sx.low.lastIndexOf("/") + 1) : "";
-                    const xml = mwDecodeUtf8OrCp1252(sxBytes);
+                    const xml = mwDecodeXmlBytes(sxBytes);
                     const idMatches = [...xml.matchAll(/\b(?:UUID|ID)\s*=\s*["']([^"']+)["']/gi)].map(m => m[1].toLowerCase());
                     const seen = new Set();
+                    let matchedBodies = 0;
                     for (const uLow of idMatches) {
                         if (seen.has(uLow)) continue;
                         seen.add(uLow);
@@ -26926,19 +27237,35 @@ Leadership approved the cross-editor template library and multi-panel figure com
                             prefixLow + "files/docs/" + uLow + ".txt",
                             prefixLow + "files/docs/" + uLow + ".rtfd/txt.rtf"
                         ];
-                        for (const k of cands) {
-                            if (byLow.has(k)) {
-                                const hit = byLow.get(k);
-                                entries.push({ name: hit.path, bytes: new Uint8Array(await hit.file.arrayBuffer()) });
-                                break;
+                        let hit = null;
+                        for (const k of cands) { if (byLow.has(k)) { hit = byLow.get(k); break; } }
+                        if (!hit) {
+                            const sfxs = [
+                                "/files/data/" + uLow + "/content.rtf",
+                                "/files/data/" + uLow + "/content.txt",
+                                "/files/data/" + uLow + "/content.rtfd/txt.rtf",
+                                "/files/docs/" + uLow + ".rtf",
+                                "/files/docs/" + uLow + ".txt",
+                                "/files/docs/" + uLow + ".rtfd/txt.rtf"
+                            ];
+                            for (const sfx of sfxs) {
+                                hit = allFiles.find(e => e.low.endsWith(sfx) || e.low === sfx.slice(1)) || null;
+                                if (hit) break;
                             }
                         }
+                        if (hit) {
+                            entries.push({ name: hit.path, bytes: new Uint8Array(await hit.file.arrayBuffer()) });
+                            matchedBodies++;
+                        }
+                    }
+                    if (matchedBodies === 0) {
+                        for (const ff of fallbackFiles) entries.push({ name: ff.path, bytes: new Uint8Array(await ff.file.arrayBuffer()) });
                     }
                 } else {
                     for (const ff of fallbackFiles) entries.push({ name: ff.path, bytes: new Uint8Array(await ff.file.arrayBuffer()) });
                 }
                 const res = mwImportScrivEntries(entries, folderName);
-                mwApplyImportedMarkdown(res.title, res.markdown, `Imported .scriv "${res.title}" (${res.count} scenes)`);
+                mwApplyImportedMarkdown(res.title, res.markdown, `Imported .scriv "${res.title}" (${res.count} scenes)`, res.scenes);
             } catch (err) {
                 setAutosaveStatus(`● .scriv import failed: ${err && err.message ? err.message : err}`, true);
             } finally {
@@ -26953,12 +27280,12 @@ Leadership approved the cross-editor template library and multi-panel figure com
             try {
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 const low = (file.name || "").toLowerCase();
-                if (low.endsWith(".zip") || (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04)) {
+                if (low.endsWith(".zip") || (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4B && (bytes[2] === 0x03 || bytes[2] === 0x05))) {
                     const entries = await mwParseZipBytes(bytes);
                     const hasScrivx = entries.some(e => e.name.toLowerCase().endsWith(".scrivx") && !e.name.toLowerCase().includes("__macosx/"));
                     if (hasScrivx) {
                         const res = mwImportScrivEntries(entries, file.name);
-                        mwApplyImportedMarkdown(res.title, res.markdown, `Imported .scriv.zip "${res.title}" (${res.count} scenes)`);
+                        mwApplyImportedMarkdown(res.title, res.markdown, `Imported .scriv.zip "${res.title}" (${res.count} scenes)`, res.scenes);
                     } else {
                         const tex = entries.find(e => /(^|\/)main\.tex$/i.test(e.name)) || entries.find(e => e.name.toLowerCase().endsWith(".tex"));
                         if (tex) {
@@ -26970,15 +27297,15 @@ Leadership approved the cross-editor template library and multi-panel figure com
                             setAutosaveStatus(`● Opened Overleaf ZIP (${sanitizeDisplayFilename(file.name)})`);
                         } else {
                             const res = mwImportScrivEntries(entries, file.name);
-                            mwApplyImportedMarkdown(res.title, res.markdown, `Imported ZIP "${res.title}" (${res.count} files)`);
+                            mwApplyImportedMarkdown(res.title, res.markdown, `Imported ZIP "${res.title}" (${res.count} files)`, res.scenes);
                         }
                     }
                 } else if (low.endsWith(".scrivx")) {
                     const res = mwImportScrivEntries([{ name: file.name, bytes }], file.name);
-                    mwApplyImportedMarkdown(res.title, res.markdown, `Imported .scrivx outline "${res.title}" (pick .scriv folder for full prose)`);
+                    mwApplyImportedMarkdown(res.title, res.markdown, `Imported .scrivx outline "${res.title}" (pick .scriv folder for full prose)`, res.scenes);
                 } else if (low.endsWith(".rtf")) {
                     const md = mwRtfBytesToMarkdown(bytes) + "\n";
-                    mwApplyImportedMarkdown(file.name.replace(/\.rtf$/i, ""), md, `Imported RTF "${sanitizeDisplayFilename(file.name)}"`);
+                    mwApplyImportedMarkdown(file.name.replace(/\.rtf$/i, ""), md, `Imported RTF "${sanitizeDisplayFilename(file.name)}"`, null);
                 } else {
                     processOpenedLocalFile(file.name, mwDecodeUtf8OrCp1252(bytes), null);
                 }
